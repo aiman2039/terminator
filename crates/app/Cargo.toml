@@ -33,7 +33,7 @@ egui_term = { path = "../../vendor/egui_term" }
 open = "5"
 rfd = "0.18"
 fs2 = "0.4"
-notify = "8"
+notify = "9"
 file-id = "0.2"
 resvg = { version = "0.45.1", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 egui_extras = { version = "0.37", default-features = false, features = ["svg", "image"] }
