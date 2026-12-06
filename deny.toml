@@ -68,7 +68,6 @@ skip = [
     { crate = "gif", reason = "0.13 via resvg vs 0.14 via image" },
     { crate = "kurbo", reason = "0.11 via resvg vs 0.13 via vello/epaint" },
     { crate = "svgtypes", reason = "0.15 via resvg 0.45/usvg vs 0.16 via merman-render; resvg stays on 0.45 until egui_extras moves" },
-    { crate = "roxmltree", reason = "0.20 via usvg/resvg 0.45 vs 0.21 via merman-render" },
     # merman 0.9: htmlize pulls phf 0.13 while html5ever/web_atoms pull phf 0.14.
     { crate = "phf", reason = "0.13 via accesskit/htmlize vs 0.14 via web_atoms" },
     { crate = "phf_codegen", reason = "0.13 via htmlize vs 0.14 via web_atoms" },
@@ -117,6 +116,7 @@ allow = [
     "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
+    "BSL-1.0",
     "CC0-1.0",
     "ISC",
     "MIT",
