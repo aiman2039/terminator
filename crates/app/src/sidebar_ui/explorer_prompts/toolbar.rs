@@ -34,6 +34,7 @@ impl App {
             self.explorer_search_filters(ui);
         }
         self.refresh_explorer_search(cwd);
+        self.refresh_explorer_names(cwd);
         self.name_prompt_bar(ui, cwd);
     }
 

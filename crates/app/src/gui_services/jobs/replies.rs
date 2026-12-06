@@ -121,6 +121,7 @@ fn waiting(job: &Job) -> Option<Reply> {
             })
         }
         Job::Search { id, .. } => reply(*id, |i, e| vec![Update::Search(i, Err(e))]),
+        Job::NameSearch(walk) => reply(walk.id, |i, e| vec![Update::NameSearch(i, Err(e))]),
         Job::GitBase(path, generation) => reply((path.clone(), *generation), |(p, g), _| {
             vec![Update::GitBaseFailed(p, g)]
         }),

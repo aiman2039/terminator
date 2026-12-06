@@ -187,6 +187,7 @@ impl Services {
                 })
                 .await
             }
+            Job::NameSearch(walk) => self.name_search(walk, cancel, updates).await,
             Job::LinePreviews(generation, files) => {
                 self.line_previews(LinePreviewsInput {
                     generation,

@@ -79,6 +79,7 @@ impl Services {
             | Job::OpenProject(..)
             | Job::Workspace(..)
             | Job::Search { .. }
+            | Job::NameSearch(..)
             | Job::LinePreviews(..)
             | Job::PasteClipboard(..)
             | Job::Browser(..)

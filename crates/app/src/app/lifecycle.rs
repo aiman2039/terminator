@@ -83,6 +83,7 @@ impl App {
             explorer_search_pending: false,
             explorer_search_last: None,
             explorer_query: String::new(),
+            explorer_names: crate::sidebar_ui::NameFilterState::default(),
             name_prompt: None,
             name_prompt_focus: false,
             name_prompt_widget: None,

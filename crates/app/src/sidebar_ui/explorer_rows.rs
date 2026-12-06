@@ -215,19 +215,15 @@ pub struct ExplorerRowOutcome {
     pub response: Option<egui::Response>,
 }
 
-/// Case-insensitive explorer filter over a pre-lowercased query. Directories
-/// always pass; files pass when the needle is absent or contained. Hoisting
-/// the lowercased query out of the per-file loop avoids one `to_lowercase`
-/// allocation per file per scroll frame.
+/// Explorer Names filter over a pattern built once per walk (see
+/// [`crate::name_search::NamePattern`]). Directories always pass; files
+/// pass when there is no pattern or the name matches it.
 pub(crate) fn explorer_query_keeps_file(
     label: &str,
     directory: bool,
-    needle: Option<&str>,
+    pattern: Option<&crate::name_search::NamePattern>,
 ) -> bool {
-    if directory {
-        return true;
-    }
-    needle.is_none_or(|needle| label.to_lowercase().contains(needle))
+    directory || pattern.is_none_or(|pattern| pattern.matches(label))
 }
 
 pub(crate) struct ExplorerFileRowInput<'a> {

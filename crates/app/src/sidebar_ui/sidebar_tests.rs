@@ -141,13 +141,18 @@ mod tests {
 
     #[test]
     fn explorer_query_filter_is_case_insensitive_and_keeps_directories() {
-        // The needle is the pre-lowercased query hoisted out of the per-file
-        // loop; labels may use any case.
+        let pattern = |query: &str| crate::name_search::NamePattern::new(query);
+        let keeps = |label: &str, directory: bool, query: &str| {
+            explorer_query_keeps_file(label, directory, pattern(query).as_ref())
+        };
         assert!(explorer_query_keeps_file("README.md", false, None));
-        assert!(explorer_query_keeps_file("README.md", false, Some("read")));
-        assert!(explorer_query_keeps_file("MAIN.RS", false, Some("main")));
-        assert!(!explorer_query_keeps_file("main.rs", false, Some("test")));
-        assert!(explorer_query_keeps_file("src", true, Some("test")));
+        assert!(keeps("README.md", false, "read"));
+        assert!(keeps("MAIN.RS", false, "main"));
+        assert!(keeps("domain.rs", false, "main"));
+        assert!(!keeps("main.rs", false, "test"));
+        assert!(keeps("main.rs", false, "*.RS"));
+        assert!(!keeps("domain.rs", false, "main*"));
+        assert!(keeps("src", true, "test"));
         assert!(explorer_query_keeps_file("src", true, None));
     }
 

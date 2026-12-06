@@ -22,7 +22,7 @@ pub(crate) use daemon_link::{
     ui_control,
 };
 pub(crate) use files::{
-    document_view, editor_close, external_editor, file_actions, image_preview, search,
+    document_view, editor_close, external_editor, file_actions, image_preview, name_search, search,
     workspace_ops,
 };
 pub(crate) use git::git_log;

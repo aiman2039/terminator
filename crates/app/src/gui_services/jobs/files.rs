@@ -185,4 +185,34 @@ impl Services {
         updates.push(Update::Search(id, result));
         Ok(())
     }
+
+    /// Explorer Names filter walk (`Job::NameSearch`).
+    pub(in crate::gui_services) async fn name_search(
+        &self,
+        walk: crate::name_search::NameWalk,
+        cancel: CancellationToken,
+        updates: &mut Vec<Update>,
+    ) -> Result<()> {
+        let crate::name_search::NameWalk {
+            id,
+            root,
+            query,
+            show_ignored,
+        } = walk;
+        let walk_cancel = cancel.clone();
+        let result = self
+            .fs()
+            .run(&cancel, move || {
+                anyhow::Ok(crate::name_search::run(
+                    &root,
+                    &query,
+                    show_ignored,
+                    &walk_cancel,
+                ))
+            })
+            .await
+            .unwrap_or_else(|error| Err(format!("{error:#}")));
+        updates.push(Update::NameSearch(id, result));
+        Ok(())
+    }
 }

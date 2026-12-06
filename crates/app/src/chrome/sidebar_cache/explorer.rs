@@ -3,7 +3,7 @@ use super::{ExplorerCache, ExplorerRow};
 use crate::App;
 use crate::preferences::ExplorerView;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -13,8 +13,12 @@ use terminator_git::Entry;
 const MAX_DEPTH: usize = 20;
 /// Longest compact folder chain (`a/b/c`).
 const MAX_CHAIN: usize = 20;
-/// Most folders a name filter lists and watches, collapsed ones included.
+/// Most folders a name filter lists and watches, collapsed ones included,
+/// before the background Names walk answers.
 const MAX_FILTER_DIRS: usize = 500;
+/// The same limit once the Names walk answered: the tree then enters only
+/// folders that hold a match.
+const MAX_MATCHED_DIRS: usize = 5000;
 
 impl App {
     pub(crate) fn explorer_rows(&mut self, root: &Path) -> Arc<Vec<ExplorerRow>> {
@@ -28,17 +32,23 @@ impl App {
         if let Some(rows) = self.cached_explorer_rows(root, reveal_file.as_deref()) {
             return rows;
         }
-        let query = (!self.explorer_query.is_empty()).then(|| self.explorer_query.to_lowercase());
+        let query = crate::name_search::NamePattern::new(&self.explorer_query);
+        let matched_dirs = self.explorer_names.dirs_for(root, &self.explorer_query);
         let mut walk = ExplorerWalk {
             filter: ShownFilter {
                 app: self,
                 reveal_file: reveal_file.as_deref(),
             },
-            query: query.as_deref(),
+            query: query.as_ref(),
+            matched_dirs: matched_dirs.as_deref(),
             changed_only: self.preferences.explorer_view.changed_only,
             rows: Vec::new(),
             dirs: Vec::new(),
-            filter_budget: MAX_FILTER_DIRS,
+            filter_budget: if matched_dirs.is_some() {
+                MAX_MATCHED_DIRS
+            } else {
+                MAX_FILTER_DIRS
+            },
             nested: HashMap::new(),
         };
         walk.walk(root, 0);
@@ -54,6 +64,7 @@ impl App {
             flat: self.preferences.explorer_flat_folders,
             view: self.preferences.explorer_view.clone(),
             query: self.explorer_query.clone(),
+            names_answer: self.explorer_names.answer,
             reveal_file,
             rows: Arc::clone(&rows),
             dirs,
@@ -76,6 +87,7 @@ impl App {
             && model.flat == self.preferences.explorer_flat_folders
             && model.view == self.preferences.explorer_view
             && model.query == self.explorer_query
+            && model.names_answer == self.explorer_names.answer
             && model.reveal_file.as_deref() == reveal_file;
         if !fresh {
             return None;
@@ -128,7 +140,10 @@ impl ShownFilter<'_> {
 
 struct ExplorerWalk<'a> {
     filter: ShownFilter<'a>,
-    query: Option<&'a str>,
+    query: Option<&'a crate::name_search::NamePattern>,
+    /// Folders that hold a name match, from the background Names walk.
+    /// A filtered walk enters no other folder. `None` until it answers.
+    matched_dirs: Option<&'a HashSet<PathBuf>>,
     /// "Changed files only" scope.
     changed_only: bool,
     rows: Vec<ExplorerRow>,
@@ -251,6 +266,13 @@ impl<'a> ExplorerWalk<'a> {
             self.visit_unfiltered(entry, label, depth);
             self.query = query;
             return true;
+        }
+        if self.query.is_some()
+            && self
+                .matched_dirs
+                .is_some_and(|dirs| !dirs.contains(&entry.path))
+        {
+            return false;
         }
         let start = self.rows.len();
         self.rows.push(ExplorerRow {

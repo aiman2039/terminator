@@ -1,3 +1,4 @@
+use super::super::*;
 use anyhow::Result;
 use eframe::egui::{self};
 use serde::{Deserialize, Serialize};
@@ -9,8 +10,6 @@ use std::{
     time::{Duration, Instant},
 };
 use terminator_core::*;
-
-use super::super::*;
 #[derive(Clone, Debug)]
 pub(crate) struct HoverPopup {
     pub(crate) session: String,
@@ -18,7 +17,6 @@ pub(crate) struct HoverPopup {
     pub(crate) target: services::Target,
     pub(crate) rect: egui::Rect,
 }
-
 pub(crate) use super::drop_zone::PaneDropZone;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -225,6 +223,7 @@ pub(crate) enum Job {
         query: search::Query,
         show_ignored: bool,
     },
+    NameSearch(crate::name_search::NameWalk),
     RemoteAdd {
         project: terminator_core::remote::RemoteProject,
         probe: bool,
@@ -455,6 +454,7 @@ pub(crate) enum Update {
         Result<workspace_ops::Report, String>,
     ),
     Search(u64, Result<Vec<search::Hit>, String>),
+    NameSearch(u64, Result<crate::name_search::NameHits, String>),
     Favicon(String, Option<Vec<u8>>),
     LinePreviews(u64, Vec<((PathBuf, u32), String)>),
     GitBase(PathBuf, u64, Option<String>, Option<PathBuf>),

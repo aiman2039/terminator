@@ -178,6 +178,11 @@ impl JobRouting {
                 root.display().to_string(),
                 Policy::ReplaceableRead,
             ),
+            Job::NameSearch(walk) => (
+                "name-search",
+                walk.root.display().to_string(),
+                Policy::ReplaceableRead,
+            ),
             Job::Favicon(url) => ("favicon", url.clone(), Policy::OrderedMutation),
             Job::PasteClipboard(_) => ("platform", "clipboard".into(), Policy::OrderedMutation),
             Job::Browser(_) | Job::External(_) | Job::TestExternal(..) => {

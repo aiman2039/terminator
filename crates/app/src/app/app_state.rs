@@ -23,6 +23,8 @@ pub struct App {
     /// runs a new one.
     pub(crate) explorer_search_last: Option<(PathBuf, search::Query)>,
     pub(crate) explorer_query: String,
+    /// Names filter walk: the folders that hold a match.
+    pub(crate) explorer_names: crate::sidebar_ui::NameFilterState,
     pub(crate) name_prompt: Option<workspace_ops::NamePrompt>,
     /// The name field takes keyboard focus on its next paint, then this clears.
     pub(crate) name_prompt_focus: bool,

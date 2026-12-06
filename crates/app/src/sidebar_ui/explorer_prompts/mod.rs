@@ -1,6 +1,9 @@
 mod contents_search;
+mod name_filter;
 mod results;
 mod toolbar;
+
+pub(crate) use name_filter::NameFilterState;
 
 use super::explorer_rows::{
     explorer_segmented, explorer_toggle, prompt_button_width, skip_clipped_row,

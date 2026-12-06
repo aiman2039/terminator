@@ -1184,6 +1184,44 @@ fn name_filter_keeps_only_folders_on_the_path_to_a_match() {
 }
 
 #[test]
+fn name_filter_finds_a_match_past_the_listed_folder_limit_after_the_walk_answers() {
+    let (mut app, _ctx, dir) = fixture();
+    let root = dir.path().to_path_buf();
+    let entry = |path: String, directory| terminator_git::Entry {
+        path: root.join(path),
+        directory,
+        ignored: false,
+    };
+    let mut top: Vec<_> = (0..600)
+        .map(|index| entry(format!("a{index:03}"), true))
+        .collect();
+    top.push(entry("src".into(), true));
+    app.dirs.insert(root.clone(), top);
+    for index in 0..600 {
+        let folder = format!("a{index:03}");
+        app.dirs.insert(
+            root.join(&folder),
+            vec![entry(format!("{folder}/x.png"), false)],
+        );
+    }
+    app.dirs
+        .insert(root.join("src"), vec![entry("src/needle.rs".into(), false)]);
+    app.explorer_query = "needle".into();
+    // Before the walk answers, the listed-folder limit hides the match.
+    app.refresh_explorer_names(&root);
+    assert!(app.explorer_rows(&root).is_empty());
+    let hits = crate::name_search::NameHits {
+        dirs: [root.clone(), root.join("src")].into_iter().collect(),
+        truncated: false,
+    };
+    let id = app.explorer_names.generation;
+    app.handle_name_search(id, Ok(hits));
+    let rows = app.explorer_rows(&root);
+    let labels: Vec<_> = rows.iter().map(|row| row.label.as_str()).collect();
+    assert_eq!(labels, ["src", "needle.rs"]);
+}
+
+#[test]
 fn find_in_folder_scopes_the_search_to_that_folder() {
     let (mut app, _ctx, _dir) = fixture();
     // Project `a` lives at `/a`: the folder narrows Find in Files.

@@ -88,6 +88,8 @@ pub(crate) struct ExplorerCache {
     pub flat: bool,
     pub view: crate::preferences::ExplorerView,
     pub query: String,
+    /// `NameFilterState::answer` the rows were built with.
+    pub names_answer: u64,
     pub reveal_file: Option<PathBuf>,
     pub rows: Arc<Vec<ExplorerRow>>,
     pub dirs: Vec<PathBuf>,
