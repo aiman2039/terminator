@@ -8246,7 +8246,7 @@ dependencies = [
 
 [[package]]
 name = "terminator"
-version = "0.195.0"
+version = "0.196.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -8324,7 +8324,7 @@ dependencies = [
 
 [[package]]
 name = "terminator-core"
-version = "0.195.0"
+version = "0.196.0"
 dependencies = [
  "base64 0.23.1",
  "directories",
@@ -8355,7 +8355,7 @@ dependencies = [
 
 [[package]]
 name = "terminator-daemon"
-version = "0.195.0"
+version = "0.196.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -8398,7 +8398,7 @@ dependencies = [
 
 [[package]]
 name = "terminator-git"
-version = "0.195.0"
+version = "0.196.0"
 dependencies = [
  "dunce",
  "tempfile",
@@ -8408,7 +8408,7 @@ dependencies = [
 
 [[package]]
 name = "terminator-hook"
-version = "0.195.0"
+version = "0.196.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -8431,7 +8431,7 @@ dependencies = [
 
 [[package]]
 name = "terminator-integrations"
-version = "0.195.0"
+version = "0.196.0"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -8442,7 +8442,7 @@ dependencies = [
 
 [[package]]
 name = "terminator-native-edit"
-version = "0.195.0"
+version = "0.196.0"
 dependencies = [
  "base64 0.23.1",
  "ec4rs",
@@ -8468,7 +8468,7 @@ dependencies = [
 
 [[package]]
 name = "terminator-remote-apps"
-version = "0.195.0"
+version = "0.196.0"
 dependencies = [
  "anyhow",
  "fallible-iterator",
@@ -8483,7 +8483,7 @@ dependencies = [
 
 [[package]]
 name = "terminator-sys"
-version = "0.195.0"
+version = "0.196.0"
 dependencies = [
  "core-foundation 0.10.1",
  "core-graphics",
@@ -8494,7 +8494,7 @@ dependencies = [
 
 [[package]]
 name = "terminator-updater"
-version = "0.195.0"
+version = "0.196.0"
 dependencies = [
  "dispatch2",
  "eframe",
@@ -10634,7 +10634,7 @@ checksum = "32ac00cd3f8ec9c1d33fb3e7958a82df6989c42d747bd326c822b1d625283547"
 
 [[package]]
 name = "xtask"
-version = "0.195.0"
+version = "0.196.0"
 dependencies = [
  "anstream",
  "anyhow",

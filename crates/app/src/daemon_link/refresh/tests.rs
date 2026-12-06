@@ -174,8 +174,12 @@ async fn a_watch_event_relists_only_the_changed_folder() {
             .expect("channel open")
     }
     while !matches!(next(&mut owner.events).await, Update::Refresh(1, ..)) {}
-    // Let the watcher settle, then add a file inside `sub`.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Let the watcher settle: FSEvents can report the setup writes late, so
+    // drain updates until none arrives for a while, then add a file in `sub`.
+    while tokio::time::timeout(Duration::from_millis(1500), owner.events.recv())
+        .await
+        .is_ok_and(|update| update.is_some())
+    {}
     std::fs::write(sub.join("added.rs"), "").unwrap();
     let mut previews = Vec::new();
     loop {
