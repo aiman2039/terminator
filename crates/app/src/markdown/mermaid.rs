@@ -70,7 +70,7 @@ fn site_config(background: u32) -> serde_json::Value {
 
 fn renderer(background: u32) -> Renderer {
     let config = merman::MermaidConfig::from_value(site_config(background));
-    Renderer::new().with_engine(merman::Engine::new().with_site_config(config))
+    Renderer::new().with_semantic_parser(merman::SemanticParser::new().with_site_config(config))
 }
 
 pub(super) struct Diagram {
