@@ -49,14 +49,27 @@ impl App {
         });
     }
 
-    fn go_notice(&mut self, id: String) {
-        if let Some(session) = self.notice_session(&id) {
-            self.go_session(&session);
-        }
-        // Under OnFocus the focus itself dismisses. Otherwise Go only marks
-        // the notice read: read state, never dismissal or lifecycle.
+    /// Focuses the notice's session. A stale id does nothing.
+    pub(crate) fn go_notice(&mut self, id: String) {
+        let Some(session) = self.notice_session(&id) else {
+            return;
+        };
+        self.go_session(&session);
+        // Under OnFocus the focus itself dismisses. Otherwise Go marks the
+        // session's inbox row read: read state, never dismissal or lifecycle.
         if self.state.settings.dismissal != Dismissal::OnFocus && self.triage_available() {
-            self.set_notice_read(id.clone(), true);
+            let index = self.sidebar_index();
+            let row = index.pending_groups.iter().find(|group| {
+                group
+                    .notices
+                    .first()
+                    .is_some_and(|notice| notice.session_id == session)
+            });
+            for notice in row.into_iter().flat_map(|group| &group.notices) {
+                if !notice.read {
+                    self.set_notice_read(notice.id.clone(), true);
+                }
+            }
         }
         self.unread_selected = Some(id);
         self.detail = None;

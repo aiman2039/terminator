@@ -164,12 +164,13 @@ impl Index {
                 std::cmp::Reverse(n.created),
             )
         });
-        self.waiting_count = self
-            .pending
-            .iter()
-            .filter(|n| crate::sidebar_ui::notice_waiting(n))
-            .count();
         self.pending_groups = group_notices(self.pending.clone());
+        // One waiting agent counts once, however many notices it raised.
+        self.waiting_count = self
+            .pending_groups
+            .iter()
+            .filter(|group| group.notices.iter().any(crate::sidebar_ui::notice_waiting))
+            .count();
     }
 
     fn add_terminal_notices(&mut self, notices: &[TerminalNotice]) {

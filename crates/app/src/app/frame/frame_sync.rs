@@ -78,7 +78,10 @@ pub(crate) fn hidden_backends_to_drop(
 impl App {
     /// Remembers the active shell per project and tells the daemon when
     /// focus moved.
-    pub(super) fn sync_terminal_focus(&mut self) {
+    pub(super) fn sync_terminal_focus(&mut self, ctx: &egui::Context) {
+        self.clear_focused_terminal_notices(|| {
+            ctx.input(|i| i.viewport().focused.unwrap_or(false))
+        });
         if let Some(session) =
             self.state.sessions.iter().find(|s| {
                 Some(&s.id) == self.active_session.as_ref() && s.kind == SessionKind::Shell
@@ -94,6 +97,40 @@ impl App {
                 });
             }
             self.last_focus = self.active_session.clone();
+        }
+    }
+
+    /// Under "When opening terminal", a notice that arrives for the terminal
+    /// that already has focus in a focused window is cleared: `Focus` is
+    /// sent again once per newest notice. Focus changes keep their own send.
+    pub(crate) fn clear_focused_terminal_notices(&mut self, window_focused: impl FnOnce() -> bool) {
+        if self.state.settings.dismissal != terminator_core::Dismissal::OnFocus
+            || self.active_session != self.last_focus
+            || !window_focused()
+        {
+            return;
+        }
+        let Some(session) = self.active_session.as_deref() else {
+            return;
+        };
+        let index = self.sidebar_index();
+        let newest = index
+            .pending_groups
+            .iter()
+            .find(|group| {
+                group
+                    .notices
+                    .first()
+                    .is_some_and(|notice| notice.session_id == session)
+            })
+            .and_then(|group| group.notices.iter().max_by_key(|notice| notice.created));
+        if let Some(newest) = newest
+            && self.focus_cleared_notice.as_deref() != Some(newest.id.as_str())
+        {
+            self.focus_cleared_notice = Some(newest.id.clone());
+            self.send(Request::Focus {
+                session: newest.session_id.clone(),
+            });
         }
     }
 

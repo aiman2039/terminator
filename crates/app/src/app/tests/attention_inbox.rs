@@ -672,7 +672,10 @@ fn status_menu_items_are_rebuilt_only_after_notices_change() {
 #[test]
 fn status_menu_skips_settled_notices_and_caps_single_line_titles() {
     let (mut app, _ctx, _dir) = fixture();
-    app.state.sessions = vec![session_fixture("live-shell", SessionKind::Shell)];
+    app.state.sessions = std::iter::once("live-shell".to_string())
+        .chain((0..13).map(|index| format!("extra-shell-{index}")))
+        .map(|id| session_fixture(&id, SessionKind::Shell))
+        .collect();
     let mut long = notice_fixture(NoticeFixtureInput {
         id: "long",
         session: "live-shell",
@@ -705,7 +708,7 @@ fn status_menu_skips_settled_notices_and_caps_single_line_titles() {
         .map(|index| {
             notice_fixture(NoticeFixtureInput {
                 id: &format!("extra-{index}"),
-                session: "live-shell",
+                session: &format!("extra-shell-{index}"),
                 state: AgentState::Completed,
                 created: now(),
             })
@@ -757,6 +760,100 @@ fn status_menu_pick_with_stale_id_just_opens_the_inbox() {
     assert!(app.preferences.visible);
     assert_eq!(app.active_session, None);
     assert_eq!(app.detail, None);
+}
+
+#[cfg(feature = "test-support")]
+fn enable_triage(app: &mut App) {
+    app.state
+        .capabilities
+        .push(terminator_core::agent_workflow::TRIAGE_CAPABILITY.into());
+}
+
+fn two_notices_from_one_session(app: &mut App) {
+    app.state.sessions = vec![session_fixture("live-shell", SessionKind::Shell)];
+    app.state.notifications = vec![
+        notice_fixture(NoticeFixtureInput {
+            id: "done",
+            session: "live-shell",
+            state: AgentState::Completed,
+            created: now(),
+        }),
+        notice_fixture(NoticeFixtureInput {
+            id: "wait",
+            session: "live-shell",
+            state: AgentState::WaitingInput,
+            created: 1,
+        }),
+    ];
+}
+
+#[test]
+fn status_menu_and_badge_show_one_entry_per_session() {
+    let (mut app, _ctx, _dir) = fixture();
+    two_notices_from_one_session(&mut app);
+    let items = app.status_menu_items();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id, "wait");
+    assert!(items[0].title.contains("live-shell (2)"));
+    assert_eq!(app.waiting_notice_count(), 1);
+}
+
+#[test]
+#[cfg(feature = "test-support")]
+fn go_marks_every_notice_of_the_session_read() {
+    let (mut app, _ctx, _dir, received) = waiting_inbox();
+    two_notices_from_one_session(&mut app);
+    app.state.settings.dismissal = Dismissal::OnResolve;
+    enable_triage(&mut app);
+    app.apply_notice_action("wait".into(), AttentionAction::Go);
+    assert!(
+        app.state
+            .notifications
+            .iter()
+            .all(|n| n.read && !n.dismissed)
+    );
+    let reads = control_actions(&received)
+        .into_iter()
+        .filter(|a| a == "read")
+        .count();
+    assert_eq!(reads, 2);
+}
+
+#[test]
+#[cfg(feature = "test-support")]
+fn status_menu_pick_marks_the_session_read() {
+    let (mut app, ctx, _dir, _received) = waiting_inbox();
+    two_notices_from_one_session(&mut app);
+    app.state.settings.dismissal = Dismissal::Manual;
+    enable_triage(&mut app);
+    app.focus_status_notice(&ctx, "done");
+    assert!(app.state.notifications.iter().all(|n| n.read));
+    assert_eq!(app.active_session.as_deref(), Some("live-shell"));
+}
+
+#[test]
+#[cfg(feature = "test-support")]
+fn notice_on_the_focused_terminal_is_cleared_once() {
+    let (mut app, _ctx, _dir, received) = waiting_inbox();
+    app.state.settings.dismissal = Dismissal::OnFocus;
+    app.active_session = Some("live-shell".into());
+    app.last_focus = Some("live-shell".into());
+    app.clear_focused_terminal_notices(|| false);
+    assert!(control_actions(&received).is_empty());
+    app.clear_focused_terminal_notices(|| true);
+    app.clear_focused_terminal_notices(|| true);
+    assert_eq!(control_actions(&received), vec!["focus".to_string()]);
+    app.state.settings.dismissal = Dismissal::Manual;
+    app.state
+        .notifications
+        .push(notice_fixture(NoticeFixtureInput {
+            id: "newer",
+            session: "live-shell",
+            state: AgentState::Completed,
+            created: now() + 1,
+        }));
+    app.clear_focused_terminal_notices(|| true);
+    assert!(control_actions(&received).is_empty());
 }
 
 #[test]
@@ -1158,9 +1255,7 @@ fn go_with_dismissal(dismissal: Dismissal, triage: bool) -> (App, Vec<String>) {
     let (mut app, _ctx, _dir, received) = waiting_inbox();
     app.state.settings.dismissal = dismissal;
     if triage {
-        app.state
-            .capabilities
-            .push(terminator_core::agent_workflow::TRIAGE_CAPABILITY.into());
+        enable_triage(&mut app);
     }
     app.apply_notice_action("wait".into(), AttentionAction::Go);
     let actions = control_actions(&received);

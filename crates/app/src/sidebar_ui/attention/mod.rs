@@ -164,25 +164,36 @@ impl App {
         notices
     }
 
-    /// Pending agent notices as menu-bar items, in inbox order (waiting
-    /// first). Titles are single-line and capped so the native menu stays
-    /// readable. Same list the Agents inbox renders.
+    /// Pending agent notices as menu-bar items, one per session in inbox
+    /// order (waiting first), like the Agents inbox rows. A session with
+    /// more notices shows its most urgent, newest one and the count.
+    /// Titles are single-line and capped so the native menu stays readable.
     #[cfg(any(test, target_os = "macos", target_os = "linux"))]
     pub(crate) fn status_menu_items(&self) -> Vec<updater::StatusMenuItem> {
         const MAX_ITEMS: usize = 12;
         const MAX_TITLE: usize = 90;
         let index = self.sidebar_index();
         index
-            .pending
+            .pending_groups
             .iter()
+            .filter_map(|group| Some((group.notices.first()?, group.notices.len())))
             .take(MAX_ITEMS)
-            .map(|notice| {
+            .map(|(notice, count)| {
                 let session = index
                     .sessions
                     .get(&notice.session_id)
                     .map(|session| session.label.as_str())
                     .unwrap_or("Terminal");
-                let title = format!("{} — {}: {}", session, notice.state.label(), notice.summary);
+                let more = if count > 1 {
+                    format!(" ({count})")
+                } else {
+                    String::new()
+                };
+                let title = format!(
+                    "{session}{more} — {}: {}",
+                    notice.state.label(),
+                    notice.summary
+                );
                 let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
                 let title = if title.chars().count() > MAX_TITLE {
                     format!("{}…", title.chars().take(MAX_TITLE - 1).collect::<String>())
@@ -341,7 +352,7 @@ pub(crate) fn notice_rank(state: AgentState) -> u8 {
 /// dismissal already clears the whole session at once, so the row acts as
 /// one unit while the inbox keeps each underlying notice.
 pub(crate) struct NoticeGroup {
-    pub(super) notices: Vec<Notification>,
+    pub(crate) notices: Vec<Notification>,
 }
 
 /// Groups by session, preserving input order; the first notice of each

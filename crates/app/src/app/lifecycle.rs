@@ -357,6 +357,7 @@ impl App {
             last_heartbeat: Instant::now(),
             repaint_probe: RepaintProbe::enabled(),
             last_focus: None,
+            focus_cleared_notice: None,
             highlight_session: None,
             highlight_since: Instant::now(),
             worktree_stats: Default::default(),

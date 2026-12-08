@@ -433,6 +433,9 @@ pub struct App {
     /// variable is set, so release builds pay nothing for it.
     pub(crate) repaint_probe: Option<RepaintProbe>,
     pub(crate) last_focus: Option<String>,
+    /// Newest notice of the focused terminal that a repeat `Focus` was sent
+    /// for, so a notice that arrives on the focused terminal is cleared once.
+    pub(crate) focus_cleared_notice: Option<String>,
     pub(crate) highlight_session: Option<String>,
     pub(crate) highlight_since: Instant,
     /// Branch and diff stats of worktree rows, from read-only Git jobs.

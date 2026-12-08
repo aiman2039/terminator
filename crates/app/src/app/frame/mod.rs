@@ -159,7 +159,7 @@ impl eframe::App for App {
         self.preview_appearance(&ctx);
         self.onboarding_tick();
         self.prune_unpainted(&ctx);
-        self.sync_terminal_focus();
+        self.sync_terminal_focus(&ctx);
         self.notice_long_commands(&ctx);
         self.sync_metadata_request();
         self.sync_ports_request();
