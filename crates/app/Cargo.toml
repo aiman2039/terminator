@@ -22,7 +22,7 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 libc.workspace = true
-eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "glow", "x11", "wayland", "accesskit", "system_fonts"] }
+eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "glow", "x11", "wayland", "accesskit", "system_fonts"] }
 # `experimental` exposes the widget style providers (`appearance::controls::rest_outline`).
 egui = { version = "0.38", default-features = false, features = ["experimental"] }
 egui-winit = { version = "0.37", default-features = false, optional = true }
