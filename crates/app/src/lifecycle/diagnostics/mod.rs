@@ -95,7 +95,7 @@ impl Diagnostics {
                 image.height()
             ));
             let bytes = image
-                .pixels
+                .pixels()
                 .iter()
                 .flat_map(eframe::egui::Color32::to_array)
                 .collect::<Vec<_>>();

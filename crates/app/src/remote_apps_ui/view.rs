@@ -46,10 +46,10 @@ impl WindowView {
                 self.texture = Some(ctx.load_texture(name(), image, TextureOptions::NEAREST));
             }
             (Pixels::Patches(patches), Some(texture)) => {
-                let [width, height] = texture.size();
+                let [width, height] = texture.resolution();
                 let fits = patches.iter().all(|([x, y], image)| {
-                    x.saturating_add(image.size[0]) <= width
-                        && y.saturating_add(image.size[1]) <= height
+                    x.saturating_add(image.width()) <= width
+                        && y.saturating_add(image.height()) <= height
                 });
                 if !fits {
                     return false;

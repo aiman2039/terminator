@@ -30,7 +30,7 @@ fn decoding_reports_size_dimensions_and_absent_sides() {
     assert_eq!(decoded.bytes, size);
     assert_eq!(decoded.dims, Some([3, 2]));
     assert_eq!(
-        decoded.image.unwrap().unwrap().size,
+        decoded.image.unwrap().unwrap().resolution(),
         [3, 2],
         "decoded pixels"
     );

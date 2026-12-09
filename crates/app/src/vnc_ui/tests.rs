@@ -110,13 +110,17 @@ fn a_partial_frame_decodes_to_region_pixels_only() {
     assert_eq!(decoded.width, 2, "the record keeps the remote size");
     assert_eq!(decoded.height, 2);
     let image = decoded.image.expect("region pixels decode");
-    assert_eq!(image.size, [1, 2], "the image covers the region only");
     assert_eq!(
-        image.pixels[0],
+        image.resolution(),
+        [1, 2],
+        "the image covers the region only"
+    );
+    assert_eq!(
+        image.pixels()[0],
         Color32::from_rgba_unmultiplied(0, 255, 0, 255)
     );
     assert_eq!(
-        image.pixels[1],
+        image.pixels()[1],
         Color32::from_rgba_unmultiplied(0, 0, 255, 255)
     );
 }
@@ -128,7 +132,7 @@ fn a_frame_without_a_region_decodes_at_the_remote_size() {
         decode_frame(frame(None, &pixels), std::path::Path::new("/")).expect("full frame decodes");
     assert_eq!(decoded.region, None);
     let image = decoded.image.expect("full pixels decode");
-    assert_eq!(image.size, [2, 2]);
+    assert_eq!(image.resolution(), [2, 2]);
 }
 
 #[test]

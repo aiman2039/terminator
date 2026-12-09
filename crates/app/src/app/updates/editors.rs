@@ -114,7 +114,7 @@ impl App {
             Ok(image)
                 if used
                     .saturating_sub(previous_bytes)
-                    .saturating_add(image.pixels.len().saturating_mul(4))
+                    .saturating_add(image.pixels().len().saturating_mul(4))
                     <= PREVIEW_MEMORY_LIMIT =>
             {
                 preview.texture = Some(ctx.load_texture(
@@ -132,8 +132,8 @@ impl App {
     }
 
     fn texture_bytes(texture: &egui::TextureHandle) -> usize {
-        texture.size()[0]
-            .saturating_mul(texture.size()[1])
+        texture.resolution()[0]
+            .saturating_mul(texture.resolution()[1])
             .saturating_mul(4)
     }
 }

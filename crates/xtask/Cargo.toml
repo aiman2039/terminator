@@ -31,7 +31,7 @@ flate2 = "1"
 # Linux .deb (ar container) and .rpm packages, built in-process.
 ar = "0.9"
 rpm = { version = "0.30", default-features = false, features = ["payload", "gzip-compression"] }
-resvg = { version = "0.45.1", default-features = false, features = ["text", "system-fonts", "raster-images"] }
+resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
