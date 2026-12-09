@@ -6,6 +6,7 @@
 mod branches;
 mod retry;
 mod stops;
+mod workers;
 
 use super::super::harness::{Harness, Process, bin, git, id, output, wait_child};
 use anyhow::{Context, Result, anyhow, ensure};
@@ -65,9 +66,11 @@ pub fn flows() -> Result<()> {
     case.retry_runs_a_new_attempt_with_inputs()?;
     case.gate_option_and_loop()?;
     case.loop_ends_after_its_last_round()?;
+    case.parallel_limit_holds_steps_until_a_slot_is_free()?;
+    case.race_asks_for_each_racer_then_picks_and_proposes()?;
     println!(
         "{}",
-        json!({"flow_trust_gate":true,"flow_shell_report":true,"flow_gate":true,"flow_handoff_note":true,"flow_ask_answer":true,"flow_fixture_agent_prompt":true,"flow_rules_before_prompt":true,"flow_signals_end_run":true,"flow_killed_runner_gone":true,"flow_failure_and_reject":true,"flow_cancel":true,"flow_worktree_second_run":true,"flow_inputs_set":true,"flow_retry":true,"flow_gate_option":true,"flow_loop_rounds":true})
+        json!({"flow_parallel_limit":true,"flow_race_questions_pick_mailbox_propose":true,"flow_trust_gate":true,"flow_shell_report":true,"flow_gate":true,"flow_handoff_note":true,"flow_ask_answer":true,"flow_fixture_agent_prompt":true,"flow_rules_before_prompt":true,"flow_signals_end_run":true,"flow_killed_runner_gone":true,"flow_failure_and_reject":true,"flow_cancel":true,"flow_worktree_second_run":true,"flow_inputs_set":true,"flow_retry":true,"flow_gate_option":true,"flow_loop_rounds":true})
     );
     Ok(())
 }

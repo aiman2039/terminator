@@ -1,5 +1,25 @@
 # Validation evidence — 2026-09-08
 
+## Flow workers: parallel limit, racer questions, Agent track — 2026-12-09
+
+- Unit tests: a ready step waits for a slot and a gate uses none, `flow
+  limit` on a live run, the step time limit, Retry clears racer files, a
+  racer key is not a step ID, an answer goes to the racer that asked
+  (`terminator-hook` `control::flow::limit_tests`); lanes, lane pits, the
+  shared pit, a gate in its lane, one lane per racer, the page text, the
+  limit click that writes only the `limit` file (`terminator`
+  `flows::track_tests`).
+- `cargo run -p xtask -- integration --only flows` (real PTYs, isolated
+  daemon): with `--max-parallel 1` one of three steps runs and the others
+  say "limit 1"; `flow limit RUN 0` is refused; `flow limit RUN 2` starts
+  one more step. In a race of two, each racer's `flow ask` gets its own
+  answer; a pick gate refuses a plain approve; the step after the pick
+  runs in the winner's worktree, reads its mailbox message and proposes a
+  step that runs.
+- Found by that test and corrected: the step after a pick gate started in
+  the main checkout, not in the winner's worktree.
+- Not done: a native screenshot of the Agent track page.
+
 ## Flow gate options, branches and loops — 2026-11-19
 
 - Unit tests: strict `options`, `when`, `loop_to`/`max_rounds` checks,

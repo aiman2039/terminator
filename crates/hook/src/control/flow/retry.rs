@@ -42,10 +42,14 @@ pub(super) fn take_retries(dir: &Path, state: &mut RunState) -> Vec<String> {
     retried
 }
 
-/// Removes the report, gate answer and question of step `id`: an earlier
-/// attempt's or round's are not the next one's.
+/// Removes the report, gate answer and question of step `id`, and those of
+/// its racers: an earlier attempt's or round's are not the next one's.
 pub(super) fn clear_answers(dir: &Path, id: &str) {
-    for folder in [REPORTS, ANSWERS, QUESTIONS, REPLIES] {
-        let _ = std::fs::remove_file(dir.join(folder).join(id));
+    let racers = (1..=terminator_core::flow::MAX_RACERS).map(Some);
+    for racer in std::iter::once(None).chain(racers) {
+        let key = terminator_core::flow::control::racer_key(id, racer);
+        for folder in [REPORTS, ANSWERS, QUESTIONS, REPLIES] {
+            let _ = std::fs::remove_file(dir.join(folder).join(&key));
+        }
     }
 }

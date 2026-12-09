@@ -130,11 +130,9 @@ pub(super) fn inbox(own: &Own) -> Value {
     })
 }
 
+/// The file name of a step's (or one racer's) report, question and reply.
 fn report_key(step: &str, racer: Option<u32>) -> String {
-    match racer {
-        Some(index) => format!("{step}--racer-{index}"),
-        None => step.to_owned(),
-    }
+    control::racer_key(step, racer)
 }
 
 /// Records the step's own result; the runner ends the step with it.
@@ -212,11 +210,13 @@ pub(super) fn propose(own: &Own, input: ProposeInput) -> Result<Value> {
 /// The question shows in the run state; no terminal gets input.
 pub(super) fn ask(own: &Own, question: &str, timeout: Duration) -> Result<Value> {
     let question = bounded(question)?;
-    let asked = own.dir.join(QUESTIONS).join(&own.step);
-    let reply = own.dir.join(REPLIES).join(&own.step);
+    // Each racer of a race step has its own question and reply.
+    let key = report_key(&own.step, own.racer);
+    let asked = own.dir.join(QUESTIONS).join(&key);
+    let reply = own.dir.join(REPLIES).join(&key);
     // An older reply is not an answer to this question.
     let _ = std::fs::remove_file(&reply);
-    write(&own.dir, QUESTIONS, &own.step, question.as_bytes())?;
+    write(&own.dir, QUESTIONS, &key, question.as_bytes())?;
     let deadline = Instant::now().checked_add(timeout);
     loop {
         if let Ok(answer) = std::fs::read_to_string(&reply) {

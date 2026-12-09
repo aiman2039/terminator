@@ -164,16 +164,34 @@ impl Runner {
                 run.inbox = inbox;
                 self.changed = true;
             }
-            let question = (run.status == StepStatus::Running && run.gate.is_none())
-                .then(|| control::question(&self.dir, id))
-                .flatten();
-            if question == run.question {
+            let open = run.status == StepStatus::Running && run.gate.is_none();
+            // A race step shows the question of its first racer that asks;
+            // the answer goes to that racer, then the next one shows.
+            let racer = run
+                .racers
+                .iter()
+                .filter(|racer| open && racer.status == StepStatus::Running)
+                .find_map(|racer| {
+                    let text = control::racer_question(&self.dir, id, racer.index)?;
+                    Some((racer.index, racer.session.clone(), text))
+                });
+            let (question, by, session) = match racer {
+                Some((index, session, text)) => {
+                    (Some(format!("Racer {index}: {text}")), Some(index), session)
+                }
+                None if open && run.racers.is_empty() => {
+                    (control::question(&self.dir, id), None, run.session.clone())
+                }
+                None => (None, None, None),
+            };
+            if question == run.question && by == run.question_racer {
                 continue;
             }
-            if let (Some(question), Some(session)) = (&question, &run.session) {
-                asked.push((id.clone(), session.clone(), question.clone()));
+            if let (Some(question), Some(session)) = (&question, session) {
+                asked.push((id.clone(), session, question.clone()));
             }
             run.question = question;
+            run.question_racer = by;
             self.changed = true;
         }
         let run = control::run_name(&self.dir);

@@ -25,6 +25,11 @@ mod runs_view;
 mod status;
 #[cfg(test)]
 mod tests;
+mod track;
+mod track_page;
+mod track_paint;
+#[cfg(test)]
+mod track_tests;
 
 use crate::*;
 use std::collections::HashMap;
@@ -152,6 +157,9 @@ pub(crate) struct FlowsState {
     checks: checks::ChecksState,
     /// Steps checked off in the guided review checklist of ended runs (GUI memory only).
     review_checked: std::collections::HashSet<(PathBuf, String)>,
+    /// The newest events of the runs that did not end, for the Agent track
+    /// page; the worker thread that reads the runs fills them.
+    events: track_page::Events,
 }
 
 impl FlowsState {
@@ -293,6 +301,18 @@ impl App {
         .clicked()
         {
             self.open_flows_tool();
+            ui.close();
+        }
+        if appearance::menu_item(appearance::MenuItemInput {
+            ui,
+            label: "Agent track",
+            icon: "Gauge",
+            shortcut: "",
+        })
+        .on_hover_text("Open the Agent track page: the agents of the flow runs, one lane each")
+        .clicked()
+        {
+            self.open_agent_track();
             ui.close();
         }
     }

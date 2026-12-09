@@ -49,6 +49,10 @@ pub struct StepRun {
     /// A question of the step's agent that waits for the user's answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<String>,
+    /// For a race step: the 1-based racer that asked `question`. The
+    /// user's answer goes to that racer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_racer: Option<u32>,
     /// Why the step failed, or the result note of a done step
     /// (`flow report done --note`), which the steps that need it get.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -206,6 +210,10 @@ pub struct RunState {
     /// The flow's global rules text, so no-prompt agents can read it via `flow context`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<String>,
+    /// The most agents that run at one time in this run (0 in older
+    /// files: no limit). Display only; the runner has the limit.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub max_parallel: u32,
     /// Step IDs in file order.
     pub order: Vec<String>,
     pub steps: BTreeMap<String, StepRun>,
@@ -244,6 +252,7 @@ impl RunState {
             ended: false,
             inputs: BTreeMap::new(),
             rules: flow.rules.clone(),
+            max_parallel: 0,
             order: flow.steps.iter().map(|step| step.id.clone()).collect(),
             steps: flow
                 .steps

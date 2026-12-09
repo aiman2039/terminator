@@ -150,7 +150,7 @@ impl App {
     }
 
     /// "Flow › step", the gate message or the question, and its answer.
-    fn need_card(&mut self, ui: &mut egui::Ui, need: &Need<'_>, act: &mut Option<Act>) {
+    pub(super) fn need_card(&mut self, ui: &mut egui::Ui, need: &Need<'_>, act: &mut Option<Act>) {
         let place = format!("{} › {}", need.run.state.flow, need.step);
         let place = ui.label(
             egui::RichText::new(place)
@@ -409,7 +409,7 @@ impl App {
         }
     }
 
-    fn flow_step_mailbox(
+    pub(super) fn flow_step_mailbox(
         &mut self,
         ui: &mut egui::Ui,
         (run, id, step): (&Run, &String, &StepRun),

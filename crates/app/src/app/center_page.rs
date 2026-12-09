@@ -34,6 +34,8 @@ pub(crate) enum CenterPage {
     LastTurn,
     /// Search all scrollback; data is `App::scrollback_find`.
     ScrollbackFind,
+    /// The agents of the live flow runs; data is `App::flows`.
+    AgentTrack,
 }
 
 impl CenterPage {

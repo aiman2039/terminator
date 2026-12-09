@@ -64,15 +64,40 @@ impl Runner {
         let entries = race.entries();
         let mut racers = Vec::with_capacity(entries.len());
         let mut active = Vec::with_capacity(entries.len());
+        let mut last_error = None;
         for (idx0, agent) in entries.into_iter().enumerate() {
             let index = u32::try_from(idx0.saturating_add(1)).unwrap_or(1);
-            let (run_entry, phase_entry) = self.launch_one_racer(
+            let launched = self.launch_one_racer(
                 &ctl,
-                (step, index, agent, prompt_template.as_deref()),
+                (step, index, agent.clone(), prompt_template.as_deref()),
                 &mut racers,
-            )?;
-            racers.push(run_entry);
-            active.push(phase_entry);
+            );
+            match launched {
+                Ok((run_entry, phase_entry)) => {
+                    racers.push(run_entry);
+                    active.push(phase_entry);
+                }
+                // Cancel stops the launch; the racers that started stay.
+                Err(error) if error.is::<Cancelled>() => return Err(error),
+                // One racer that cannot start does not stop the others: the
+                // race goes on with the racers that started.
+                Err(error) => {
+                    let note = format!("{error:#}");
+                    Output::line_or_drop(format_args!("{}#{index}: failed: {note}", step.id));
+                    racers.push(failed_racer(step, index, agent, &note));
+                    last_error = Some(note);
+                }
+            }
+        }
+        if let Some(run) = self.state.steps.get_mut(&step.id) {
+            run.racers.clone_from(&racers);
+            self.changed = true;
+        }
+        if active.is_empty() {
+            bail!(
+                "No racer started: {}",
+                last_error.unwrap_or_else(|| "no racers".to_owned())
+            );
         }
         Ok(Phase::Race(active))
     }
@@ -245,7 +270,13 @@ impl Runner {
                     exited: false,
                 })
             }
-            Progress::Pending => None,
+            Progress::Pending => match racer.wait {
+                Wait::Working { .. } => self.overdue(racer.started).map(|note| RacerEnd::Failed {
+                    note,
+                    exited: false,
+                }),
+                Wait::Starting { .. } => None,
+            },
         }
     }
 
@@ -374,6 +405,25 @@ impl Runner {
             }
         }
         None
+    }
+}
+
+/// The record of racer `index` of `step` that did not start.
+fn failed_racer(step: &Step, index: u32, agent: Option<String>, note: &str) -> RacerRun {
+    let base = match &step.kind {
+        StepKind::Command {
+            worktree: Some(base),
+            ..
+        } => base.as_str(),
+        _ => "",
+    };
+    RacerRun {
+        index,
+        agent,
+        worktree: Race::worktree_name(base, index),
+        status: StepStatus::Failed,
+        note: Some(note.to_owned()),
+        ..RacerRun::default()
     }
 }
 

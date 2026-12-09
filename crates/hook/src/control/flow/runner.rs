@@ -57,6 +57,11 @@ pub(super) struct Runner {
     interrupted: Arc<AtomicBool>,
     /// After a failure, wait for Retry or Cancel instead of ending.
     hold: bool,
+    /// The most agents that run at one time (`--max-parallel`, then
+    /// `flow limit`). A gate takes no slot.
+    pub(super) limit: u32,
+    /// The longest time an agent can work on one step (`--step-timeout`).
+    pub(super) step_limit: Option<Duration>,
 }
 
 /// The flag that SIGINT, SIGTERM and SIGHUP set. Register it before the run
@@ -84,8 +89,12 @@ impl Runner {
         (flow, file): (Flow, &str),
         (dir, interrupted): (PathBuf, Arc<AtomicBool>),
     ) -> Self {
+        let mut state = RunState::new(&flow, file, &project.id);
+        state.max_parallel = control::DEFAULT_PARALLEL;
         Self {
-            state: RunState::new(&flow, file, &project.id),
+            state,
+            limit: control::DEFAULT_PARALLEL,
+            step_limit: None,
             paths,
             project,
             flow,
@@ -284,7 +293,11 @@ impl Runner {
                 name,
             ));
         } else if let Some(picked) = self.picked_worktree_for(step) {
-            project = picked;
+            // The winner's worktree is a project of its own: the daemon
+            // starts the terminal in the folder of the project it gets.
+            let mut known = ctl.state.projects.iter();
+            let found = known.find(|known| known.path == picked.path).cloned();
+            project = found.unwrap_or(picked);
         }
         // The worktree can take seconds: Cancel during it starts no
         // terminal.
@@ -425,7 +438,10 @@ impl Runner {
                         .to_owned(),
                 ))
             }
-            Progress::Pending => None,
+            Progress::Pending => match wait {
+                Wait::Working { .. } => self.overdue(*started).map(Err),
+                Wait::Starting { .. } => None,
+            },
         }
     }
 
@@ -464,29 +480,5 @@ impl Runner {
             run.waits_for = None;
             run.finished = Some(now());
         }
-    }
-}
-
-#[cfg(test)]
-impl Runner {
-    /// Command step `id` runs in `session`, past its prompt.
-    pub(super) fn running_command(&mut self, id: &str, session: &str) {
-        self.state.set(id, StepStatus::Running);
-        if let Some(run) = self.state.steps.get_mut(id) {
-            run.session = Some(session.to_owned());
-        }
-        let phase = Phase::Command(Wait::Working { since: None });
-        self.phases.insert(id.to_owned(), (phase, Instant::now()));
-    }
-
-    /// Gate step `id` waits for its answer.
-    pub(super) fn running_gate(&mut self, id: &str) {
-        self.state.set(id, StepStatus::Running);
-        self.phases
-            .insert(id.to_owned(), (Phase::Gate, Instant::now()));
-    }
-
-    pub(super) fn state(&self) -> &RunState {
-        &self.state
     }
 }
