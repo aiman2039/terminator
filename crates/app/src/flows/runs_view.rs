@@ -255,7 +255,7 @@ impl App {
         let trailing = run_trailing(run, now);
         let tint = appearance::color(&self.theme.text);
         let gone = if run.gone {
-            " Its runner is gone (its terminal closed or the process stopped), \
+            " Its runner is gone (the process stopped), \
              so nothing changes this run again."
         } else {
             ""

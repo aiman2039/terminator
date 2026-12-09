@@ -99,21 +99,26 @@ fn flows_window_has_run_edit_and_new_flow() {
 }
 
 #[test]
-fn run_command_quotes_each_word() {
-    let line = run_command(
-        Path::new("/Apps/My App/terminator-hook"),
-        ("p'1", "build"),
-        &[],
-    );
-    assert_eq!(
-        line,
-        "'/Apps/My App/terminator-hook' flow run 'p'\\''1' 'build'"
-    );
+fn runner_arguments_are_whole_words_that_no_shell_reads() {
+    let folders = (Path::new("/d a"), Path::new("/r"));
     let values = [("issue".to_owned(), "4'; rm -rf x".to_owned())];
-    let line = run_command(Path::new("/h"), ("p", "fix"), &values);
+    let args = launch::runner_args(folders, ("p'1", "fix", "fix-7"), &values);
     assert_eq!(
-        line,
-        "'/h' flow run 'p' 'fix' --set 'issue=4'\\''; rm -rf x'"
+        args,
+        [
+            "flow",
+            "run",
+            "--data-dir",
+            "/d a",
+            "--runtime-dir",
+            "/r",
+            "--run",
+            "fix-7",
+            "--set=issue=4'; rm -rf x",
+            "--",
+            "p'1",
+            "fix"
+        ]
     );
 }
 
@@ -146,32 +151,26 @@ fn run_of_a_flow_with_inputs_opens_the_form_and_types_nothing_before_its_run() {
     let values = form.values();
     assert_eq!(values[0], ("branch".into(), "main".into()));
     // Run in the form starts the run with the values.
-    assert!(app.run_flow_with(&loaded, "fix", &values).is_some());
-    let Ok(Job::Control(_, After::Workspace(tab, _))) = received.try_recv() else {
-        panic!("expected a new terminal");
-    };
-    let post = app.post_create.by_tab.get(&tab).expect("typed text");
-    assert!(
-        post.input
-            .ends_with("'fix' --set 'branch=main' --set 'issue=4; rm -rf x'"),
-        "{}",
-        post.input
-    );
-    // A value with a control character types nothing.
+    assert!(app.run_flow_with(&loaded, "fix", &values));
+    assert!(received.try_recv().is_err(), "no terminal for the runner");
+    let args = &app.flows.launched.last().expect("a runner").args;
+    let sets = ["--set=branch=main", "--set=issue=4; rm -rf x"];
+    assert!(sets.iter().all(|set| args.iter().any(|arg| arg == set)));
+    // A value with a control character starts nothing.
     let bad = [("issue".to_owned(), "4\n".to_owned())];
-    assert!(app.run_flow_with(&loaded, "fix", &bad).is_none());
-    assert!(received.try_recv().is_err());
+    assert!(!app.run_flow_with(&loaded, "fix", &bad));
+    assert_eq!(app.flows.launched.len(), 1);
 }
 
 #[test]
 fn run_of_a_flow_without_inputs_starts_without_the_form() {
     let project = project_with_flows();
-    let (mut app, received, _data) = app_with_project(project.path());
+    let (mut app, _received, _data) = app_with_project(project.path());
     let loaded = load_flows("p".into(), project.path().into());
     app.answer_task_trust(project.path(), true);
     app.request_flow_run(&loaded, "build", (&[], inputs_form::Origin::Window));
     assert!(app.flows.inputs_form.is_none());
-    assert!(received.try_recv().is_ok(), "the run started");
+    assert_eq!(app.flows.launched.len(), 1, "the run started");
 }
 
 #[test]
@@ -184,37 +183,31 @@ fn run_inputs_show_as_one_line() {
 }
 
 #[test]
-fn run_flow_types_nothing_for_a_project_marked_not_trusted() {
+fn run_flow_starts_nothing_for_a_project_marked_not_trusted() {
     let project = project_with_flows();
     let (mut app, received, _data) = app_with_project(project.path());
     let loaded = load_flows("p".into(), project.path().into());
 
     // With no answer the explicit Run is the consent.
-    app.run_flow(&loaded, "bad name");
+    assert!(!app.run_flow(&loaded, "bad name"));
     assert!(
-        received.try_recv().is_err(),
-        "a bad file name types nothing"
+        app.flows.launched.is_empty(),
+        "a bad file name starts nothing"
     );
 
-    app.run_flow(&loaded, "build");
-    let Ok(Job::Control(_, After::Workspace(tab, _))) = received.try_recv() else {
-        panic!("expected a new terminal");
-    };
-    let post = app.post_create.by_tab.get(&tab).expect("typed text");
-    assert!(post.enter, "the explicit Run presses Enter on the runner");
-    assert!(
-        post.input.ends_with(" flow run 'p' 'build'"),
-        "{}",
-        post.input
-    );
-    assert!(post.input.contains("terminator-hook"), "{}", post.input);
+    assert!(app.run_flow(&loaded, "build"));
+    assert!(received.try_recv().is_err(), "no terminal for the runner");
+    assert!(app.post_create.by_tab.is_empty(), "nothing is typed");
+    let launch = app.flows.launched.last().expect("a runner");
+    assert!(launch.program.ends_with("terminator-hook"), "{launch:?}");
+    assert_eq!(launch.root, project.path());
+    assert!(launch.run.starts_with("build-"), "{launch:?}");
+    assert_eq!(launch.args.last().map(String::as_str), Some("build"));
 
     // A saved "Don't trust" refuses the run.
-    let tabs = app.post_create.by_tab.len();
     app.answer_task_trust(project.path(), false);
-    app.run_flow(&loaded, "build");
-    assert!(received.try_recv().is_err(), "no terminal when not trusted");
-    assert_eq!(app.post_create.by_tab.len(), tabs);
+    assert!(!app.run_flow(&loaded, "build"));
+    assert_eq!(app.flows.launched.len(), 1, "no runner when not trusted");
 }
 
 #[test]

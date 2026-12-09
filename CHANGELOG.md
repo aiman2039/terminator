@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A flow step's `prompt` is now the last argument of its command, so the agent starts with the prompt immediately. Before, the prompt was typed only after the agent's first hook report. The command must take the prompt as its last argument (Claude Code and Codex do).
+- Run flow… starts the flow runner as a background process with no terminal tab. It continues when Terminator closes. The Flows tool window and the Agent track show the run, and Cancel there stops it. A runner that cannot start (for example a flow file that is refused) shows its error.
 - A Claude Code flow step with a `prompt` runs as a background process of the flow runner, with no terminal tab (`claude -p --output-format json "…"`): it does the prompt and ends, and the end of that process ends the step, so the step needs no agent hooks. The Agent track shows the agent's own tokens and cost, opens its answer, and copies its session ID (`claude --resume ID` opens the conversation). The end or Cancel of a run stops these processes. It cannot ask for a permission there, so give the permissions in the step's command (for example `claude --permission-mode acceptEdits`) or in the Claude Code settings. A step without a `prompt` stays interactive.
 - The Agent track is now a workspace tab: it stays open when you go to another tab, and you can split it beside terminals. The tool stripes have a Track button (pinned on the left stripe) that opens or shows it.
 - Narrow Settings show one Section menu above the form in place of the wrapped section tabs.

@@ -337,10 +337,10 @@ impl App {
         loaded: &super::LoadedFlows,
         (file, values): (&str, &[(String, String)]),
     ) -> bool {
-        let Some(runner) = self.run_flow_with(loaded, file, values) else {
+        if !self.run_flow_with(loaded, file, values) {
             return false;
-        };
-        self.flows.stay = Some(Stay::after_run(path, runner, &self.flows.runs));
+        }
+        self.flows.stay = Some(Stay::after_run(path));
         self.flows.starting = Some(Starting::now(path));
         true
     }
@@ -352,17 +352,17 @@ impl App {
         file: &str,
         values: &[(String, String)],
     ) -> bool {
-        let Some(runner) = self.run_flow_with(loaded, file, values) else {
+        if !self.run_flow_with(loaded, file, values) {
             return false;
-        };
+        }
         if self.open_flow_tab(&loaded.project, &loaded.root, file)
             && let Ok(path) = files::path_of(&loaded.root, file)
         {
-            self.flows.stay = Some(Stay::after_run(&path, runner, &self.flows.runs));
+            self.flows.stay = Some(Stay::after_run(&path));
             self.flows.starting = Some(Starting::now(&path));
         }
         self.info = Some(format!(
-            "Started the flow {file}. Its tab shows each step; a step opens its own terminal."
+            "Started the flow {file} in the background. Its tab shows each step."
         ));
         true
     }

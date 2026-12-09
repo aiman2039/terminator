@@ -70,6 +70,17 @@
   sarah` passed. Not checked: a job racer with real Claude Code, the
   stop of a live job by Cancel or the step time limit, and the new
   Agent track buttons in the native GUI.
+- Run flow… in the GUI starts the runner as a detached background
+  process with no terminal (`flows/launch.rs`: own session, arguments as
+  whole words, output to `$data/flow-logs/RUN.log` until the run folder
+  has a state file). Unit tests: `flows::launch::tests` (a real `sh`
+  that makes the run folder starts; one that ends first gives its last
+  line as the error), `run_flow_starts_nothing_for_a_project_marked_not_trusted`,
+  `run_starts_the_runner_in_the_background_with_no_terminal` (no
+  terminal job, nothing typed, one runner). Checks: clippy, `cargo test
+  --workspace` and `sh scripts/check.sh sarah` passed. Not checked: a
+  Run click in the native GUI, and a run that continues after the GUI
+  closes.
 - The Agent track is a workspace tab (`DocumentKind::Track`, layout
   v15): it round-trips, a second open shows the same tab, and layout v16
   is refused (unit tests). The Track stripe button opens it and changes
