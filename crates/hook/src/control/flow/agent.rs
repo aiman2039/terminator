@@ -39,6 +39,13 @@ pub(super) struct Report {
 /// The step that runs in `session` (default: this terminal), in the
 /// newest run that has one.
 pub(super) fn own_step(data: &Path, session: Option<String>) -> Result<Own> {
+    // A step that runs as a background process has no terminal: the
+    // runner gave it its run and step.
+    if session.is_none()
+        && let Ok(job) = std::env::var(terminator_core::flow::job::JOB_ENV)
+    {
+        return own_job(data, &job);
+    }
     let session = match session {
         Some(session) => session,
         None => std::env::var("TERMINATOR_SESSION_ID")
@@ -82,6 +89,41 @@ pub(super) fn own_step(data: &Path, session: Option<String>) -> Result<Own> {
         }
     }
     bail!("This terminal is not a running step of a flow")
+}
+
+/// The running step of background process `job` (`RUN/STEP/RACER`).
+fn own_job(data: &Path, job: &str) -> Result<Own> {
+    let mut parts = job.split('/');
+    let (Some(run), Some(step), Some(racer), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        bail!("This process is not a running step of a flow");
+    };
+    let racer = racer.parse::<u32>().ok().filter(|index| *index > 0);
+    for (dir, state) in control::recent_runs(data, 0, &mut control::EndedRuns::new()) {
+        if control::run_name(&dir) != run {
+            continue;
+        }
+        let view = control::run_view(&dir, state);
+        let running = |status| status == StepStatus::Running;
+        let live = view.status == RunStatus::Running
+            && view.state.steps.get(step).is_some_and(|found| {
+                running(found.status)
+                    && racer.is_none_or(|index| {
+                        let mut racers = found.racers.iter();
+                        racers.any(|r| r.index == index && running(r.status))
+                    })
+            });
+        if live {
+            return Ok(Own {
+                dir,
+                step: step.to_owned(),
+                racer,
+                state: view.state,
+            });
+        }
+    }
+    bail!("This process is not a running step of a flow")
 }
 
 /// The run, the step, and the steps it needs with their sessions, so an
@@ -161,12 +203,6 @@ pub(super) fn report(
         "reported": if done { "done" } else { "failed" },
         "outputs": outputs,
     }))
-}
-
-/// Whether the step (or racer) of `own` has its report.
-pub(super) fn has_report(own: &Own) -> bool {
-    let key = report_key(&own.step, own.racer);
-    own.dir.join(REPORTS).join(key).exists()
 }
 
 pub(super) fn read_report(dir: &Path, step: &str) -> Option<Report> {

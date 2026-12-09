@@ -3,7 +3,7 @@
 //! data only, from the run state file: nothing here starts a step, types
 //! into a terminal or changes a run.
 use super::Run;
-use terminator_core::flow::{RacerRun, StepRun, StepStatus};
+use terminator_core::flow::{Job, RacerRun, StepRun, StepStatus};
 
 /// One agent terminal of a run: a command step, or one racer of a race.
 pub(super) struct Lane<'a> {
@@ -29,6 +29,14 @@ impl Lane<'_> {
         match self.racer {
             Some(racer) => racer.session.as_ref(),
             None => self.state.session.as_ref(),
+        }
+    }
+
+    /// The background process of this lane's agent, when it has no terminal.
+    pub(super) fn job(&self) -> Option<&Job> {
+        match self.racer {
+            Some(racer) => racer.job.as_ref(),
+            None => self.state.job.as_ref(),
         }
     }
 
@@ -74,8 +82,12 @@ fn has_lane(run: &Run, id: &str, step: &StepRun) -> bool {
     }
     match step.status {
         StepStatus::Running | StepStatus::Failed => true,
-        StepStatus::Done if step.session.is_some() || !step.racers.is_empty() => after(run, id)
-            .all(|(_, next)| next.status == StepStatus::Waiting || is_gate_that_waits(next)),
+        StepStatus::Done
+            if step.session.is_some() || step.job.is_some() || !step.racers.is_empty() =>
+        {
+            after(run, id)
+                .all(|(_, next)| next.status == StepStatus::Waiting || is_gate_that_waits(next))
+        }
         _ => false,
     }
 }

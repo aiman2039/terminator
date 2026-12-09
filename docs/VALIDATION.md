@@ -54,6 +54,22 @@
   `cargo xtask integration --only flows`): a program named `claude` that
   sends no hook event gets `-p`, runs its prompt, and its step ends as
   done. Not checked: a full flow run with a real agent, and Codex.
+- Claude Code steps with a prompt now run as background processes of
+  the runner with no terminal (`claude -p --output-format json`), and
+  the `--exit` report above is gone. Unit tests: `flow::job::tests`
+  (session ID, tokens and cost from the agent's JSON result; no numbers
+  without one). Real-process case in `cargo xtask integration --only
+  flows` (18 cases pass): the fake `claude` step has no session, ends
+  as done, and its state has `job.agent_session` and `job.input_tokens`.
+  Live check with real Claude Code in the isolated daemon (`flow run`
+  of a one-step flow, prompt "Answer with the one word: pong"): no
+  terminal opened, the step ended as done in 3 s, `jobs/say.md` held
+  the answer, and `flow status` showed the session ID, 27343 input
+  tokens, 4 output tokens and cost 66805 (millionths of a dollar).
+  Checks: clippy, `cargo test --workspace` and `sh scripts/check.sh
+  sarah` passed. Not checked: a job racer with real Claude Code, the
+  stop of a live job by Cancel or the step time limit, and the new
+  Agent track buttons in the native GUI.
 - The Agent track is a workspace tab (`DocumentKind::Track`, layout
   v15): it round-trips, a second open shows the same tab, and layout v16
   is refused (unit tests). The Track stripe button opens it and changes

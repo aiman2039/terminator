@@ -206,7 +206,22 @@ impl App {
                 .size(appearance::FONT_CAPTION)
                 .weak(),
         );
+        // The agent's own numbers of a step that ran with no terminal.
+        let usage = lane.job().map(terminator_core::flow::Job::usage_text);
+        if let Some(usage) = usage.filter(|text| !text.is_empty()) {
+            ui.label(caption(usage));
+        }
         ui.horizontal(|ui| {
+            if let Some(result) = lane.job().and_then(|job| job.result.as_ref())
+                && appearance::sidebar_action(ui, "FileText", "Show the agent's answer").clicked()
+            {
+                *act = Some(Act::OpenResult(result.clone()));
+            }
+            if let Some(session) = lane.job().and_then(|job| job.agent_session.as_ref())
+                && appearance::sidebar_action(ui, "Copy", "Copy the agent's session ID").clicked()
+            {
+                ui.ctx().copy_text(session.clone());
+            }
             if let Some(session) = lane.session() {
                 if appearance::sidebar_action(ui, "Eye", "Peek screen (read-only)").clicked() {
                     *act = Some(Act::Peek(session.clone()));
@@ -315,6 +330,10 @@ impl App {
 
     /// The kind of the agent that reported hooks in this lane's terminal.
     fn lane_agent(&self, lane: &Lane<'_>) -> Option<&str> {
+        // Only Claude Code runs as a background process.
+        if lane.job().is_some() {
+            return Some("claude");
+        }
         let session = lane.session()?;
         let agents = self.state.agents.iter();
         agents

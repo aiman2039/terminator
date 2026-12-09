@@ -77,6 +77,9 @@ pub struct RacerRun {
     pub deleted: Option<u32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exited: bool,
+    /// The racer's background process, when it has no terminal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<super::Job>,
 }
 
 /// Validate `count` and `agents` on a command step.

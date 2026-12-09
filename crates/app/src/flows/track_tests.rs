@@ -62,6 +62,7 @@ fn racer(index: u32, status: StepStatus) -> RacerRun {
         added: None,
         deleted: None,
         exited: false,
+        job: None,
     }
 }
 

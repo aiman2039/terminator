@@ -20,7 +20,10 @@ use std::{
     time::{Duration, Instant},
 };
 use terminator_core::{
-    flow::{Flow, Outcome, RunState, STATE_FILE, Step, StepKind, StepRun, StepStatus, control},
+    flow::{
+        Flow, Outcome, RunState, STATE_FILE, Step, StepKind, StepRun, StepStatus, control,
+        worktree_port,
+    },
     *,
 };
 
@@ -58,6 +61,8 @@ pub(super) struct Runner {
     pub(super) limit: u32,
     /// The longest time an agent can work on one step (`--step-timeout`).
     pub(super) step_limit: Option<Duration>,
+    /// The background processes of the steps that have no terminal.
+    pub(super) jobs: BTreeMap<String, std::process::Child>,
 }
 
 /// The flag that SIGINT, SIGTERM and SIGHUP set. Register it before the run
@@ -91,6 +96,7 @@ impl Runner {
             state,
             limit: control::DEFAULT_PARALLEL,
             step_limit: None,
+            jobs: BTreeMap::new(),
             paths,
             project,
             flow,
@@ -131,6 +137,8 @@ impl Runner {
             Some(&self.flow.name),
         );
         let looped = self.run_loop();
+        // No terminal shows a background process: none stays after its run.
+        self.stop_jobs(None);
         if let Err(error) = &looped {
             self.state
                 .abort(&format!("The flow runner stopped: {error:#}"));
@@ -284,10 +292,7 @@ impl Runner {
         let mut port = None;
         if let Some(name) = worktree {
             project = ctl.step_worktree(&project, name)?;
-            port = Some(terminator_core::flow::worktree_port(
-                &self.project.path,
-                name,
-            ));
+            port = Some(worktree_port(&self.project.path, name));
         } else if let Some(picked) = self.picked_worktree_for(step) {
             // The winner's worktree is a project of its own: the daemon
             // starts the terminal in the folder of the project it gets.
@@ -302,6 +307,11 @@ impl Runner {
         }
         let command = terminator_core::flow::race::fill_runtime(command, None, port, true)
             .map_err(|e| anyhow::anyhow!(e))?;
+        // Claude Code with a prompt needs no terminal: it runs as a
+        // background process of this runner.
+        if prompt.is_some() && super::wait::is_headless(&command) {
+            return self.start_job_step(step, (&project, port), &command);
+        }
         let session = ctl.create_session(NewSession {
             project: &project,
             cwd: cwd.as_ref().map(|cwd| project.path.join(cwd)),
@@ -321,8 +331,12 @@ impl Runner {
         self.state.set(&step.id, StepStatus::Running);
         self.changed = true;
         self.save()?;
-        let headless = super::wait::is_headless(&command);
-        let line = self.step_line(step, command, port)?;
+        // The prompt goes in the command: the agent starts with it and
+        // the terminal stays interactive.
+        let line = match self.step_prompt(step, port)? {
+            Some(text) => self.with_prompt(&command, &step.id, &text)?,
+            None => command,
+        };
         self.type_line(&session.id, &line)?;
         // Without a GUI the session runs in the background. With a GUI it
         // opens in a background tab without stealing focus.
@@ -335,27 +349,27 @@ impl Runner {
                 background: true,
             },
         );
-        if prompt.is_none() || headless {
+        if prompt.is_none() {
             return Ok(Phase::Command(Wait::Working { since: None }));
         }
         self.set_waits(&step.id, Some(WAITS_FOR_HOOK));
         Ok(Phase::Command(Wait::Starting))
     }
 
-    /// The line typed for a command step. The prompt goes in the command:
-    /// the agent starts with it and the terminal stays interactive.
-    fn step_line(&self, step: &Step, command: String, port: Option<u16>) -> Result<String> {
+    /// The prompt of a command step, with the flow rules and the results
+    /// of the steps it needs.
+    pub(super) fn step_prompt(&self, step: &Step, port: Option<u16>) -> Result<Option<String>> {
         let StepKind::Command {
             prompt: Some(prompt),
             ..
         } = &step.kind
         else {
-            return Ok(command);
+            return Ok(None);
         };
         let text = self.handoff_prompt(step, prompt);
         let text = terminator_core::flow::race::fill_runtime(&text, None, port, false)
             .map_err(|e| anyhow::anyhow!(e))?;
-        self.with_prompt(&command, &step.id, &text)
+        Ok(Some(text))
     }
 
     /// What the step waits for, in the state file: the Flows views show it.
@@ -389,6 +403,7 @@ impl Runner {
         match &self.phases.get(id)?.0 {
             Phase::Gate => return self.gate_answer(id),
             Phase::Race(_) => return self.poll_race(id, snapshot),
+            Phase::Command(Wait::Job) => return self.poll_job_step(id),
             Phase::Command(_) => {}
         }
         // The step's own report (`flow report`) is explicit, so it comes
@@ -433,7 +448,7 @@ impl Runner {
             }
             Progress::Pending => match wait {
                 Wait::Working { .. } => self.overdue(*started).map(Err),
-                Wait::Starting => None,
+                Wait::Starting | Wait::Job => None,
             },
         }
     }

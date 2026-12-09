@@ -6,6 +6,7 @@ use super::{
     cancel::Cancelled,
     progress::{ENDED, Phase, Progress, Wait, progress, with_results},
     runner::{End, NO_HOOK_REPORT, Runner, START_LIMIT, WAITS_FOR_HOOK},
+    wait::is_headless,
 };
 use crate::output::Output;
 use anyhow::{Result, bail};
@@ -25,7 +26,7 @@ use terminator_core::{
 };
 
 /// Outcome of polling one active racer.
-enum RacerEnd {
+pub(super) enum RacerEnd {
     Done {
         note: Option<String>,
         outputs: Vec<String>,
@@ -67,7 +68,7 @@ impl Runner {
             let launched = self.launch_one_racer(
                 &ctl,
                 (step, index, agent.clone(), prompt_template.as_deref()),
-                &mut racers,
+                &racers,
             );
             match launched {
                 Ok((run_entry, phase_entry)) => {
@@ -107,23 +108,36 @@ impl Runner {
         name: &str,
         prompt: Option<&str>,
     ) -> Result<(String, Wait, Option<String>)> {
-        let working = Wait::Working { since: None };
         let Some(prompt) = prompt else {
-            return Ok((cmd, working, None));
+            return Ok((cmd, Wait::Working { since: None }, None));
         };
         let line = self.with_prompt(&cmd, name, prompt)?;
-        Ok(if super::wait::is_headless(&cmd) {
-            (line, working, None)
-        } else {
-            (line, Wait::Starting, Some(WAITS_FOR_HOOK.to_owned()))
-        })
+        Ok((line, Wait::Starting, Some(WAITS_FOR_HOOK.to_owned())))
+    }
+
+    /// Puts a started racer in the state file, before its command runs:
+    /// the racer's own `flow` commands find their run by it.
+    pub(super) fn record_racer(
+        &mut self,
+        step: &Step,
+        existing: &[RacerRun],
+        racer: &RacerRun,
+    ) -> Result<()> {
+        if let Some(run) = self.state.steps.get_mut(&step.id) {
+            run.racers = existing.to_vec();
+            run.racers.push(racer.clone());
+            run.started.get_or_insert_with(now);
+        }
+        self.state.set(&step.id, StepStatus::Running);
+        self.changed = true;
+        self.save()
     }
 
     fn launch_one_racer(
         &mut self,
         ctl: &Ctl,
         (step, index, agent, prompt_template): (&Step, u32, Option<String>, Option<&str>),
-        existing: &mut Vec<RacerRun>,
+        existing: &[RacerRun],
     ) -> Result<(RacerRun, RacerPhase)> {
         let StepKind::Command {
             command,
@@ -145,11 +159,6 @@ impl Runner {
         let port = worktree_port(&self.project.path, &wt_name);
         let cmd = fill_runtime(command, agent.as_deref(), Some(port), true)
             .map_err(|e| anyhow::anyhow!(e))?;
-        let session = ctl.create_session(NewSession {
-            project: &wt_project,
-            cwd: cwd.as_ref().map(|sub| wt_project.path.join(sub)),
-            file: None,
-        })?;
         let prompt = match prompt_template {
             Some(tpl) => Some(
                 fill_runtime(tpl, agent.as_deref(), Some(port), false)
@@ -157,26 +166,33 @@ impl Runner {
             ),
             None => None,
         };
-        let name = format!("{}-{index}", step.id);
-        let (cmd, wait, waits_for) = self.racer_line(cmd, &name, prompt.as_deref())?;
-        let run_entry = RacerRun {
+        let folder = cwd.as_ref().map(|sub| wt_project.path.join(sub));
+        let racer = RacerRun {
             index,
             agent,
             worktree: wt_name,
-            worktree_path: Some(wt_project.path),
+            worktree_path: Some(wt_project.path.clone()),
             status: StepStatus::Running,
-            session: Some(session.id.clone()),
-            waits_for,
             ..RacerRun::default()
         };
-        if let Some(run) = self.state.steps.get_mut(&step.id) {
-            run.racers.clone_from(existing);
-            run.racers.push(run_entry.clone());
-            run.started.get_or_insert_with(now);
+        // Claude Code with a prompt needs no terminal (see `jobs`).
+        if let Some(prompt) = prompt.as_deref().filter(|_| is_headless(&cmd)) {
+            let folder = folder.unwrap_or_else(|| wt_project.path.clone());
+            return self.launch_job_racer(step, (racer, existing), (&folder, &cmd, prompt));
         }
-        self.state.set(&step.id, StepStatus::Running);
-        self.changed = true;
-        self.save()?;
+        let session = ctl.create_session(NewSession {
+            project: &wt_project,
+            cwd: folder,
+            file: None,
+        })?;
+        let name = format!("{}-{index}", step.id);
+        let (cmd, wait, waits_for) = self.racer_line(cmd, &name, prompt.as_deref())?;
+        let run_entry = RacerRun {
+            session: Some(session.id.clone()),
+            waits_for,
+            ..racer
+        };
+        self.record_racer(step, existing, &run_entry)?;
         self.type_line(&session.id, &cmd)?;
         let _ = ui_control::rpc(
             &self.paths,
@@ -240,6 +256,9 @@ impl Runner {
         racer: &mut RacerPhase,
         snapshot: Option<&State>,
     ) -> Option<RacerEnd> {
+        if racer.wait == Wait::Job {
+            return self.poll_job_racer(id, (racer.index, racer.started));
+        }
         if let Some(report) = agent::read_racer_report(&self.dir, id, racer.index) {
             return Some(if report.done {
                 RacerEnd::Done {
@@ -293,7 +312,7 @@ impl Runner {
                     note,
                     exited: false,
                 }),
-                Wait::Starting => None,
+                Wait::Starting | Wait::Job => None,
             },
         }
     }

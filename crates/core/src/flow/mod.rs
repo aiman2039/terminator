@@ -51,6 +51,7 @@ mod error;
 pub mod files;
 mod graph;
 pub mod inputs;
+pub mod job;
 mod mailbox;
 pub mod propose;
 pub mod race;
@@ -60,6 +61,7 @@ pub use branch::{LoopBack, MAX_OPTIONS, MAX_ROUNDS, MIN_OPTIONS, MIN_ROUNDS, Whe
 pub use error::FlowError;
 pub use graph::Ordered;
 pub use inputs::{Input, InputError};
+pub use job::Job;
 pub use propose::ProposedStep;
 pub use race::{
     AGENT_PLACEHOLDER, MAX_RACERS, MIN_RACERS, PORT_PLACEHOLDER, Race, RacerRun, worktree_port,

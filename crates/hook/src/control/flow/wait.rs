@@ -24,30 +24,22 @@ const POLL: Duration = Duration::from_millis(500);
 /// The folder of the step prompts in a run folder.
 const PROMPTS: &str = "prompts";
 
-/// `command` with the text of `file` as its last argument. Claude Code
-/// runs without its interactive screen (`claude -p`): it does the prompt
-/// and ends. A step that has a prompt needs no chat. The end of that
-/// process ends the step through the step's own report (`hook`), so the
-/// step needs no agent hooks.
-fn prompt_command(command: &str, file: &Path, hook: &Path) -> String {
+/// `command` with the text of `file` as its last argument.
+fn prompt_command(command: &str, file: &Path) -> String {
     let file = terminator_core::quote(&file.to_string_lossy());
-    let Some(headless) = headless_claude(command) else {
-        return format!("{command} \"$(cat {file})\"");
-    };
-    let hook = terminator_core::quote(&hook.to_string_lossy());
-    format!(
-        "{headless} \"$(cat {file})\" && {hook} flow report done --exit || {hook} flow report failed --exit --note 'Claude Code ended with an error'"
-    )
+    format!("{command} \"$(cat {file})\"")
 }
 
-/// The step's own report ends this command, so it waits for no hook.
+/// Claude Code: with a prompt it runs as a background process of the
+/// runner, with no terminal (see `jobs`).
 pub(super) fn is_headless(command: &str) -> bool {
     headless_claude(command).is_some()
 }
 
-/// `claude …` as `claude -p …`. `None` for another program, and for a
+/// `claude …` as `claude -p …`: Claude Code without its interactive
+/// screen does the prompt and ends. `None` for another program, and for a
 /// command that already has `-p` or `--print`.
-fn headless_claude(command: &str) -> Option<String> {
+pub(super) fn headless_claude(command: &str) -> Option<String> {
     let command = command.trim();
     let (program, rest) = command.split_once(' ').unwrap_or((command, ""));
     let name = Path::new(program).file_name()?.to_str()?;
@@ -177,7 +169,7 @@ impl Runner {
         std::fs::create_dir_all(&dir)?;
         let file = dir.join(format!("{name}.txt"));
         std::fs::write(&file, prompt)?;
-        Ok(prompt_command(command, &file, &std::env::current_exe()?))
+        Ok(prompt_command(command, &file))
     }
 
     pub(super) fn session_of(&self, id: &str) -> String {
@@ -303,19 +295,15 @@ mod tests {
 
     #[test]
     fn prompt_is_the_last_argument_of_the_agent_command() {
-        let hook = Path::new("/bin/hook");
-        let line = prompt_command("codex", Path::new("/data/it's/plan.txt"), hook);
+        let line = prompt_command("codex", Path::new("/data/it's/plan.txt"));
         assert_eq!(line, r#"codex "$(cat '/data/it'\''s/plan.txt')""#);
     }
 
     #[test]
     fn claude_step_with_a_prompt_runs_without_its_interactive_screen() {
-        let hook = Path::new("/bin/hook");
-        let line = prompt_command("claude --model opus", Path::new("/r/plan.txt"), hook);
         assert_eq!(
-            line,
-            "claude -p --model opus \"$(cat '/r/plan.txt')\" && '/bin/hook' flow report done \
-             --exit || '/bin/hook' flow report failed --exit --note 'Claude Code ended with an error'"
+            headless_claude("claude --model opus").as_deref(),
+            Some("claude -p --model opus")
         );
         assert_eq!(
             headless_claude("/opt/bin/claude").as_deref(),

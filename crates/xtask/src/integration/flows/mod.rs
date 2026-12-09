@@ -347,12 +347,19 @@ impl Case<'_> {
             rules.trim() == "ruled",
             "The flow rules did not go before the prompt"
         );
-        // The `claude` step sent no hook event: the end of its process
-        // ended it.
+        // The `claude` step ran as a background process with no terminal:
+        // the end of its process ended it, and its own result gave the
+        // session ID and the tokens.
         let headless = fs::read_to_string(self.root.join("headless.txt")).unwrap_or_default();
         ensure!(
             headless.trim() == "-p",
             "The claude step did not run with -p: {headless:?}"
+        );
+        ensure!(
+            is(&state, "/steps/headless/job/agent_session", "fake-1")
+                && state.pointer("/steps/headless/job/input_tokens") == Some(&json!(10))
+                && state.pointer("/steps/headless/session").is_none(),
+            "The claude step did not run as a background process: {state}"
         );
         Ok(())
     }
@@ -376,12 +383,13 @@ fn write_flow(data: &Path, root: &Path) -> Result<()> {
     };
     let (start, done) = (event("start", "unknown")?, event("done", "completed")?);
     // A program named `claude` that sends no hook event: it writes its
-    // first argument, then runs its prompt as shell text.
+    // first argument, runs its prompt (the last argument) as shell text,
+    // then prints a result as Claude Code does.
     let claude = data.join("fake").join("claude");
     fs::create_dir_all(data.join("fake"))?;
     fs::write(
         &claude,
-        "#!/bin/sh\necho \"$1\" > headless.txt\nexec sh -c \"$2\"\n",
+        "#!/bin/sh\necho \"$1\" > headless.txt\nsh -c \"$4\" || exit 1\necho '{\"is_error\":false,\"result\":\"fake done\",\"session_id\":\"fake-1\",\"total_cost_usd\":0.01,\"num_turns\":1,\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}'\n",
     )?;
     #[cfg(unix)]
     {

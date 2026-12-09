@@ -21,6 +21,7 @@ mod agent;
 mod cancel;
 mod dirs;
 mod gates;
+mod jobs;
 mod progress;
 mod race;
 mod retry;
@@ -65,7 +66,8 @@ enum Command {
     /// Validate a flow file. Starts nothing.
     Check { project: String, name: String },
     /// Run a flow: one new terminal per step, Enter on each command and
-    /// prompt. The project must be trusted in Terminator.
+    /// prompt. A Claude Code step with a prompt runs as a background
+    /// process with no terminal. The project must be trusted in Terminator.
     Run {
         project: String,
         name: String,
@@ -173,11 +175,6 @@ enum Command {
         outputs: Vec<String>,
         #[arg(long)]
         session: Option<String>,
-        /// From the runner's own command line, when the agent process
-        /// ends: no error and no change when the step has ended or has a
-        /// report.
-        #[arg(long, hide = true)]
-        exit: bool,
     },
     /// For a step's agent: ask the user and wait for `flow answer`.
     Ask {
@@ -349,14 +346,12 @@ fn execute_agent(paths: &Paths, cmd: Command) -> Result<Value> {
             note,
             outputs,
             session,
-            exit,
-        } => {
-            let own = agent::own_step(&paths.data, session);
-            if exit && own.as_ref().map_or(true, agent::has_report) {
-                return Ok(json!({"reported": false}));
-            }
-            agent::report(&own?, result == "done", note.as_deref(), &outputs)
-        }
+        } => agent::report(
+            &agent::own_step(&paths.data, session)?,
+            result == "done",
+            note.as_deref(),
+            &outputs,
+        ),
         Command::Ask {
             question,
             timeout,

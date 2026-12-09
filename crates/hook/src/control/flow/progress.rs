@@ -23,6 +23,9 @@ pub(super) enum Wait {
     /// The agent works. `since` is its newest hook record when the work
     /// started; only a newer record can end the step.
     Working { since: Option<Mark> },
+    /// The step runs as a background process of the runner, with no
+    /// terminal (see `jobs`): the end of the process ends it.
+    Job,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +47,8 @@ pub(super) fn progress(state: &State, session: &str, wait: &Wait) -> Progress {
         return Progress::Failed(ENDED);
     };
     match wait {
+        // A job has no session: `jobs` polls it, not this.
+        Wait::Job => Progress::Pending,
         Wait::Starting if !found.lifecycle.live() => Progress::Failed(ENDED),
         Wait::Starting if latest_mark(state, session).is_some() => Progress::Started,
         Wait::Starting => Progress::Pending,

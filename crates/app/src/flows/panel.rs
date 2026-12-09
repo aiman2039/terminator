@@ -40,6 +40,8 @@ pub(super) enum Act {
     Peek(String),
     /// Open working changes diff of a racer worktree.
     OpenDiff(PathBuf),
+    /// Open the answer text of a step that ran as a background process.
+    OpenResult(PathBuf),
     Gate(PathBuf, String, super::gates::GateChoice),
     Answer(PathBuf, String),
     /// Store a mailbox message for a running step (`flow send`).
@@ -377,6 +379,12 @@ impl App {
             Act::OpenDiff(path) => self.open_git_tab(Tab::ChangesDiff {
                 cwd: path,
                 staged: false,
+            }),
+            Act::OpenResult(path) => self.open_file(crate::app::OpenFileInput {
+                path,
+                line: None,
+                split: None,
+                external: false,
             }),
             Act::Gate(dir, step, choice) => {
                 self.flow_act(move || control::answer_gate(&dir, &step, choice.answer()));

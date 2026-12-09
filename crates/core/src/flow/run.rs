@@ -121,6 +121,9 @@ pub struct StepRun {
     /// Step ID of the agent that proposed this step during the run. Display only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposed_by: Option<String>,
+    /// The step's background process, when it has no terminal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<super::Job>,
 }
 
 #[expect(
