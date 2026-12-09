@@ -29,6 +29,44 @@ pub const MAX_TEXT: usize = 16 * 1024;
 pub const RUNNER_LOCK: &str = "runner.lock";
 /// Folder of Retry requests: one file per step, with the attempt to start.
 pub const RETRIES: &str = "retries";
+/// File in a run folder with the most agents that run at one time.
+pub const LIMIT: &str = "limit";
+/// The limit of a run that gives none, and the bounds of a limit.
+pub const DEFAULT_PARALLEL: u32 = 4;
+pub const MAX_PARALLEL: u32 = 16;
+
+/// The file name of step `step`'s report, question or reply. A racer of a
+/// race step has its own: `STEP.racer-N`. A step ID has no '.', so the
+/// name of a racer is never the name of a step.
+pub fn racer_key(step: &str, racer: Option<u32>) -> String {
+    match racer {
+        Some(index) => format!("{step}.racer-{index}"),
+        None => step.to_owned(),
+    }
+}
+
+/// Set the most agents that run at one time in the run in `dir`. The
+/// runner reads it before it starts the next step; running steps continue.
+pub fn set_limit(dir: &Path, limit: u32) -> Result<(), RunError> {
+    open(dir)?;
+    if !(1..=MAX_PARALLEL).contains(&limit) {
+        return Err(RunError::Limit);
+    }
+    Ok(crate::atomic_write(
+        &dir.join(LIMIT),
+        limit.to_string().as_bytes(),
+    )?)
+}
+
+/// The limit that [`set_limit`] wrote, if any.
+pub fn read_limit(dir: &Path) -> Option<u32> {
+    let limit = std::fs::read_to_string(dir.join(LIMIT)).ok()?;
+    limit
+        .trim()
+        .parse()
+        .ok()
+        .filter(|limit| (1..=MAX_PARALLEL).contains(limit))
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
@@ -70,6 +108,8 @@ pub enum RunError {
     MailboxFull,
     #[error("Invalid output path \"{0}\"")]
     BadOutput(String),
+    #[error("The limit must be from 1 to {MAX_PARALLEL}")]
+    Limit,
     #[error("Invalid proposed step: {0}")]
     Proposal(String),
     #[error(
@@ -371,15 +411,21 @@ pub fn question(dir: &Path, step: &str) -> Option<String> {
     std::fs::read_to_string(dir.join(QUESTIONS).join(step)).ok()
 }
 
-/// The user's answer to a step's open question.
+/// The open question of racer `racer` of a race step, if any.
+pub fn racer_question(dir: &Path, step: &str, racer: u32) -> Option<String> {
+    question(dir, &racer_key(step, Some(racer)))
+}
+
+/// The user's answer to a step's open question. For a race step it goes
+/// to the racer whose question the run state shows.
 pub fn answer_question(dir: &Path, step: &str, text: &str) -> Result<(), RunError> {
-    if !open(dir)?.steps.contains_key(step) {
-        return Err(RunError::UnknownStep);
-    }
-    if !dir.join(QUESTIONS).join(step).is_file() {
+    let state = open(dir)?;
+    let run = state.steps.get(step).ok_or(RunError::UnknownStep)?;
+    let key = racer_key(step, run.question_racer);
+    if !dir.join(QUESTIONS).join(&key).is_file() {
         return Err(RunError::NoQuestion);
     }
-    write(dir, REPLIES, step, bounded(text)?.as_bytes())
+    write(dir, REPLIES, &key, bounded(text)?.as_bytes())
 }
 
 /// Ask the runner to start a failed or cancelled step again, as its next

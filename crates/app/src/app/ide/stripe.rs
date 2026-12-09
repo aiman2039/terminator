@@ -4,7 +4,7 @@ use super::StripeTool;
 use crate::*;
 
 /// Stripe buttons top to bottom: tool, Lucide icon, caption.
-const STRIPE_TOOLS: [(StripeTool, &str, &str); 13] = [
+const STRIPE_TOOLS: [(StripeTool, &str, &str); 14] = [
     (StripeTool::Projects, "Folder", "Projects"),
     (StripeTool::Tool(SidebarTool::Explorer), "Files", "Explorer"),
     (StripeTool::Tool(SidebarTool::Agents), "Bell", "Agents"),
@@ -26,6 +26,7 @@ const STRIPE_TOOLS: [(StripeTool, &str, &str); 13] = [
     (StripeTool::Tool(SidebarTool::Ports), "Plug", "Ports"),
     (StripeTool::Tool(SidebarTool::Usage), "Gauge", "Usage"),
     (StripeTool::Tool(SidebarTool::Flows), "Workflow", "Flows"),
+    (StripeTool::Track, "AgentMultiple", "Track"),
 ];
 
 #[cfg(feature = "test-support")]
@@ -228,6 +229,7 @@ impl App {
             StripeTool::Tool(SidebarTool::Git) => self.tool_tip("Git / Perforce", SidebarTool::Git),
             StripeTool::Tool(tool) => self.tool_tip(label, tool),
             StripeTool::Projects => label.to_owned(),
+            StripeTool::Track => "Agent track".to_owned(),
         }
     }
 
@@ -307,6 +309,10 @@ impl App {
     }
 
     fn stripe_selected(&self, right: bool, tool: StripeTool) -> bool {
+        if tool == StripeTool::Track {
+            // The Agent track is a workspace tab: it belongs to no side.
+            return false;
+        }
         if right {
             self.preferences.visible
                 && match tool {
@@ -314,6 +320,7 @@ impl App {
                     StripeTool::Tool(tool) => {
                         !self.preferences.right_projects && self.preferences.tool == tool
                     }
+                    StripeTool::Track => false,
                 }
         } else {
             self.preferences.left_visible
@@ -324,11 +331,17 @@ impl App {
                     StripeTool::Tool(tool) => {
                         self.preferences.left_content() == LeftContent::of_tool(tool)
                     }
+                    StripeTool::Track => false,
                 }
         }
     }
 
-    fn stripe_activate(&mut self, right: bool, tool: StripeTool) {
+    pub(crate) fn stripe_activate(&mut self, right: bool, tool: StripeTool) {
+        if tool == StripeTool::Track {
+            // Opens or shows the Agent track tab; no sidebar changes.
+            self.open_agent_track();
+            return;
+        }
         if self.stripe_selected(right, tool) {
             // Clicking the active tool hides that side's sidebar.
             if right {
@@ -350,6 +363,7 @@ impl App {
                     self.preferences.right_projects = false;
                     self.preferences.tool = tool;
                 }
+                StripeTool::Track => {}
             }
             self.preferences.visible = true;
         } else {
@@ -359,6 +373,7 @@ impl App {
                 StripeTool::Tool(tool) => {
                     self.preferences.set_left_content(LeftContent::Tool(tool))
                 }
+                StripeTool::Track => {}
             }
             self.preferences.left_visible = true;
         }

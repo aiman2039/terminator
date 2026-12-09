@@ -1,11 +1,12 @@
 //! `terminator-hook flow` against a real daemon and real PTYs: the trust
 //! gate, a shell step that ends by its own report, a human gate, the
-//! handoff note, a question with its answer, and a fixture agent whose
-//! prompt waits for the first hook report. The agent is `terminator-hook
-//! emit` with normalized hook events; no real agent runs.
+//! handoff note, a question with its answer, and a fixture agent that gets
+//! its prompt as the last argument of its command. The agent is
+//! `terminator-hook emit` with normalized hook events; no real agent runs.
 mod branches;
 mod retry;
 mod stops;
+mod workers;
 
 use super::super::harness::{Harness, Process, bin, git, id, output, wait_child};
 use anyhow::{Context, Result, anyhow, ensure};
@@ -65,9 +66,11 @@ pub fn flows() -> Result<()> {
     case.retry_runs_a_new_attempt_with_inputs()?;
     case.gate_option_and_loop()?;
     case.loop_ends_after_its_last_round()?;
+    case.parallel_limit_holds_steps_until_a_slot_is_free()?;
+    case.race_asks_for_each_racer_then_picks_and_proposes()?;
     println!(
         "{}",
-        json!({"flow_trust_gate":true,"flow_shell_report":true,"flow_gate":true,"flow_handoff_note":true,"flow_ask_answer":true,"flow_fixture_agent_prompt":true,"flow_rules_before_prompt":true,"flow_signals_end_run":true,"flow_killed_runner_gone":true,"flow_failure_and_reject":true,"flow_cancel":true,"flow_worktree_second_run":true,"flow_inputs_set":true,"flow_retry":true,"flow_gate_option":true,"flow_loop_rounds":true})
+        json!({"flow_parallel_limit":true,"flow_race_questions_pick_mailbox_propose":true,"flow_trust_gate":true,"flow_shell_report":true,"flow_gate":true,"flow_handoff_note":true,"flow_ask_answer":true,"flow_fixture_agent_prompt":true,"flow_rules_before_prompt":true,"flow_signals_end_run":true,"flow_killed_runner_gone":true,"flow_failure_and_reject":true,"flow_cancel":true,"flow_worktree_second_run":true,"flow_inputs_set":true,"flow_retry":true,"flow_gate_option":true,"flow_loop_rounds":true})
     );
     Ok(())
 }
@@ -91,11 +94,23 @@ impl Case<'_> {
         output(command)
     }
 
-    /// No trust answer: nothing starts. Then the answer is saved as the
-    /// GUI saves it.
+    /// A project saved as not trusted: nothing starts. Then the answer is
+    /// saved as trusted, as the GUI saves it.
     fn refused_without_trust(&self) -> Result<()> {
+        let trust = |trusted: bool| -> Result<()> {
+            let preferences = json!({
+                "version": 2, "ide_mode": false,
+                (ui_preferences::TRUST_KEY): {(self.root.to_string_lossy()): trusted},
+            });
+            let file = self.h.root.join(ui_preferences::FILE);
+            Ok(fs::write(file, serde_json::to_vec(&preferences)?)?)
+        };
+        trust(false)?;
         let refused = self.flow(&["run", id(&self.project), "demo"]);
-        ensure!(refused.is_err(), "A flow ran without the trust answer");
+        ensure!(
+            refused.is_err(),
+            "A flow ran in a project marked not trusted"
+        );
         ensure!(
             self.h
                 .state()?
@@ -104,15 +119,7 @@ impl Case<'_> {
                 .is_some_and(Vec::is_empty),
             "A refused flow made a terminal"
         );
-        let preferences = json!({
-            "version": 2, "ide_mode": false,
-            (ui_preferences::TRUST_KEY): {(self.root.to_string_lossy()): true},
-        });
-        fs::write(
-            self.h.root.join(ui_preferences::FILE),
-            serde_json::to_vec(&preferences)?,
-        )?;
-        Ok(())
+        trust(true)
     }
 
     /// Starts `flow run` of flow file `file` as run `run`, and gives its
@@ -319,7 +326,7 @@ impl Case<'_> {
             state.get("ended") == Some(&Value::Bool(true)),
             "The run did not end"
         );
-        for name in ["build", "ok", "ask", "agent"] {
+        for name in ["build", "ok", "ask", "agent", "headless"] {
             ensure!(
                 is(&state, &format!("/steps/{name}/status"), "done"),
                 "{name}: {state}"
@@ -339,6 +346,20 @@ impl Case<'_> {
         ensure!(
             rules.trim() == "ruled",
             "The flow rules did not go before the prompt"
+        );
+        // The `claude` step ran as a background process with no terminal:
+        // the end of its process ended it, and its own result gave the
+        // session ID and the tokens.
+        let headless = fs::read_to_string(self.root.join("headless.txt")).unwrap_or_default();
+        ensure!(
+            headless.trim() == "-p",
+            "The claude step did not run with -p: {headless:?}"
+        );
+        ensure!(
+            is(&state, "/steps/headless/job/agent_session", "fake-1")
+                && state.pointer("/steps/headless/job/input_tokens") == Some(&json!(10))
+                && state.pointer("/steps/headless/session").is_none(),
+            "The claude step did not run as a background process: {state}"
         );
         Ok(())
     }
@@ -361,6 +382,21 @@ fn write_flow(data: &Path, root: &Path) -> Result<()> {
         Ok(quote(&file.to_string_lossy()))
     };
     let (start, done) = (event("start", "unknown")?, event("done", "completed")?);
+    // A program named `claude` that sends no hook event: it writes its
+    // first argument, runs its prompt (the last argument) as shell text,
+    // then prints a result as Claude Code does.
+    let claude = data.join("fake").join("claude");
+    fs::create_dir_all(data.join("fake"))?;
+    fs::write(
+        &claude,
+        "#!/bin/sh\necho \"$1\" > headless.txt\nsh -c \"$4\" || exit 1\necho '{\"is_error\":false,\"result\":\"fake done\",\"session_id\":\"fake-1\",\"total_cost_usd\":0.01,\"num_turns\":1,\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}'\n",
+    )?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&claude, fs::Permissions::from_mode(0o755))?;
+    }
+    let claude = claude.to_string_lossy();
     // The rules go before each prompt: the fixture's shell runs them.
     let text = format!(
         r#"version = 1
@@ -384,8 +420,14 @@ command = "{hook} flow context > ctx.json; {hook} flow ask 'A or B?' > answer.js
 [[step]]
 id = "agent"
 needs = ["ok"]
-command = "{hook} emit < {start}"
+command = "{hook} emit < {start}; sh -c"
 prompt = "sleep 3; {hook} emit < {done}"
+
+[[step]]
+id = "headless"
+needs = ["ok"]
+command = "{claude}"
+prompt = "true"
 "#
     );
     fs::create_dir_all(root.join(FLOW_DIR))?;

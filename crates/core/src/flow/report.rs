@@ -49,6 +49,14 @@ pub fn append_event(dir: &Path, kind: &str, step: Option<&str>, detail: Option<&
     }
 }
 
+/// The newest `count` events of a run, oldest first.
+pub fn last_events(dir: &Path, count: usize) -> Vec<RunEvent> {
+    let mut events = read_events(dir);
+    let older = events.len().saturating_sub(count);
+    events.drain(..older);
+    events
+}
+
 /// Read all recorded events from `RUN/events.jsonl`.
 pub fn read_events(dir: &Path) -> Vec<RunEvent> {
     let Ok(text) = std::fs::read_to_string(dir.join(EVENTS_FILE)) else {

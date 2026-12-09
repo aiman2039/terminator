@@ -85,21 +85,19 @@ fn launch_never_presses_enter_for_an_agent_command() {
 }
 
 #[test]
-fn launch_file_from_the_repository_opens_nothing_before_trust() {
-    assert_eq!(model::gate(true, None), Gate::NeedsTrust);
+fn launch_file_opens_nothing_for_a_project_marked_not_trusted() {
     assert_eq!(model::gate(true, Some(false)), Gate::NotTrusted);
+    // In another project, marked not trusted: nothing opens.
     let (mut app, _dir, received) = app();
     let file = model::parse(FILE).unwrap();
-    app.start_launch("a", Path::new("/a"), &file);
-    assert!(creates(&received).is_empty(), "no terminal before trust");
-    assert!(app.launch.run.is_none());
-    app.lsp.set_trust(Path::new("/a"), false);
-    app.start_launch("a", Path::new("/a"), &file);
+    app.lsp.set_trust(Path::new("/b"), false);
+    app.start_launch("a", Path::new("/b"), &file);
     assert!(
         creates(&received).is_empty(),
         "no terminal when not trusted"
     );
-    app.lsp.set_trust(Path::new("/a"), true);
+    assert!(app.launch.run.is_none());
+    // With no answer the explicit Open is the consent.
     app.start_launch("a", Path::new("/a"), &file);
     let sent = creates(&received);
     let [(Request::Create { project, cwd, .. }, After::Workspace(..))] = sent.as_slice() else {

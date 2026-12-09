@@ -1,10 +1,10 @@
 //! Flows: steps for agents, with an order and human gates
 //! (`.terminator/flows/NAME.toml`, see `terminator_core::flow`).
 //!
-//! The GUI never runs a step itself. Run flow… opens a new terminal and
-//! types `terminator-hook flow run` with Enter, only on an explicit Run
-//! and only for a trusted project; the runner in that terminal does the
-//! work and continues when the GUI closes. The Flows tool window shows the
+//! The GUI never runs a step itself. Run flow… starts `terminator-hook
+//! flow run` as a detached background process with no terminal (`launch`),
+//! only on an explicit Run and never for a project marked not trusted;
+//! that runner does the work and continues when the GUI closes. The Flows tool window shows the
 //! runs from their state files and writes the user's answers (approve,
 //! reject, answer, cancel) with the same code as the CLI. New flow and
 //! Edit open the native flow editor (`editor`). Files are read and written
@@ -16,6 +16,7 @@ mod gates;
 mod gates_tests;
 pub(crate) use editor::{FLOW_ACTIONS, FLOW_TAB_ICON};
 mod inputs_form;
+mod launch;
 mod panel;
 mod picker;
 #[cfg(test)]
@@ -25,6 +26,12 @@ mod runs_view;
 mod status;
 #[cfg(test)]
 mod tests;
+mod track;
+mod track_page;
+pub(crate) use track_page::{TRACK_TAB_ICON, TRACK_TAB_TITLE};
+mod track_paint;
+#[cfg(test)]
+mod track_tests;
 
 use crate::*;
 use std::collections::HashMap;
@@ -152,6 +159,12 @@ pub(crate) struct FlowsState {
     checks: checks::ChecksState,
     /// Steps checked off in the guided review checklist of ended runs (GUI memory only).
     review_checked: std::collections::HashSet<(PathBuf, String)>,
+    /// The newest events of the runs that did not end, for the Agent track
+    /// page; the worker thread that reads the runs fills them.
+    events: track_page::Events,
+    /// The runners that Run started: a test starts no process.
+    #[cfg(test)]
+    launched: Vec<launch::Launch>,
 }
 
 impl FlowsState {
@@ -199,27 +212,6 @@ pub(crate) fn load_flows(project: String, root: PathBuf) -> LoadedFlows {
         root,
         files,
     }
-}
-
-/// The line typed in the new terminal: the helper beside this program,
-/// the project ID, the flow file name and one `--set NAME=VALUE` per input
-/// value, each as one shell word.
-pub(crate) fn run_command(
-    helper: &std::path::Path,
-    (project, file): (&str, &str),
-    values: &[(String, String)],
-) -> String {
-    let mut line = format!(
-        "{} flow run {} {}",
-        terminator_core::quote(&helper.to_string_lossy()),
-        terminator_core::quote(project),
-        terminator_core::quote(file)
-    );
-    for (name, value) in values {
-        let set = terminator_core::quote(&format!("{name}={value}"));
-        line.push_str(&format!(" --set {set}"));
-    }
-    line
 }
 
 impl App {
@@ -295,78 +287,110 @@ impl App {
             self.open_flows_tool();
             ui.close();
         }
+        if appearance::menu_item(appearance::MenuItemInput {
+            ui,
+            label: "Agent track",
+            icon: "Gauge",
+            shortcut: "",
+        })
+        .on_hover_text("Open the Agent track tab: the agents of the flow runs, one lane each")
+        .clicked()
+        {
+            self.open_agent_track();
+            ui.close();
+        }
     }
 
-    /// Run one flow on an explicit Run click: a new terminal with the
-    /// runner command and Enter. Without the trust answer nothing is typed.
-    /// The Flows tool window then shows, so the run is in view. Gives the
-    /// runner line that the new terminal types, or `None` when the run did
-    /// not start.
+    /// Run one flow on an explicit Run click: the runner starts as a
+    /// background process with no terminal. For a project marked not
+    /// trusted nothing starts.
+    /// The Flows tool window then shows, so the run is in view. False when
+    /// the run did not start.
     #[cfg(test)]
-    pub(crate) fn run_flow(&mut self, loaded: &LoadedFlows, file: &str) -> Option<String> {
+    pub(crate) fn run_flow(&mut self, loaded: &LoadedFlows, file: &str) -> bool {
         self.run_flow_with(loaded, file, &[])
     }
 
-    /// [`App::run_flow`] with the run's input values (`--set`). A value with
-    /// a control character is refused: it would be a key in the terminal.
+    /// [`App::run_flow`] with the run's input values (`--set`). A value
+    /// with a control character is refused.
     pub(crate) fn run_flow_with(
         &mut self,
         loaded: &LoadedFlows,
         file: &str,
         values: &[(String, String)],
-    ) -> Option<String> {
+    ) -> bool {
         if values
             .iter()
             .any(|(_, value)| !terminator_core::flow::inputs::value_ok(value))
         {
             self.info = Some("An input value has a control character or is too long.".into());
-            return None;
+            return false;
         }
         if self.flow_run_waits_for_save(loaded, file) {
-            return None;
+            return false;
         }
-        match self.lsp.trust_answer(&loaded.root) {
-            Some(true) => {}
-            Some(false) => {
-                self.info = Some("This project is not trusted; its flows stay off.".into());
-                return None;
-            }
-            None => {
-                self.info = Some("Trust the project before running its flows.".into());
-                return None;
-            }
+        // The explicit Run is the consent. Only a saved "Don't trust" refuses.
+        if self.lsp.trust_answer(&loaded.root) == Some(false) {
+            self.info = Some("This project is not trusted; its flows stay off.".into());
+            return false;
         }
         if !files::plain_name(file) || !self.project_available(&loaded.project) {
             self.info = Some("The flow's project is not open.".into());
-            return None;
+            return false;
         }
         let Ok(program) = std::env::current_exe() else {
             self.info = Some("Could not find the terminator-hook helper.".into());
-            return None;
+            return false;
         };
-        let helper = terminator_core::sibling_exe(&program, "terminator-hook");
         if self.selected.as_deref() != Some(loaded.project.as_str()) {
             self.select_project(loaded.project.clone());
         }
-        let line = run_command(&helper, (&loaded.project, file), values);
-        let post = PostCreate {
-            input: line.clone(),
-            enter: true,
+        let run = format!("{file}-{}", terminator_core::now());
+        let folders = (self.paths.data.as_path(), self.paths.runtime.as_path());
+        let launch = launch::Launch {
+            program: terminator_core::sibling_exe(&program, "terminator-hook"),
+            args: launch::runner_args(folders, (&loaded.project, file, &run), values),
+            root: loaded.root.clone(),
+            run,
         };
-        self.create_workspace_tab_with(None, Some(loaded.root.clone()), Some(post));
+        self.start_flow_runner(launch);
         self.open_flows_tool();
-        Some(line)
+        true
     }
 
-    /// The runner line `line` waits in a new terminal: its tab is not
-    /// there yet, or its shell has not shown a prompt. The line is typed
-    /// only while its pane paints, so nothing may hide that tab before.
-    pub(crate) fn runner_line_queued(&self, line: &str) -> bool {
-        let queue = &self.post_create;
-        queue
-            .by_tab
-            .values()
-            .chain(queue.by_session.values())
-            .any(|post| post.input == line)
+    /// Starts the runner on a worker thread. A runner that does not start
+    /// shows its error.
+    fn start_flow_runner(&mut self, launch: launch::Launch) {
+        #[cfg(test)]
+        self.flows.launched.push(launch);
+        #[cfg(not(test))]
+        {
+            let data = self.paths.data.clone();
+            let (sender, receiver) = channel();
+            let spawned = std::thread::Builder::new()
+                .name("flow-runner".into())
+                .spawn(move || {
+                    let started = launch::start(&launch, &data);
+                    let child = match started {
+                        Ok(child) => Some(child),
+                        Err(error) => {
+                            let _ = sender.send(Err((error, None)));
+                            None
+                        }
+                    };
+                    drop(sender);
+                    // Waits to the end of the run, so its process leaves
+                    // no zombie. The end of the GUI does not stop it.
+                    if let Some(mut child) = child {
+                        let _ = child.wait();
+                    }
+                });
+            if spawned.is_ok() {
+                self.flows.acting.push(receiver);
+                self.flows.read_at = None;
+            } else {
+                self.error.set("Flow: could not start the runner");
+            }
+        }
     }
 }

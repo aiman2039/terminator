@@ -105,6 +105,26 @@ impl HookCommand {
         Ok(matches!(read_frame::<Response>(&mut stream)?, Response::Ok))
     }
     fn paths(args: &[String]) -> Result<Paths> {
+        let named = Self::named_paths(args)?;
+        // The daemon gives each of its terminals its session and its data
+        // folder.
+        let in_session = std::env::var_os("TERMINATOR_SESSION_ID").is_some()
+            && std::env::var_os("TERMINATOR_DATA_DIR").is_some();
+        let own = in_session.then(Paths::discover).transpose()?;
+        Ok(Self::session_paths(own, named))
+    }
+    /// The hook command names the data folder of the installation that
+    /// installed it. A terminal of another installation (an isolated data
+    /// folder) reports to the daemon that started it; else its event goes
+    /// to a daemon that does not know the session. A terminal of the named
+    /// installation keeps the named folder (its own is a generation in it).
+    fn session_paths(own: Option<Paths>, named: Paths) -> Paths {
+        match own {
+            Some(own) if !own.data.starts_with(&named.data) => own,
+            _ => named,
+        }
+    }
+    fn named_paths(args: &[String]) -> Result<Paths> {
         let mut paths = Paths::discover()?;
         if let Some(i) = args.iter().position(|a| a == "--data-dir") {
             let next = i.checked_add(1).context("Missing data path")?;
@@ -404,6 +424,22 @@ mod identity_tests {
         );
         assert!(HookCommand::legacy_identity(42, b"").is_none());
         assert!(HookCommand::legacy_identity(42, b"42").is_none());
+    }
+    #[test]
+    fn terminal_of_another_installation_reports_to_its_own_daemon() {
+        let named = Paths::at("/data/installed".into());
+        let pick = |own: Option<&str>| {
+            let own = own.map(|data| Paths::at(data.into()));
+            HookCommand::session_paths(own, named.clone()).data
+        };
+        // Not in a Terminator terminal: the named installation.
+        assert_eq!(pick(None), named.data);
+        // A terminal of the named installation (a generation in it).
+        assert_eq!(pick(Some("/data/installed/generations/g1")), named.data);
+        assert_eq!(pick(Some("/data/installed")), named.data);
+        // A terminal of an isolated installation: its own daemon.
+        let isolated = std::path::PathBuf::from("/tmp/terminator-ux");
+        assert_eq!(pick(Some("/tmp/terminator-ux")), isolated);
     }
     #[test]
     fn process_start_query_uses_c_locale() {

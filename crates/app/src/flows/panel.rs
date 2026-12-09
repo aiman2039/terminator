@@ -40,6 +40,8 @@ pub(super) enum Act {
     Peek(String),
     /// Open working changes diff of a racer worktree.
     OpenDiff(PathBuf),
+    /// Open the answer text of a step that ran as a background process.
+    OpenResult(PathBuf),
     Gate(PathBuf, String, super::gates::GateChoice),
     Answer(PathBuf, String),
     /// Store a mailbox message for a running step (`flow send`).
@@ -61,6 +63,10 @@ pub(super) enum Act {
     KeepRuns,
     /// Delete the folders of these ended runs.
     Clear(Vec<PathBuf>),
+    /// Show the Agent track page.
+    Track,
+    /// Set the most agents of this run at one time (`flow limit`).
+    Limit(PathBuf, u32),
 }
 
 /// "running", "done", "stopped" or "stopped (runner gone)".
@@ -154,26 +160,34 @@ impl App {
             .read_at
             .is_none_or(|at| at.elapsed() >= READ_EVERY);
         if self.flows.reading.is_none() && due {
-            let data = self.paths.data.clone();
-            let ended = std::sync::Arc::clone(&self.flows.ended_runs);
-            let read_id = self.flows.read_gen;
-            let (sender, receiver) = channel();
-            let spawned = std::thread::Builder::new()
-                .name("flow-runs".into())
-                .spawn(move || {
-                    let mut ended = ended.lock().unwrap_or_else(|poison| poison.into_inner());
-                    let runs = control::recent_runs(&data, READ_RUNS, &mut ended)
-                        .into_iter()
-                        .map(|(dir, state)| Run::read(dir, state))
-                        .collect();
-                    let _ = sender.send(runs);
-                });
-            if spawned.is_ok() {
-                self.flows.reading = Some((read_id, receiver));
-            }
-            self.flows.read_at = Some(Instant::now());
+            self.start_flow_read();
         }
         ctx.request_repaint_after(READ_EVERY);
+    }
+
+    /// Reads the run folders, and the newest events of the live runs, on a
+    /// worker thread.
+    fn start_flow_read(&mut self) {
+        let data = self.paths.data.clone();
+        let ended = std::sync::Arc::clone(&self.flows.ended_runs);
+        let read_id = self.flows.read_gen;
+        let events = std::sync::Arc::clone(&self.flows.events);
+        let (sender, receiver) = channel();
+        let spawned = std::thread::Builder::new()
+            .name("flow-runs".into())
+            .spawn(move || {
+                let mut ended = ended.lock().unwrap_or_else(|poison| poison.into_inner());
+                let runs: Vec<Run> = control::recent_runs(&data, READ_RUNS, &mut ended)
+                    .into_iter()
+                    .map(|(dir, state)| Run::read(dir, state))
+                    .collect();
+                super::track_page::read_events(&runs, &events);
+                let _ = sender.send(runs);
+            });
+        if spawned.is_ok() {
+            self.flows.reading = Some((read_id, receiver));
+        }
+        self.flows.read_at = Some(Instant::now());
     }
 
     /// Takes the finished read of the flow files and starts the next one:
@@ -366,6 +380,12 @@ impl App {
                 cwd: path,
                 staged: false,
             }),
+            Act::OpenResult(path) => self.open_file(crate::app::OpenFileInput {
+                path,
+                line: None,
+                split: None,
+                external: false,
+            }),
             Act::Gate(dir, step, choice) => {
                 self.flow_act(move || control::answer_gate(&dir, &step, choice.answer()));
             }
@@ -402,6 +422,10 @@ impl App {
             Act::Clear(dirs) => {
                 self.flows.confirm_clear = false;
                 self.clear_ended_flow_runs(dirs);
+            }
+            Act::Track => self.open_agent_track(),
+            Act::Limit(dir, count) => {
+                self.flow_act(move || control::set_limit(&dir, count));
             }
         }
     }

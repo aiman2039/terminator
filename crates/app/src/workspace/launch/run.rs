@@ -79,7 +79,7 @@ impl App {
     /// Start a launch on an explicit Open click. A file from the
     /// repository needs the trust answer; this checks it again.
     pub(crate) fn start_launch(&mut self, project: &str, root: &Path, file: &LaunchFile) {
-        if model::gate(true, self.lsp.trust_answer(root)) != model::Gate::Open {
+        if model::gate(true, self.task_trust(root)) != model::Gate::Open {
             self.info = Some("Trust the project before opening its launch layout.".into());
             return;
         }

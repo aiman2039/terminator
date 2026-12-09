@@ -1,5 +1,94 @@
 # Validation evidence — 2026-09-08
 
+## Flow workers: parallel limit, racer questions, Agent track — 2026-12-09
+
+- Unit tests: a ready step waits for a slot and a gate uses none, `flow
+  limit` on a live run, the step time limit, Retry clears racer files, a
+  racer key is not a step ID, an answer goes to the racer that asked
+  (`terminator-hook` `control::flow::limit_tests`); lanes, lane pits, the
+  shared pit, a gate in its lane, one lane per racer, the page text, the
+  limit click that writes only the `limit` file (`terminator`
+  `flows::track_tests`).
+- `cargo run -p xtask -- integration --only flows` (real PTYs, isolated
+  daemon): with `--max-parallel 1` one of three steps runs and the others
+  say "limit 1"; `flow limit RUN 0` is refused; `flow limit RUN 2` starts
+  one more step. In a race of two, each racer's `flow ask` gets its own
+  answer; a pick gate refuses a plain approve; the step after the pick
+  runs in the winner's worktree, reads its mailbox message and proposes a
+  step that runs.
+- Found by that test and corrected: the step after a pick gate started in
+  the main checkout, not in the winner's worktree.
+- Native check (`scripts/debug-local.sh`, isolated data folder, computer
+  use): the gauge button of the Flows tool window opens the Agent track
+  page; a failed step shows its lane, the limit, the pit and the events,
+  and a long failure note takes two rows.
+- Hook events of an isolated installation: with the installed hook
+  command (fixed `--data-dir` of the installed app), Claude Code in a
+  terminal of the isolated daemon gave no agent record, so a flow step
+  failed with "No agent hook report". With the corrected
+  `terminator-hook` and the same arguments, the isolated daemon shows the
+  `claude` record (`ctl agents`). Unit test:
+  `hook_event::identity_tests::terminal_of_another_installation_reports_to_its_own_daemon`.
+- Flows, tasks and launch layouts run without the trust question; a
+  project marked not trusted is refused (unit tests, and the real-PTY
+  flow case with a saved "not trusted" answer).
+- Image preview limits are 256 MiB, 128 megapixels and 768 MiB decode
+  memory; a 24-megapixel PNG shows scaled down (unit test).
+- Step prompt in the agent command: the runner types
+  `COMMAND "$(cat RUN/prompts/STEP.txt)"`, so the agent starts with its
+  prompt and nothing waits for a hook report before the prompt. Real-PTY
+  check (`cargo xtask integration --only flows`, all 18 cases pass): the
+  fixture agent gets its prompt, with the flow rules before it, as the
+  last argument of `sh -c`. Unit test:
+  `wait::tests::prompt_is_the_last_argument_of_the_agent_command`.
+- Claude Code step with a prompt runs as `claude -p` (unit test
+  `claude_step_with_a_prompt_runs_without_its_interactive_screen`). Live
+  check with a real Claude Code session in a terminal of the isolated
+  daemon (`claude -p --settings <hooks of the debug hook program> '…'`):
+  the answer printed, the process ended, and `ctl wait --state any-stop`
+  gave `completed` from the Stop hook. A flow run in the isolated GUI
+  showed that the step still failed with "No agent hook report", because
+  the installed hook command sent the events to the installed daemon.
+  The headless step now ends by its own report when its process ends
+  (`flow report … --exit`) and waits for no hook. Real-PTY case (in
+  `cargo xtask integration --only flows`): a program named `claude` that
+  sends no hook event gets `-p`, runs its prompt, and its step ends as
+  done. Not checked: a full flow run with a real agent, and Codex.
+- Claude Code steps with a prompt now run as background processes of
+  the runner with no terminal (`claude -p --output-format json`), and
+  the `--exit` report above is gone. Unit tests: `flow::job::tests`
+  (session ID, tokens and cost from the agent's JSON result; no numbers
+  without one). Real-process case in `cargo xtask integration --only
+  flows` (18 cases pass): the fake `claude` step has no session, ends
+  as done, and its state has `job.agent_session` and `job.input_tokens`.
+  Live check with real Claude Code in the isolated daemon (`flow run`
+  of a one-step flow, prompt "Answer with the one word: pong"): no
+  terminal opened, the step ended as done in 3 s, `jobs/say.md` held
+  the answer, and `flow status` showed the session ID, 27343 input
+  tokens, 4 output tokens and cost 66805 (millionths of a dollar).
+  Checks: clippy, `cargo test --workspace` and `sh scripts/check.sh
+  sarah` passed. Not checked: a job racer with real Claude Code, the
+  stop of a live job by Cancel or the step time limit, and the new
+  Agent track buttons in the native GUI.
+- Run flow… in the GUI starts the runner as a detached background
+  process with no terminal (`flows/launch.rs`: own session, arguments as
+  whole words, output to `$data/flow-logs/RUN.log` until the run folder
+  has a state file). Unit tests: `flows::launch::tests` (a real `sh`
+  that makes the run folder starts; one that ends first gives its last
+  line as the error), `run_flow_starts_nothing_for_a_project_marked_not_trusted`,
+  `run_starts_the_runner_in_the_background_with_no_terminal` (no
+  terminal job, nothing typed, one runner). Checks: clippy, `cargo test
+  --workspace` and `sh scripts/check.sh sarah` passed. Not checked: a
+  Run click in the native GUI, and a run that continues after the GUI
+  closes.
+- The Agent track is a workspace tab (`DocumentKind::Track`, layout
+  v15): it round-trips, a second open shows the same tab, and layout v16
+  is refused (unit tests). The Track stripe button opens it and changes
+  no sidebar; saved preferences get the left pin one time. Native check
+  in the isolated debug GUI: the Track button opened the "Agent track"
+  tab with the run's lane, and the tab stayed in the tab strip after a
+  click on a terminal tab.
+
 ## Flow gate options, branches and loops — 2026-11-19
 
 - Unit tests: strict `options`, `when`, `loop_to`/`max_rounds` checks,

@@ -17,19 +17,22 @@ pub(super) enum Phase {
 /// What a running command step waits for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Wait {
-    /// The command was sent. The prompt waits for the agent's first hook
-    /// report, which shows that the agent started.
-    Starting { prompt: String },
+    /// The command was sent with the prompt in it. The step waits for the
+    /// agent's first hook report, which shows that the agent started.
+    Starting,
     /// The agent works. `since` is its newest hook record when the work
     /// started; only a newer record can end the step.
     Working { since: Option<Mark> },
+    /// The step runs as a background process of the runner, with no
+    /// terminal (see `jobs`): the end of the process ends it.
+    Job,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Progress {
     Pending,
-    /// The agent started: send the prompt now.
-    SendPrompt,
+    /// The agent's first hook report is there.
+    Started,
     Done,
     Failed(&'static str),
 }
@@ -44,9 +47,11 @@ pub(super) fn progress(state: &State, session: &str, wait: &Wait) -> Progress {
         return Progress::Failed(ENDED);
     };
     match wait {
-        Wait::Starting { .. } if !found.lifecycle.live() => Progress::Failed(ENDED),
-        Wait::Starting { .. } if latest_mark(state, session).is_some() => Progress::SendPrompt,
-        Wait::Starting { .. } => Progress::Pending,
+        // A job has no session: `jobs` polls it, not this.
+        Wait::Job => Progress::Pending,
+        Wait::Starting if !found.lifecycle.live() => Progress::Failed(ENDED),
+        Wait::Starting if latest_mark(state, session).is_some() => Progress::Started,
+        Wait::Starting => Progress::Pending,
         Wait::Working { since } => {
             match wait_step(state, session, WaitFor::AnyStop, Some(since)) {
                 Ok(WaitStep::Reached(AgentState::Completed | AgentState::WaitingInput)) => {
@@ -131,15 +136,15 @@ mod tests {
     }
 
     fn starting() -> Wait {
-        Wait::Starting { prompt: "p".into() }
+        Wait::Starting
     }
 
     #[test]
-    fn prompt_waits_for_the_first_hook_report() {
+    fn step_starts_at_the_first_hook_report() {
         let quiet = state(Lifecycle::Running, None, None);
         assert_eq!(progress(&quiet, "s", &starting()), Progress::Pending);
         let started = state(Lifecycle::Running, None, Some(AgentState::Unknown));
-        assert_eq!(progress(&started, "s", &starting()), Progress::SendPrompt);
+        assert_eq!(progress(&started, "s", &starting()), Progress::Started);
     }
 
     #[test]
@@ -206,14 +211,6 @@ mod tests {
         assert!(
             !keys.chars().any(|c| c.is_control() && c != '\n'),
             "{keys:?}"
-        );
-    }
-
-    #[test]
-    fn prompt_is_typed_as_one_line() {
-        assert_eq!(
-            one_line("Write the plan.\n  Keep it short.\r\n"),
-            "Write the plan. Keep it short."
         );
     }
 }

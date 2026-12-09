@@ -35,6 +35,9 @@ pub enum DocumentKind {
     /// The flow editor (layout v14). Not read-only: see `flows::editor`.
     /// Never a default viewer: only New flow and Edit open it.
     Flow,
+    /// The Agent track of a project (layout v15); `path` is the project
+    /// folder. Never a default viewer: only the Track actions open it.
+    Track,
 }
 
 impl DocumentKind {

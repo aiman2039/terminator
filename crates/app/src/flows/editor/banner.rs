@@ -299,7 +299,7 @@ pub(super) fn starting_strip(ui: &mut egui::Ui, colors: Colors) {
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label(egui::RichText::new("Starting the run…").color(colors.step));
-            ui.weak("The runner starts in its own terminal tab.");
+            ui.weak("The runner starts in the background.");
         });
     });
     ui.add_space(2.0);

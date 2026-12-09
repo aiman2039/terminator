@@ -85,6 +85,10 @@ impl Viewer<'_> {
                 path,
                 kind: crate::document_view::DocumentKind::Flow,
             } => self.app.flow_tab_title(path).into(),
+            Tab::Document {
+                kind: crate::document_view::DocumentKind::Track,
+                ..
+            } => crate::flows::TRACK_TAB_TITLE.into(),
             // Unsaved changes show as a dot in the close button's place
             // (`tab_modified`), not in the title.
             Tab::Image { path } | Tab::NativeEditor { path } | Tab::Document { path, .. } => {

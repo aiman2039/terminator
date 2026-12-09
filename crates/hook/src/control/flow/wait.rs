@@ -21,6 +21,33 @@ use terminator_core::{
 };
 
 const POLL: Duration = Duration::from_millis(500);
+/// The folder of the step prompts in a run folder.
+const PROMPTS: &str = "prompts";
+
+/// `command` with the text of `file` as its last argument.
+fn prompt_command(command: &str, file: &Path) -> String {
+    let file = terminator_core::quote(&file.to_string_lossy());
+    format!("{command} \"$(cat {file})\"")
+}
+
+/// Claude Code: with a prompt it runs as a background process of the
+/// runner, with no terminal (see `jobs`).
+pub(super) fn is_headless(command: &str) -> bool {
+    headless_claude(command).is_some()
+}
+
+/// `claude …` as `claude -p …`: Claude Code without its interactive
+/// screen does the prompt and ends. `None` for another program, and for a
+/// command that already has `-p` or `--print`.
+pub(super) fn headless_claude(command: &str) -> Option<String> {
+    let command = command.trim();
+    let (program, rest) = command.split_once(' ').unwrap_or((command, ""));
+    let name = Path::new(program).file_name()?.to_str()?;
+    let printed = rest
+        .split(' ')
+        .any(|word| word == "-p" || word == "--print");
+    (name == "claude" && !printed).then(|| format!("{program} -p {rest}").trim_end().to_owned())
+}
 
 /// Wait until run `dir` reaches `until` (`ended`, `done`, `waiting`, `stopped`).
 pub(super) fn wait_run(dir: &Path, until: &str, timeout: Duration) -> Result<Value> {
@@ -134,6 +161,17 @@ impl Runner {
             .type_and_enter(session, line.as_bytes().to_vec())
     }
 
+    /// The command with the prompt as its last argument. The prompt goes
+    /// through a file in the run folder, so the typed line stays short and
+    /// the shell reads no character of the prompt as its own.
+    pub(super) fn with_prompt(&self, command: &str, name: &str, prompt: &str) -> Result<String> {
+        let dir = self.dir.join(PROMPTS);
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join(format!("{name}.txt"));
+        std::fs::write(&file, prompt)?;
+        Ok(prompt_command(command, &file))
+    }
+
     pub(super) fn session_of(&self, id: &str) -> String {
         self.state
             .steps
@@ -164,16 +202,34 @@ impl Runner {
                 run.inbox = inbox;
                 self.changed = true;
             }
-            let question = (run.status == StepStatus::Running && run.gate.is_none())
-                .then(|| control::question(&self.dir, id))
-                .flatten();
-            if question == run.question {
+            let open = run.status == StepStatus::Running && run.gate.is_none();
+            // A race step shows the question of its first racer that asks;
+            // the answer goes to that racer, then the next one shows.
+            let racer = run
+                .racers
+                .iter()
+                .filter(|racer| open && racer.status == StepStatus::Running)
+                .find_map(|racer| {
+                    let text = control::racer_question(&self.dir, id, racer.index)?;
+                    Some((racer.index, racer.session.clone(), text))
+                });
+            let (question, by, session) = match racer {
+                Some((index, session, text)) => {
+                    (Some(format!("Racer {index}: {text}")), Some(index), session)
+                }
+                None if open && run.racers.is_empty() => {
+                    (control::question(&self.dir, id), None, run.session.clone())
+                }
+                None => (None, None, None),
+            };
+            if question == run.question && by == run.question_racer {
                 continue;
             }
-            if let (Some(question), Some(session)) = (&question, &run.session) {
-                asked.push((id.clone(), session.clone(), question.clone()));
+            if let (Some(question), Some(session)) = (&question, session) {
+                asked.push((id.clone(), session, question.clone()));
             }
             run.question = question;
+            run.question_racer = by;
             self.changed = true;
         }
         let run = control::run_name(&self.dir);
@@ -231,4 +287,32 @@ pub(super) fn list(project: &terminator_core::Project) -> Value {
         }
     });
     Value::Array(rows.collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_is_the_last_argument_of_the_agent_command() {
+        let line = prompt_command("codex", Path::new("/data/it's/plan.txt"));
+        assert_eq!(line, r#"codex "$(cat '/data/it'\''s/plan.txt')""#);
+    }
+
+    #[test]
+    fn claude_step_with_a_prompt_runs_without_its_interactive_screen() {
+        assert_eq!(
+            headless_claude("claude --model opus").as_deref(),
+            Some("claude -p --model opus")
+        );
+        assert_eq!(
+            headless_claude("/opt/bin/claude").as_deref(),
+            Some("/opt/bin/claude -p")
+        );
+        // A command that already prints, and another program, stay as written.
+        assert_eq!(headless_claude("claude -p --verbose"), None);
+        assert_eq!(headless_claude("claude --print"), None);
+        assert_eq!(headless_claude("codex"), None);
+        assert_eq!(headless_claude("cd app && claude"), None);
+    }
 }

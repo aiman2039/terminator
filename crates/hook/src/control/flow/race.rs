@@ -1,14 +1,12 @@
 //! Best-of-N race execution (`count = N` or `agents = [...]`) and picked
 //! worktree propagation for downstream steps.
 use super::{
-    super::{
-        agents::latest_mark,
-        lookup::{Ctl, NewSession},
-    },
+    super::lookup::{Ctl, NewSession},
     agent,
     cancel::Cancelled,
     progress::{ENDED, Phase, Progress, Wait, progress, with_results},
-    runner::{End, Runner, SETTLE_SECS, START_LIMIT, WAITS_FOR_HOOK},
+    runner::{End, NO_HOOK_REPORT, Runner, START_LIMIT, WAITS_FOR_HOOK},
+    wait::is_headless,
 };
 use crate::output::Output;
 use anyhow::{Result, bail};
@@ -28,7 +26,7 @@ use terminator_core::{
 };
 
 /// Outcome of polling one active racer.
-enum RacerEnd {
+pub(super) enum RacerEnd {
     Done {
         note: Option<String>,
         outputs: Vec<String>,
@@ -64,24 +62,82 @@ impl Runner {
         let entries = race.entries();
         let mut racers = Vec::with_capacity(entries.len());
         let mut active = Vec::with_capacity(entries.len());
+        let mut last_error = None;
         for (idx0, agent) in entries.into_iter().enumerate() {
             let index = u32::try_from(idx0.saturating_add(1)).unwrap_or(1);
-            let (run_entry, phase_entry) = self.launch_one_racer(
+            let launched = self.launch_one_racer(
                 &ctl,
-                (step, index, agent, prompt_template.as_deref()),
-                &mut racers,
-            )?;
-            racers.push(run_entry);
-            active.push(phase_entry);
+                (step, index, agent.clone(), prompt_template.as_deref()),
+                &racers,
+            );
+            match launched {
+                Ok((run_entry, phase_entry)) => {
+                    racers.push(run_entry);
+                    active.push(phase_entry);
+                }
+                // Cancel stops the launch; the racers that started stay.
+                Err(error) if error.is::<Cancelled>() => return Err(error),
+                // One racer that cannot start does not stop the others: the
+                // race goes on with the racers that started.
+                Err(error) => {
+                    let note = format!("{error:#}");
+                    Output::line_or_drop(format_args!("{}#{index}: failed: {note}", step.id));
+                    racers.push(failed_racer(step, index, agent, &note));
+                    last_error = Some(note);
+                }
+            }
+        }
+        if let Some(run) = self.state.steps.get_mut(&step.id) {
+            run.racers.clone_from(&racers);
+            self.changed = true;
+        }
+        if active.is_empty() {
+            bail!(
+                "No racer started: {}",
+                last_error.unwrap_or_else(|| "no racers".to_owned())
+            );
         }
         Ok(Phase::Race(active))
+    }
+
+    /// The line typed for one racer, and what the racer waits for. The
+    /// prompt goes in the command, as for a step without a race.
+    fn racer_line(
+        &self,
+        cmd: String,
+        name: &str,
+        prompt: Option<&str>,
+    ) -> Result<(String, Wait, Option<String>)> {
+        let Some(prompt) = prompt else {
+            return Ok((cmd, Wait::Working { since: None }, None));
+        };
+        let line = self.with_prompt(&cmd, name, prompt)?;
+        Ok((line, Wait::Starting, Some(WAITS_FOR_HOOK.to_owned())))
+    }
+
+    /// Puts a started racer in the state file, before its command runs:
+    /// the racer's own `flow` commands find their run by it.
+    pub(super) fn record_racer(
+        &mut self,
+        step: &Step,
+        existing: &[RacerRun],
+        racer: &RacerRun,
+    ) -> Result<()> {
+        if let Some(run) = self.state.steps.get_mut(&step.id) {
+            run.racers = existing.to_vec();
+            run.racers.push(racer.clone());
+            run.started.get_or_insert_with(now);
+        }
+        self.state.set(&step.id, StepStatus::Running);
+        self.changed = true;
+        self.save()
     }
 
     fn launch_one_racer(
         &mut self,
         ctl: &Ctl,
         (step, index, agent, prompt_template): (&Step, u32, Option<String>, Option<&str>),
-        existing: &mut Vec<RacerRun>,
+        existing: &[RacerRun],
     ) -> Result<(RacerRun, RacerPhase)> {
         let StepKind::Command {
             command,
@@ -103,40 +159,40 @@ impl Runner {
         let port = worktree_port(&self.project.path, &wt_name);
         let cmd = fill_runtime(command, agent.as_deref(), Some(port), true)
             .map_err(|e| anyhow::anyhow!(e))?;
-        let session = ctl.create_session(NewSession {
-            project: &wt_project,
-            cwd: cwd.as_ref().map(|sub| wt_project.path.join(sub)),
-            file: None,
-        })?;
-        let (wait, waits_for) = match prompt_template {
-            Some(tpl) => {
-                let filled = fill_runtime(tpl, agent.as_deref(), Some(port), false)
-                    .map_err(|e| anyhow::anyhow!(e))?;
-                (
-                    Wait::Starting { prompt: filled },
-                    Some(WAITS_FOR_HOOK.to_owned()),
-                )
-            }
-            None => (Wait::Working { since: None }, None),
+        let prompt = match prompt_template {
+            Some(tpl) => Some(
+                fill_runtime(tpl, agent.as_deref(), Some(port), false)
+                    .map_err(|e| anyhow::anyhow!(e))?,
+            ),
+            None => None,
         };
-        let run_entry = RacerRun {
+        let folder = cwd.as_ref().map(|sub| wt_project.path.join(sub));
+        let racer = RacerRun {
             index,
             agent,
             worktree: wt_name,
-            worktree_path: Some(wt_project.path),
+            worktree_path: Some(wt_project.path.clone()),
             status: StepStatus::Running,
-            session: Some(session.id.clone()),
-            waits_for,
             ..RacerRun::default()
         };
-        if let Some(run) = self.state.steps.get_mut(&step.id) {
-            run.racers.clone_from(existing);
-            run.racers.push(run_entry.clone());
-            run.started.get_or_insert_with(now);
+        // Claude Code with a prompt needs no terminal (see `jobs`).
+        if let Some(prompt) = prompt.as_deref().filter(|_| is_headless(&cmd)) {
+            let folder = folder.unwrap_or_else(|| wt_project.path.clone());
+            return self.launch_job_racer(step, (racer, existing), (&folder, &cmd, prompt));
         }
-        self.state.set(&step.id, StepStatus::Running);
-        self.changed = true;
-        self.save()?;
+        let session = ctl.create_session(NewSession {
+            project: &wt_project,
+            cwd: folder,
+            file: None,
+        })?;
+        let name = format!("{}-{index}", step.id);
+        let (cmd, wait, waits_for) = self.racer_line(cmd, &name, prompt.as_deref())?;
+        let run_entry = RacerRun {
+            session: Some(session.id.clone()),
+            waits_for,
+            ..racer
+        };
+        self.record_racer(step, existing, &run_entry)?;
         self.type_line(&session.id, &cmd)?;
         let _ = ui_control::rpc(
             &self.paths,
@@ -200,6 +256,9 @@ impl Runner {
         racer: &mut RacerPhase,
         snapshot: Option<&State>,
     ) -> Option<RacerEnd> {
+        if racer.wait == Wait::Job {
+            return self.poll_job_racer(id, (racer.index, racer.started));
+        }
         if let Some(report) = agent::read_racer_report(&self.dir, id, racer.index) {
             return Some(if report.done {
                 RacerEnd::Done {
@@ -235,41 +294,32 @@ impl Runner {
                 note: note.to_owned(),
                 exited: note == ENDED,
             }),
-            Progress::SendPrompt => self.send_racer_prompt((id, &session), racer, snapshot),
+            Progress::Started => {
+                self.racer_started(id, racer);
+                None
+            }
             Progress::Pending
-                if matches!(racer.wait, Wait::Starting { .. })
+                if matches!(racer.wait, Wait::Starting)
                     && racer.started.elapsed() > START_LIMIT =>
             {
                 Some(RacerEnd::Failed {
-                    note: "No agent hook report in 120 seconds.".into(),
+                    note: NO_HOOK_REPORT.into(),
                     exited: false,
                 })
             }
-            Progress::Pending => None,
+            Progress::Pending => match racer.wait {
+                Wait::Working { .. } => self.overdue(racer.started).map(|note| RacerEnd::Failed {
+                    note,
+                    exited: false,
+                }),
+                Wait::Starting | Wait::Job => None,
+            },
         }
     }
 
-    fn send_racer_prompt(
-        &mut self,
-        (id, session): (&str, &str),
-        racer: &mut RacerPhase,
-        snapshot: &State,
-    ) -> Option<RacerEnd> {
-        let Wait::Starting { prompt } = &racer.wait else {
-            return None;
-        };
-        let since = latest_mark(snapshot, session);
-        let reported = since.as_ref().map_or(0, |mark| mark.0);
-        if now() < reported.saturating_add(SETTLE_SECS) {
-            return None;
-        }
-        if let Err(error) = self.type_line(session, &terminator_core::one_line(prompt)) {
-            return Some(RacerEnd::Failed {
-                note: format!("{error:#}"),
-                exited: false,
-            });
-        }
-        racer.wait = Wait::Working { since };
+    /// The racer's first hook report is there: it works now.
+    fn racer_started(&mut self, id: &str, racer: &mut RacerPhase) {
+        racer.wait = Wait::Working { since: None };
         racer.started = Instant::now();
         if let Some(item) = self
             .state
@@ -280,7 +330,6 @@ impl Runner {
             item.waits_for = None;
             self.changed = true;
         }
-        None
     }
 
     fn finish_racer(&mut self, id: &str, index: u32, end: RacerEnd) {
@@ -374,6 +423,25 @@ impl Runner {
             }
         }
         None
+    }
+}
+
+/// The record of racer `index` of `step` that did not start.
+fn failed_racer(step: &Step, index: u32, agent: Option<String>, note: &str) -> RacerRun {
+    let base = match &step.kind {
+        StepKind::Command {
+            worktree: Some(base),
+            ..
+        } => base.as_str(),
+        _ => "",
+    };
+    RacerRun {
+        index,
+        agent,
+        worktree: Race::worktree_name(base, index),
+        status: StepStatus::Failed,
+        note: Some(note.to_owned()),
+        ..RacerRun::default()
     }
 }
 

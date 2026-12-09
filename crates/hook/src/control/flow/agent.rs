@@ -39,6 +39,13 @@ pub(super) struct Report {
 /// The step that runs in `session` (default: this terminal), in the
 /// newest run that has one.
 pub(super) fn own_step(data: &Path, session: Option<String>) -> Result<Own> {
+    // A step that runs as a background process has no terminal: the
+    // runner gave it its run and step.
+    if session.is_none()
+        && let Ok(job) = std::env::var(terminator_core::flow::job::JOB_ENV)
+    {
+        return own_job(data, &job);
+    }
     let session = match session {
         Some(session) => session,
         None => std::env::var("TERMINATOR_SESSION_ID")
@@ -82,6 +89,41 @@ pub(super) fn own_step(data: &Path, session: Option<String>) -> Result<Own> {
         }
     }
     bail!("This terminal is not a running step of a flow")
+}
+
+/// The running step of background process `job` (`RUN/STEP/RACER`).
+fn own_job(data: &Path, job: &str) -> Result<Own> {
+    let mut parts = job.split('/');
+    let (Some(run), Some(step), Some(racer), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        bail!("This process is not a running step of a flow");
+    };
+    let racer = racer.parse::<u32>().ok().filter(|index| *index > 0);
+    for (dir, state) in control::recent_runs(data, 0, &mut control::EndedRuns::new()) {
+        if control::run_name(&dir) != run {
+            continue;
+        }
+        let view = control::run_view(&dir, state);
+        let running = |status| status == StepStatus::Running;
+        let live = view.status == RunStatus::Running
+            && view.state.steps.get(step).is_some_and(|found| {
+                running(found.status)
+                    && racer.is_none_or(|index| {
+                        let mut racers = found.racers.iter();
+                        racers.any(|r| r.index == index && running(r.status))
+                    })
+            });
+        if live {
+            return Ok(Own {
+                dir,
+                step: step.to_owned(),
+                racer,
+                state: view.state,
+            });
+        }
+    }
+    bail!("This process is not a running step of a flow")
 }
 
 /// The run, the step, and the steps it needs with their sessions, so an
@@ -130,11 +172,9 @@ pub(super) fn inbox(own: &Own) -> Value {
     })
 }
 
+/// The file name of a step's (or one racer's) report, question and reply.
 fn report_key(step: &str, racer: Option<u32>) -> String {
-    match racer {
-        Some(index) => format!("{step}--racer-{index}"),
-        None => step.to_owned(),
-    }
+    control::racer_key(step, racer)
 }
 
 /// Records the step's own result; the runner ends the step with it.
@@ -212,11 +252,13 @@ pub(super) fn propose(own: &Own, input: ProposeInput) -> Result<Value> {
 /// The question shows in the run state; no terminal gets input.
 pub(super) fn ask(own: &Own, question: &str, timeout: Duration) -> Result<Value> {
     let question = bounded(question)?;
-    let asked = own.dir.join(QUESTIONS).join(&own.step);
-    let reply = own.dir.join(REPLIES).join(&own.step);
+    // Each racer of a race step has its own question and reply.
+    let key = report_key(&own.step, own.racer);
+    let asked = own.dir.join(QUESTIONS).join(&key);
+    let reply = own.dir.join(REPLIES).join(&key);
     // An older reply is not an answer to this question.
     let _ = std::fs::remove_file(&reply);
-    write(&own.dir, QUESTIONS, &own.step, question.as_bytes())?;
+    write(&own.dir, QUESTIONS, &key, question.as_bytes())?;
     let deadline = Instant::now().checked_add(timeout);
     loop {
         if let Ok(answer) = std::fs::read_to_string(&reply) {

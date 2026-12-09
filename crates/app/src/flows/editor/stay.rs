@@ -8,12 +8,10 @@ use std::path::{Path, PathBuf};
 /// button started.
 pub(crate) struct Stay {
     pub(super) path: PathBuf,
-    /// The line that the runner's terminal types.
-    runner: String,
-    /// The runner's terminal did not take the focus yet.
+    /// The editor did not take the focus back after Run yet.
     pub(super) pending: bool,
-    /// When Run was clicked or, later, when the runner line was last seen
-    /// waiting: `pending` counts only a short time after that.
+    /// When Run was clicked: `pending` counts only a short time after
+    /// that.
     since: Instant,
     /// Step terminals of the runs of this editor's flow (project and flow
     /// file) at the last time the editor took the focus back. `None`
@@ -24,7 +22,7 @@ pub(crate) struct Stay {
 }
 
 pub(super) const STAY_GRACE: Duration = Duration::from_secs(3);
-/// How long the wait for the runner's terminal lasts after Run.
+/// How long the editor takes the focus back after Run.
 const STAY_PENDING: Duration = Duration::from_secs(10);
 
 /// The number of step terminals in the runs of flow file `file` of
@@ -41,10 +39,9 @@ impl Stay {
     /// After Run in the editor of `path`. The step terminals of its flow
     /// are counted at the first check, in this frame, with the project of
     /// `path` (the runs then are the same as at the click).
-    pub(super) fn after_run(path: &Path, runner: String, _runs: &[crate::flows::Run]) -> Self {
+    pub(super) fn after_run(path: &Path) -> Self {
         Self {
             path: path.into(),
-            runner,
             pending: true,
             since: Instant::now(),
             sessions: None,
@@ -97,30 +94,23 @@ impl App {
         true
     }
 
-    /// After Run in an editor: the app stays on that editor's tab. The
-    /// runner's terminal and each step's terminal take the focus when they
-    /// start; this gives it back to the editor, which shows the run. When
-    /// the user goes to another tab, the editor does not take it back.
-    ///
-    /// The runner line is typed only while the runner's pane paints, once
-    /// its shell shows a prompt. Until then the editor takes nothing back:
-    /// a hidden runner tab would keep the line, and the run would not start.
+    /// After Run in an editor: the app stays on that editor's tab. Each
+    /// step's terminal takes the focus when it starts; this gives it back
+    /// to the editor, which shows the run. When the user goes to another
+    /// tab, the editor does not take it back.
     pub(super) fn flow_stay_on_editor(&mut self) {
-        let Some((waiting, sessions)) = self.flows.stay.as_ref().map(|stay| {
-            let waiting = stay.pending && self.runner_line_queued(&stay.runner);
-            (waiting, self.flow_step_sessions(&stay.path))
-        }) else {
+        let Some(sessions) = self
+            .flows
+            .stay
+            .as_ref()
+            .map(|stay| self.flow_step_sessions(&stay.path))
+        else {
             return;
         };
         let Some(stay) = &mut self.flows.stay else {
             return;
         };
         let before = *stay.sessions.get_or_insert(sessions);
-        if waiting {
-            stay.since = Instant::now();
-            stay.away = None;
-            return;
-        }
         if self.flows.visible.contains(&stay.path) {
             stay.away = None;
             return;

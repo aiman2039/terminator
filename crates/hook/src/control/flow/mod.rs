@@ -19,7 +19,9 @@
 //! has no tool for the user's side or for `flow run`.
 mod agent;
 mod cancel;
+mod dirs;
 mod gates;
+mod jobs;
 mod progress;
 mod race;
 mod retry;
@@ -30,13 +32,18 @@ use super::{cli_paths, lookup::Ctl};
 use crate::output::Output;
 use anyhow::{Result, bail, ensure};
 use clap::{Parser, Subcommand};
+use dirs::{new_auto_run_dir, new_run_dir, run_dir};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(test)]
+use terminator_core::flow::{RUN_DIR, STATE_FILE};
 use terminator_core::{
     flow::{
-        Outcome, RUN_DIR, STATE_FILE,
+        Outcome,
         control::{self, ANSWERS, CANCEL, GateAnswer, REJECT},
-        files::{self, plain_name},
+        files,
     },
     *,
 };
@@ -59,7 +66,8 @@ enum Command {
     /// Validate a flow file. Starts nothing.
     Check { project: String, name: String },
     /// Run a flow: one new terminal per step, Enter on each command and
-    /// prompt. The project must be trusted in Terminator.
+    /// prompt. A Claude Code step with a prompt runs as a background
+    /// process with no terminal. The project must be trusted in Terminator.
     Run {
         project: String,
         name: String,
@@ -75,6 +83,22 @@ enum Command {
         /// default the runner waits for Retry or Cancel.
         #[arg(long)]
         end_on_failure: bool,
+        /// The most agents that run at one time. A step with no free slot
+        /// waits; a gate takes no slot. `flow limit` changes it later.
+        #[arg(long, value_name = "N", default_value_t = control::DEFAULT_PARALLEL,
+              value_parser = clap::value_parser!(u32).range(1..=16))]
+        max_parallel: u32,
+        /// Fail a step whose agent works longer than this many minutes.
+        /// Its terminal stays. Default: no time limit.
+        #[arg(long, value_name = "MINUTES", value_parser = clap::value_parser!(u64).range(1..=1440))]
+        step_timeout: Option<u64>,
+    },
+    /// Change the most agents that run at one time in a run (1 to 16).
+    /// Running steps continue.
+    Limit {
+        run: String,
+        #[arg(value_parser = clap::value_parser!(u32).range(1..=16))]
+        count: u32,
     },
     /// Start a failed step again as its next attempt, in a new terminal.
     /// The run's runner must live; the old terminal stays.
@@ -202,6 +226,8 @@ pub fn run(args: &[String]) -> Result<()> {
             run_id,
             set,
             end_on_failure,
+            max_parallel,
+            step_timeout,
         } => {
             let paths = workspace(cli.data_dir, cli.runtime_dir)?;
             let start = Start {
@@ -210,6 +236,9 @@ pub fn run(args: &[String]) -> Result<()> {
                 run: run_id,
                 set,
                 hold: !end_on_failure,
+                parallel: max_parallel,
+                step_limit: step_timeout
+                    .map(|minutes| std::time::Duration::from_secs(minutes.saturating_mul(60))),
             };
             return run_flow(paths, start);
         }
@@ -280,6 +309,10 @@ fn execute(cli: Cli) -> Result<Value> {
         Command::Cancel { run } => {
             control::cancel(&run_dir(&paths, &run)?)?;
             json!({"cancelled": true})
+        }
+        Command::Limit { run, count } => {
+            control::set_limit(&run_dir(&paths, &run)?, count)?;
+            json!({"run": run, "limit": count})
         }
         Command::Retry { run, step } => {
             control::retry(&run_dir(&paths, &run)?, &step)?;
@@ -370,6 +403,10 @@ struct Start {
     set: Vec<String>,
     /// Wait for Retry or Cancel after a failure.
     hold: bool,
+    /// The most agents that run at one time.
+    parallel: u32,
+    /// The longest working time of one step.
+    step_limit: Option<std::time::Duration>,
 }
 
 /// The flow `name` of `project` with the run's input values in its texts,
@@ -392,12 +429,9 @@ fn flow_with_inputs(
 fn run_flow(paths: Paths, start: Start) -> Result<()> {
     let name = start.name.as_str();
     let project = project_of(&paths, &start.project)?;
-    match ui_preferences::trust_answer(&paths.data, &project.path) {
-        Some(true) => {}
-        Some(false) => bail!("This project is not trusted; its flows stay off"),
-        None => bail!(
-            "This project has no trust answer. Answer the trust question in Terminator (Run task…), then run the flow again"
-        ),
+    // The explicit Run is the consent. Only a saved "Don't trust" refuses.
+    if ui_preferences::trust_answer(&paths.data, &project.path) == Some(false) {
+        bail!("This project is not trusted; its flows stay off");
     }
     let (flow, values) = flow_with_inputs(&project, name, &start.set)?;
     // Before the folder exists: a signal from now on ends the run with a
@@ -413,6 +447,7 @@ fn run_flow(paths: Paths, start: Start) -> Result<()> {
     Output::line_or_drop(format_args!("Run {run}: {}", flow.name));
     let outcome = runner::Runner::new(paths, project, (flow, name), (dir, interrupted))
         .with_inputs(values, start.hold)
+        .with_limits(start.parallel, start.step_limit)
         .run()?;
     let outcome = match outcome {
         Outcome::Done => "done",
@@ -426,64 +461,12 @@ fn run_flow(paths: Paths, start: Start) -> Result<()> {
     Ok(())
 }
 
-/// Makes the folder of an automatic run name (`NAME-SECONDS`, adding a
-/// numeric suffix when two runs start in the same second).
-fn new_auto_run_dir(data: &Path, name: &str, second: u64) -> Result<(String, PathBuf)> {
-    let base = format!("{name}-{second}");
-    let runs = data.join(RUN_DIR);
-    std::fs::create_dir_all(&runs)?;
-    for suffix in 0..100u32 {
-        let candidate = if suffix == 0 {
-            base.clone()
-        } else {
-            format!("{base}-{suffix}")
-        };
-        if !plain_name(&candidate) {
-            bail!("A run name must be letters, digits, '-' or '_'");
-        }
-        let dir = runs.join(&candidate);
-        match std::fs::create_dir(&dir) {
-            Ok(()) => return Ok((candidate, dir)),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error.into()),
-        }
-    }
-    bail!("Run {base} exists; try again")
-}
-
-/// Makes the folder of the new run `run` in the data folder. A run with
-/// that name is never used again: the folder must not exist.
-fn new_run_dir(data: &Path, run: &str) -> Result<PathBuf> {
-    ensure!(
-        plain_name(run),
-        "A run name must be letters, digits, '-' or '_'"
-    );
-    let runs = data.join(RUN_DIR);
-    std::fs::create_dir_all(&runs)?;
-    let dir = runs.join(run);
-    match std::fs::create_dir(&dir) {
-        Ok(()) => Ok(dir),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            bail!("Run {run} exists; try again")
-        }
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn run_dir(paths: &Paths, run: &str) -> Result<PathBuf> {
-    ensure!(
-        plain_name(run),
-        "A run name must be letters, digits, '-' or '_'"
-    );
-    let dir = paths.data.join(RUN_DIR).join(run);
-    ensure!(dir.join(STATE_FILE).is_file(), "Unknown run");
-    Ok(dir)
-}
-
 #[cfg(test)]
 mod cancel_tests;
 #[cfg(test)]
 mod gates_tests;
+#[cfg(test)]
+mod limit_tests;
 #[cfg(test)]
 mod retry_tests;
 #[cfg(test)]

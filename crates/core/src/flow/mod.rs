@@ -31,9 +31,8 @@
 //! [`Draft`] is the same file as plain data. The native flow editor makes
 //! one, and [`Draft::to_toml`] writes the file after [`Draft::check`].
 //!
-//! `prompt` is sent after the agent's first hook report (Claude Code
-//! reports at its start). An agent that reports only after its first
-//! prompt (Codex) needs the prompt in `command`: `codex "Write the plan."`.
+//! `prompt` is the last argument of the step's command: the runner types
+//! `COMMAND "$(cat RUN/prompts/STEP.txt)"`, so the agent starts with it.
 //!
 //! The format is strict: an unknown key, a missing version, a bad ID, an
 //! unknown `needs` name or a cycle is an error, and no step runs. This
@@ -52,6 +51,7 @@ mod error;
 pub mod files;
 mod graph;
 pub mod inputs;
+pub mod job;
 mod mailbox;
 pub mod propose;
 pub mod race;
@@ -61,6 +61,7 @@ pub use branch::{LoopBack, MAX_OPTIONS, MAX_ROUNDS, MIN_OPTIONS, MIN_ROUNDS, Whe
 pub use error::FlowError;
 pub use graph::Ordered;
 pub use inputs::{Input, InputError};
+pub use job::Job;
 pub use propose::ProposedStep;
 pub use race::{
     AGENT_PLACEHOLDER, MAX_RACERS, MIN_RACERS, PORT_PLACEHOLDER, Race, RacerRun, worktree_port,

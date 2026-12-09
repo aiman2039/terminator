@@ -28,11 +28,12 @@ impl Default for UiPreferences {
             left_agents: false,
             left_tool: None,
             right_projects: false,
-            left_tool_pins: ["Projects", "Explorer", "Agents", "Git"]
+            left_tool_pins: ["Projects", "Explorer", "Agents", "Git", "Track"]
                 .map(str::to_owned)
                 .to_vec(),
             right_tool_pins: super::DEFAULT_RIGHT_PINS.map(str::to_owned).to_vec(),
             right_pins_migrated: true,
+            track_pin_migrated: true,
             width: DEFAULT_SIDEBAR_WIDTH,
             agents_tab: AgentsTab::NeedsAttention,
             agents_search: String::new(),
