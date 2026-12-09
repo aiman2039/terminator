@@ -154,6 +154,19 @@ fn agent_track_page_shows_the_lanes_the_limit_and_the_gate() {
 }
 
 #[test]
+fn a_long_failure_note_takes_at_most_two_rows_in_the_lane() {
+    let note = "No agent hook report in 120 seconds. ".repeat(8);
+    let ctx = egui::Context::default();
+    let mut rows = (0, false);
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let galley = track_page::state_galley(ui, &note, egui::Color32::RED);
+        rows = (galley.rows.len(), galley.elided);
+    });
+    output.textures_delta.clear();
+    assert_eq!(rows, (2, true), "two rows, and the rest on hover");
+}
+
+#[test]
 fn agent_track_page_says_when_no_flow_runs() {
     let project = project_with_flows();
     let (mut app, _received, _data) = app_with_project(project.path());

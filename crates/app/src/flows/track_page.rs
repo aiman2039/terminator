@@ -180,11 +180,7 @@ impl App {
         act: &mut Option<Act>,
     ) {
         ui.strong(self.lane_name(lane));
-        ui.label(
-            egui::RichText::new(self.lane_state(lane))
-                .size(appearance::FONT_SMALL)
-                .color(color),
-        );
+        state_line(ui, self.lane_state(lane), color);
         let mut what = vec![lane.step.clone()];
         what.extend(status::attempt_label(lane.state));
         what.extend(super::gates::branch_labels(lane.state));
@@ -374,6 +370,29 @@ pub(super) fn read_events(runs: &[Run], events: &Events) {
         .map(|run| (run.dir.clone(), report::last_events(&run.dir, EVENTS)))
         .collect();
     *events.lock().unwrap_or_else(|poison| poison.into_inner()) = read;
+}
+
+/// The lane's state in at most two rows of the desk; a longer text shows
+/// in full on hover.
+fn state_line(ui: &mut egui::Ui, text: String, color: egui::Color32) {
+    let galley = state_galley(ui, &text, color);
+    let elided = galley.elided;
+    let (rect, response) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
+    ui.painter().galley(rect.min, galley, color);
+    if elided {
+        response.on_hover_text(text);
+    }
+}
+
+pub(super) fn state_galley(
+    ui: &egui::Ui,
+    text: &str,
+    color: egui::Color32,
+) -> std::sync::Arc<egui::Galley> {
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let mut job = egui::text::LayoutJob::simple(text.to_owned(), font, color, DESK);
+    job.wrap.max_rows = 2;
+    ui.painter().layout_job(job)
 }
 
 fn caption(text: String) -> egui::RichText {
