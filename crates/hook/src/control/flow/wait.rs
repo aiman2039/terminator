@@ -21,6 +21,14 @@ use terminator_core::{
 };
 
 const POLL: Duration = Duration::from_millis(500);
+/// The folder of the step prompts in a run folder.
+const PROMPTS: &str = "prompts";
+
+/// `command` with the text of `file` as its last argument.
+fn prompt_command(command: &str, file: &Path) -> String {
+    let file = terminator_core::quote(&file.to_string_lossy());
+    format!("{command} \"$(cat {file})\"")
+}
 
 /// Wait until run `dir` reaches `until` (`ended`, `done`, `waiting`, `stopped`).
 pub(super) fn wait_run(dir: &Path, until: &str, timeout: Duration) -> Result<Value> {
@@ -132,6 +140,17 @@ impl Runner {
     pub(super) fn type_line(&self, session: &str, line: &str) -> Result<()> {
         super::super::lookup::Ctl::connect(&self.paths)?
             .type_and_enter(session, line.as_bytes().to_vec())
+    }
+
+    /// The command with the prompt as its last argument. The prompt goes
+    /// through a file in the run folder, so the typed line stays short and
+    /// the shell reads no character of the prompt as its own.
+    pub(super) fn with_prompt(&self, command: &str, name: &str, prompt: &str) -> Result<String> {
+        let dir = self.dir.join(PROMPTS);
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join(format!("{name}.txt"));
+        std::fs::write(&file, prompt)?;
+        Ok(prompt_command(command, &file))
     }
 
     pub(super) fn session_of(&self, id: &str) -> String {
@@ -249,4 +268,15 @@ pub(super) fn list(project: &terminator_core::Project) -> Value {
         }
     });
     Value::Array(rows.collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_is_the_last_argument_of_the_agent_command() {
+        let line = prompt_command("claude", Path::new("/data/it's/plan.txt"));
+        assert_eq!(line, r#"claude "$(cat '/data/it'\''s/plan.txt')""#);
+    }
 }

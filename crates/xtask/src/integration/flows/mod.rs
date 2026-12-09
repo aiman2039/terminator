@@ -1,8 +1,8 @@
 //! `terminator-hook flow` against a real daemon and real PTYs: the trust
 //! gate, a shell step that ends by its own report, a human gate, the
-//! handoff note, a question with its answer, and a fixture agent whose
-//! prompt waits for the first hook report. The agent is `terminator-hook
-//! emit` with normalized hook events; no real agent runs.
+//! handoff note, a question with its answer, and a fixture agent that gets
+//! its prompt as the last argument of its command. The agent is
+//! `terminator-hook emit` with normalized hook events; no real agent runs.
 mod branches;
 mod retry;
 mod stops;
@@ -391,7 +391,7 @@ command = "{hook} flow context > ctx.json; {hook} flow ask 'A or B?' > answer.js
 [[step]]
 id = "agent"
 needs = ["ok"]
-command = "{hook} emit < {start}"
+command = "{hook} emit < {start}; sh -c"
 prompt = "sleep 3; {hook} emit < {done}"
 "#
     );

@@ -676,6 +676,32 @@ fn a_focused_terminal_keeps_linux_alt_digits_but_not_alt_f12() {
 }
 
 #[test]
+fn track_stripe_button_shows_and_hides_the_agent_track_page() {
+    let (mut app, _ctx, dir) = fixture();
+    assert!(crate::icons::is_ui_icon("AgentMultiple"));
+    assert!(app.preferences.left_tool_pins.iter().any(|p| p == "Track"));
+    let (left, right) = (app.preferences.left_visible, app.preferences.visible);
+    app.stripe_activate(false, StripeTool::Track);
+    assert_eq!(app.center, CenterPage::AgentTrack);
+    app.stripe_activate(false, StripeTool::Track);
+    assert_eq!(app.center, CenterPage::Workspace);
+    // The page is in the main pane: no sidebar opens or closes.
+    assert_eq!(
+        (app.preferences.left_visible, app.preferences.visible),
+        (left, right)
+    );
+    // Saved preferences from before the button get the pin one time.
+    let file = dir.path().join("ui-preferences.json");
+    std::fs::write(&file, r#"{"version":2,"left_tool_pins":["Git"]}"#).unwrap();
+    let mut old = UiPreferences::load(dir.path()).unwrap();
+    assert_eq!(old.left_tool_pins, ["Git", "Track"]);
+    old.left_tool_pins.clear();
+    old.save(dir.path()).unwrap();
+    let again = UiPreferences::load(dir.path()).unwrap();
+    assert!(again.left_tool_pins.is_empty());
+}
+
+#[test]
 fn stripe_header_and_palette_show_the_tool_window_keys() {
     let (app, _ctx, _dir) = fixture();
     let keys = |action: Action| app.shortcut_label(action);
@@ -699,6 +725,7 @@ fn stripe_header_and_palette_show_the_tool_window_keys() {
         "Agents"
     );
     assert_eq!(app.stripe_tip(StripeTool::Projects, "Projects"), "Projects");
+    assert_eq!(app.stripe_tip(StripeTool::Track, "Track"), "Agent track");
     assert_eq!(app.tool_keys(SidebarTool::History), "");
     let items = app.palette_items();
     for action in TOOL_ACTIONS {

@@ -11,12 +11,14 @@ mod tool_windows;
 #[cfg(test)]
 pub(crate) use tool_windows::{ToolPlace, ToolStep};
 
-/// A stripe entry: the native Projects list, or one right-sidebar tool.
-/// Either stripe can host any of them; the side decides the sidebar.
+/// A stripe entry: the native Projects list, one right-sidebar tool, or
+/// the Agent track page. Either stripe can host any of them; the side
+/// decides the sidebar. The Agent track opens in the main pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StripeTool {
     Projects,
     Tool(SidebarTool),
+    Track,
 }
 
 impl App {

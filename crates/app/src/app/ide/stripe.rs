@@ -4,7 +4,7 @@ use super::StripeTool;
 use crate::*;
 
 /// Stripe buttons top to bottom: tool, Lucide icon, caption.
-const STRIPE_TOOLS: [(StripeTool, &str, &str); 13] = [
+const STRIPE_TOOLS: [(StripeTool, &str, &str); 14] = [
     (StripeTool::Projects, "Folder", "Projects"),
     (StripeTool::Tool(SidebarTool::Explorer), "Files", "Explorer"),
     (StripeTool::Tool(SidebarTool::Agents), "Bell", "Agents"),
@@ -26,6 +26,7 @@ const STRIPE_TOOLS: [(StripeTool, &str, &str); 13] = [
     (StripeTool::Tool(SidebarTool::Ports), "Plug", "Ports"),
     (StripeTool::Tool(SidebarTool::Usage), "Gauge", "Usage"),
     (StripeTool::Tool(SidebarTool::Flows), "Workflow", "Flows"),
+    (StripeTool::Track, "AgentMultiple", "Track"),
 ];
 
 #[cfg(feature = "test-support")]
@@ -97,7 +98,10 @@ impl App {
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .show(&mut tools_ui, |ui| {
                 for entry in STRIPE_TOOLS {
-                    if self.stripe_pinned(right, entry.2) || self.stripe_selected(right, entry.0) {
+                    // The Agent track belongs to no side: only its pin shows it.
+                    let selected =
+                        entry.0 != StripeTool::Track && self.stripe_selected(right, entry.0);
+                    if self.stripe_pinned(right, entry.2) || selected {
                         self.stripe_tool_button(ui, right, entry);
                     }
                 }
@@ -228,6 +232,7 @@ impl App {
             StripeTool::Tool(SidebarTool::Git) => self.tool_tip("Git / Perforce", SidebarTool::Git),
             StripeTool::Tool(tool) => self.tool_tip(label, tool),
             StripeTool::Projects => label.to_owned(),
+            StripeTool::Track => "Agent track".to_owned(),
         }
     }
 
@@ -307,6 +312,10 @@ impl App {
     }
 
     fn stripe_selected(&self, right: bool, tool: StripeTool) -> bool {
+        if tool == StripeTool::Track {
+            // The page is in the main pane: it belongs to no side.
+            return self.center == CenterPage::AgentTrack;
+        }
         if right {
             self.preferences.visible
                 && match tool {
@@ -314,6 +323,7 @@ impl App {
                     StripeTool::Tool(tool) => {
                         !self.preferences.right_projects && self.preferences.tool == tool
                     }
+                    StripeTool::Track => false,
                 }
         } else {
             self.preferences.left_visible
@@ -324,11 +334,21 @@ impl App {
                     StripeTool::Tool(tool) => {
                         self.preferences.left_content() == LeftContent::of_tool(tool)
                     }
+                    StripeTool::Track => false,
                 }
         }
     }
 
-    fn stripe_activate(&mut self, right: bool, tool: StripeTool) {
+    pub(crate) fn stripe_activate(&mut self, right: bool, tool: StripeTool) {
+        if tool == StripeTool::Track {
+            // A second click shows the workspace again; no sidebar changes.
+            if self.center == CenterPage::AgentTrack {
+                self.hide_center_overlay();
+            } else {
+                self.open_agent_track();
+            }
+            return;
+        }
         if self.stripe_selected(right, tool) {
             // Clicking the active tool hides that side's sidebar.
             if right {
@@ -350,6 +370,7 @@ impl App {
                     self.preferences.right_projects = false;
                     self.preferences.tool = tool;
                 }
+                StripeTool::Track => {}
             }
             self.preferences.visible = true;
         } else {
@@ -359,6 +380,7 @@ impl App {
                 StripeTool::Tool(tool) => {
                     self.preferences.set_left_content(LeftContent::Tool(tool))
                 }
+                StripeTool::Track => {}
             }
             self.preferences.left_visible = true;
         }

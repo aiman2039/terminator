@@ -1,14 +1,11 @@
 //! Best-of-N race execution (`count = N` or `agents = [...]`) and picked
 //! worktree propagation for downstream steps.
 use super::{
-    super::{
-        agents::latest_mark,
-        lookup::{Ctl, NewSession},
-    },
+    super::lookup::{Ctl, NewSession},
     agent,
     cancel::Cancelled,
     progress::{ENDED, Phase, Progress, Wait, progress, with_results},
-    runner::{End, Runner, SETTLE_SECS, START_LIMIT, WAITS_FOR_HOOK},
+    runner::{End, NO_HOOK_REPORT, Runner, START_LIMIT, WAITS_FOR_HOOK},
 };
 use crate::output::Output;
 use anyhow::{Result, bail};
@@ -133,16 +130,15 @@ impl Runner {
             cwd: cwd.as_ref().map(|sub| wt_project.path.join(sub)),
             file: None,
         })?;
-        let (wait, waits_for) = match prompt_template {
+        // The prompt goes in the command, as for a step without a race.
+        let (cmd, wait, waits_for) = match prompt_template {
             Some(tpl) => {
                 let filled = fill_runtime(tpl, agent.as_deref(), Some(port), false)
                     .map_err(|e| anyhow::anyhow!(e))?;
-                (
-                    Wait::Starting { prompt: filled },
-                    Some(WAITS_FOR_HOOK.to_owned()),
-                )
+                let line = self.with_prompt(&cmd, &format!("{}-{index}", step.id), &filled)?;
+                (line, Wait::Starting, Some(WAITS_FOR_HOOK.to_owned()))
             }
-            None => (Wait::Working { since: None }, None),
+            None => (cmd, Wait::Working { since: None }, None),
         };
         let run_entry = RacerRun {
             index,
@@ -260,13 +256,16 @@ impl Runner {
                 note: note.to_owned(),
                 exited: note == ENDED,
             }),
-            Progress::SendPrompt => self.send_racer_prompt((id, &session), racer, snapshot),
+            Progress::Started => {
+                self.racer_started(id, racer);
+                None
+            }
             Progress::Pending
-                if matches!(racer.wait, Wait::Starting { .. })
+                if matches!(racer.wait, Wait::Starting)
                     && racer.started.elapsed() > START_LIMIT =>
             {
                 Some(RacerEnd::Failed {
-                    note: "No agent hook report in 120 seconds.".into(),
+                    note: NO_HOOK_REPORT.into(),
                     exited: false,
                 })
             }
@@ -275,32 +274,14 @@ impl Runner {
                     note,
                     exited: false,
                 }),
-                Wait::Starting { .. } => None,
+                Wait::Starting => None,
             },
         }
     }
 
-    fn send_racer_prompt(
-        &mut self,
-        (id, session): (&str, &str),
-        racer: &mut RacerPhase,
-        snapshot: &State,
-    ) -> Option<RacerEnd> {
-        let Wait::Starting { prompt } = &racer.wait else {
-            return None;
-        };
-        let since = latest_mark(snapshot, session);
-        let reported = since.as_ref().map_or(0, |mark| mark.0);
-        if now() < reported.saturating_add(SETTLE_SECS) {
-            return None;
-        }
-        if let Err(error) = self.type_line(session, &terminator_core::one_line(prompt)) {
-            return Some(RacerEnd::Failed {
-                note: format!("{error:#}"),
-                exited: false,
-            });
-        }
-        racer.wait = Wait::Working { since };
+    /// The racer's first hook report is there: it works now.
+    fn racer_started(&mut self, id: &str, racer: &mut RacerPhase) {
+        racer.wait = Wait::Working { since: None };
         racer.started = Instant::now();
         if let Some(item) = self
             .state
@@ -311,7 +292,6 @@ impl Runner {
             item.waits_for = None;
             self.changed = true;
         }
-        None
     }
 
     fn finish_racer(&mut self, id: &str, index: u32, end: RacerEnd) {

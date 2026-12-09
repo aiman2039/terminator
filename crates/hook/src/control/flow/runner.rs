@@ -2,10 +2,7 @@
 //! the steps it needs are done, and it records the run in the state file.
 //! It never closes or restarts a session.
 use super::{
-    super::{
-        agents::latest_mark,
-        lookup::{Ctl, NewSession},
-    },
+    super::lookup::{Ctl, NewSession},
     ANSWERS, CANCEL,
     cancel::Cancelled,
     progress::{ENDED, Phase, Progress, Wait, progress},
@@ -30,12 +27,11 @@ use terminator_core::{
 const POLL: Duration = Duration::from_millis(500);
 /// Longest wait for the agent's first hook report.
 pub(super) const START_LIMIT: Duration = Duration::from_mins(2);
-/// Seconds between the agent's first hook report and the prompt, so the
-/// agent's input line is there.
-pub(super) const SETTLE_SECS: u64 = 2;
-/// Shown in the Flows views while the prompt waits for the agent to start.
+/// Shown in the Flows views while the step waits for the agent to start.
 pub(super) const WAITS_FOR_HOOK: &str = "Waits for the agent's first hook report (2 minutes at most). \
      The agent's hooks must be installed for this Terminator.";
+pub(super) const NO_HOOK_REPORT: &str =
+    "No agent hook report in 120 seconds. Install the agent's hooks in Settings.";
 
 /// How a running step ended, or `None` while it runs.
 pub(super) type End = Option<Result<(), String>>;
@@ -325,7 +321,8 @@ impl Runner {
         self.state.set(&step.id, StepStatus::Running);
         self.changed = true;
         self.save()?;
-        self.type_line(&session.id, &command)?;
+        let line = self.step_line(step, command, port)?;
+        self.type_line(&session.id, &line)?;
         // Without a GUI the session runs in the background. With a GUI it
         // opens in a background tab without stealing focus.
         let _ = ui_control::rpc(
@@ -337,18 +334,27 @@ impl Runner {
                 background: true,
             },
         );
-        let Some(prompt) = prompt else {
+        if prompt.is_none() {
             return Ok(Phase::Command(Wait::Working { since: None }));
-        };
-        let prompt = terminator_core::flow::race::fill_runtime(
-            &self.handoff_prompt(step, prompt),
-            None,
-            port,
-            false,
-        )
-        .map_err(|e| anyhow::anyhow!(e))?;
+        }
         self.set_waits(&step.id, Some(WAITS_FOR_HOOK));
-        Ok(Phase::Command(Wait::Starting { prompt }))
+        Ok(Phase::Command(Wait::Starting))
+    }
+
+    /// The line typed for a command step. The prompt goes in the command:
+    /// the agent starts with it and the terminal stays interactive.
+    fn step_line(&self, step: &Step, command: String, port: Option<u16>) -> Result<String> {
+        let StepKind::Command {
+            prompt: Some(prompt),
+            ..
+        } = &step.kind
+        else {
+            return Ok(command);
+        };
+        let text = self.handoff_prompt(step, prompt);
+        let text = terminator_core::flow::race::fill_runtime(&text, None, port, false)
+            .map_err(|e| anyhow::anyhow!(e))?;
+        self.with_prompt(&command, &step.id, &text)
     }
 
     /// What the step waits for, in the state file: the Flows views show it.
@@ -411,36 +417,22 @@ impl Runner {
                 }
                 Some(Err(note.to_owned()))
             }
-            Progress::SendPrompt => {
-                let Wait::Starting { prompt } = wait else {
-                    return None;
-                };
-                let since = latest_mark(snapshot, &session);
-                let reported = since.as_ref().map_or(0, |mark| mark.0);
-                if now() < reported.saturating_add(SETTLE_SECS) {
-                    return None;
-                }
-                if let Err(error) = self.type_line(&session, &one_line(prompt)) {
-                    return Some(Err(format!("{error:#}")));
-                }
-                let working = Phase::Command(Wait::Working { since });
+            Progress::Started => {
+                // The prompt was in the command, so a stop state that is
+                // there now is already the end of the agent's work.
+                let working = Phase::Command(Wait::Working { since: None });
                 self.phases.insert(id.to_owned(), (working, Instant::now()));
                 self.set_waits(id, None);
                 None
             }
             Progress::Pending
-                if matches!(wait, Wait::Starting { .. }) && started.elapsed() > START_LIMIT =>
+                if matches!(wait, Wait::Starting) && started.elapsed() > START_LIMIT =>
             {
-                Some(Err(
-                    "No agent hook report in 120 seconds. Install the agent's hooks in Settings. \
-                     An agent that reports only after its first prompt (Codex) needs the prompt \
-                     in its command, not in `prompt`."
-                        .to_owned(),
-                ))
+                Some(Err(NO_HOOK_REPORT.to_owned()))
             }
             Progress::Pending => match wait {
                 Wait::Working { .. } => self.overdue(*started).map(Err),
-                Wait::Starting { .. } => None,
+                Wait::Starting => None,
             },
         }
     }

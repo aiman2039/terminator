@@ -208,6 +208,9 @@ pub struct UiPreferences {
     /// files saved before it, so those get the pins once.
     #[serde(default)]
     pub right_pins_migrated: bool,
+    /// The one-time Track pin on the left stripe ran; no pin after it is the user's choice.
+    #[serde(default)]
+    pub track_pin_migrated: bool,
     pub width: f32,
     /// Selected Agents sidebar view.
     #[serde(default)]
@@ -397,6 +400,11 @@ impl UiPreferences {
                 prefs.right_tool_pins = DEFAULT_RIGHT_PINS.map(str::to_owned).to_vec();
             }
             prefs.right_pins_migrated = true;
+        }
+        if !std::mem::replace(&mut prefs.track_pin_migrated, true)
+            && !prefs.left_tool_pins.iter().any(|pin| pin == "Track")
+        {
+            prefs.left_tool_pins.push("Track".to_owned());
         }
         prefs.width = clamp_sidebar_width(prefs.width);
         prefs.player_volume = if prefs.player_volume.is_finite() {

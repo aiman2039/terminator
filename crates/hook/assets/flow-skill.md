@@ -32,8 +32,7 @@ Run these in your terminal. The same commands are MCP tools of `terminator-hook 
 
 ## Notes for the person who writes the flow file
 
-- Claude Code reports its start, so a step can have a separate `prompt`.
-- Codex reports only after its first prompt. Put the prompt in the command: `command = "codex 'Write the plan.'"`.
+- A step's `prompt` is the last argument of its command: `command = "claude"` with `prompt = "Write the plan."` runs `claude "Write the plan."`. The agent starts with the prompt and its terminal stays interactive. The command must take the prompt as its last argument (Claude Code and Codex do).
 - A step ends as done when the agent ends its turn (hook), or when the step runs `flow report done`.
 - Run inputs: declare `[inputs.NAME]` with an optional `description` and `default` (no default: required). Use `{{inputs.NAME}}` in a command, prompt, gate or `rules`. Run with `terminator-hook flow run PROJECT FLOW --set NAME=VALUE`; Terminator asks for the values in its Run form. In a command, Terminator quotes each value as one shell word, so do not put quotes around the placeholder for safety (quotes are allowed). A placeholder in `$'…'`, `${…}` or backticks is an error. `flow context` shows the run's values.
 - Gate options: a gate can set `options = ["ship", "rework"]` (2 to 8 names of a-z, 0-9, `-` or `_`). The user approves it with one option: one button per option in Terminator, or `terminator-hook flow approve RUN STEP --option ship`. Reject stays. A gate without options takes a plain Approve.
