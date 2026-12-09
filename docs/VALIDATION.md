@@ -18,7 +18,22 @@
   step that runs.
 - Found by that test and corrected: the step after a pick gate started in
   the main checkout, not in the winner's worktree.
-- Not done: a native screenshot of the Agent track page.
+- Native check (`scripts/debug-local.sh`, isolated data folder, computer
+  use): the gauge button of the Flows tool window opens the Agent track
+  page; a failed step shows its lane, the limit, the pit and the events,
+  and a long failure note takes two rows.
+- Hook events of an isolated installation: with the installed hook
+  command (fixed `--data-dir` of the installed app), Claude Code in a
+  terminal of the isolated daemon gave no agent record, so a flow step
+  failed with "No agent hook report". With the corrected
+  `terminator-hook` and the same arguments, the isolated daemon shows the
+  `claude` record (`ctl agents`). Unit test:
+  `hook_event::identity_tests::terminal_of_another_installation_reports_to_its_own_daemon`.
+- Flows, tasks and launch layouts run without the trust question; a
+  project marked not trusted is refused (unit tests, and the real-PTY
+  flow case with a saved "not trusted" answer).
+- Image preview limits are 256 MiB, 128 megapixels and 768 MiB decode
+  memory; a 24-megapixel PNG shows scaled down (unit test).
 
 ## Flow gate options, branches and loops — 2026-11-19
 
