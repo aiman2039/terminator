@@ -63,13 +63,15 @@ impl App {
         }
     }
 
-    /// Saved trust answer for a project folder.
-    fn task_trust(&self, root: &Path) -> Option<bool> {
-        self.lsp.trust_answer(root)
+    /// The trust answer for actions that run only on an explicit click
+    /// (tasks, launch layouts): that click is the consent, so a project
+    /// with no answer is trusted. Only a saved "not trusted" refuses.
+    pub(crate) fn task_trust(&self, root: &Path) -> Option<bool> {
+        Some(self.lsp.trust_answer(root) != Some(false))
     }
 
-    /// Run one task on an explicit user action. A project task without
-    /// the trust answer types nothing.
+    /// Run one task on an explicit user action. A task of a project marked
+    /// not trusted types nothing.
     pub(crate) fn run_task(&mut self, project: &str, root: &Path, task: &TaskDef) {
         let words = model::agent_words(&self.preferences.agent_presets);
         let post = match model::plan(task, self.task_trust(root), &words) {
@@ -128,7 +130,7 @@ impl App {
                     ui.weak("Reading task files…");
                     return;
                 };
-                let answer = self.lsp.trust_answer(&loaded.root);
+                let answer = self.task_trust(&loaded.root);
                 trust = task_trust_bar(ui, loaded, answer);
                 run = task_rows(ui, loaded, answer);
             });

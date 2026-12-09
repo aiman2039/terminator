@@ -134,7 +134,7 @@ impl App {
                     }
                     return;
                 };
-                let trust = self.lsp.trust_answer(&loaded.root);
+                let trust = self.task_trust(&loaded.root);
                 (answer, start) = launch_body(ui, loaded, trust);
             });
         if self.launch.loading.is_some() {

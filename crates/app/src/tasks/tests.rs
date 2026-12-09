@@ -149,7 +149,7 @@ fn app_with_project(root: &Path) -> (App, mpsc::Receiver<Job>, tempfile::TempDir
 }
 
 #[test]
-fn repository_task_file_runs_nothing_before_trust() {
+fn repository_task_file_runs_nothing_for_a_project_marked_not_trusted() {
     let project = tempfile::tempdir().expect("project");
     std::fs::create_dir_all(project.path().join(".terminator")).expect("dir");
     std::fs::write(
@@ -162,8 +162,9 @@ fn repository_task_file_runs_nothing_before_trust() {
     let build = loaded.tasks.first().expect("one task").clone();
     assert_eq!(build.source, TaskSource::Project);
 
+    app.answer_task_trust(project.path(), false);
     app.run_task("p", project.path(), &build);
-    assert!(received.try_recv().is_err(), "no terminal before trust");
+    assert!(received.try_recv().is_err(), "no terminal when not trusted");
     assert!(app.post_create.by_tab.is_empty());
     app.rerun_last_task();
     assert!(
