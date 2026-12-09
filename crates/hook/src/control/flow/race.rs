@@ -99,6 +99,26 @@ impl Runner {
         Ok(Phase::Race(active))
     }
 
+    /// The line typed for one racer, and what the racer waits for. The
+    /// prompt goes in the command, as for a step without a race.
+    fn racer_line(
+        &self,
+        cmd: String,
+        name: &str,
+        prompt: Option<&str>,
+    ) -> Result<(String, Wait, Option<String>)> {
+        let working = Wait::Working { since: None };
+        let Some(prompt) = prompt else {
+            return Ok((cmd, working, None));
+        };
+        let line = self.with_prompt(&cmd, name, prompt)?;
+        Ok(if super::wait::is_headless(&cmd) {
+            (line, working, None)
+        } else {
+            (line, Wait::Starting, Some(WAITS_FOR_HOOK.to_owned()))
+        })
+    }
+
     fn launch_one_racer(
         &mut self,
         ctl: &Ctl,
@@ -130,16 +150,15 @@ impl Runner {
             cwd: cwd.as_ref().map(|sub| wt_project.path.join(sub)),
             file: None,
         })?;
-        // The prompt goes in the command, as for a step without a race.
-        let (cmd, wait, waits_for) = match prompt_template {
-            Some(tpl) => {
-                let filled = fill_runtime(tpl, agent.as_deref(), Some(port), false)
-                    .map_err(|e| anyhow::anyhow!(e))?;
-                let line = self.with_prompt(&cmd, &format!("{}-{index}", step.id), &filled)?;
-                (line, Wait::Starting, Some(WAITS_FOR_HOOK.to_owned()))
-            }
-            None => (cmd, Wait::Working { since: None }, None),
+        let prompt = match prompt_template {
+            Some(tpl) => Some(
+                fill_runtime(tpl, agent.as_deref(), Some(port), false)
+                    .map_err(|e| anyhow::anyhow!(e))?,
+            ),
+            None => None,
         };
+        let name = format!("{}-{index}", step.id);
+        let (cmd, wait, waits_for) = self.racer_line(cmd, &name, prompt.as_deref())?;
         let run_entry = RacerRun {
             index,
             agent,

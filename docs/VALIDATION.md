@@ -46,8 +46,14 @@
   check with a real Claude Code session in a terminal of the isolated
   daemon (`claude -p --settings <hooks of the debug hook program> '…'`):
   the answer printed, the process ended, and `ctl wait --state any-stop`
-  gave `completed` from the Stop hook. Not checked: a full flow run with
-  a real agent, and Codex.
+  gave `completed` from the Stop hook. A flow run in the isolated GUI
+  showed that the step still failed with "No agent hook report", because
+  the installed hook command sent the events to the installed daemon.
+  The headless step now ends by its own report when its process ends
+  (`flow report … --exit`) and waits for no hook. Real-PTY case (in
+  `cargo xtask integration --only flows`): a program named `claude` that
+  sends no hook event gets `-p`, runs its prompt, and its step ends as
+  done. Not checked: a full flow run with a real agent, and Codex.
 - The Agent track is a workspace tab (`DocumentKind::Track`, layout
   v15): it round-trips, a second open shows the same tab, and layout v16
   is refused (unit tests). The Track stripe button opens it and changes

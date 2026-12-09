@@ -26,8 +26,9 @@ const PROMPTS: &str = "prompts";
 
 /// `command` with the text of `file` as its last argument. Claude Code
 /// runs without its interactive screen (`claude -p`): it does the prompt
-/// and ends. A step that has a prompt needs no chat. When that run ends
-/// with an error, the step reports its failure with `hook`.
+/// and ends. A step that has a prompt needs no chat. The end of that
+/// process ends the step through the step's own report (`hook`), so the
+/// step needs no agent hooks.
 fn prompt_command(command: &str, file: &Path, hook: &Path) -> String {
     let file = terminator_core::quote(&file.to_string_lossy());
     let Some(headless) = headless_claude(command) else {
@@ -35,8 +36,13 @@ fn prompt_command(command: &str, file: &Path, hook: &Path) -> String {
     };
     let hook = terminator_core::quote(&hook.to_string_lossy());
     format!(
-        "{headless} \"$(cat {file})\" || {hook} flow report failed --note 'Claude Code ended with an error'"
+        "{headless} \"$(cat {file})\" && {hook} flow report done --exit || {hook} flow report failed --exit --note 'Claude Code ended with an error'"
     )
+}
+
+/// The step's own report ends this command, so it waits for no hook.
+pub(super) fn is_headless(command: &str) -> bool {
+    headless_claude(command).is_some()
 }
 
 /// `claude …` as `claude -p …`. `None` for another program, and for a
@@ -308,8 +314,8 @@ mod tests {
         let line = prompt_command("claude --model opus", Path::new("/r/plan.txt"), hook);
         assert_eq!(
             line,
-            "claude -p --model opus \"$(cat '/r/plan.txt')\" || '/bin/hook' flow report failed \
-             --note 'Claude Code ended with an error'"
+            "claude -p --model opus \"$(cat '/r/plan.txt')\" && '/bin/hook' flow report done \
+             --exit || '/bin/hook' flow report failed --exit --note 'Claude Code ended with an error'"
         );
         assert_eq!(
             headless_claude("/opt/bin/claude").as_deref(),

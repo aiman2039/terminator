@@ -163,6 +163,12 @@ pub(super) fn report(
     }))
 }
 
+/// Whether the step (or racer) of `own` has its report.
+pub(super) fn has_report(own: &Own) -> bool {
+    let key = report_key(&own.step, own.racer);
+    own.dir.join(REPORTS).join(key).exists()
+}
+
 pub(super) fn read_report(dir: &Path, step: &str) -> Option<Report> {
     serde_json::from_slice(&std::fs::read(dir.join(REPORTS).join(step)).ok()?).ok()
 }

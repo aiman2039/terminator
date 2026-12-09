@@ -321,6 +321,7 @@ impl Runner {
         self.state.set(&step.id, StepStatus::Running);
         self.changed = true;
         self.save()?;
+        let headless = super::wait::is_headless(&command);
         let line = self.step_line(step, command, port)?;
         self.type_line(&session.id, &line)?;
         // Without a GUI the session runs in the background. With a GUI it
@@ -334,7 +335,7 @@ impl Runner {
                 background: true,
             },
         );
-        if prompt.is_none() {
+        if prompt.is_none() || headless {
             return Ok(Phase::Command(Wait::Working { since: None }));
         }
         self.set_waits(&step.id, Some(WAITS_FOR_HOOK));

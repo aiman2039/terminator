@@ -326,7 +326,7 @@ impl Case<'_> {
             state.get("ended") == Some(&Value::Bool(true)),
             "The run did not end"
         );
-        for name in ["build", "ok", "ask", "agent"] {
+        for name in ["build", "ok", "ask", "agent", "headless"] {
             ensure!(
                 is(&state, &format!("/steps/{name}/status"), "done"),
                 "{name}: {state}"
@@ -346,6 +346,13 @@ impl Case<'_> {
         ensure!(
             rules.trim() == "ruled",
             "The flow rules did not go before the prompt"
+        );
+        // The `claude` step sent no hook event: the end of its process
+        // ended it.
+        let headless = fs::read_to_string(self.root.join("headless.txt")).unwrap_or_default();
+        ensure!(
+            headless.trim() == "-p",
+            "The claude step did not run with -p: {headless:?}"
         );
         Ok(())
     }
@@ -368,6 +375,20 @@ fn write_flow(data: &Path, root: &Path) -> Result<()> {
         Ok(quote(&file.to_string_lossy()))
     };
     let (start, done) = (event("start", "unknown")?, event("done", "completed")?);
+    // A program named `claude` that sends no hook event: it writes its
+    // first argument, then runs its prompt as shell text.
+    let claude = data.join("fake").join("claude");
+    fs::create_dir_all(data.join("fake"))?;
+    fs::write(
+        &claude,
+        "#!/bin/sh\necho \"$1\" > headless.txt\nexec sh -c \"$2\"\n",
+    )?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&claude, fs::Permissions::from_mode(0o755))?;
+    }
+    let claude = claude.to_string_lossy();
     // The rules go before each prompt: the fixture's shell runs them.
     let text = format!(
         r#"version = 1
@@ -393,6 +414,12 @@ id = "agent"
 needs = ["ok"]
 command = "{hook} emit < {start}; sh -c"
 prompt = "sleep 3; {hook} emit < {done}"
+
+[[step]]
+id = "headless"
+needs = ["ok"]
+command = "{claude}"
+prompt = "true"
 "#
     );
     fs::create_dir_all(root.join(FLOW_DIR))?;
