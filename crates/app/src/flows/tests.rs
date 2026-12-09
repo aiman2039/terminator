@@ -184,20 +184,12 @@ fn run_inputs_show_as_one_line() {
 }
 
 #[test]
-fn run_flow_types_nothing_before_trust() {
+fn run_flow_types_nothing_for_a_project_marked_not_trusted() {
     let project = project_with_flows();
     let (mut app, received, _data) = app_with_project(project.path());
     let loaded = load_flows("p".into(), project.path().into());
 
-    app.run_flow(&loaded, "build");
-    assert!(received.try_recv().is_err(), "no terminal before trust");
-    assert!(app.post_create.by_tab.is_empty());
-
-    app.answer_task_trust(project.path(), false);
-    app.run_flow(&loaded, "build");
-    assert!(received.try_recv().is_err(), "no terminal when not trusted");
-
-    app.answer_task_trust(project.path(), true);
+    // With no answer the explicit Run is the consent.
     app.run_flow(&loaded, "bad name");
     assert!(
         received.try_recv().is_err(),
@@ -216,6 +208,13 @@ fn run_flow_types_nothing_before_trust() {
         post.input
     );
     assert!(post.input.contains("terminator-hook"), "{}", post.input);
+
+    // A saved "Don't trust" refuses the run.
+    let tabs = app.post_create.by_tab.len();
+    app.answer_task_trust(project.path(), false);
+    app.run_flow(&loaded, "build");
+    assert!(received.try_recv().is_err(), "no terminal when not trusted");
+    assert_eq!(app.post_create.by_tab.len(), tabs);
 }
 
 #[test]
@@ -227,6 +226,7 @@ fn flows_tool_window_shows_after_a_run_and_from_the_menu_action() {
     app.preferences.visible = false;
 
     // A refused run changes nothing in the layout.
+    app.answer_task_trust(project.path(), false);
     app.run_flow(&loaded, "build");
     assert_eq!(app.preferences.tool, SidebarTool::Explorer);
     assert!(!app.preferences.visible);
@@ -825,9 +825,10 @@ fn empty_project_offers_new_flow_and_says_where_flows_live() {
 }
 
 #[test]
-fn flows_section_lists_files_and_runs_only_after_trust() {
+fn flows_section_lists_files_and_refuses_a_project_marked_not_trusted() {
     let project = project_with_flows();
     let (mut app, received, _data) = app_with_project(project.path());
+    app.answer_task_trust(project.path(), false);
     app.flows.tool_flows = Some(load_flows("p".into(), project.path().into()));
     app.flows.tool_read_at = Some(Instant::now());
     app.flows.read_at = Some(Instant::now());
@@ -838,7 +839,7 @@ fn flows_section_lists_files_and_runs_only_after_trust() {
     }
     assert!(
         text.iter()
-            .any(|line| line.starts_with("Trust this project?")),
+            .any(|line| line.starts_with("This project is not trusted")),
         "{text:?}"
     );
     // A broken file shows why, on its own line.
@@ -846,8 +847,8 @@ fn flows_section_lists_files_and_runs_only_after_trust() {
     let error = loaded.files[1].flow.clone().expect_err("broken");
     let first = error.lines().next().expect("error line");
     assert!(text.iter().any(|line| line == first), "{first}: {text:?}");
-    // Run before the trust answer types nothing.
+    // Run in a project marked not trusted types nothing.
     app.apply_flow_act(panel::Act::Run("build".into()));
-    assert!(received.try_recv().is_err(), "no terminal before trust");
+    assert!(received.try_recv().is_err(), "no terminal when not trusted");
     assert!(app.post_create.by_tab.is_empty());
 }

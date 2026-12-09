@@ -318,7 +318,8 @@ impl App {
     }
 
     /// Run one flow on an explicit Run click: a new terminal with the
-    /// runner command and Enter. Without the trust answer nothing is typed.
+    /// runner command and Enter. For a project marked not trusted nothing
+    /// is typed.
     /// The Flows tool window then shows, so the run is in view. Gives the
     /// runner line that the new terminal types, or `None` when the run did
     /// not start.
@@ -345,16 +346,10 @@ impl App {
         if self.flow_run_waits_for_save(loaded, file) {
             return None;
         }
-        match self.lsp.trust_answer(&loaded.root) {
-            Some(true) => {}
-            Some(false) => {
-                self.info = Some("This project is not trusted; its flows stay off.".into());
-                return None;
-            }
-            None => {
-                self.info = Some("Trust the project before running its flows.".into());
-                return None;
-            }
+        // The explicit Run is the consent. Only a saved "Don't trust" refuses.
+        if self.lsp.trust_answer(&loaded.root) == Some(false) {
+            self.info = Some("This project is not trusted; its flows stay off.".into());
+            return None;
         }
         if !files::plain_name(file) || !self.project_available(&loaded.project) {
             self.info = Some("The flow's project is not open.".into());

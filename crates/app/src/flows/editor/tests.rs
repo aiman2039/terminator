@@ -727,6 +727,8 @@ fn moved_card_is_a_layout_change_that_keeps_run_on() {
     let (mut app, received, _data) = app_with_project(project.path());
     let ctx = egui::Context::default();
     let path = flow_path(project.path(), "build");
+    // Marked not trusted: a Run that is on only says so.
+    app.answer_task_trust(project.path(), false);
     settle(&mut app, &ctx, &path);
     move_card(&mut app, &path, egui::vec2(120.0, 40.0));
     let editor = ready(&mut app, &path);
@@ -734,7 +736,7 @@ fn moved_card_is_a_layout_change_that_keeps_run_on() {
     assert!(!editor.changed(), "a place is display only");
     let text = frame(&mut app, &ctx, &path, Vec::new());
     assert_eq!(count(&text, "Layout not saved"), 1, "{text:?}");
-    let trust = Some("Trust the project before running its flows.".to_owned());
+    let trust = Some("This project is not trusted; its flows stay off.".to_owned());
     assert_eq!(click_run(&mut app, &ctx, &path), trust, "Run is on");
 
     // A content change turns Run off until Save.

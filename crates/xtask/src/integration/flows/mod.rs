@@ -94,11 +94,23 @@ impl Case<'_> {
         output(command)
     }
 
-    /// No trust answer: nothing starts. Then the answer is saved as the
-    /// GUI saves it.
+    /// A project saved as not trusted: nothing starts. Then the answer is
+    /// saved as trusted, as the GUI saves it.
     fn refused_without_trust(&self) -> Result<()> {
+        let trust = |trusted: bool| -> Result<()> {
+            let preferences = json!({
+                "version": 2, "ide_mode": false,
+                (ui_preferences::TRUST_KEY): {(self.root.to_string_lossy()): trusted},
+            });
+            let file = self.h.root.join(ui_preferences::FILE);
+            Ok(fs::write(file, serde_json::to_vec(&preferences)?)?)
+        };
+        trust(false)?;
         let refused = self.flow(&["run", id(&self.project), "demo"]);
-        ensure!(refused.is_err(), "A flow ran without the trust answer");
+        ensure!(
+            refused.is_err(),
+            "A flow ran in a project marked not trusted"
+        );
         ensure!(
             self.h
                 .state()?
@@ -107,15 +119,7 @@ impl Case<'_> {
                 .is_some_and(Vec::is_empty),
             "A refused flow made a terminal"
         );
-        let preferences = json!({
-            "version": 2, "ide_mode": false,
-            (ui_preferences::TRUST_KEY): {(self.root.to_string_lossy()): true},
-        });
-        fs::write(
-            self.h.root.join(ui_preferences::FILE),
-            serde_json::to_vec(&preferences)?,
-        )?;
-        Ok(())
+        trust(true)
     }
 
     /// Starts `flow run` of flow file `file` as run `run`, and gives its

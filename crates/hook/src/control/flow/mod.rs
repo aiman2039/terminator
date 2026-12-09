@@ -427,12 +427,9 @@ fn flow_with_inputs(
 fn run_flow(paths: Paths, start: Start) -> Result<()> {
     let name = start.name.as_str();
     let project = project_of(&paths, &start.project)?;
-    match ui_preferences::trust_answer(&paths.data, &project.path) {
-        Some(true) => {}
-        Some(false) => bail!("This project is not trusted; its flows stay off"),
-        None => bail!(
-            "This project has no trust answer. Answer the trust question in Terminator (Run task…), then run the flow again"
-        ),
+    // The explicit Run is the consent. Only a saved "Don't trust" refuses.
+    if ui_preferences::trust_answer(&paths.data, &project.path) == Some(false) {
+        bail!("This project is not trusted; its flows stay off");
     }
     let (flow, values) = flow_with_inputs(&project, name, &start.set)?;
     // Before the folder exists: a signal from now on ends the run with a

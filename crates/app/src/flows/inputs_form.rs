@@ -104,7 +104,7 @@ impl App {
         file: &str,
         (inputs, origin): (&[(String, Input)], Origin),
     ) {
-        let trusted = self.lsp.trust_answer(&loaded.root) == Some(true);
+        let trusted = self.lsp.trust_answer(&loaded.root) != Some(false);
         if inputs.is_empty() || !trusted {
             self.start_flow_run(loaded, (file, &[]), &origin);
             return;

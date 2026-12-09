@@ -23,7 +23,7 @@ impl App {
             *act = Some(Act::Trust(trusted));
         }
         for file in &loaded.files {
-            self.flow_file_row(ui, (file, answer == Some(true)), act);
+            self.flow_file_row(ui, (file, answer != Some(false)), act);
         }
         let new = appearance::row(appearance::RowInput {
             ui,
@@ -272,25 +272,14 @@ pub(super) fn flow_trust_bar(
     loaded: &LoadedFlows,
     answer: Option<bool>,
 ) -> Option<bool> {
-    if loaded.files.is_empty() || answer == Some(true) {
+    // A project is trusted until the user says no: Run is the consent.
+    if loaded.files.is_empty() || answer != Some(false) {
         return None;
     }
-    let text = if answer == Some(false) {
-        "This project is not trusted, so its flows stay off."
-    } else {
-        "Trust this project? A flow starts its commands and agents in your shell, with Enter."
-    };
-    settings_controls::description_line(ui, text);
-    ui.horizontal(|ui| {
-        if appearance::primary_button(ui, "Trust project").clicked() {
-            Some(true)
-        } else if answer.is_none() && ui.button("Don't trust").clicked() {
-            Some(false)
-        } else {
-            None
-        }
-    })
-    .inner
+    settings_controls::description_line(ui, "This project is not trusted, so its flows stay off.");
+    appearance::primary_button(ui, "Trust project")
+        .clicked()
+        .then_some(true)
 }
 
 /// One row per flow file with Run and Edit. Returns the clicked button.
@@ -306,7 +295,7 @@ fn flow_rows(ui: &mut egui::Ui, loaded: &LoadedFlows, answer: Option<bool>) -> O
     let mut clicked = None;
     section(ui, "Flows of this project");
     for (index, file) in loaded.files.iter().enumerate() {
-        let allowed = file.flow.is_ok() && answer == Some(true);
+        let allowed = file.flow.is_ok() && answer != Some(false);
         let why = if file.flow.is_err() {
             "Correct the flow first"
         } else {
