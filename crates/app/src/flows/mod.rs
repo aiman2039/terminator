@@ -27,6 +27,7 @@ mod status;
 mod tests;
 mod track;
 mod track_page;
+pub(crate) use track_page::{TRACK_TAB_ICON, TRACK_TAB_TITLE};
 mod track_paint;
 #[cfg(test)]
 mod track_tests;
@@ -309,7 +310,7 @@ impl App {
             icon: "Gauge",
             shortcut: "",
         })
-        .on_hover_text("Open the Agent track page: the agents of the flow runs, one lane each")
+        .on_hover_text("Open the Agent track tab: the agents of the flow runs, one lane each")
         .clicked()
         {
             self.open_agent_track();

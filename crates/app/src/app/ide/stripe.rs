@@ -98,10 +98,7 @@ impl App {
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .show(&mut tools_ui, |ui| {
                 for entry in STRIPE_TOOLS {
-                    // The Agent track belongs to no side: only its pin shows it.
-                    let selected =
-                        entry.0 != StripeTool::Track && self.stripe_selected(right, entry.0);
-                    if self.stripe_pinned(right, entry.2) || selected {
+                    if self.stripe_pinned(right, entry.2) || self.stripe_selected(right, entry.0) {
                         self.stripe_tool_button(ui, right, entry);
                     }
                 }
@@ -313,8 +310,8 @@ impl App {
 
     fn stripe_selected(&self, right: bool, tool: StripeTool) -> bool {
         if tool == StripeTool::Track {
-            // The page is in the main pane: it belongs to no side.
-            return self.center == CenterPage::AgentTrack;
+            // The Agent track is a workspace tab: it belongs to no side.
+            return false;
         }
         if right {
             self.preferences.visible
@@ -341,12 +338,8 @@ impl App {
 
     pub(crate) fn stripe_activate(&mut self, right: bool, tool: StripeTool) {
         if tool == StripeTool::Track {
-            // A second click shows the workspace again; no sidebar changes.
-            if self.center == CenterPage::AgentTrack {
-                self.hide_center_overlay();
-            } else {
-                self.open_agent_track();
-            }
+            // Opens or shows the Agent track tab; no sidebar changes.
+            self.open_agent_track();
             return;
         }
         if self.stripe_selected(right, tool) {

@@ -24,10 +24,31 @@ const POLL: Duration = Duration::from_millis(500);
 /// The folder of the step prompts in a run folder.
 const PROMPTS: &str = "prompts";
 
-/// `command` with the text of `file` as its last argument.
-fn prompt_command(command: &str, file: &Path) -> String {
+/// `command` with the text of `file` as its last argument. Claude Code
+/// runs without its interactive screen (`claude -p`): it does the prompt
+/// and ends. A step that has a prompt needs no chat. When that run ends
+/// with an error, the step reports its failure with `hook`.
+fn prompt_command(command: &str, file: &Path, hook: &Path) -> String {
     let file = terminator_core::quote(&file.to_string_lossy());
-    format!("{command} \"$(cat {file})\"")
+    let Some(headless) = headless_claude(command) else {
+        return format!("{command} \"$(cat {file})\"");
+    };
+    let hook = terminator_core::quote(&hook.to_string_lossy());
+    format!(
+        "{headless} \"$(cat {file})\" || {hook} flow report failed --note 'Claude Code ended with an error'"
+    )
+}
+
+/// `claude …` as `claude -p …`. `None` for another program, and for a
+/// command that already has `-p` or `--print`.
+fn headless_claude(command: &str) -> Option<String> {
+    let command = command.trim();
+    let (program, rest) = command.split_once(' ').unwrap_or((command, ""));
+    let name = Path::new(program).file_name()?.to_str()?;
+    let printed = rest
+        .split(' ')
+        .any(|word| word == "-p" || word == "--print");
+    (name == "claude" && !printed).then(|| format!("{program} -p {rest}").trim_end().to_owned())
 }
 
 /// Wait until run `dir` reaches `until` (`ended`, `done`, `waiting`, `stopped`).
@@ -150,7 +171,7 @@ impl Runner {
         std::fs::create_dir_all(&dir)?;
         let file = dir.join(format!("{name}.txt"));
         std::fs::write(&file, prompt)?;
-        Ok(prompt_command(command, &file))
+        Ok(prompt_command(command, &file, &std::env::current_exe()?))
     }
 
     pub(super) fn session_of(&self, id: &str) -> String {
@@ -276,7 +297,28 @@ mod tests {
 
     #[test]
     fn prompt_is_the_last_argument_of_the_agent_command() {
-        let line = prompt_command("claude", Path::new("/data/it's/plan.txt"));
-        assert_eq!(line, r#"claude "$(cat '/data/it'\''s/plan.txt')""#);
+        let hook = Path::new("/bin/hook");
+        let line = prompt_command("codex", Path::new("/data/it's/plan.txt"), hook);
+        assert_eq!(line, r#"codex "$(cat '/data/it'\''s/plan.txt')""#);
+    }
+
+    #[test]
+    fn claude_step_with_a_prompt_runs_without_its_interactive_screen() {
+        let hook = Path::new("/bin/hook");
+        let line = prompt_command("claude --model opus", Path::new("/r/plan.txt"), hook);
+        assert_eq!(
+            line,
+            "claude -p --model opus \"$(cat '/r/plan.txt')\" || '/bin/hook' flow report failed \
+             --note 'Claude Code ended with an error'"
+        );
+        assert_eq!(
+            headless_claude("/opt/bin/claude").as_deref(),
+            Some("/opt/bin/claude -p")
+        );
+        // A command that already prints, and another program, stay as written.
+        assert_eq!(headless_claude("claude -p --verbose"), None);
+        assert_eq!(headless_claude("claude --print"), None);
+        assert_eq!(headless_claude("codex"), None);
+        assert_eq!(headless_claude("cd app && claude"), None);
     }
 }

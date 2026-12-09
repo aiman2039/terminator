@@ -29,6 +29,10 @@ impl Tab {
     pub(crate) fn layout_version(&self) -> u32 {
         match self {
             Self::Document {
+                kind: crate::document_view::DocumentKind::Track,
+                ..
+            } => 15,
+            Self::Document {
                 kind: crate::document_view::DocumentKind::Flow,
                 ..
             } => 14,

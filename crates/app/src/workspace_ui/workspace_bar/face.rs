@@ -69,6 +69,13 @@ impl App {
                 path,
                 kind: crate::document_view::DocumentKind::Flow,
             }) => TabFace::plain(self.flow_tab_title(path), crate::flows::FLOW_TAB_ICON),
+            Some(Tab::Document {
+                kind: crate::document_view::DocumentKind::Track,
+                ..
+            }) => TabFace::plain(
+                crate::flows::TRACK_TAB_TITLE.into(),
+                crate::flows::TRACK_TAB_ICON,
+            ),
             Some(Tab::Image { path } | Tab::NativeEditor { path } | Tab::Document { path, .. }) => {
                 TabFace::plain(TabFace::file_name(path), icons::file_icon(path))
             }

@@ -17,10 +17,25 @@ fn page(app: &mut App) -> Vec<String> {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             ..Default::default()
         },
-        |ui| app.agent_track_center(ui),
+        |ui| app.agent_track_view(ui),
     );
     output.textures_delta.clear();
     crate::app::tests::support::painted_strings(&output.shapes)
+}
+
+/// The number of Agent track tabs after the queued updates ran.
+fn track_tabs(app: &mut App) -> usize {
+    crate::app::tests::support::drain_updates(app, &egui::Context::default());
+    let track = |tab: &Tab| {
+        matches!(
+            tab,
+            Tab::Document {
+                kind: crate::document_view::DocumentKind::Track,
+                ..
+            }
+        )
+    };
+    app.open_tabs().filter(|(_, tab)| track(tab)).count()
 }
 
 fn run_at(dir: PathBuf) -> Run {
@@ -135,8 +150,6 @@ fn agent_track_page_shows_the_lanes_the_limit_and_the_gate() {
     run.state.set("ok", StepStatus::Running);
     run.state.set("docs", StepStatus::Running);
     app.flows.set_runs(vec![run]);
-    app.open_agent_track();
-    assert_eq!(app.center, CenterPage::AgentTrack);
     let text = page(&mut app);
     for label in [
         "Agent track",
@@ -205,6 +218,27 @@ fn flows_header_and_menu_open_the_agent_track() {
     let ctx = egui::Context::default();
     let text = painted(&ctx, |ui| app.flow_menu_items(ui));
     assert!(text.iter().any(|line| line == "Agent track"), "{text:?}");
+    assert_eq!(track_tabs(&mut app), 0);
     app.apply_flow_act(panel::Act::Track);
-    assert_eq!(app.center, CenterPage::AgentTrack);
+    assert_eq!(track_tabs(&mut app), 1);
+    // The tab stays when the app goes to another page, and a second open
+    // shows the same tab.
+    app.hide_center_overlay();
+    app.open_agent_track();
+    assert_eq!(track_tabs(&mut app), 1);
+    assert_eq!(app.center, CenterPage::Workspace);
+}
+
+#[test]
+fn agent_track_tab_round_trips_at_layout_v15() {
+    let track = Tab::Document {
+        path: "/tmp/project".into(),
+        kind: crate::document_view::DocumentKind::Track,
+    };
+    assert_eq!(track.layout_version(), 15);
+    let mut workspace = Workspace::empty();
+    workspace.add("track-tab".into(), track.clone());
+    let loaded = Workspace::load(serde_json::to_value(&workspace).unwrap()).unwrap();
+    assert_eq!(loaded.version, 15);
+    assert_eq!(loaded.active_pane(), Some(&track));
 }

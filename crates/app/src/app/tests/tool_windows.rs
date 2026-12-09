@@ -676,16 +676,14 @@ fn a_focused_terminal_keeps_linux_alt_digits_but_not_alt_f12() {
 }
 
 #[test]
-fn track_stripe_button_shows_and_hides_the_agent_track_page() {
+fn track_stripe_button_opens_the_agent_track_and_changes_no_sidebar() {
     let (mut app, _ctx, dir) = fixture();
     assert!(crate::icons::is_ui_icon("AgentMultiple"));
     assert!(app.preferences.left_tool_pins.iter().any(|p| p == "Track"));
     let (left, right) = (app.preferences.left_visible, app.preferences.visible);
     app.stripe_activate(false, StripeTool::Track);
-    assert_eq!(app.center, CenterPage::AgentTrack);
-    app.stripe_activate(false, StripeTool::Track);
     assert_eq!(app.center, CenterPage::Workspace);
-    // The page is in the main pane: no sidebar opens or closes.
+    // The Agent track is a workspace tab: no sidebar opens or closes.
     assert_eq!(
         (app.preferences.left_visible, app.preferences.visible),
         (left, right)

@@ -23,37 +23,51 @@ const DESK: f32 = 260.0;
 /// Most events shown for one run.
 pub(super) const EVENTS: usize = 5;
 
+/// The title and icon of the Agent track tab.
+pub(crate) const TRACK_TAB_TITLE: &str = "Agent track";
+pub(crate) const TRACK_TAB_ICON: &str = "AgentMultiple";
+
 impl App {
-    /// Shows the Agent track page in the main pane.
+    /// Opens the Agent track of the selected project as a workspace tab,
+    /// or shows that tab when it is open. The tab stays open as other tabs
+    /// do.
     pub(crate) fn open_agent_track(&mut self) {
-        self.show_center(CenterPage::AgentTrack);
+        let Some(project) = self.selected_project().cloned() else {
+            self.info = Some("Select a project to see its Agent track.".into());
+            return;
+        };
+        self.hide_center_overlay();
+        let origin = self
+            .active_session
+            .as_ref()
+            .map(|sid| Tab::Terminal(sid.clone()));
+        let after = self.editor_target(&project.id, origin.as_ref(), None);
+        let tab = Tab::Document {
+            path: project.path,
+            kind: crate::document_view::DocumentKind::Track,
+        };
+        let _ = self
+            .update_tx
+            .send(Update::OpenDocument(project.id, tab, after));
     }
 
-    pub(crate) fn agent_track_center(&mut self, ui: &mut egui::Ui) {
+    /// The content of the Agent track tab.
+    pub(crate) fn agent_track_view(&mut self, ui: &mut egui::Ui) {
         self.poll_flow_runs(ui.ctx());
         let mut act = None;
-        let style = appearance::CenterCardStyle::new(&self.theme);
-        let ((), dismissed) = appearance::center_card(ui, style, |ui| {
+        egui::Frame::new().inner_margin(12).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
-            let mut close = false;
             ui.horizontal(|ui| {
-                ui.strong("Agent track");
+                ui.strong(TRACK_TAB_TITLE);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close = appearance::sidebar_action(ui, "X", "Close").clicked();
                     if appearance::sidebar_action(ui, "Play", "Run flow…").clicked() {
                         act = Some(Act::RunFlow);
                     }
                 });
             });
-            if close {
-                self.hide_center_overlay();
-            }
             ui.add_space(8.0);
             self.agent_track_body(ui, &mut act);
         });
-        if dismissed {
-            self.hide_center_overlay();
-        }
         if let Some(act) = act {
             self.apply_flow_act(act);
         }

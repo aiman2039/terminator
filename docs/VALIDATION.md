@@ -40,14 +40,21 @@
   check (`cargo xtask integration --only flows`, all 18 cases pass): the
   fixture agent gets its prompt, with the flow rules before it, as the
   last argument of `sh -c`. Unit test:
-  `wait::tests::prompt_is_the_last_argument_of_the_agent_command`. Not
-  checked with a real Claude Code or Codex session.
-- Track button on the tool stripes opens and hides the Agent track page;
-  saved preferences get the left pin one time (unit test
-  `track_stripe_button_shows_and_hides_the_agent_track_page`). Native
-  check in the isolated debug GUI with saved preferences from before the
-  button: Track shows on the left stripe, one click shows the page and a
-  second click shows the terminal again.
+  `wait::tests::prompt_is_the_last_argument_of_the_agent_command`.
+- Claude Code step with a prompt runs as `claude -p` (unit test
+  `claude_step_with_a_prompt_runs_without_its_interactive_screen`). Live
+  check with a real Claude Code session in a terminal of the isolated
+  daemon (`claude -p --settings <hooks of the debug hook program> '…'`):
+  the answer printed, the process ended, and `ctl wait --state any-stop`
+  gave `completed` from the Stop hook. Not checked: a full flow run with
+  a real agent, and Codex.
+- The Agent track is a workspace tab (`DocumentKind::Track`, layout
+  v15): it round-trips, a second open shows the same tab, and layout v16
+  is refused (unit tests). The Track stripe button opens it and changes
+  no sidebar; saved preferences get the left pin one time. Native check
+  in the isolated debug GUI: the Track button opened the "Agent track"
+  tab with the run's lane, and the tab stayed in the tab strip after a
+  click on a terminal tab.
 
 ## Flow gate options, branches and loops — 2026-11-19
 

@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- A flow step's `prompt` is now the last argument of its command (`claude "…"`), so the agent starts with the prompt immediately and its terminal stays interactive. Before, the prompt was typed only after the agent's first hook report. The command must take the prompt as its last argument (Claude Code and Codex do).
-- The Agent track has a Track button on the tool stripes (pinned on the left stripe). A click shows the page; a second click shows the workspace again.
+- A flow step's `prompt` is now the last argument of its command, so the agent starts with the prompt immediately. Before, the prompt was typed only after the agent's first hook report. The command must take the prompt as its last argument (Claude Code and Codex do).
+- A Claude Code flow step with a `prompt` runs without its interactive screen (`claude -p "…"`): it does the prompt and ends. It cannot ask for a permission there, so give the permissions in the step's command (for example `claude --permission-mode acceptEdits`) or in the Claude Code settings. A step without a `prompt` stays interactive.
+- The Agent track is now a workspace tab: it stays open when you go to another tab, and you can split it beside terminals. The tool stripes have a Track button (pinned on the left stripe) that opens or shows it.
 - Narrow Settings show one Section menu above the form in place of the wrapped section tabs.
 - Settings search never shows a section heading without a matching row. "font size" now finds Appearance → Interface size, and Interface size no longer hides when the search misses Density.
 - Git panel: when something is staged but Commit cannot run, the readiness line says why (for example "Write a commit message").
