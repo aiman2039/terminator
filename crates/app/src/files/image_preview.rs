@@ -3,8 +3,12 @@ use anyhow::{Context, Result, ensure};
 use eframe::egui::{self, ColorImage, TextureHandle};
 use std::{io::Cursor, path::Path};
 
-const MAX_FILE: u64 = 32 * 1024 * 1024;
-const MAX_PIXELS: u64 = 16 * 1024 * 1024;
+// The limits stop a small file that declares a very large image. They are
+// high because the preview is scaled down to `MAX_PREVIEW_SIDE`.
+const MAX_FILE: u64 = 256 * 1024 * 1024;
+const MAX_PIXELS: u64 = 128 * 1024 * 1024;
+/// Most memory the decoder can allocate for one image.
+const MAX_ALLOC: u64 = 768 * 1024 * 1024;
 const MAX_SIDE: u32 = 16384;
 const MAX_PREVIEW_SIDE: u32 = 4096;
 
@@ -36,7 +40,7 @@ pub fn read(
     let bytes = terminator_core::async_service::read_chunks(file, limit, cancel)?;
     ensure!(
         bytes.len() as u64 <= MAX_FILE,
-        "Image exceeds the 32 MiB file limit"
+        "Image exceeds the 256 MiB file limit"
     );
     Ok(bytes)
 }
@@ -117,7 +121,7 @@ fn raster(bytes: &[u8]) -> Result<image::DynamicImage> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
-    limits.max_alloc = Some(128 * 1024 * 1024);
+    limits.max_alloc = Some(MAX_ALLOC);
     reader.limits(limits);
     let mut decoder = reader.into_decoder()?;
     let (width, height) = decoder.dimensions();
@@ -125,7 +129,7 @@ fn raster(bytes: &[u8]) -> Result<image::DynamicImage> {
         u64::from(width)
             .checked_mul(u64::from(height))
             .is_some_and(|pixels| pixels <= MAX_PIXELS),
-        "Image exceeds the 16 megapixel preview limit"
+        "Image exceeds the 128 megapixel preview limit"
     );
     let orientation = decoder.orientation()?;
     let mut image = image::DynamicImage::from_decoder(decoder)?;
@@ -302,7 +306,20 @@ mod tests {
         std::fs::write(&path, "not an image").unwrap();
         assert!(decode(&path).is_err());
         File::create(&path).unwrap().set_len(MAX_FILE + 1).unwrap();
-        assert!(decode(&path).unwrap_err().to_string().contains("32 MiB"));
+        assert!(decode(&path).unwrap_err().to_string().contains("256 MiB"));
+    }
+
+    #[test]
+    fn image_above_16_megapixels_shows_scaled_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.png");
+        // 24 megapixels, like a camera photo.
+        image::RgbImage::from_pixel(6000, 4000, image::Rgb([10, 20, 30]))
+            .save(&path)
+            .unwrap();
+        let shown = decode(&path).unwrap();
+        assert_eq!(shown.resolution()[0], MAX_PREVIEW_SIDE as usize);
+        assert!(shown.resolution()[1] <= MAX_PREVIEW_SIDE as usize);
     }
 
     #[test]
