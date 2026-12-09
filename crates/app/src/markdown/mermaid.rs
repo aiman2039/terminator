@@ -168,7 +168,7 @@ pub(super) fn render_fences_limited(text: &str, max_source: usize) -> Vec<Diagra
                     && !source.trim().is_empty()
                     && let Some(image) = cached_render(&renderer, (background, source), deadline)
                 {
-                    let bytes = image.pixels.len().saturating_mul(4);
+                    let bytes = image.pixels().len().saturating_mul(4);
                     if used_bytes.saturating_add(bytes) <= MAX_IMAGE_BYTES {
                         used_bytes = used_bytes.saturating_add(bytes);
                         diagrams.push(Diagram {
@@ -214,7 +214,7 @@ fn cached_render(
     while cache.len() > MAX_CACHED_DIAGRAMS
         || cache
             .iter()
-            .map(|(_, image)| image.pixels.len().saturating_mul(4))
+            .map(|(_, image)| image.pixels().len().saturating_mul(4))
             .sum::<usize>()
             > MAX_IMAGE_BYTES
     {
@@ -297,7 +297,7 @@ mod tests {
                 .get(diagrams[0].range.end..)
                 .is_some_and(|text| text.contains("[After](next.md)"))
         );
-        assert!(!diagrams[0].image.pixels.is_empty());
+        assert!(!diagrams[0].image.pixels().is_empty());
     }
 
     #[test]

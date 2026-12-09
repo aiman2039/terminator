@@ -3,8 +3,8 @@
 Source: https://github.com/lampsitter/egui_commonmark
 
 Version: crates.io `egui_commonmark` 0.25.0. Retains the MIT and Apache-2.0
-license files. The backend is crates.io `egui_commonmark_backend` 0.26.0
-with egui 0.37. The parser calls `viewer_cache` and the 0.26 `end` methods.
+license files. The backend is crates.io `egui_commonmark_backend` 0.27.0
+with egui 0.38 and egui_extras 0.38. The parser calls `viewer_cache` and the 0.26 `end` methods.
 Search-scroll arguments stay off. Split points use `SplitPoint`.
 
 Local change: table header and body cells use a wrapping row layout instead

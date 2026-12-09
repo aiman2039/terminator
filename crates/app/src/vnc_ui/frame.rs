@@ -132,8 +132,8 @@ impl App {
         if let Some((cursor, image)) = decoded.cursor
             && (entry.cursor_signature.as_ref() != Some(&cursor.rgba)
                 || entry.cursor_hotspot != [cursor.x, cursor.y]
-                || image.as_ref().map(|i| i.size)
-                    != entry.cursor_texture.as_ref().map(TextureHandle::size))
+                || image.as_ref().map(|i| i.resolution())
+                    != entry.cursor_texture.as_ref().map(TextureHandle::resolution))
         {
             entry.cursor_signature = Some(cursor.rgba);
             entry.cursor_hotspot = [cursor.x, cursor.y];
@@ -169,7 +169,7 @@ impl App {
                         <= frame_size[1];
                 if in_bounds
                     && let Some(texture) = entry.texture.as_mut()
-                    && texture.size() == frame_size
+                    && texture.resolution() == frame_size
                 {
                     texture.set_partial(
                         [usize::from(region.x), usize::from(region.y)],
@@ -224,7 +224,11 @@ fn apply_patches(
     if patches.is_empty() {
         return false;
     }
-    let Some(texture) = entry.texture.as_mut().filter(|t| t.size() == frame_size) else {
+    let Some(texture) = entry
+        .texture
+        .as_mut()
+        .filter(|t| t.resolution() == frame_size)
+    else {
         return false;
     };
     for (region, image) in patches {

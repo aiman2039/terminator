@@ -33,8 +33,8 @@ impl App {
             {
                 ui.weak(format!(
                     "{} × {} pixels",
-                    texture.size()[0],
-                    texture.size()[1]
+                    texture.resolution()[0],
+                    texture.resolution()[1]
                 ));
                 let fit_btn = appearance::sidebar_action(ui, "Maximize", "Fit to pane");
                 #[cfg(feature = "test-support")]
@@ -79,7 +79,12 @@ impl App {
         if fit {
             preview.scene = egui::Rect::NOTHING;
         }
-        if actual && let Some(size) = preview.texture.as_ref().map(egui::TextureHandle::size_vec2) {
+        if actual
+            && let Some(size) = preview
+                .texture
+                .as_ref()
+                .map(egui::TextureHandle::resolution_vec2)
+        {
             let center = size.to_pos2();
             preview.scene = egui::Rect::from_center_size(
                 egui::pos2(center.x * 0.5, center.y * 0.5),

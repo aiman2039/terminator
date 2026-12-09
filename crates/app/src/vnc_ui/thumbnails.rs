@@ -109,7 +109,7 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(texture.map(|t| t.size()), Some([4, 2]));
+        assert_eq!(texture.map(|t| t.resolution()), Some([4, 2]));
         assert!(cache.get(&ctx, "missing", None).is_none());
     }
 }

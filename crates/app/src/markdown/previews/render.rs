@@ -89,7 +89,7 @@ impl Preview {
     /// One diagram in a pan/zoom scene, with Fit and 100% like an image tab.
     /// `single` hides Back: the document has nothing else to go back to.
     fn diagram_view(&mut self, ui: &mut egui::Ui, texture: &egui::TextureHandle, single: bool) {
-        let size = texture.size_vec2();
+        let size = texture.resolution_vec2();
         let mut fit = false;
         let mut actual = false;
         let mut back = false;
@@ -103,8 +103,8 @@ impl Preview {
                 crate::appearance::sidebar_action(ui, "ZoomIn", "Actual size (100%)").clicked();
             ui.weak(format!(
                 "{} × {} pixels",
-                texture.size()[0],
-                texture.size()[1]
+                texture.resolution()[0],
+                texture.resolution()[1]
             ));
         });
         if back {

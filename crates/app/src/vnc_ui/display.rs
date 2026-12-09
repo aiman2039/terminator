@@ -23,9 +23,9 @@ pub(super) fn vnc_screen(input: VncScreenInput<'_>) -> VncScreenOutcome {
         .selected_monitor
         .and_then(|id| view.monitors.iter().find(|m| m.id == id))
         .cloned();
-    let geometry = ScreenGeometry::new(texture.size_vec2(), monitor.as_ref(), ui.available_size());
-    // Output area: scaled to the pane ("Fit"), or shown at actual pixel
-    // size inside scroll bars ("100%").
+    let size = texture.resolution_vec2();
+    let geometry = ScreenGeometry::new(size, monitor.as_ref(), ui.available_size());
+    // Output area: scaled to the pane ("Fit"), or actual pixels inside scroll bars ("100%").
     let scroll_output = egui::ScrollArea::both()
         .id_salt("vnc-screen")
         .auto_shrink([false, false])
@@ -226,7 +226,7 @@ impl ScreenPane<'_> {
             return;
         };
         let scale = image_rect.width() / self.geometry.tex_size.x;
-        let cursor_size = cursor.size_vec2();
+        let cursor_size = cursor.resolution_vec2();
         let size = egui::vec2(cursor_size.x * scale, cursor_size.y * scale);
         let min = egui::pos2(
             pos.x - f32::from(view.cursor_hotspot[0]) * scale,

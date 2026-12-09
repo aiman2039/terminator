@@ -97,14 +97,14 @@ impl ImageJob {
             .values()
             .filter_map(|e| e.result.as_ref())
             .filter_map(|r| r.as_ref().ok())
-            .map(|i| i.pixels.len().saturating_mul(4))
+            .map(|i| i.pixels().len().saturating_mul(4))
             .sum();
         if let Some(entry) = entries
             .get_mut(&self.target)
             .filter(|e| e.ticket == self.ticket)
         {
             entry.result = Some(result.and_then(|image| {
-                if used.saturating_add(image.pixels.len().saturating_mul(4)) > 64 * 1024 * 1024 {
+                if used.saturating_add(image.pixels().len().saturating_mul(4)) > 64 * 1024 * 1024 {
                     Err("Markdown images exceed the 64 MiB preview limit".into())
                 } else {
                     Ok(image)
@@ -214,7 +214,7 @@ impl ImageLoader for Images {
             .values()
             .filter_map(|v| v.result.as_ref())
             .filter_map(|r| r.as_ref().ok())
-            .map(|i| i.pixels.len().saturating_mul(4))
+            .map(|i| i.pixels().len().saturating_mul(4))
             .sum()
     }
     fn has_pending(&self) -> bool {
@@ -264,7 +264,7 @@ mod tests {
         let ImagePoll::Ready { image } = wait().unwrap() else {
             panic!("Image not decoded")
         };
-        assert_eq!(image.size, [12, 8]);
+        assert_eq!(image.resolution(), [12, 8]);
         assert_eq!(images.byte_size(), 12 * 8 * 4);
         std::fs::write(&path, "broken image").unwrap();
         images.clear(&ctx);

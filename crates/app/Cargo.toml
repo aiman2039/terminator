@@ -22,12 +22,12 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 libc.workspace = true
-eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "glow", "x11", "wayland", "accesskit", "system_fonts"] }
+eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "glow", "x11", "wayland", "accesskit", "system_fonts"] }
 # `experimental` exposes the widget style providers (`appearance::controls::rest_outline`).
 egui = { version = "0.38", default-features = false, features = ["experimental"] }
-egui-winit = { version = "0.37", default-features = false, optional = true }
+egui-winit = { version = "0.38", default-features = false, optional = true }
 egui_dock = { version = "0.21", features = ["serde"] }
-# Node graph canvas of the native flow editor (vendor/egui-snarl, egui 0.37).
+# Node graph canvas of the native flow editor (vendor/egui-snarl, egui 0.38).
 egui-snarl = "0.12"
 egui_term = { path = "../../vendor/egui_term" }
 open = "5"
@@ -35,8 +35,8 @@ rfd = "0.18"
 fs2 = "0.4"
 notify = "9"
 file-id = "0.2"
-resvg = { version = "0.45.1", default-features = false, features = ["text", "system-fonts", "raster-images"] }
-egui_extras = { version = "0.37", default-features = false, features = ["svg", "image"] }
+resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "raster-images"] }
+egui_extras = { version = "0.38", default-features = false, features = ["svg", "image"] }
 egui_commonmark = { version = "0.25", default-features = false, features = ["better_syntax_highlighting"] }
 merman = { version = "0.11", default-features = false, features = ["all-diagrams", "svg", "layout-cytoscape"] }
 pulldown-cmark = { version = "0.13", default-features = false }

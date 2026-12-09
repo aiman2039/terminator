@@ -58,7 +58,7 @@ version = "0.8.12"
 default-features = false
 
 [dependencies.egui]
-version = "0.37"
+version = "0.38"
 
 [dependencies.egui-scale]
 version = "0.6.1"

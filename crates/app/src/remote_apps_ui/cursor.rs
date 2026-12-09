@@ -49,7 +49,7 @@ impl CursorView {
             Shape::Hidden => ctx.set_cursor_icon(CursorIcon::None),
             Shape::Image { texture, hotspot } => {
                 ctx.set_cursor_icon(CursorIcon::None);
-                let size = texture.size_vec2() / scale;
+                let size = texture.resolution_vec2() / scale;
                 let rect = Rect::from_min_size(pos - *hotspot / scale, size);
                 let layer =
                     egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("remote-cursor"));

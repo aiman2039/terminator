@@ -180,7 +180,7 @@ impl Preview {
                     format!("Showing previous image: {error}"),
                 );
             }
-            let size = texture.size_vec2();
+            let size = texture.resolution_vec2();
             // The first async completion may arrive while the dock is being laid
             // out. Scene applies its transform before its own invalid-rect reset.
             if !self.scene.is_finite() || !self.scene.is_positive() {
@@ -290,15 +290,15 @@ mod tests {
         let pixels = image::RgbaImage::from_pixel(8, 4, image::Rgba([20, 40, 60, 128]));
         pixels.save(&path).unwrap();
         let decoded = decode(&path).unwrap();
-        assert_eq!(decoded.size, [8, 4]);
-        assert_eq!(decoded.pixels[0].a(), 128);
+        assert_eq!(decoded.resolution(), [8, 4]);
+        assert_eq!(decoded.pixels()[0].a(), 128);
         let large = dir.path().join("wide.png");
         image::RgbaImage::from_pixel(5000, 20, image::Rgba([1, 2, 3, 255]))
             .save(&large)
             .unwrap();
         let scaled = decode(&large).unwrap();
-        assert_eq!(scaled.size[0], MAX_PREVIEW_SIDE as usize);
-        assert!(scaled.size[1] <= 20 && scaled.size[1] >= 15);
+        assert_eq!(scaled.resolution()[0], MAX_PREVIEW_SIDE as usize);
+        assert!(scaled.resolution()[1] <= 20 && scaled.resolution()[1] >= 15);
         std::fs::write(&path, "not an image").unwrap();
         assert!(decode(&path).is_err());
         File::create(&path).unwrap().set_len(MAX_FILE + 1).unwrap();
@@ -312,14 +312,14 @@ mod tests {
         image::RgbaImage::from_pixel(64, 32, image::Rgba([9, 8, 7, 255]))
             .save(&small)
             .unwrap();
-        assert_eq!(decode(&small).unwrap().size, [64, 32]);
+        assert_eq!(decode(&small).unwrap().resolution(), [64, 32]);
         let tall = dir.path().join("tall.png");
         image::RgbaImage::from_pixel(20, 5000, image::Rgba([4, 5, 6, 255]))
             .save(&tall)
             .unwrap();
         let scaled = decode(&tall).unwrap();
-        assert_eq!(scaled.size[1], MAX_PREVIEW_SIDE as usize);
-        assert!(scaled.size[0] <= 20 && scaled.size[0] >= 15);
+        assert_eq!(scaled.resolution()[1], MAX_PREVIEW_SIDE as usize);
+        assert!(scaled.resolution()[0] <= 20 && scaled.resolution()[0] >= 15);
     }
     #[test]
     fn svg_renders_bounded_embedded_png_and_rejects_external_references() {
@@ -331,7 +331,8 @@ mod tests {
         raster.write_to(&mut png, image::ImageFormat::Png).unwrap();
         std::fs::write(&path,format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><image width="32" height="32" href="data:image/png;base64,{}"/></svg>"#,STANDARD.encode(png.into_inner()))).unwrap();
         let decoded = decode(&path).unwrap();
-        let center = decoded.pixels[decoded.size[0] * decoded.size[1] / 2 + decoded.size[0] / 2];
+        let center = decoded.pixels()
+            [decoded.resolution()[0] * decoded.resolution()[1] / 2 + decoded.resolution()[0] / 2];
         assert!(
             center.r() > 150 && center.a() == 255,
             "Embedded image was omitted"
@@ -344,7 +345,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("preview.svg");
         std::fs::write(&path, r#"<svg xmlns="http://www.w3.org/2000/svg" width="100000" height="50000"><rect width="100000" height="50000" fill="red"/></svg>"#).unwrap();
-        assert_eq!(decode(&path).unwrap().size, [2048, 1024]);
+        assert_eq!(decode(&path).unwrap().resolution(), [2048, 1024]);
         assert!(supported(Path::new("file.JpEg")));
         assert!(!supported(Path::new("file.rs")));
     }

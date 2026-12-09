@@ -2,7 +2,7 @@
 
 Vendored crates.io egui-snarl 0.12.0, retaining the upstream MIT and
 Apache-2.0 license files. Upstream (also its `main` branch on 2026-11-18)
-depends on egui 0.36; Terminator uses egui 0.37.
+depends on egui 0.36; Terminator uses egui 0.38.
 
 Changes:
 

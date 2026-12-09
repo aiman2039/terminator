@@ -198,7 +198,7 @@ fn paint_thumbnail(
         .rect_filled(thumb, 4.0, visuals.extreme_bg_color);
     match texture {
         Some(texture) => {
-            let fitted = fit_rect(thumb, texture.size_vec2());
+            let fitted = fit_rect(thumb, texture.resolution_vec2());
             egui::Image::new((texture.id(), fitted.size())).paint_at(ui, fitted);
         }
         None => appearance::paint_centered_icon(appearance::PaintCenteredIconInput {

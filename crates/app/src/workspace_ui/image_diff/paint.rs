@@ -131,7 +131,12 @@ fn side(ui: &egui::Ui, rect: egui::Rect, texture: Option<&TextureHandle>) {
         egui::StrokeKind::Inside,
     );
     if let Some(texture) = texture {
-        paint(ui, (rect, fit(rect, texture.size_vec2())), texture, 1.0);
+        paint(
+            ui,
+            (rect, fit(rect, texture.resolution_vec2())),
+            texture,
+            1.0,
+        );
     } else {
         ui.painter().text(
             rect.center(),
@@ -148,7 +153,7 @@ fn shared_frame(canvas: egui::Rect, sides: [Option<&TextureHandle>; 2]) -> egui:
     let size = sides
         .iter()
         .flatten()
-        .map(|texture| texture.size_vec2())
+        .map(|texture| texture.resolution_vec2())
         .fold(egui::Vec2::ZERO, egui::Vec2::max);
     fit(canvas, size)
 }

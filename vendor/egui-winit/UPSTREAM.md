@@ -1,7 +1,17 @@
 Vendored egui-winit from https://github.com/emilk/egui at
 4c1f2fae95475a40e524884ebb298bcb1714b08e (crates/egui-winit), originally 0.36.1.
-The package version is 0.37.0 so it matches eframe 0.37. MIT and Apache-2.0
+The package version is 0.38.0 so it matches eframe 0.38. MIT and Apache-2.0
 licenses retained. Cargo.toml is the published crate manifest.
+
+## egui 0.38 (2026-12-09)
+
+Applied the upstream egui-winit 0.37.0 → 0.38.0 source diff: IME cursor area
+(`ime_cursor_rect_px`, now from `IMEOutput::cursor_rect`) is resent only when
+it changed or the IME may have lost it (focus gained, `Ime::Enabled`,
+`set_ime_allowed`); `WindowEvent::Moved` no longer repaints;
+`monitor_refresh_rate` is filled; `embedded_views` is ignored in
+`handle_platform_output`; `ColorImage::pixels()` replaces the private field.
+The local patches below are unchanged.
 
 ## Viewport window handles (2026-11-17)
 
