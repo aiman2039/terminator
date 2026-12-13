@@ -24,7 +24,7 @@ use crate::{
 };
 pub(crate) use card::{attention_card, attention_card_in};
 use eframe::egui::{self, Color32};
-pub(crate) use terminal_card::{TerminalCard, terminal_card};
+pub(crate) use terminal_card::{TerminalCard, terminal_card, terminal_notice_kind};
 use terminator_core::appearance::AppearanceConfig;
 use terminator_core::{AgentState, Notification, Session, now};
 pub(crate) use triage::{InboxFilter, SNOOZE_CHOICES, Triage, TriageUndo};

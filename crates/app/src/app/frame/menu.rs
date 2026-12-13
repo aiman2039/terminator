@@ -38,7 +38,7 @@ impl App {
     pub(crate) fn focus_status_notice(&mut self, ctx: &egui::Context, id: &str) {
         Self::focus_window_from_menu(ctx);
         self.open_agents_inbox();
-        self.go_notice(id.to_owned());
+        self.go_notice(id.to_owned(), true);
         self.detail = None;
     }
     /// The status menu items, only when they may differ from the ones last

@@ -31,7 +31,7 @@ mod sidebar_tests;
 
 pub(crate) use attention::{
     AttentionAction, AttentionCard, NoticeGroup, Triage, attention_card, group_notices,
-    notice_pending, notice_rank, notice_waiting, state_color,
+    notice_pending, notice_rank, notice_waiting, state_color, terminal_notice_kind,
 };
 pub(crate) use explorer::ExplorerReveal;
 pub(crate) use explorer_prompts::{GitConfirm, NameFilterState, PendingGitConfirm};

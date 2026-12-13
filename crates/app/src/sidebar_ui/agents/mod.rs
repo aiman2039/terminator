@@ -15,7 +15,7 @@ use crate::{
     settings_ui::SettingsSection,
 };
 use eframe::egui::{self};
-use terminator_core::{Request, Session, TERMINAL_NOTICES_CAPABILITY, now};
+use terminator_core::{Session, TERMINAL_NOTICES_CAPABILITY, now};
 
 /// How one notice group card is drawn.
 struct NoticeCardInput<'a> {
@@ -315,10 +315,15 @@ impl App {
             rect
         });
         match action {
-            AttentionAction::Go => self.go_session(&notice.session_id),
-            AttentionAction::Dismiss => self.send(Request::DismissTerminalNotice {
-                id: notice.id.clone(),
-            }),
+            AttentionAction::Go => {
+                self.go_session(&notice.session_id);
+                if self.active_session.as_ref() == Some(&notice.session_id) {
+                    self.dismiss_terminal_reports(&notice.session_id, Some(notice));
+                }
+            }
+            AttentionAction::Dismiss => {
+                self.dismiss_terminal_reports(&notice.session_id, Some(notice))
+            }
             _ => {}
         }
     }

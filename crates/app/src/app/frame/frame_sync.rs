@@ -104,16 +104,25 @@ impl App {
     /// that already has focus in a focused window is cleared: `Focus` is
     /// sent again once per newest notice. Focus changes keep their own send.
     pub(crate) fn clear_focused_terminal_notices(&mut self, window_focused: impl FnOnce() -> bool) {
-        if self.state.settings.dismissal != terminator_core::Dismissal::OnFocus
-            || self.active_session != self.last_focus
-            || !window_focused()
+        if self.state.settings.dismissal != terminator_core::Dismissal::OnFocus || !window_focused()
         {
             return;
+        }
+        let index = self.sidebar_index();
+        if let Some(report) = index.terminal_pending.iter().find(|n| {
+            Some(&n.session_id) == self.active_session.as_ref()
+                && crate::sidebar_ui::terminal_notice_kind(&n.title)
+                    .program
+                    .is_some()
+        }) {
+            self.dismiss_terminal_reports(&report.session_id, None);
         }
         let Some(session) = self.active_session.as_deref() else {
             return;
         };
-        let index = self.sidebar_index();
+        if self.active_session != self.last_focus {
+            return;
+        }
         let newest = index
             .pending_groups
             .iter()

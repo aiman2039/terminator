@@ -2,7 +2,7 @@
 use super::{Index, Stamp};
 use crate::{
     App, daemon_connection,
-    sidebar_ui::{group_notices, notice_rank},
+    sidebar_ui::{group_notices, notice_rank, terminal_notice_kind},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -13,6 +13,45 @@ use terminator_core::{
 };
 
 impl App {
+    /// Program status reports are terminal notices, outside the daemon's
+    /// hook notification focus handling. Keep other terminal alerts separate.
+    pub(crate) fn dismiss_terminal_reports(
+        &mut self,
+        session: &str,
+        card: Option<&TerminalNotice>,
+    ) {
+        if !self
+            .state
+            .capabilities
+            .iter()
+            .any(|c| c == terminator_core::TERMINAL_NOTICES_CAPABILITY)
+        {
+            return;
+        }
+        let program = card.and_then(|n| terminal_notice_kind(&n.title).program);
+        let mut ids = Vec::new();
+        for notice in &mut self.state.terminal_notices {
+            if notice.dismissed || notice.session_id != session {
+                continue;
+            }
+            let source = terminal_notice_kind(&notice.title).program;
+            let matches = match card {
+                None => source.is_some(),
+                Some(row) => row.id == notice.id || (program.is_some() && source == program),
+            };
+            if matches {
+                notice.dismissed = true;
+                ids.push(notice.id.clone());
+            }
+        }
+        if !ids.is_empty() {
+            self.sidebar_cache.get_mut().stamp = None;
+            for id in ids {
+                self.send(terminator_core::Request::DismissTerminalNotice { id });
+            }
+        }
+    }
+
     pub(crate) fn sidebar_index_at(&self, moment: u64) -> Arc<Index> {
         let stamp = self.sidebar_stamp(moment);
         if self.sidebar_cache.borrow().stamp.as_ref() == Some(&stamp) {
@@ -189,6 +228,14 @@ impl Index {
             }
         }
         self.terminal_pending.reverse();
+        // Reports arrive in append order. A later status replaces an
+        // earlier one from the same program in the same terminal.
+        let mut seen = HashSet::new();
+        self.terminal_pending.retain(|n| {
+            terminal_notice_kind(&n.title)
+                .program
+                .is_none_or(|program| seen.insert((n.session_id.clone(), program.to_owned())))
+        });
     }
 
     fn add_worktree_children(&mut self, state: &State) {

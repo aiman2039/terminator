@@ -483,6 +483,68 @@ fn resolved_waiting_notice_is_not_listed() {
 }
 
 #[test]
+fn program_reports_group_by_terminal_and_program_and_clear_on_focus() {
+    let (mut app, _ctx, _dir) = fixture();
+    let (jobs, requests) = std::sync::mpsc::channel();
+    app.jobs = jobs.into();
+    app.state
+        .capabilities
+        .push(terminator_core::TERMINAL_NOTICES_CAPABILITY.into());
+    app.state.sessions = vec![
+        session_fixture("a", SessionKind::Shell),
+        session_fixture("b", SessionKind::Shell),
+    ];
+    let report = |id: &str, session: &str, title: &str| TerminalNotice {
+        id: id.into(),
+        session_id: session.into(),
+        title: title.into(),
+        body: String::new(),
+        created: 1,
+        dismissed: false,
+    };
+    app.state.terminal_notices = vec![
+        report("old", "a", "codex is waiting (permission)"),
+        report("new", "a", "codex is done"),
+        report("other", "b", "codex is done"),
+        report("bell", "a", "Terminal"),
+        report("claude", "a", "claude-code is done"),
+    ];
+    let index = app.sidebar_index();
+    assert_eq!(
+        index
+            .terminal_pending
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect::<Vec<_>>(),
+        ["claude", "bell", "other", "new"]
+    );
+    app.active_session = Some("a".into());
+    app.state.settings.dismissal = Dismissal::Manual;
+    app.clear_focused_terminal_notices(|| true);
+    app.state.settings.dismissal = Dismissal::OnFocus;
+    app.clear_focused_terminal_notices(|| false);
+    assert!(requests.try_recv().is_err());
+    app.dismiss_terminal_reports("a", index.terminal_pending.last());
+    assert_eq!(app.sidebar_index().terminal_pending.len(), 3);
+    app.clear_focused_terminal_notices(|| true);
+    app.clear_focused_terminal_notices(|| true);
+    assert_eq!(app.sidebar_index().terminal_pending.len(), 2);
+    let ids = requests
+        .try_iter()
+        .filter_map(|job| {
+            if let Job::Control(request, _) = job
+                && let Request::DismissTerminalNotice { id } = *request
+            {
+                Some(id)
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(ids, ["old", "new", "claude"]);
+}
+
+#[test]
 #[cfg(feature = "test-support")]
 fn agents_inbox_lists_terminal_notices() {
     let (mut app, ctx, _dir) = fixture();
@@ -498,6 +560,13 @@ fn agents_inbox_lists_terminal_notices() {
     render_agents(&mut app, &ctx, vec![]);
     assert!(agent_target(&ctx, "terminal-row:live-shell").is_some());
     assert!(agent_target(&ctx, "terminal-go:live-shell").is_some());
+    app.state.settings.dismissal = Dismissal::Manual;
+    app.state
+        .capabilities
+        .push(terminator_core::TERMINAL_NOTICES_CAPABILITY.into());
+    click_agent_target(&mut app, &ctx, "terminal-go:live-shell");
+    assert_eq!(app.active_session.as_deref(), Some("live-shell"));
+    assert!(app.state.terminal_notices[0].dismissed);
 }
 
 #[test]
@@ -576,7 +645,6 @@ fn agents_inbox_go_focuses_session_and_dismiss_hides_card() {
     app.jobs = jobs.into();
     app.apply_notice_action("wait".into(), AttentionAction::Go);
     assert_eq!(app.active_session.as_deref(), Some("live-shell"));
-    app.apply_notice_action("wait".into(), AttentionAction::Dismiss);
     assert!(
         app.state
             .notifications
@@ -800,7 +868,7 @@ fn status_menu_and_badge_show_one_entry_per_session() {
 
 #[test]
 #[cfg(feature = "test-support")]
-fn go_marks_every_notice_of_the_session_read() {
+fn go_reads_and_dismisses_every_notice_of_the_session() {
     let (mut app, _ctx, _dir, received) = waiting_inbox();
     two_notices_from_one_session(&mut app);
     app.state.settings.dismissal = Dismissal::OnResolve;
@@ -810,7 +878,7 @@ fn go_marks_every_notice_of_the_session_read() {
         app.state
             .notifications
             .iter()
-            .all(|n| n.read && !n.dismissed)
+            .all(|n| n.read && n.dismissed)
     );
     let reads = control_actions(&received)
         .into_iter()
@@ -1264,13 +1332,13 @@ fn go_with_dismissal(dismissal: Dismissal, triage: bool) -> (App, Vec<String>) {
 
 #[test]
 #[cfg(feature = "test-support")]
-fn go_marks_notice_read_without_dismissing_under_on_resolve() {
+fn go_dismisses_even_when_automatic_focus_dismissal_is_off() {
     for dismissal in [Dismissal::OnResolve, Dismissal::Manual] {
         let (app, actions) = go_with_dismissal(dismissal, true);
         let notice = &app.state.notifications[0];
-        assert!(notice.read && !notice.dismissed && !notice.resolved);
+        assert!(notice.read && notice.dismissed && !notice.resolved);
         assert!(actions.iter().any(|a| a == "read"));
-        assert!(!actions.iter().any(|a| a == "dismiss"));
+        assert!(actions.iter().any(|a| a == "dismiss"));
         assert_eq!(app.active_session.as_deref(), Some("live-shell"));
     }
 }
