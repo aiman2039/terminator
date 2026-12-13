@@ -3,15 +3,21 @@
 //! closes. The Flows tool window and the Agent track show the run from its
 //! state files, and Cancel there stops it.
 use std::path::{Path, PathBuf};
+#[cfg(any(not(test), unix))]
 use std::process::{Child, Command, Stdio};
+#[cfg(any(not(test), unix))]
 use std::time::{Duration, Instant};
+#[cfg(any(not(test), unix))]
 use terminator_core::flow::{RUN_DIR, STATE_FILE};
 
 /// The folder in the data folder with the output of runners that did not
 /// start a run.
+#[cfg(any(not(test), unix))]
 const LOGS: &str = "flow-logs";
 /// How long a runner has to make its run folder.
+#[cfg(any(not(test), unix))]
 const START_WAIT: Duration = Duration::from_secs(15);
+#[cfg(any(not(test), unix))]
 const POLL: Duration = Duration::from_millis(100);
 
 /// One runner to start: the helper program, its arguments, the project
@@ -54,6 +60,7 @@ pub(crate) fn runner_args(
 /// file. A runner that ends before that gives the last line of its output
 /// as the error (for example a flow file that is refused). Blocking. The
 /// caller waits for the process that this gives, so it leaves no zombie.
+#[cfg(any(not(test), unix))]
 pub(crate) fn start(launch: &Launch, data: &Path) -> Result<Child, String> {
     let logs = data.join(LOGS);
     std::fs::create_dir_all(&logs).map_err(|error| error.to_string())?;

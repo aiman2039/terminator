@@ -153,7 +153,7 @@ fn launch() -> Result<Fixture> {
             .into_owned(),
     );
     h.setup()?;
-    // Keep the pending event through navigation so this fixture can test resolve updates.
+    // Only explicit Go should dismiss the first request.
     h.update_settings(|settings| {
         settings.insert("dismissal".into(), json!("Manual"));
         // The top attention bar records `attention`. Side mode hides that bar.
@@ -257,26 +257,35 @@ impl Fixture {
                 })
             },
         )?;
-        // Navigation must not clear the observed waiting state.
+        // Go dismisses the notice but leaves the agent waiting.
         h.wait(
             |s| {
                 s.get("agents")
                     .and_then(|agents| agents.get(0))
                     .and_then(|agent| agent.get("state"))
                     .is_some_and(|state| state == "waiting_permission")
+                    && s.pointer("/notifications/0/dismissed") == Some(&Value::Bool(true))
             },
             5,
         )?;
+        // Exercise the badge and resolution with a fresh permission request.
+        let next = self.follow_up("bell-waiting-again", "waiting_permission", 2)?;
+        h.rpc(json!({"Hook":next}))?;
         Ok(())
     }
-    fn running(&self, o: &Options) -> Result<()> {
-        let mut running = self.event.clone();
-        let running_object = running
+    fn follow_up(&self, event_id: &str, state: &str, sequence: u64) -> Result<Value> {
+        let mut event = self.event.clone();
+        let fields = event
             .as_object_mut()
             .ok_or_else(|| anyhow::anyhow!("hook event is not an object"))?;
-        running_object.insert("event_id".into(), json!("bell-running"));
-        running_object.insert("state".into(), json!("running"));
-        running_object.insert("sequence".into(), json!(2));
+        fields.insert("event_id".into(), json!(event_id));
+        fields.insert("state".into(), json!(state));
+        fields.insert("sequence".into(), json!(sequence));
+        fields.insert("request_id".into(), json!("bell-request-2"));
+        Ok(event)
+    }
+    fn running(&self, o: &Options) -> Result<()> {
+        let running = self.follow_up("bell-running", "running", 3)?;
         capture(
             CaptureInput {
                 h: &self.h,

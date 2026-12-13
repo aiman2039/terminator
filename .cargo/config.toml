@@ -1,5 +1,7 @@
 [alias]
 xtask = "run --locked --package xtask --"
+# Local GUI build with Glow and browser tabs. Standard builds keep WGPU.
+build-glow = "build --locked -p terminator --no-default-features --features webview"
 
 # Do not pass -Wl,-no_compact_unwind on Apple targets.
 # macOS libunwind needs the compact unwind table. Without it, catch_unwind

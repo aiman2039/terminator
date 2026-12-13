@@ -64,19 +64,17 @@ jobs:
             libasound2-dev libwebkit2gtk-4.1-dev
       # Editor and upgrade fixtures spawn Neovim; the image has none.
       # Pinned download like the native-gui job, not a floating winget install.
-      # GitHub release downloads sometimes time out; retry once.
-      - uses: rhysd/action-setup-vim@v1
-        id: nvim
+      # Windows runners can lack the unzip executable used by setup-vim.
+      - name: Install Neovim
         if: runner.os == 'Windows'
-        continue-on-error: true
-        with:
-          neovim: true
-          version: v0.11.6
-      - uses: rhysd/action-setup-vim@v1
-        if: runner.os == 'Windows' && steps.nvim.outcome == 'failure'
-        with:
-          neovim: true
-          version: v0.11.6
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'nvim-win64.zip'
+          Invoke-WebRequest -Uri 'https://github.com/neovim/neovim/releases/download/v0.11.6/nvim-win64.zip' -OutFile $zip -MaximumRetryCount 2
+          Expand-Archive -LiteralPath $zip -DestinationPath $env:RUNNER_TEMP
+          $bin = Join-Path $env:RUNNER_TEMP 'nvim-win64\bin'
+          & (Join-Path $bin 'nvim.exe') --version
+          $bin >> $env:GITHUB_PATH
       # Windows: build on a ReFS Dev Drive. Defender scans it less, so
       # compile and link writes are faster. Only the target dir moves.
       - uses: samypr100/setup-dev-drive@v3
