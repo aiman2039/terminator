@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 #[cfg(any(not(test), unix))]
 use std::process::{Child, Command, Stdio};
-#[cfg(any(not(test), unix))]
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 #[cfg(any(not(test), unix))]
 use terminator_core::flow::{RUN_DIR, STATE_FILE};
@@ -28,6 +28,44 @@ pub(crate) struct Launch {
     pub(crate) args: Vec<String>,
     pub(crate) root: PathBuf,
     pub(crate) run: String,
+}
+
+pub(super) struct Pending {
+    pub(super) run: String,
+    since: Instant,
+    result: Option<Receiver<Result<(), String>>>,
+}
+
+impl Pending {
+    pub(super) fn new(run: String, result: Receiver<Result<(), String>>) -> Self {
+        Self {
+            run,
+            since: Instant::now(),
+            result: Some(result),
+        }
+    }
+
+    /// A successful spawn still waits for the first read of this exact run.
+    pub(super) fn waiting(&mut self, runs: &[super::Run]) -> Result<bool, String> {
+        if let Some(rx) = &self.result {
+            match rx.try_recv() {
+                Ok(Err(error)) => return Err(error),
+                Ok(Ok(())) => self.result = None,
+                Err(TryRecvError::Disconnected) => return Err("The flow launcher stopped.".into()),
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        if runs
+            .iter()
+            .any(|run| run.dir.file_name() == Some(self.run.as_ref()))
+        {
+            return Ok(false);
+        }
+        if self.since.elapsed() > Duration::from_secs(30) {
+            return Err(format!("Could not read the state of run {}.", self.run));
+        }
+        Ok(true)
+    }
 }
 
 /// The runner's arguments: the daemon's folders, the run name, the project

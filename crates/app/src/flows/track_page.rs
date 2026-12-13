@@ -298,7 +298,7 @@ impl App {
     }
 
     /// The newest events of a run, from its `events.jsonl`.
-    fn track_events(&self, ui: &mut egui::Ui, run: &Run) {
+    pub(super) fn track_events(&self, ui: &mut egui::Ui, run: &Run) {
         let events = self
             .flows
             .events

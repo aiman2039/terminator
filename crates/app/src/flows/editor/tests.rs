@@ -460,16 +460,19 @@ fn banner_says_starting_after_run_and_an_ended_run_banner_can_be_hidden() {
     };
 
     // After a Run click, an older run of the flow is not shown as the news.
-    app.flows.starting = Some(Starting::now(&path));
+    let loaded = crate::flows::load_flows("p".into(), project.path().into());
+    assert!(app.run_flow(&loaded, "build"));
+    assert!(!app.run_flow(&loaded, "build"));
+    let id = app.flows.launched[0].run.clone();
     let text = show(&mut app, vec![run("Build-100", true)]);
     assert_eq!(count(&text, "Starting the run…"), 1, "{text:?}");
     assert_eq!(count(&text, "Stopped"), 0, "{text:?}");
 
-    // The run of that click shows: its folder name ends with a later second.
-    let text = show(&mut app, vec![run("Build-99999999999", false)]);
+    // Only the exact run of this click ends the pending state.
+    let text = show(&mut app, vec![run(&id, false)]);
     assert_eq!(count(&text, "Starting the run…"), 0, "{text:?}");
     assert_eq!(count(&text, "Running"), 1, "{text:?}");
-    assert!(app.flows.starting.is_none());
+    assert!(app.flows.starting.is_empty());
 
     // An ended run's banner goes away when the user closes it; a newer run
     // has its own banner.
@@ -569,63 +572,6 @@ fn cards_show_only_the_runs_of_their_own_flow_file() {
     let text = show(&mut app, vec![run("build", true)]);
     assert_eq!(count(&text, "Approve"), 0, "{text:?}");
     assert_eq!(count(&text, "Runner gone"), 1, "{text:?}");
-
-    // Only this flow's step terminals keep the app on its editor.
-    let mut other = run("copy", false);
-    other.state.steps.get_mut("one").unwrap().session = Some("s1".into());
-    let mut own = run("build", false);
-    own.state.steps.get_mut("one").unwrap().session = Some("s2".into());
-    let mut elsewhere = run("build", false);
-    elsewhere.state.project = "other".into();
-    elsewhere.state.steps.get_mut("one").unwrap().session = Some("s3".into());
-    let runs = [other, own, elsewhere];
-    assert_eq!(super::stay::step_sessions(&runs, "p", "build"), 1);
-}
-
-#[test]
-fn run_keeps_the_app_on_the_editor_until_the_user_goes_away() {
-    let project = project_with_flows();
-    let (mut app, _received, _data) = app_with_project(project.path());
-    let path = flow_path(project.path(), "build");
-    let stay = |app: &App| {
-        app.flows
-            .stay
-            .as_ref()
-            .map(|stay| (stay.pending, stay.sessions))
-    };
-
-    // The editor is in view: nothing to do.
-    app.flows.stay = Some(Stay::after_run(&path));
-    app.flows.begin_frame();
-    app.flows.mark_visible(&path);
-    app.flow_editors_end_frame();
-    assert_eq!(stay(&app), Some((true, Some(0))));
-
-    // Another tab took the focus with no new step terminal (the user went
-    // there): the editor waits a moment for a late read, and takes nothing.
-    app.flows.stay.as_mut().unwrap().pending = false;
-    app.flows.begin_frame();
-    app.flow_editors_end_frame();
-    assert_eq!(stay(&app), Some((false, Some(0))));
-    assert!(app.flows.stay.as_ref().unwrap().away.is_some());
-    app.flows.stay.as_mut().unwrap().away =
-        Instant::now().checked_sub(STAY_GRACE.saturating_mul(2));
-    app.flows.begin_frame();
-    app.flow_editors_end_frame();
-    assert_eq!(stay(&app), None);
-
-    // Just after Run the editor's tab comes back. Here the editor has no
-    // tab yet (it opens with the run), so the wait continues a moment,
-    // then ends.
-    app.flows.stay = Some(Stay::after_run(&path));
-    app.flows.begin_frame();
-    app.flow_editors_end_frame();
-    assert_eq!(stay(&app), Some((true, Some(0))));
-    app.flows.stay.as_mut().unwrap().away =
-        Instant::now().checked_sub(STAY_GRACE.saturating_mul(2));
-    app.flows.begin_frame();
-    app.flow_editors_end_frame();
-    assert_eq!(stay(&app), None);
 }
 
 #[test]
@@ -636,7 +582,7 @@ fn run_starts_the_runner_in_the_background_with_no_terminal() {
     let ctx = egui::Context::default();
     app.answer_task_trust(project.path(), true);
     let loaded = crate::flows::load_flows("p".into(), project.path().into());
-    assert!(app.run_flow_in_editor(&loaded, "build"));
+    assert!(app.run_flow(&loaded, "build"));
     assert!(
         !received
             .try_iter()
@@ -645,10 +591,11 @@ fn run_starts_the_runner_in_the_background_with_no_terminal() {
     );
     assert!(app.post_create.by_tab.is_empty(), "nothing is typed");
     assert_eq!(app.flows.launched.len(), 1, "one runner process");
-    // The editor's tab opens and shows the run.
     drain_updates(&mut app, &ctx);
-    assert!(app.layouts.contains_key("p"), "the editor's tab");
-    assert!(app.flows.stay.is_some());
+    let run = &app.flows.launched[0].run;
+    assert!(app.open_tabs().any(
+        |(_, tab)| matches!(tab,Tab::Document {kind:DocumentKind::Run,path} if path.ends_with(run))
+    ));
 }
 
 #[test]
@@ -740,11 +687,10 @@ fn run_from_the_flows_window_waits_for_unsaved_editor_content() {
 
     // Content that is not saved: no terminal, the editor's tab and a note.
     ready(&mut app, &path).title = "Build 2".into();
-    app.flows.starting = None;
-    assert!(!app.run_flow_in_editor(&loaded, "build"));
+    assert!(!app.run_flow(&loaded, "build"));
     assert!(app.flows.launched.is_empty(), "the run does not start");
     assert!(app.post_create.by_tab.is_empty());
-    assert!(app.flows.stay.is_none() && app.flows.starting.is_none());
+    assert!(app.flows.starting.is_empty());
     assert_eq!(
         app.info.as_deref(),
         Some("The flow build has changes that are not saved. Save it, then run.")
@@ -756,7 +702,7 @@ fn run_from_the_flows_window_waits_for_unsaved_editor_content() {
     // A moved card alone does not stop the run.
     ready(&mut app, &path).title = "Build".into();
     move_card(&mut app, &path, egui::vec2(60.0, 0.0));
-    assert!(app.run_flow_in_editor(&loaded, "build"));
+    assert!(app.run_flow(&loaded, "build"));
     assert_eq!(app.flows.launched.len(), 1, "the runner starts");
 }
 

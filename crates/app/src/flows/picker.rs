@@ -7,11 +7,28 @@ use super::panel::{Act, ROW_HEIGHT, section_title};
 use super::status::Tone;
 use crate::*;
 
+fn run_refusal(valid: bool, trusted: bool, busy: bool) -> Option<&'static str> {
+    if !valid {
+        Some("Correct the flow first")
+    } else if !trusted {
+        Some("Trust the project first")
+    } else if busy {
+        Some("This flow is starting or running.")
+    } else {
+        None
+    }
+}
+
 impl App {
     /// The tool window's flow files: Edit and Run on each, the trust
     /// question inline above them, and New flow. A broken file shows red
     /// with its error.
-    pub(super) fn flow_files_section(&mut self, ui: &mut egui::Ui, act: &mut Option<Act>) {
+    pub(super) fn flow_files_section(
+        &mut self,
+        ui: &mut egui::Ui,
+        runs: &[super::Run],
+        act: &mut Option<Act>,
+    ) {
         let Some(loaded) = self.tool_flows().cloned() else {
             section_title(ui, "Flows", 0);
             ui.weak("Reading flow files…");
@@ -23,7 +40,15 @@ impl App {
             *act = Some(Act::Trust(trusted));
         }
         for file in &loaded.files {
-            self.flow_file_row(ui, (file, answer != Some(false)), act);
+            let busy = self.flows.busy(&loaded, &file.file, runs);
+            self.flow_file_row(
+                ui,
+                (
+                    file,
+                    run_refusal(file.flow.is_ok(), answer != Some(false), busy),
+                ),
+                act,
+            );
         }
         let new = appearance::row(appearance::RowInput {
             ui,
@@ -45,7 +70,7 @@ impl App {
     fn flow_file_row(
         &self,
         ui: &mut egui::Ui,
-        (file, trusted): (&super::FlowFile, bool),
+        (file, refusal): (&super::FlowFile, Option<&str>),
         act: &mut Option<Act>,
     ) {
         let failed = Tone::Failed.color(&self.theme);
@@ -69,16 +94,11 @@ impl App {
             Ok(_) => format!("{}.toml", file.file),
             Err(error) => format!("{}.toml: {error}", file.file),
         };
-        let why = if file.flow.is_err() {
-            "Correct the flow first"
-        } else {
-            "Trust the project first"
-        };
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_enabled_ui(file.flow.is_ok() && trusted, |ui| {
+                ui.add_enabled_ui(refusal.is_none(), |ui| {
                     let run = appearance::sidebar_action(ui, "Play", "Run this flow")
-                        .on_disabled_hover_text(why);
+                        .on_disabled_hover_text(refusal.unwrap_or_default());
                     if run.clicked() {
                         *act = Some(Act::Run(file.file.clone()));
                     }
@@ -130,6 +150,10 @@ impl App {
     pub(crate) fn flow_dialog(&mut self, ctx: &egui::Context) {
         #[cfg(feature = "test-support")]
         self.fixture_flow_editor();
+        if self.flows.open || !self.flows.starting.is_empty() {
+            self.poll_flow_runs(ctx);
+        }
+        self.flow_cancel_dialog(ctx);
         self.flow_inputs_dialog(ctx);
         if !self.flows.open {
             return;
@@ -150,8 +174,7 @@ impl App {
             Some(Pick::Trust(trusted)) => self.answer_task_trust(&loaded.root, trusted),
             Some(Pick::Run(index)) => {
                 if let Some(file) = loaded.files.get(index) {
-                    let origin = super::inputs_form::Origin::Window;
-                    self.request_flow_run(&loaded, &file.file, (&file.inputs, origin));
+                    self.request_flow_run(&loaded, &file.file, &file.inputs);
                     open = false;
                 }
             }
@@ -206,7 +229,7 @@ impl App {
                 .show(ui, |ui| {
                     pick = flow_trust_bar(ui, loaded, answer)
                         .map(Pick::Trust)
-                        .or(flow_rows(ui, loaded, answer))
+                        .or(flow_rows(ui, loaded, answer, &self.flows))
                         .or(new_flow_row(ui, &mut name));
                 });
             Some(scroll.content_size.y - scroll.inner_rect.height())
@@ -253,13 +276,7 @@ impl App {
         if std::env::var_os("TERMINATOR_FIXTURE_FLOW_INPUTS").is_some() {
             let loaded = super::load_flows(id, root);
             if let Some(flow) = loaded.files.iter().find(|file| file.file == name) {
-                let origin = super::inputs_form::Origin::Window;
-                let form = super::inputs_form::InputsForm::new(
-                    loaded.clone(),
-                    &name,
-                    &flow.inputs,
-                    origin,
-                );
+                let form = super::inputs_form::InputsForm::new(loaded.clone(), &name, &flow.inputs);
                 self.flows.inputs_form = Some(form);
             }
         }
@@ -283,7 +300,12 @@ pub(super) fn flow_trust_bar(
 }
 
 /// One row per flow file with Run and Edit. Returns the clicked button.
-fn flow_rows(ui: &mut egui::Ui, loaded: &LoadedFlows, answer: Option<bool>) -> Option<Pick> {
+fn flow_rows(
+    ui: &mut egui::Ui,
+    loaded: &LoadedFlows,
+    answer: Option<bool>,
+    flows: &super::FlowsState,
+) -> Option<Pick> {
     if loaded.files.is_empty() {
         settings_controls::description_line(
             ui,
@@ -295,12 +317,11 @@ fn flow_rows(ui: &mut egui::Ui, loaded: &LoadedFlows, answer: Option<bool>) -> O
     let mut clicked = None;
     section(ui, "Flows of this project");
     for (index, file) in loaded.files.iter().enumerate() {
-        let allowed = file.flow.is_ok() && answer != Some(false);
-        let why = if file.flow.is_err() {
-            "Correct the flow first"
-        } else {
-            "Trust the project first"
-        };
+        let refusal = run_refusal(
+            file.flow.is_ok(),
+            answer != Some(false),
+            flows.busy(loaded, &file.file, &flows.runs),
+        );
         // One card per flow: the name and the file on the left, Edit and
         // the main action Run on the right.
         row_card(ui, |ui| {
@@ -322,12 +343,9 @@ fn flow_rows(ui: &mut egui::Ui, loaded: &LoadedFlows, answer: Option<bool>) -> O
                 }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_enabled_ui(allowed, |ui| {
-                    let tip = if allowed {
-                        "Start this flow. Its tab shows each step of the run."
-                    } else {
-                        why
-                    };
+                ui.add_enabled_ui(refusal.is_none(), |ui| {
+                    let tip =
+                        refusal.unwrap_or("Review this flow before starting it in a run tab.");
                     let run = appearance::primary_button(ui, "Run")
                         .on_hover_text(tip)
                         .on_disabled_hover_text(tip);

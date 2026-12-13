@@ -123,7 +123,7 @@ impl App {
 }
 
 /// The title, Run flow… and the menu with New flow and Clear ended runs.
-pub(super) fn flows_header(ui: &mut egui::Ui, ended: usize, act: &mut Option<Act>) {
+pub(super) fn flows_header(ui: &mut egui::Ui, can_clear: bool, act: &mut Option<Act>) {
     ui.horizontal(|ui| {
         ui.strong("Flows");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -131,8 +131,10 @@ pub(super) fn flows_header(ui: &mut egui::Ui, ended: usize, act: &mut Option<Act
                 if appearance::menu_action(ui, true, "New flow…", "Plus").clicked() {
                     *act = Some(Act::NewFlow);
                 }
-                if appearance::menu_danger_action(ui, ended > 0, "Clear ended runs…", "Trash")
-                    .on_hover_text("Remove every ended run of this project from the list")
+                if appearance::menu_danger_action(ui, can_clear, "Clear ended runs…", "Trash")
+                    .on_hover_text(
+                        "Delete all ended run folders and their saved results for this project",
+                    )
                     .clicked()
                 {
                     *act = Some(Act::AskClear);

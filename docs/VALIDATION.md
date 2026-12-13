@@ -1,5 +1,21 @@
 # Validation evidence — 2026-09-08
 
+## Run flow review and run tab — 2026-12-13
+
+- The review uses the saved flow and the supplied inputs. The tests check
+  invalid files, unknown inputs and the choice of terminal or background
+  mode. The review cannot verify the agent account's permissions.
+- Native egui tests draw a narrow approval view and a wide failure view.
+  They check the previous step's report, the failure reason, elapsed time,
+  Retry, and the controls available after the run ends. Restoring the run
+  tab (layout v16) sends no commands.
+- History tests check project and flow filters. A result preview reads up
+  to 8 KiB. Git links show the current checkout, which can include changes
+  from other work.
+- All 18 checks in `target/debug/xtask integration --only flows` passed
+  with an isolated daemon and test agents. These checks do not exercise
+  live provider accounts or mouse input in a desktop window.
+
 ## Flow workers: parallel limit, racer questions, Agent track — 2026-12-09
 
 - Unit tests: a ready step waits for a slot and a gate uses none, `flow

@@ -220,25 +220,34 @@ pub fn runs(data: &Path) -> Vec<(PathBuf, RunState)> {
 /// file again while that time stays the same.
 pub type EndedRuns = std::collections::HashMap<PathBuf, std::time::SystemTime>;
 
-/// The readable runs among the `limit` run folders whose state file
-/// changed last, newest first, and after them every older run that did
-/// not end: a gate there can still wait, or its runner is gone and only
-/// Remove clears it. `ended` keeps the older ended runs between reads, so
-/// their files are read once. Blocking: call it off the GUI thread.
-pub fn recent_runs(data: &Path, limit: usize, ended: &mut EndedRuns) -> Vec<(PathBuf, RunState)> {
+/// Run folders by last state change, newest first. Read each state on
+/// demand so history does not retain unrelated runs or their results.
+pub fn run_folders(data: &Path) -> Vec<(std::time::SystemTime, PathBuf)> {
     let mut found: Vec<_> = std::fs::read_dir(data.join(RUN_DIR))
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|entry| {
+            if !entry.file_type().ok()?.is_dir() {
+                return None;
+            }
             let dir = entry.path();
             let changed = dir.join(STATE_FILE).metadata().ok()?.modified().ok()?;
             Some((changed, dir))
         })
         .collect();
     found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    found
+}
+
+/// The readable runs among the `limit` run folders whose state file
+/// changed last, newest first, and after them every older run that did
+/// not end: a gate there can still wait, or its runner is gone and only
+/// Remove clears it. `ended` keeps the older ended runs between reads, so
+/// their files are read once. Blocking: call it off the GUI thread.
+pub fn recent_runs(data: &Path, limit: usize, ended: &mut EndedRuns) -> Vec<(PathBuf, RunState)> {
     let mut seen = EndedRuns::new();
-    let runs = found
+    let runs = run_folders(data)
         .into_iter()
         .enumerate()
         .filter_map(|(index, (changed, dir))| {

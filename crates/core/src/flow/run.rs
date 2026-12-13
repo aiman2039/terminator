@@ -38,6 +38,9 @@ impl StepStatus {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepRun {
     pub status: StepStatus,
+    /// The configured agent for display even after its terminal closes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_kind: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<String>,
     /// The question of a gate step.
@@ -162,6 +165,7 @@ impl StepRun {
     /// and the loop note stay; the rest (session, notes, choice) goes.
     pub(super) fn again(&mut self, attempt: u32) {
         *self = Self {
+            agent_kind: self.agent_kind.take(),
             needs: std::mem::take(&mut self.needs),
             gate: self.gate.take(),
             options: std::mem::take(&mut self.options),
@@ -237,6 +241,12 @@ impl RunState {
                 StepKind::Command { .. } => (None, Vec::new(), None),
             };
             StepRun {
+                agent_kind: match &step.kind {
+                    StepKind::Command { command, .. } => {
+                        super::job::agent_kind(command).map(str::to_owned)
+                    }
+                    StepKind::Gate { .. } => None,
+                },
                 needs: step.needs.clone(),
                 gate,
                 options,

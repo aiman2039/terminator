@@ -8,7 +8,6 @@ use super::{
     progress::{Phase, Wait},
     race::{RacerEnd, RacerPhase},
     runner::{End, Runner},
-    wait::headless_claude,
 };
 use anyhow::{Context, Result, bail};
 use std::{
@@ -48,8 +47,8 @@ impl Runner {
         let folder = cwd
             .as_ref()
             .map_or_else(|| project.path.clone(), |cwd| project.path.join(cwd));
-        let prompt = self.step_prompt(step, port)?.unwrap_or_default();
-        let job = self.spawn_job((&step.id, None), &folder, (command, &prompt))?;
+        let prompt = self.step_prompt(step, port)?;
+        let job = self.spawn_job((&step.id, None), &folder, (command, prompt.as_deref()))?;
         let moved = project.path != self.project.path;
         if let Some(run) = self.state.steps.get_mut(&step.id) {
             run.job = Some(job);
@@ -69,17 +68,19 @@ impl Runner {
         &mut self,
         (step, racer): (&str, Option<u32>),
         folder: &Path,
-        (command, prompt): (&str, &str),
+        (command, prompt): (&str, Option<&str>),
     ) -> Result<Job> {
-        let headless = headless_claude(command).context("Not a Claude Code command")?;
         let key = racer_key(step, racer);
         std::fs::create_dir_all(self.dir.join(JOBS))?;
-        let prompt_file = Job::file(&self.dir, &key, "prompt");
-        std::fs::write(&prompt_file, prompt)?;
-        let line = format!(
-            "{headless} --output-format json \"$(cat {})\"",
-            quote(&prompt_file.to_string_lossy())
-        );
+        let mut line = command.to_owned();
+        if let Some(prompt) = prompt {
+            let prompt_file = Job::file(&self.dir, &key, "prompt");
+            std::fs::write(&prompt_file, prompt)?;
+            line.push_str(&format!(
+                " \"$(cat {})\"",
+                quote(&prompt_file.to_string_lossy())
+            ));
+        }
         let mut process = Command::new("sh");
         process
             .args(["-c", &line])
@@ -119,7 +120,7 @@ impl Runner {
         &mut self,
         step: &Step,
         (racer, existing): (RacerRun, &[RacerRun]),
-        (folder, command, prompt): (&Path, &str, &str),
+        (folder, command, prompt): (&Path, &str, Option<&str>),
     ) -> Result<(RacerRun, RacerPhase)> {
         let index = racer.index;
         let job = self.spawn_job((&step.id, Some(index)), folder, (command, prompt))?;

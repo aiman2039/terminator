@@ -5,8 +5,8 @@ use super::{
     agent,
     cancel::Cancelled,
     progress::{ENDED, Phase, Progress, Wait, progress, with_results},
-    runner::{End, NO_HOOK_REPORT, Runner, START_LIMIT, WAITS_FOR_HOOK},
-    wait::is_headless,
+    runner::{End, Runner, WAITS_FOR_HOOK},
+    wait::headless_claude,
 };
 use crate::output::Output;
 use anyhow::{Result, bail};
@@ -22,7 +22,7 @@ use terminator_core::{
         Race, RacerRun, Step, StepKind, StepStatus,
         race::{fill_runtime, worktree_port},
     },
-    now, ui_control,
+    now,
 };
 
 /// Outcome of polling one active racer.
@@ -100,21 +100,6 @@ impl Runner {
         Ok(Phase::Race(active))
     }
 
-    /// The line typed for one racer, and what the racer waits for. The
-    /// prompt goes in the command, as for a step without a race.
-    fn racer_line(
-        &self,
-        cmd: String,
-        name: &str,
-        prompt: Option<&str>,
-    ) -> Result<(String, Wait, Option<String>)> {
-        let Some(prompt) = prompt else {
-            return Ok((cmd, Wait::Working { since: None }, None));
-        };
-        let line = self.with_prompt(&cmd, name, prompt)?;
-        Ok((line, Wait::Starting, Some(WAITS_FOR_HOOK.to_owned())))
-    }
-
     /// Puts a started racer in the state file, before its command runs:
     /// the racer's own `flow` commands find their run by it.
     pub(super) fn record_racer(
@@ -176,9 +161,13 @@ impl Runner {
             ..RacerRun::default()
         };
         // Claude Code with a prompt needs no terminal (see `jobs`).
-        if let Some(prompt) = prompt.as_deref().filter(|_| is_headless(&cmd)) {
+        if let Some(line) = headless_claude(&cmd, prompt.is_some()) {
             let folder = folder.unwrap_or_else(|| wt_project.path.clone());
-            return self.launch_job_racer(step, (racer, existing), (&folder, &cmd, prompt));
+            return self.launch_job_racer(
+                step,
+                (racer, existing),
+                (&folder, &line, prompt.as_deref()),
+            );
         }
         let session = ctl.create_session(NewSession {
             project: &wt_project,
@@ -186,23 +175,20 @@ impl Runner {
             file: None,
         })?;
         let name = format!("{}-{index}", step.id);
-        let (cmd, wait, waits_for) = self.racer_line(cmd, &name, prompt.as_deref())?;
+        let wait = Wait::Starting {
+            prompted: prompt.is_some(),
+        };
+        let cmd = match prompt {
+            Some(text) => self.with_prompt(&cmd, &name, &text)?,
+            None => cmd,
+        };
         let run_entry = RacerRun {
             session: Some(session.id.clone()),
-            waits_for,
+            waits_for: Some(WAITS_FOR_HOOK.to_owned()),
             ..racer
         };
         self.record_racer(step, existing, &run_entry)?;
-        self.type_line(&session.id, &cmd)?;
-        let _ = ui_control::rpc(
-            &self.paths,
-            ui_control::Request::ShowSession {
-                session: session.id,
-                anchor: None,
-                split: None,
-                background: true,
-            },
-        );
+        self.send_and_show(&session.id, &cmd)?;
         Ok((
             run_entry,
             RacerPhase {
@@ -274,7 +260,6 @@ impl Runner {
                 }
             });
         }
-        let snapshot = snapshot?;
         let session = self
             .state
             .steps
@@ -285,7 +270,9 @@ impl Runner {
             .session
             .clone()
             .unwrap_or_default();
-        match progress(snapshot, &session, &racer.wait) {
+        match snapshot.map_or(Progress::Pending, |state| {
+            progress(state, &session, &racer.wait)
+        }) {
             Progress::Done => Some(RacerEnd::Done {
                 note: None,
                 outputs: Vec::new(),
@@ -298,22 +285,13 @@ impl Runner {
                 self.racer_started(id, racer);
                 None
             }
-            Progress::Pending
-                if matches!(racer.wait, Wait::Starting)
-                    && racer.started.elapsed() > START_LIMIT =>
-            {
-                Some(RacerEnd::Failed {
-                    note: NO_HOOK_REPORT.into(),
-                    exited: false,
-                })
+            Progress::Pending => {
+                self.pending_error(&racer.wait, racer.started)
+                    .map(|note| RacerEnd::Failed {
+                        note,
+                        exited: false,
+                    })
             }
-            Progress::Pending => match racer.wait {
-                Wait::Working { .. } => self.overdue(racer.started).map(|note| RacerEnd::Failed {
-                    note,
-                    exited: false,
-                }),
-                Wait::Starting | Wait::Job => None,
-            },
         }
     }
 

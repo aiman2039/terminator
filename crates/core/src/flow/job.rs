@@ -5,6 +5,50 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+/// Run Claude in print mode for a separate prompt or an explicit print
+/// flag. Inspect shell words without changing the user's quoting.
+pub fn headless_claude(command: &str, has_prompt: bool) -> Option<String> {
+    let command = command.trim();
+    let words = shell_words::split(command).ok()?;
+    if Path::new(words.first()?).file_name()? != "claude" {
+        return None;
+    }
+    let flags = words
+        .iter()
+        .skip(1)
+        .map(String::as_str)
+        .take_while(|s| *s != "--");
+    let printed = flags.clone().any(|s| matches!(s, "-p" | "--print"));
+    if !printed && !has_prompt {
+        return None;
+    }
+    let mut line = command.to_owned();
+    if !printed {
+        line.push_str(" -p");
+    }
+    if !flags
+        .clone()
+        .any(|s| s == "--output-format" || s.starts_with("--output-format="))
+    {
+        line.push_str(" --output-format json");
+    }
+    Some(line)
+}
+
+/// Display only. Never store the command, its arguments or the prompt.
+pub fn agent_program(command: &str) -> Option<(&'static str, String)> {
+    let words = shell_words::split(command).ok()?;
+    let program = Path::new(words.first()?).file_name()?.to_str()?;
+    Some((
+        crate::agents::match_agent(program, &[])?,
+        words.into_iter().next()?,
+    ))
+}
+
+pub fn agent_kind(command: &str) -> Option<&'static str> {
+    agent_program(command).map(|(kind, _)| kind)
+}
+
 /// Folder of the job files in a run folder: for each job its prompt
 /// result (`KEY.md`), the agent's JSON result (`KEY.json`) and its error
 /// output (`KEY.err`).

@@ -99,6 +99,50 @@ fn flows_window_has_run_edit_and_new_flow() {
 }
 
 #[test]
+fn failed_start_clears_only_that_run_and_allows_a_retry() {
+    let project = project_with_flows();
+    let (mut app, _received, _data) = app_with_project(project.path());
+    let loaded = load_flows("p".into(), project.path().into());
+    let path = files::path_of(project.path(), "build").unwrap();
+    let (tx, rx) = channel();
+    app.flows
+        .starting
+        .insert(path.clone(), launch::Pending::new("build-1".into(), rx));
+    assert!(app.run_flow(&loaded, "other"));
+    assert!(!app.run_flow(&loaded, "build"));
+    tx.send(Err("Missing helper".into())).unwrap();
+    app.poll_flow_runs(&egui::Context::default());
+    assert_eq!(app.flows.starting.len(), 1);
+    assert!(!app.flows.starting.contains_key(&path));
+    assert!(app.error.text().unwrap().contains("Missing helper"));
+    assert!(app.run_flow(&loaded, "build"));
+}
+
+#[test]
+fn long_input_form_keeps_run_and_cancel_visible() {
+    let project = project_with_flows();
+    let (mut app, _received, _data) = app_with_project(project.path());
+    let loaded = load_flows("p".into(), project.path().into());
+    let inputs: Vec<_> = (0..32)
+        .map(|n| {
+            (
+                format!("field{n}"),
+                Input {
+                    description: Some("Long form".into()),
+                    default: Some("value".into()),
+                },
+            )
+        })
+        .collect();
+    app.request_flow_run(&loaded, "build", &inputs);
+    let ctx = egui::Context::default();
+    let text = painted_frames(&ctx, |ui| app.flow_inputs_dialog(ui.ctx()));
+    assert_eq!(count(&text, "Run"), 1, "{text:?}");
+    assert_eq!(count(&text, "Cancel"), 1, "{text:?}");
+    assert!(app.flows.launched.is_empty());
+}
+
+#[test]
 fn runner_arguments_are_whole_words_that_no_shell_reads() {
     let folders = (Path::new("/d a"), Path::new("/r"));
     let values = [("issue".to_owned(), "4'; rm -rf x".to_owned())];
@@ -134,8 +178,7 @@ fn run_of_a_flow_with_inputs_opens_the_form_and_types_nothing_before_its_run() {
     let fix = loaded.files.iter().find(|file| file.file == "fix").unwrap();
     assert_eq!(fix.inputs.len(), 2);
     app.answer_task_trust(project.path(), true);
-    let origin = inputs_form::Origin::Window;
-    app.request_flow_run(&loaded, "fix", (&fix.inputs, origin));
+    app.request_flow_run(&loaded, "fix", &fix.inputs);
     assert!(received.try_recv().is_err(), "the form comes first");
     let form = app.flows.inputs_form.as_mut().expect("the inputs form");
     assert_eq!(form.problem().as_deref(), Some("issue is required"));
@@ -163,14 +206,14 @@ fn run_of_a_flow_with_inputs_opens_the_form_and_types_nothing_before_its_run() {
 }
 
 #[test]
-fn run_of_a_flow_without_inputs_starts_without_the_form() {
+fn a_flow_without_inputs_also_waits_for_review() {
     let project = project_with_flows();
     let (mut app, _received, _data) = app_with_project(project.path());
     let loaded = load_flows("p".into(), project.path().into());
     app.answer_task_trust(project.path(), true);
-    app.request_flow_run(&loaded, "build", (&[], inputs_form::Origin::Window));
-    assert!(app.flows.inputs_form.is_none());
-    assert_eq!(app.flows.launched.len(), 1, "the run started");
+    app.request_flow_run(&loaded, "build", &[]);
+    assert!(app.flows.inputs_form.is_some());
+    assert!(app.flows.launched.is_empty());
 }
 
 #[test]
@@ -409,14 +452,16 @@ fn a_run_whose_runner_is_gone_is_stopped_with_no_answer_buttons() {
     let text = painted(&ctx, |ui| app.flows_panel(ui));
     assert_eq!(count(&text, "Approve"), 0, "{text:?}");
     // Clear ended runs counts it, and Remove deletes it.
+    save(&app.flows.runs[0]);
     app.apply_flow_act(panel::Act::AskClear);
+    app.wait_clear_list();
     let text = painted_frames(&ctx, |ui| app.flows_panel(ui));
     assert_eq!(
-        count(&text, "Remove 2 ended runs from the list?"),
+        count(&text, "Permanently delete 2 ended runs?"),
         1,
         "{text:?}"
     );
-    assert_eq!(count(&text, "Their terminals stay open."), 1, "{text:?}");
+    assert!(text.join(" ").contains("saved results"), "{text:?}");
     app.apply_flow_act(panel::Act::Remove(dir.clone()));
     settle(&mut app);
     assert!(!dir.exists());
@@ -647,19 +692,30 @@ fn remove_and_clear_delete_only_ended_runs_after_a_click() {
     app.flows.read_at = Some(Instant::now());
     let ctx = egui::Context::default();
     app.apply_flow_act(panel::Act::AskClear);
+    app.wait_clear_list();
     let text = painted_frames(&ctx, |ui| app.flows_panel(ui));
     assert_eq!(
-        count(&text, "Remove 1 ended run from the list?"),
+        count(&text, "Permanently delete 1 ended run?"),
         1,
         "{text:?}"
     );
     app.apply_flow_act(panel::Act::KeepRuns);
-    assert!(!app.flows.confirm_clear);
+    assert!(app.flows.confirm_clear.is_none());
     let stopped_dir = data.path().join("flows/build-2");
     assert!(stopped_dir.is_dir());
-    app.apply_flow_act(panel::Act::Clear(vec![stopped_dir.clone()]));
+    let older = run_of(data.path(), "older", Some(2));
+    save(&older);
+    app.apply_flow_act(panel::Act::AskClear);
+    app.wait_clear_list();
+    let text = painted_frames(&ctx, |ui| app.flows_panel(ui));
+    assert_eq!(count(&text, "Permanently delete 2 ended runs?"), 1);
+    let later = run_of(data.path(), "later", Some(2));
+    save(&later);
+    app.apply_flow_act(panel::Act::Clear);
     settle(&mut app);
     assert!(!stopped_dir.exists());
+    assert!(!older.dir.exists());
+    assert!(later.dir.exists());
     assert!(data.path().join("flows/build-1/state.json").is_file());
     assert!(data.path().join("flows/build-4/state.json").is_file());
     assert!(received.try_recv().is_err(), "no terminal");

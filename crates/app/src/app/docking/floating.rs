@@ -201,7 +201,9 @@ impl App {
                     } => self.flows.mark_visible(path),
                     // The Agent track has no file to keep loaded.
                     Tab::Document {
-                        kind: crate::document_view::DocumentKind::Track,
+                        kind:
+                            crate::document_view::DocumentKind::Track
+                            | crate::document_view::DocumentKind::Run,
                         ..
                     } => {}
                     Tab::Document { path, .. } => self.tables.mark_visible(path),

@@ -23,7 +23,6 @@ mod keys;
 mod model;
 mod plan;
 mod quit;
-mod stay;
 mod style;
 mod tab;
 #[cfg(test)]
@@ -36,15 +35,11 @@ mod viewer;
 
 use crate::document_view::DocumentKind;
 use crate::*;
-pub(crate) use banner::Starting;
 use egui_snarl::{NodeId, Snarl};
 pub(crate) use failed::Failure;
 pub(crate) use keys::FLOW_ACTIONS;
 use model::Node;
 pub(crate) use quit::Quit;
-#[cfg(test)]
-use stay::STAY_GRACE;
-pub(crate) use stay::Stay;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 pub(crate) use tab::FLOW_TAB_ICON;
@@ -321,57 +316,10 @@ impl App {
         true
     }
 
-    /// Run from the Flows window: opens the flow's editor tab, starts the
-    /// run and stays on that tab, because its cards show the run. False
-    /// when the run did not start.
-    #[cfg(test)]
-    pub(crate) fn run_flow_in_editor(&mut self, loaded: &super::LoadedFlows, file: &str) -> bool {
-        self.run_flow_in_editor_with(loaded, file, &[])
-    }
-
-    /// Run from the editor of `path`: the editor shows the run, so the app
-    /// stays on it. False when the run did not start.
-    pub(crate) fn run_flow_from_editor(
-        &mut self,
-        path: &Path,
-        loaded: &super::LoadedFlows,
-        (file, values): (&str, &[(String, String)]),
-    ) -> bool {
-        if !self.run_flow_with(loaded, file, values) {
-            return false;
-        }
-        self.flows.stay = Some(Stay::after_run(path));
-        self.flows.starting = Some(Starting::now(path));
-        true
-    }
-
-    /// [`App::run_flow_in_editor`] with the run's input values.
-    pub(crate) fn run_flow_in_editor_with(
-        &mut self,
-        loaded: &super::LoadedFlows,
-        file: &str,
-        values: &[(String, String)],
-    ) -> bool {
-        if !self.run_flow_with(loaded, file, values) {
-            return false;
-        }
-        if self.open_flow_tab(&loaded.project, &loaded.root, file)
-            && let Ok(path) = files::path_of(&loaded.root, file)
-        {
-            self.flows.stay = Some(Stay::after_run(&path));
-            self.flows.starting = Some(Starting::now(&path));
-        }
-        self.info = Some(format!(
-            "Started the flow {file} in the background. Its tab shows each step."
-        ));
-        true
-    }
-
     /// After the panes of a frame: takes save results of editors that no
     /// pane painted, and drops editors with no changes and no pane. An
     /// editor with changes stays; one note says so when its tab is gone.
     pub(crate) fn flow_editors_end_frame(&mut self) {
-        self.flow_stay_on_editor();
         if self.flows.editors.is_empty() {
             return;
         }

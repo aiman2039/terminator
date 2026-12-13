@@ -38,6 +38,8 @@ pub enum DocumentKind {
     /// The Agent track of a project (layout v15); `path` is the project
     /// folder. Never a default viewer: only the Track actions open it.
     Track,
+    /// One flow execution (layout v16). The path identifies its run folder.
+    Run,
 }
 
 impl DocumentKind {

@@ -15,6 +15,7 @@ impl App {
             DocumentKind::Table => self.table_view(ui, path),
             DocumentKind::Flow => self.flow_editor_view(ui, path),
             DocumentKind::Track => self.agent_track_view(ui),
+            DocumentKind::Run => self.flow_run_view(ui, path),
         }
     }
 

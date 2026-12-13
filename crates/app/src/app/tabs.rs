@@ -33,6 +33,10 @@ impl Tab {
                 ..
             } => 15,
             Self::Document {
+                kind: crate::document_view::DocumentKind::Run,
+                ..
+            } => 16,
+            Self::Document {
                 kind: crate::document_view::DocumentKind::Flow,
                 ..
             } => 14,

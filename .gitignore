@@ -28,3 +28,4 @@ vendor/egui_term/target/
 .env
 # Playwright CLI output (may contain credentials)
 .playwright-cli/
+output/

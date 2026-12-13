@@ -80,6 +80,10 @@ impl Viewer<'_> {
 
     pub(super) fn tab_title(&mut self, tab: &mut Tab) -> egui::WidgetText {
         match tab {
+            Tab::Document {
+                path,
+                kind: crate::document_view::DocumentKind::Run,
+            } => self.app.flow_run_title(path).into(),
             // A flow editor tab shows the flow's name.
             Tab::Document {
                 path,

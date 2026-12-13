@@ -10,6 +10,7 @@
 //! Edit open the native flow editor (`editor`). Files are read and written
 //! on worker threads.
 mod checks;
+mod clear;
 mod editor;
 mod gates;
 #[cfg(test)]
@@ -19,9 +20,11 @@ mod inputs_form;
 mod launch;
 mod panel;
 mod picker;
+mod prepare;
 #[cfg(test)]
 mod retry_tests;
 mod review;
+mod run_page;
 mod runs_view;
 mod status;
 #[cfg(test)]
@@ -118,11 +121,9 @@ pub(crate) struct FlowsState {
     quit: editor::Quit,
     /// The editors that a pane painted this frame.
     visible: std::collections::HashSet<PathBuf>,
-    /// The editor whose Run keeps the app on its tab.
-    stay: Option<editor::Stay>,
-    /// The editor whose Run was clicked a moment ago: its banner says
-    /// "Starting" until the new run shows.
-    starting: Option<editor::Starting>,
+    pages: run_page::Pages,
+    /// One pending runner per flow file until its run appears or startup fails.
+    starting: HashMap<PathBuf, launch::Pending>,
     /// Ended runs whose banner the user closed, by run folder.
     banner_hidden: std::collections::HashSet<PathBuf>,
     /// The runs of the last read, newest first.
@@ -141,7 +142,7 @@ pub(crate) struct FlowsState {
     /// The run whose Cancel waits for confirmation.
     confirm_cancel: Option<PathBuf>,
     /// Clear ended runs waits for confirmation.
-    confirm_clear: bool,
+    confirm_clear: Option<clear::Clear>,
     /// Runs whose steps the user showed (true) or hid, by run folder.
     expanded: HashMap<PathBuf, bool>,
     /// The flow files of the selected project for the Flows tool window,
@@ -168,6 +169,15 @@ pub(crate) struct FlowsState {
 }
 
 impl FlowsState {
+    fn busy(&self, loaded: &LoadedFlows, file: &str, runs: &[Run]) -> bool {
+        (!self.starting.is_empty()
+            && files::path_of(&loaded.root, file)
+                .is_ok_and(|path| self.starting.contains_key(&path)))
+            || runs
+                .iter()
+                .any(|run| !run.ended() && run.of_flow(&loaded.project, file))
+    }
+
     pub(crate) fn begin_frame(&mut self) {
         self.visible.clear();
     }
@@ -338,6 +348,13 @@ impl App {
             self.info = Some("The flow's project is not open.".into());
             return false;
         }
+        let Ok(path) = files::path_of(&loaded.root, file) else {
+            return false;
+        };
+        if self.flows.busy(loaded, file, &self.flows.runs) {
+            self.info = Some(format!("The flow {file} is already starting or running."));
+            return false;
+        }
         let Ok(program) = std::env::current_exe() else {
             self.info = Some("Could not find the terminator-hook helper.".into());
             return false;
@@ -345,7 +362,12 @@ impl App {
         if self.selected.as_deref() != Some(loaded.project.as_str()) {
             self.select_project(loaded.project.clone());
         }
-        let run = format!("{file}-{}", terminator_core::now());
+        // Keep the name within 128 bytes, even for a long file name.
+        let run = format!(
+            "{file:.107}-{}-{:.8}",
+            terminator_core::now(),
+            terminator_core::id()
+        );
         let folders = (self.paths.data.as_path(), self.paths.runtime.as_path());
         let launch = launch::Launch {
             program: terminator_core::sibling_exe(&program, "terminator-hook"),
@@ -353,44 +375,53 @@ impl App {
             root: loaded.root.clone(),
             run,
         };
-        self.start_flow_runner(launch);
+        let dir = self
+            .paths
+            .data
+            .join(terminator_core::flow::RUN_DIR)
+            .join(&launch.run);
+        if !self.start_flow_runner(path, launch) {
+            return false;
+        }
         self.open_flows_tool();
+        self.open_flow_run_tab(&loaded.project, dir);
         true
     }
 
     /// Starts the runner on a worker thread. A runner that does not start
     /// shows its error.
-    fn start_flow_runner(&mut self, launch: launch::Launch) {
+    fn start_flow_runner(&mut self, path: PathBuf, launch: launch::Launch) -> bool {
+        let (sender, receiver) = channel();
+        let run = launch.run.clone();
         #[cfg(test)]
-        self.flows.launched.push(launch);
+        {
+            self.flows.launched.push(launch);
+            let _ = sender.send(Ok(()));
+        }
         #[cfg(not(test))]
         {
             let data = self.paths.data.clone();
-            let (sender, receiver) = channel();
-            let spawned = std::thread::Builder::new()
+            if std::thread::Builder::new()
                 .name("flow-runner".into())
-                .spawn(move || {
-                    let started = launch::start(&launch, &data);
-                    let child = match started {
-                        Ok(child) => Some(child),
-                        Err(error) => {
-                            let _ = sender.send(Err((error, None)));
-                            None
-                        }
-                    };
-                    drop(sender);
-                    // Waits to the end of the run, so its process leaves
-                    // no zombie. The end of the GUI does not stop it.
-                    if let Some(mut child) = child {
+                .spawn(move || match launch::start(&launch, &data) {
+                    Ok(mut child) => {
+                        let _ = sender.send(Ok(()));
                         let _ = child.wait();
                     }
-                });
-            if spawned.is_ok() {
-                self.flows.acting.push(receiver);
-                self.flows.read_at = None;
-            } else {
+                    Err(error) => {
+                        let _ = sender.send(Err(error));
+                    }
+                })
+                .is_err()
+            {
                 self.error.set("Flow: could not start the runner");
+                return false;
             }
         }
+        self.flows
+            .starting
+            .insert(path, launch::Pending::new(run, receiver));
+        self.flows.read_at = None;
+        true
     }
 }

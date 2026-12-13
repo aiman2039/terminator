@@ -204,7 +204,7 @@ fn right_group(
             "Save the flow, then run it."
         };
         let run = run_button(ui)
-            .on_hover_text("Run the saved flow: one new terminal per step. The cards show the run.")
+            .on_hover_text("Review the inputs and steps before starting a run.")
             .on_disabled_hover_text(why);
         if run.clicked() {
             *click = Some(Click::Run);
@@ -229,7 +229,7 @@ fn right_group(
             *click = Some(Click::Redo);
         }
         ui.separator();
-        let can_reload = editor.on_disk && !saving;
+        let can_reload = editor.on_disk && !saving && !dirty;
         if appearance::menu_action(ui, can_reload, "Reload from disk", "RefreshCw").clicked() {
             *click = Some(Click::Reload);
         }

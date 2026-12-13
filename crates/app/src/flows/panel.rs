@@ -27,6 +27,7 @@ pub(super) const ROW_HEIGHT: f32 = 26.0;
 /// One click in the panel.
 pub(super) enum Act {
     RunFlow,
+    ViewRun(String, PathBuf),
     /// Open the window with New flow.
     NewFlow,
     /// Open this flow file of the tool window's project in the editor.
@@ -40,6 +41,7 @@ pub(super) enum Act {
     Peek(String),
     /// Open working changes diff of a racer worktree.
     OpenDiff(PathBuf),
+    ReviewChanges(PathBuf, bool),
     /// Open the answer text of a step that ran as a background process.
     OpenResult(PathBuf),
     Gate(PathBuf, String, super::gates::GateChoice),
@@ -62,7 +64,7 @@ pub(super) enum Act {
     AskClear,
     KeepRuns,
     /// Delete the folders of these ended runs.
-    Clear(Vec<PathBuf>),
+    Clear,
     /// Show the Agent track page.
     Track,
     /// Set the most agents of this run at one time (`flow limit`).
@@ -134,6 +136,19 @@ impl App {
             }
             self.flows.reading = None;
         }
+        self.flows
+            .starting
+            .retain(|_, pending| match pending.waiting(&self.flows.runs) {
+                Ok(waiting) => waiting,
+                Err(error) => {
+                    self.flows
+                        .pages
+                        .failed
+                        .insert(pending.run.clone(), error.clone());
+                    self.error.set(format!("Flow: {error}"));
+                    false
+                }
+            });
         let mut failed = None;
         let mut restore = Vec::new();
         self.flows
@@ -171,16 +186,25 @@ impl App {
         let data = self.paths.data.clone();
         let ended = std::sync::Arc::clone(&self.flows.ended_runs);
         let read_id = self.flows.read_gen;
+        // A restored or historical run tab may predate the recent list.
+        let older = self.flows.pages.open_dirs(&data);
         let events = std::sync::Arc::clone(&self.flows.events);
         let (sender, receiver) = channel();
         let spawned = std::thread::Builder::new()
             .name("flow-runs".into())
             .spawn(move || {
                 let mut ended = ended.lock().unwrap_or_else(|poison| poison.into_inner());
-                let runs: Vec<Run> = control::recent_runs(&data, READ_RUNS, &mut ended)
+                let mut runs: Vec<Run> = control::recent_runs(&data, READ_RUNS, &mut ended)
                     .into_iter()
                     .map(|(dir, state)| Run::read(dir, state))
                     .collect();
+                for dir in older {
+                    if !runs.iter().any(|r| r.dir == dir)
+                        && let Ok(state) = control::read_state(&dir)
+                    {
+                        runs.push(Run::read(dir, state));
+                    }
+                }
                 super::track_page::read_events(&runs, &events);
                 let _ = sender.send(runs);
             });
@@ -256,17 +280,6 @@ impl App {
         }
     }
 
-    /// The ended runs of the selected project, all of them.
-    fn ended_runs(&self) -> Vec<PathBuf> {
-        self.flows
-            .runs
-            .iter()
-            .filter(|run| run.ended())
-            .filter(|run| self.selected.as_deref() == Some(run.state.project.as_str()))
-            .map(|run| run.dir.clone())
-            .collect()
-    }
-
     /// The flow files of the selected project, once read.
     pub(super) fn tool_flows(&self) -> Option<&super::LoadedFlows> {
         self.flows
@@ -279,9 +292,12 @@ impl App {
         self.poll_flow_runs(ui.ctx());
         self.poll_tool_flows();
         let mut act = None;
-        let ended = self.ended_runs();
-        flows_header(ui, ended.len(), &mut act);
-        self.flow_confirmations(ui.ctx(), ended, &mut act);
+        flows_header(
+            ui,
+            self.selected.is_some() && self.flows.confirm_clear.is_none(),
+            &mut act,
+        );
+        self.confirm_clear_runs(ui.ctx(), &mut act);
         ui.add_space(4.0);
         let runs = std::mem::take(&mut self.flows.runs);
         let shown = shown_runs(&runs, self.selected.as_deref());
@@ -296,7 +312,7 @@ impl App {
             appearance::sidebar_scroll("flows-tool").show(ui, |ui| {
                 self.needs_you_section(ui, &shown, &mut act);
                 self.runs_section(ui, &shown, &mut act);
-                self.flow_files_section(ui, &mut act);
+                self.flow_files_section(ui, &runs, &mut act);
             });
         }
         // Taken only to draw without a clone; nothing changes them meanwhile.
@@ -306,51 +322,31 @@ impl App {
         }
     }
 
-    /// Cancel run and Clear ended runs ask first, in a confirmation.
-    fn flow_confirmations(
-        &mut self,
-        ctx: &egui::Context,
-        ended: Vec<PathBuf>,
-        act: &mut Option<Act>,
-    ) {
+    /// A run can be cancelled even when the sidebar is hidden.
+    pub(super) fn flow_cancel_dialog(&mut self, ctx: &egui::Context) {
+        let mut act = None;
         if let Some(dir) = self.flows.confirm_cancel.clone() {
             let window = self.popups.window(ctx, "Cancel flow run?");
             let dialog = appearance::Confirm::new(
                 "Cancel this run?",
-                "No new step starts. Running terminals continue.",
+                "Background jobs stop. Running terminals stay open. No new step starts.",
             )
             .cancel(appearance::ConfirmButton::new("Keep"))
             .destructive(appearance::ConfirmButton::new("Cancel run"));
             match appearance::confirm(ctx, window, dialog, |_| {}) {
-                Some(appearance::ConfirmAnswer::Destructive) => *act = Some(Act::Cancel(dir)),
-                Some(_) => *act = Some(Act::KeepRun),
+                Some(appearance::ConfirmAnswer::Destructive) => act = Some(Act::Cancel(dir)),
+                Some(_) => act = Some(Act::KeepRun),
                 None => {}
             }
         }
-        if !self.flows.confirm_clear {
-            return;
-        }
-        if ended.is_empty() {
-            *act = Some(Act::KeepRuns);
-            return;
-        }
-        let window = self.popups.window(ctx, "Clear ended runs?");
-        let runs = appearance::count_noun(ended.len(), "ended run");
-        let dialog = appearance::Confirm::new(
-            format!("Remove {runs} from the list?"),
-            "Their terminals stay open.",
-        )
-        .cancel(appearance::ConfirmButton::new("Keep"))
-        .destructive(appearance::ConfirmButton::new("Clear"));
-        match appearance::confirm(ctx, window, dialog, |_| {}) {
-            Some(appearance::ConfirmAnswer::Destructive) => *act = Some(Act::Clear(ended)),
-            Some(_) => *act = Some(Act::KeepRuns),
-            None => {}
+        if let Some(act) = act {
+            self.apply_flow_act(act);
         }
     }
 
     pub(super) fn apply_flow_act(&mut self, act: Act) {
         match act {
+            Act::ViewRun(project, dir) => self.open_flow_run_tab(&project, dir),
             Act::RunFlow | Act::NewFlow => self.open_flow_picker(),
             Act::Edit(file) => {
                 if let Some(loaded) = self.tool_flows().cloned() {
@@ -365,8 +361,7 @@ impl App {
                         .find(|flow| flow.file == file)
                         .map(|flow| flow.inputs.clone())
                         .unwrap_or_default();
-                    let origin = super::inputs_form::Origin::Window;
-                    self.request_flow_run(&loaded, &file, (&inputs, origin));
+                    self.request_flow_run(&loaded, &file, &inputs);
                 }
             }
             Act::Trust(trusted) => {
@@ -376,6 +371,7 @@ impl App {
             }
             Act::Go(session) => self.go_session(&session),
             Act::Peek(session) => self.open_session_peek(&session),
+            Act::ReviewChanges(cwd, staged) => self.open_git_tab(Tab::ChangesDiff { cwd, staged }),
             Act::OpenDiff(path) => self.open_git_tab(Tab::ChangesDiff {
                 cwd: path,
                 staged: false,
@@ -417,12 +413,9 @@ impl App {
             Act::Remove(dir) => self.remove_flow_runs(vec![dir]),
             Act::ExportReport(dir) => self.export_flow_run_report(dir),
             Act::LoadChecks(wt) => self.request_flow_checks(wt),
-            Act::AskClear => self.flows.confirm_clear = true,
-            Act::KeepRuns => self.flows.confirm_clear = false,
-            Act::Clear(dirs) => {
-                self.flows.confirm_clear = false;
-                self.clear_ended_flow_runs(dirs);
-            }
+            Act::AskClear => self.prepare_clear_runs(),
+            Act::KeepRuns => self.flows.confirm_clear = None,
+            Act::Clear => self.delete_confirmed_runs(),
             Act::Track => self.open_agent_track(),
             Act::Limit(dir, count) => {
                 self.flow_act(move || control::set_limit(&dir, count));
@@ -448,7 +441,7 @@ impl App {
 
     /// Delete ended run folders off the GUI thread and forget their GUI
     /// state. `control::remove` refuses a run that did not end.
-    fn remove_flow_runs(&mut self, dirs: Vec<PathBuf>) {
+    pub(super) fn remove_flow_runs(&mut self, dirs: Vec<PathBuf>) {
         for dir in &dirs {
             self.flows.expanded.remove(dir);
             self.flows.drafts.retain(|(run, _), _| run != dir);
@@ -456,28 +449,6 @@ impl App {
         }
         let data = self.paths.data.clone();
         self.flow_act(move || remove_all(&data, &dirs));
-    }
-
-    /// Delete every ended run of the selected project on disk (including
-    /// older ended runs past the panel's read cap).
-    fn clear_ended_flow_runs(&mut self, mut dirs: Vec<PathBuf>) {
-        for dir in &dirs {
-            self.flows.expanded.remove(dir);
-            self.flows.drafts.retain(|(run, _), _| run != dir);
-            self.flows.mail_drafts.retain(|(run, _), _| run != dir);
-        }
-        let data = self.paths.data.clone();
-        let project = self.selected.clone();
-        self.flow_act(move || {
-            if let Some(project) = project {
-                for dir in control::all_ended_runs(&data, &project) {
-                    if !dirs.contains(&dir) {
-                        dirs.push(dir);
-                    }
-                }
-            }
-            remove_all(&data, &dirs)
-        });
     }
 }
 

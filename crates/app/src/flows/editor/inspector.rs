@@ -252,7 +252,7 @@ fn node_fields_header(ui: &mut egui::Ui, editor: &mut FlowEditor, gate: bool, co
     ui.weak(if gate {
         "The run stops here until you approve, with one option when it has options."
     } else {
-        "One new terminal with this command."
+        "Claude with a prompt or print flag runs in the background. Other commands open a terminal."
     });
     ui.add_space(8.0);
 }
@@ -278,7 +278,7 @@ fn node_kind_fields<'a>(
                 command,
                 error(Field::Command),
             );
-            let hint = "What the agent does in this step. Sent after the agent starts.";
+            let hint = "The runner passes this text as the last command argument.";
             field(
                 ui,
                 ("Prompt", hint, PROMPT_ROWS),

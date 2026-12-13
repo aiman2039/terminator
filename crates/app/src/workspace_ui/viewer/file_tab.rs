@@ -80,6 +80,10 @@ impl Viewer<'_> {
             ),
             icon: match tab {
                 Tab::Document {
+                    kind: crate::document_view::DocumentKind::Run,
+                    ..
+                } => "Play",
+                Tab::Document {
                     kind: crate::document_view::DocumentKind::Flow,
                     ..
                 } => crate::flows::FLOW_TAB_ICON,

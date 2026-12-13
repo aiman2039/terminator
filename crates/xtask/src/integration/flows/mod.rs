@@ -326,7 +326,7 @@ impl Case<'_> {
             state.get("ended") == Some(&Value::Bool(true)),
             "The run did not end"
         );
-        for name in ["build", "ok", "ask", "agent", "headless"] {
+        for name in ["build", "ok", "ask", "agent", "headless", "printed"] {
             ensure!(
                 is(&state, &format!("/steps/{name}/status"), "done"),
                 "{name}: {state}"
@@ -360,6 +360,12 @@ impl Case<'_> {
                 && state.pointer("/steps/headless/job/input_tokens") == Some(&json!(10))
                 && state.pointer("/steps/headless/session").is_none(),
             "The claude step did not run as a background process: {state}"
+        );
+        ensure!(
+            is(&state, "/steps/printed/job/agent_session", "fake-1")
+                && state.pointer("/steps/printed/session").is_none()
+                && self.root.join("printed.txt").is_file(),
+            "Explicit -p must start one background process with its prompt: {state}"
         );
         Ok(())
     }
@@ -428,6 +434,12 @@ id = "headless"
 needs = ["ok"]
 command = "{claude}"
 prompt = "true"
+
+[[step]]
+id = "printed"
+needs = ["headless"]
+command = "{claude} -p"
+prompt = "touch printed.txt"
 "#
     );
     fs::create_dir_all(root.join(FLOW_DIR))?;

@@ -230,6 +230,9 @@ impl App {
                 self.flow_checks_ui(ui, &wt);
             }
             if open {
+                if ui.link("Open run details").clicked() {
+                    *act = Some(Act::ViewRun(run.state.project.clone(), run.dir.clone()));
+                }
                 for id in &run.state.order {
                     if let Some(step) = run.state.steps.get(id) {
                         self.flow_step_row(ui, (run, id, step), act);
@@ -268,7 +271,8 @@ impl App {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if run.ended() {
-                    let tip = "Remove this run from the list. Its terminals stay open.";
+                    let tip =
+                        "Delete this run folder and its saved results. Its terminals stay open.";
                     if appearance::sidebar_action(ui, "Trash", tip).clicked() {
                         *act = Some(Act::Remove(run.dir.clone()));
                     }

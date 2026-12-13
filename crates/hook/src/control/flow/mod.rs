@@ -65,9 +65,8 @@ enum Command {
     List { project: String },
     /// Validate a flow file. Starts nothing.
     Check { project: String, name: String },
-    /// Run a flow: one new terminal per step, Enter on each command and
-    /// prompt. A Claude Code step with a prompt runs as a background
-    /// process with no terminal. The project must be trusted in Terminator.
+    /// Run a flow. Claude Code runs in the background with a prompt or
+    /// an explicit print flag. Other commands start in new terminals.
     Run {
         project: String,
         name: String,
@@ -89,7 +88,8 @@ enum Command {
               value_parser = clap::value_parser!(u32).range(1..=16))]
         max_parallel: u32,
         /// Fail a step whose agent works longer than this many minutes.
-        /// Its terminal stays. Default: no time limit.
+        /// Its terminal stays open. For commands without a prompt this
+        /// also overrides the 120-second wait for a hook or flow report.
         #[arg(long, value_name = "MINUTES", value_parser = clap::value_parser!(u64).range(1..=1440))]
         step_timeout: Option<u64>,
     },

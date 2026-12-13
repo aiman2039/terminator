@@ -155,6 +155,14 @@ impl App {
         if !self.connected {
             return Vec::new();
         }
+        // Borrow the current IDs once. Session creation can also update the
+        // list between daemon snapshots.
+        let sessions: std::collections::HashSet<_> = self
+            .state
+            .sessions
+            .iter()
+            .map(|session| session.id.as_str())
+            .collect();
         let mut missing: Vec<String> = self
             .layouts
             .values()
@@ -168,26 +176,16 @@ impl App {
                     .values()
                     .flat_map(egui_dock::DockState::iter_all_tabs),
             )
+            .chain(
+                self.floating
+                    .iter()
+                    .filter_map(|window| window.dock.as_ref())
+                    .flat_map(egui_dock::DockState::iter_all_tabs),
+            )
             .filter_map(|(_, tab)| match tab {
-                Tab::Terminal(sid) => {
-                    (!self.state.sessions.iter().any(|s| s.id == *sid)).then(|| sid.clone())
-                }
+                Tab::Terminal(sid) if !sessions.contains(sid.as_str()) => Some(sid.clone()),
                 _ => None,
             })
-            .chain(self.floating.iter().flat_map(|window| {
-                window
-                    .dock
-                    .as_ref()
-                    .map(|dock| dock.iter_all_tabs())
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|(_, tab)| match tab {
-                        Tab::Terminal(sid) if !self.state.sessions.iter().any(|s| s.id == *sid) => {
-                            Some(sid.clone())
-                        }
-                        _ => None,
-                    })
-            }))
             .collect();
         missing.sort();
         missing.dedup();
@@ -265,11 +263,14 @@ impl App {
     /// non-resumable) session disappears on its own. The explicit
     /// [`Self::close_unavailable_tabs`] remains for the Info action.
     pub(crate) fn prune_unavailable_tabs(&mut self) {
-        if !self.connected {
-            return;
-        }
-        for sid in self.unavailable_tabs() {
-            self.remove_tab(&sid);
-        }
+        let missing = self.unavailable_tabs();
+        self.unavailable_tab_count = if missing.is_empty() {
+            0
+        } else {
+            for sid in missing {
+                self.remove_tab(&sid);
+            }
+            self.unavailable_tabs().len()
+        };
     }
 }

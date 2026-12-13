@@ -85,9 +85,7 @@ impl App {
     /// of running sessions.
     fn status_banner(&mut self, ui: &mut egui::Ui) {
         self.expire_info(ui.ctx());
-        // A count only: holding the tab list across the chain would
-        // borrow self while the banner bodies need `&mut self`.
-        let unavailable_tabs = self.unavailable_tabs().len();
+        let unavailable_tabs = self.unavailable_tab_count;
         // Every banner keeps to the bar's one row: buttons stay, and text
         // ends with an ellipsis (its full form is on hover).
         if self.installation_problem() {

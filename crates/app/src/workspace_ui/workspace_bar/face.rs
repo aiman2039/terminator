@@ -64,6 +64,10 @@ impl App {
         match primary {
             Some(Tab::Terminal(sid)) => self.terminal_tab_face(sid),
             Some(Tab::Diff { path, .. }) => TabFace::plain(TabFace::file_name(path), "FileDiff"),
+            Some(Tab::Document {
+                path,
+                kind: crate::document_view::DocumentKind::Run,
+            }) => TabFace::plain(self.flow_run_title(path), "Play"),
             // A flow editor shows the flow's name and the flow glyph.
             Some(Tab::Document {
                 path,

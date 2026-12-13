@@ -280,13 +280,14 @@ fn outline_row(input: OutlineRowInput<'_>) -> egui::Response {
 /// The kind letter on a colored disc centered at `center`.
 fn paint_kind_badge(painter: &egui::Painter, kind: &str, center: egui::Pos2) {
     let (letter, color) = kind_badge(kind);
+    let (color, label) = appearance::filled_button_colors(color);
     painter.circle_filled(center, BADGE / 2.0 - 1.0, color);
     painter.text(
         center,
         egui::Align2::CENTER_CENTER,
         letter,
         egui::FontId::monospace(appearance::FONT_CAPTION),
-        egui::Color32::WHITE,
+        label,
     );
 }
 

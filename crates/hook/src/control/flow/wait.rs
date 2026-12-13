@@ -17,7 +17,7 @@ use terminator_core::{
         control::{self, RunStatus},
         report,
     },
-    rpc,
+    rpc, ui_control,
 };
 
 const POLL: Duration = Duration::from_millis(500);
@@ -30,24 +30,7 @@ fn prompt_command(command: &str, file: &Path) -> String {
     format!("{command} \"$(cat {file})\"")
 }
 
-/// Claude Code: with a prompt it runs as a background process of the
-/// runner, with no terminal (see `jobs`).
-pub(super) fn is_headless(command: &str) -> bool {
-    headless_claude(command).is_some()
-}
-
-/// `claude …` as `claude -p …`: Claude Code without its interactive
-/// screen does the prompt and ends. `None` for another program, and for a
-/// command that already has `-p` or `--print`.
-pub(super) fn headless_claude(command: &str) -> Option<String> {
-    let command = command.trim();
-    let (program, rest) = command.split_once(' ').unwrap_or((command, ""));
-    let name = Path::new(program).file_name()?.to_str()?;
-    let printed = rest
-        .split(' ')
-        .any(|word| word == "-p" || word == "--print");
-    (name == "claude" && !printed).then(|| format!("{program} -p {rest}").trim_end().to_owned())
-}
+pub(super) use terminator_core::flow::job::headless_claude;
 
 /// Wait until run `dir` reaches `until` (`ended`, `done`, `waiting`, `stopped`).
 pub(super) fn wait_run(dir: &Path, until: &str, timeout: Duration) -> Result<Value> {
@@ -156,9 +139,20 @@ impl Runner {
 
     /// Types one line, then presses Enter in a second write (as `ctl send
     /// --enter` does).
-    pub(super) fn type_line(&self, session: &str, line: &str) -> Result<()> {
+    /// Show the new terminal in the background when a GUI is available.
+    pub(super) fn send_and_show(&self, session: &str, line: &str) -> Result<()> {
         super::super::lookup::Ctl::connect(&self.paths)?
-            .type_and_enter(session, line.as_bytes().to_vec())
+            .type_and_enter(session, line.as_bytes().to_vec())?;
+        let _ = ui_control::rpc(
+            &self.paths,
+            ui_control::Request::ShowSession {
+                session: session.to_owned(),
+                anchor: None,
+                split: None,
+                background: true,
+            },
+        );
+        Ok(())
     }
 
     /// The command with the prompt as its last argument. The prompt goes
@@ -222,6 +216,12 @@ impl Runner {
                 }
                 None => (None, None, None),
             };
+            // A flow ask is evidence of activity. Give a shell script its
+            // full reporting window after the user answers. Explicit step
+            // time limits still apply.
+            if question.is_some() && self.step_limit.is_none() {
+                refresh_question_wait(&self.dir, id, self.phases.get_mut(id));
+            }
             if question == run.question && by == run.question_racer {
                 continue;
             }
@@ -239,6 +239,27 @@ impl Runner {
             ));
             self.notify(session, "Flow question", &question);
         }
+    }
+}
+
+fn refresh_question_wait(
+    dir: &Path,
+    id: &str,
+    phase: Option<&mut (super::progress::Phase, Instant)>,
+) {
+    use super::progress::{Phase, Wait};
+    match phase {
+        Some((Phase::Command(Wait::Starting { .. }), since)) => *since = Instant::now(),
+        Some((Phase::Race(racers), _)) => {
+            for racer in racers {
+                if matches!(racer.wait, Wait::Starting { .. })
+                    && control::racer_question(dir, id, racer.index).is_some()
+                {
+                    racer.started = Instant::now();
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -301,18 +322,27 @@ mod tests {
 
     #[test]
     fn claude_step_with_a_prompt_runs_without_its_interactive_screen() {
-        assert_eq!(
-            headless_claude("claude --model opus").as_deref(),
-            Some("claude -p --model opus")
-        );
-        assert_eq!(
-            headless_claude("/opt/bin/claude").as_deref(),
-            Some("/opt/bin/claude -p")
-        );
-        // A command that already prints, and another program, stay as written.
-        assert_eq!(headless_claude("claude -p --verbose"), None);
-        assert_eq!(headless_claude("claude --print"), None);
-        assert_eq!(headless_claude("codex"), None);
-        assert_eq!(headless_claude("cd app && claude"), None);
+        for (input, expected) in [
+            (
+                "claude --model opus",
+                "claude --model opus -p --output-format json",
+            ),
+            ("/opt/bin/claude", "/opt/bin/claude -p --output-format json"),
+            (
+                "claude -p --verbose",
+                "claude -p --verbose --output-format json",
+            ),
+            ("claude --print", "claude --print --output-format json"),
+            (
+                "claude -p --output-format json",
+                "claude -p --output-format json",
+            ),
+        ] {
+            assert_eq!(headless_claude(input, true).as_deref(), Some(expected));
+        }
+        assert!(headless_claude("claude -p 'hello world'", false).is_some());
+        assert_eq!(headless_claude("claude", false), None);
+        assert_eq!(headless_claude("codex", true), None);
+        assert_eq!(headless_claude("cd app && claude", true), None);
     }
 }

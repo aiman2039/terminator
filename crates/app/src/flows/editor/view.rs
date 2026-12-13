@@ -1,7 +1,7 @@
 //! Paints a flow editor tab: the toolbar, the run strip, the graph, and
 //! the inspector at the right of the graph. The preview of the plan is a
 //! dialog.
-use super::banner::{StripClick, run_strip, starting_strip, still_starting};
+use super::banner::{StripClick, run_strip, starting_strip};
 use super::inspector::{self, CheckError, check_error};
 use super::style::Colors;
 use super::toolbar::{Click, Keys, toolbar};
@@ -315,7 +315,7 @@ impl App {
         self.flow_pane_keys(ui.ctx(), (path, editor));
         let mut run = self.flow_run_of(ui.ctx(), editor);
         // After a Run click, an older run of this flow is not the news.
-        let starting = still_starting(&mut self.flows.starting, path, run.as_ref());
+        let starting = self.flows.starting.contains_key(path);
         if starting {
             run = None;
             ui.ctx().request_repaint_after(Duration::from_secs(1));
@@ -325,7 +325,7 @@ impl App {
             save: self.shortcut_label(Action::EditorSave),
             fit: self.shortcut_label(Action::FlowFit),
         };
-        let running = run.as_ref().is_some_and(|run| !run.ended());
+        let running = starting || run.as_ref().is_some_and(|run| !run.ended());
         let mut click = toolbar(ui, editor, (colors, &keys, running));
         if let Some(error) = editor.error.clone() {
             ui.horizontal(|ui| {
@@ -372,7 +372,7 @@ impl App {
             Some(Click::Redo) => {
                 editor.redo();
             }
-            Some(Click::Run) => self.flow_editor_run(path, editor),
+            Some(Click::Run) => self.flow_editor_run(editor),
             Some(Click::AddStep | Click::AddGate) => {
                 let place = next_place(editor);
                 let gate = click == Some(Click::AddGate);
@@ -411,9 +411,8 @@ impl App {
         true
     }
 
-    /// Run: an explicit click on the saved flow. The editor shows the run,
-    /// so the app stays on it.
-    fn flow_editor_run(&mut self, path: &Path, editor: &FlowEditor) {
+    /// Review the saved flow before starting it in a run tab.
+    fn flow_editor_run(&mut self, editor: &FlowEditor) {
         let Some(project) = self.flow_project(editor) else {
             return;
         };
@@ -423,8 +422,7 @@ impl App {
             files: Vec::new(),
         };
         let inputs: Vec<_> = editor.saved.inputs.clone().into_iter().collect();
-        let origin = crate::flows::inputs_form::Origin::Editor(path.into());
-        self.request_flow_run(&loaded, &editor.file, (&inputs, origin));
+        self.request_flow_run(&loaded, &editor.file, &inputs);
     }
 }
 

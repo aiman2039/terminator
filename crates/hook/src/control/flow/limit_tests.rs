@@ -59,6 +59,57 @@ fn a_step_is_overdue_only_with_a_step_time_limit() {
 }
 
 #[test]
+fn silent_commands_time_out_even_without_a_daemon_snapshot() {
+    use super::progress::{Phase, Wait};
+    let (_data, _dir, mut runner, _interrupted) = runner_of(THREE);
+    let since = Instant::now()
+        .checked_sub(Duration::from_secs(121))
+        .unwrap();
+    let wait = Wait::Starting { prompted: false };
+    assert!(runner.pending_error(&wait, Instant::now()).is_none());
+    runner.running_command("a", "s1");
+    runner
+        .phases
+        .insert("a".into(), (Phase::Command(wait.clone()), since));
+    runner.poll_running();
+    assert_eq!(runner.state().status("a"), StepStatus::Failed);
+    assert!(
+        runner.state().steps["a"]
+            .note
+            .as_deref()
+            .unwrap()
+            .contains("flow report")
+    );
+    runner.step_limit = Some(Duration::from_mins(5));
+    assert!(runner.pending_error(&wait, since).is_none());
+    assert!(
+        runner
+            .pending_error(&Wait::Starting { prompted: true }, since)
+            .is_some()
+    );
+}
+
+#[test]
+fn asking_for_input_keeps_a_silent_shell_step_alive() {
+    use super::progress::{Phase, Wait};
+    let (_data, dir, mut runner, _interrupted) = runner_of(THREE);
+    runner.running_command("a", "s1");
+    runner.phases.insert(
+        "a".into(),
+        (
+            Phase::Command(Wait::Starting { prompted: false }),
+            Instant::now()
+                .checked_sub(Duration::from_secs(121))
+                .unwrap(),
+        ),
+    );
+    control::write(&dir, QUESTIONS, "a", b"Proceed?").unwrap();
+    runner.sync_questions();
+    runner.poll_running();
+    assert_eq!(runner.state().status("a"), StepStatus::Running);
+}
+
+#[test]
 fn retry_removes_the_reports_and_questions_of_each_racer() {
     let dir = tempfile::tempdir().unwrap();
     let files = [

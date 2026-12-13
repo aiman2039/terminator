@@ -30,11 +30,8 @@ use terminator_core::{
 const POLL: Duration = Duration::from_millis(500);
 /// Longest wait for the agent's first hook report.
 pub(super) const START_LIMIT: Duration = Duration::from_mins(2);
-/// Shown in the Flows views while the step waits for the agent to start.
-pub(super) const WAITS_FOR_HOOK: &str = "Waits for the agent's first hook report (2 minutes at most). \
-     The agent's hooks must be installed for this Terminator.";
-pub(super) const NO_HOOK_REPORT: &str =
-    "No agent hook report in 120 seconds. Install the agent's hooks in Settings.";
+pub(super) const WAITS_FOR_HOOK: &str =
+    "Waiting for an agent hook or a flow report. Shell commands must send a flow report.";
 
 /// How a running step ended, or `None` while it runs.
 pub(super) type End = Option<Result<(), String>>;
@@ -309,7 +306,7 @@ impl Runner {
             .map_err(|e| anyhow::anyhow!(e))?;
         // Claude Code with a prompt needs no terminal: it runs as a
         // background process of this runner.
-        if prompt.is_some() && super::wait::is_headless(&command) {
+        if let Some(command) = super::wait::headless_claude(&command, prompt.is_some()) {
             return self.start_job_step(step, (&project, port), &command);
         }
         let session = ctl.create_session(NewSession {
@@ -337,23 +334,11 @@ impl Runner {
             Some(text) => self.with_prompt(&command, &step.id, &text)?,
             None => command,
         };
-        self.type_line(&session.id, &line)?;
-        // Without a GUI the session runs in the background. With a GUI it
-        // opens in a background tab without stealing focus.
-        let _ = ui_control::rpc(
-            &self.paths,
-            ui_control::Request::ShowSession {
-                session: session.id.clone(),
-                anchor: None,
-                split: None,
-                background: true,
-            },
-        );
-        if prompt.is_none() {
-            return Ok(Phase::Command(Wait::Working { since: None }));
-        }
+        self.send_and_show(&session.id, &line)?;
         self.set_waits(&step.id, Some(WAITS_FOR_HOOK));
-        Ok(Phase::Command(Wait::Starting))
+        Ok(Phase::Command(Wait::Starting {
+            prompted: prompt.is_some(),
+        }))
     }
 
     /// The prompt of a command step, with the flow rules and the results
@@ -412,17 +397,28 @@ impl Runner {
         if let Some(end) = self.report_end(id) {
             return Some(end);
         }
-        self.poll_command(id, snapshot?)
+        self.poll_command(id, snapshot)
     }
 
-    /// One poll of a command step by its hook state. Sends the prompt when
-    /// the agent's first hook report is there.
-    fn poll_command(&mut self, id: &str, snapshot: &State) -> End {
+    /// Terminal deadlines apply even if the daemon misses a snapshot.
+    /// A promptless shell script can use --step-timeout for a longer task.
+    pub(super) fn pending_error(&self, wait: &Wait, since: Instant) -> Option<String> {
+        match wait {
+            Wait::Starting { prompted } if *prompted || self.step_limit.is_none() => {
+                (since.elapsed() >= START_LIMIT).then(||
+                    "No agent hook or flow report in 120 seconds. Install the agent hooks or use terminator-hook flow report.".to_owned())
+            }
+            Wait::Starting { .. } | Wait::Working { .. } => self.overdue(since),
+            Wait::Job => None,
+        }
+    }
+
+    fn poll_command(&mut self, id: &str, snapshot: Option<&State>) -> End {
         let session = self.session_of(id);
         let (Phase::Command(wait), started) = self.phases.get(id)? else {
             return None;
         };
-        match progress(snapshot, &session, wait) {
+        match snapshot.map_or(Progress::Pending, |state| progress(state, &session, wait)) {
             Progress::Done => Some(Ok(())),
             Progress::Failed(note) => {
                 // The terminal ended with no report: the stall badge says so.
@@ -441,15 +437,7 @@ impl Runner {
                 self.set_waits(id, None);
                 None
             }
-            Progress::Pending
-                if matches!(wait, Wait::Starting) && started.elapsed() > START_LIMIT =>
-            {
-                Some(Err(NO_HOOK_REPORT.to_owned()))
-            }
-            Progress::Pending => match wait {
-                Wait::Working { .. } => self.overdue(*started).map(Err),
-                Wait::Starting | Wait::Job => None,
-            },
+            Progress::Pending => self.pending_error(wait, *started).map(Err),
         }
     }
 
