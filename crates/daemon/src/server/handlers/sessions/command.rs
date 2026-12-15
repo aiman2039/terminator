@@ -42,6 +42,12 @@ impl Shared {
             column,
         } = input;
         if let Some(remote) = &target.remote_project {
+            if matches!(launch, Launch::RemoteAgent) {
+                ensure!(
+                    find_executable("mosh-client").is_some(),
+                    "Install mosh-client on this computer first"
+                );
+            }
             ensure!(
                 !matches!(launch, Launch::Review { .. }),
                 "Remote Git reviews use the native read-only viewer"
@@ -49,6 +55,7 @@ impl Shared {
             let (command, metadata, resolved) =
                 crate::remote::terminal::prepare(crate::remote::terminal::PrepareInput {
                     project: remote,
+                    agent: matches!(launch, Launch::RemoteAgent),
                     control: self.ssh_control(&remote.ssh).as_deref(),
                     helper: &self.helper.executable,
                     sid,
@@ -80,6 +87,7 @@ impl Shared {
                 column,
             })?,
             Launch::Shell => self.shell_command(&target.settings)?,
+            Launch::RemoteAgent => anyhow::bail!("Select a saved SSH host"),
         };
         Ok(PreparedCommand {
             command,

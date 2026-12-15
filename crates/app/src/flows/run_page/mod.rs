@@ -1,7 +1,7 @@
 //! A workspace tab identifies one existing run directory. Restoring the
 //! layout never launches a process or sends a command.
 mod details;
-mod results;
+pub(super) mod results;
 #[cfg(test)]
 mod tests;
 
@@ -311,6 +311,13 @@ fn current_step(run: &Run) -> Option<&str> {
 }
 
 fn mode(step: &StepRun) -> String {
+    if let Some(remote) = &step.remote {
+        return format!(
+            "{} · {}",
+            remote.target.provider.command(),
+            remote.target.host
+        );
+    }
     if step.gate.is_some() {
         return "Approval".into();
     }

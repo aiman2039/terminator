@@ -38,6 +38,7 @@ impl App {
                 .truncate(),
             )
             .on_hover_text(project.label());
+            self.remote_agent_links(ui, Some(&project.id));
             if self.forwarding_supported() {
                 self.host_forwards_summary(ui, project);
             }

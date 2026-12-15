@@ -127,6 +127,9 @@ pub struct StepRun {
     /// The step's background process, when it has no terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<super::Job>,
+    /// A remote turn stays bound to its original Mosh session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<super::machines::Turn>,
 }
 
 #[expect(
@@ -182,7 +185,7 @@ impl StepRun {
 
     /// A failed or cancelled step: a live runner can start it again.
     pub fn retryable(&self) -> bool {
-        matches!(self.status, StepStatus::Failed | StepStatus::Cancelled)
+        self.remote.is_none() && matches!(self.status, StepStatus::Failed | StepStatus::Cancelled)
     }
 }
 
@@ -300,6 +303,10 @@ impl RunState {
     pub fn cancel(&mut self) {
         for step in self.steps.values_mut() {
             if matches!(step.status, StepStatus::Waiting | StepStatus::Running) {
+                if step.remote.is_some() {
+                    step.note =
+                        Some("Stopped tracking. The remote task may still be running.".into());
+                }
                 step.status = StepStatus::Cancelled;
                 step.waits_for = None;
                 step.question = None;

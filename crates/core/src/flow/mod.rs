@@ -52,6 +52,7 @@ pub mod files;
 mod graph;
 pub mod inputs;
 pub mod job;
+pub mod machines;
 mod mailbox;
 pub mod propose;
 pub mod race;

@@ -19,6 +19,7 @@ mod workers;
 #[derive(Clone, Copy)]
 enum Launch {
     Shell,
+    RemoteAgent,
     Editor,
     Review { staged: bool },
 }

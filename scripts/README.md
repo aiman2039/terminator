@@ -476,6 +476,15 @@ It does not use your configured server or workspace.
 
 ## SSH fixture checks
 
+For remote agents on macOS or Linux, build the daemon and hook first.
+Run `cargo test -p xtask loopback_remote_agents -- --ignored --nocapture`
+with Git, Python 3, `mosh-client` and `mosh-server` on PATH.
+The test uses two real Mosh terminals on loopback with SSH and agent
+stubs. It checks worktree isolation, a wrong reply code, lost replies,
+the 4,096-character handoff, paste, output limits, cancellation during
+startup and session exit. It also checks refusal messages, a second task
+after a commit and Mosh checks while Git is busy. It needs no credentials.
+
 | Task | Command |
 | --- | --- |
 | Start/stop/remove the Docker SSH fixture | `bash scripts/ssh-project-fixture.sh start\|status\|stop\|down` |

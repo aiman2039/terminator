@@ -46,6 +46,59 @@ menu) that differ in Mosh, the Mosh server command or the Terminal command.
 Two saved hosts with all of these equal are refused. Older daemons keep one
 entry per host and path and select the existing one.
 
+## Remote agents
+
+Use **SSH Hosts → Set up remote agents** with a session service that
+supports `remote-agent-v1`. Set the saved host folder to a Git checkout.
+Use a trusted host with a signed-in Codex or Claude Code CLI, Python 3.9+
+and Git on the SSH path. Its checkout must have the same HEAD as the
+local flow project. The host account must be able to write to the parent
+folder. Terminator installs no software.
+
+1. Select **Connect with Mosh**. Complete SSH sign-in in the host setup
+   first. Agent sessions always use the default `mosh-server new` command
+   and a local `mosh-client`. The saved shell and server overrides do
+   not apply. Each check requires a new code from the Mosh terminal.
+2. Select **Codex** or **Claude Code** and **Start**. This checks sign-in
+   and creates a sibling Git worktree on branch `terminator/<session>`.
+   The setup page shows its path. The worktree remains after the session
+   ends so you can review the changes.
+3. Select **Verify agent**. This sends a short model request that can
+   incur a charge. The CLI must return the requested code and a
+   conversation ID. Each task resumes that conversation.
+4. In a local flow, give a step the command `codex` or `claude` and a
+   prompt. Leave Folder, Worktree and Racers empty. Select **Machine**
+   in the editor or the run review. Assign one agent per remote step.
+   **Local** is the default. Steps that depend on a race winner stay
+   local. Machine selections stay with the editor tab. The flow file
+   stores no machine selection. Review the prompts and select **Run**.
+   You can cancel while the runner checks the saved flow, base commit
+   and live sessions. Before each task, the worker checks the worktree
+   folder, repository, branch and commit. The setup commit stays fixed.
+   If the agent adds commits on its branch during a successful task,
+   the next task uses those changes. SSH Hosts shows the new commit.
+   A branch switch, a change to the commit between tasks or a rewrite
+   of the branch history stops the task.
+5. Select the session in **Agents → All live**, **SSH Hosts** or
+   **Agent track** to open the original terminal. Type a follow-up
+   after a reply. Paste keeps the text until you press Enter. If Mosh
+   cannot use bracketed paste, Terminator puts the text on one line.
+   The run tab shows the last report and the full saved reply. A status
+   check does not reset the inactivity timer. Dependent steps get up to
+   4,096 characters of each reply.
+
+An inline worker runs in the Mosh terminal. It accepts structured requests
+on a private Unix socket through the SSH connection. Each request needs
+a matching code that arrived over Mosh. Prompts go through standard input.
+The worker reads Codex events one at a time. Each event or Claude JSON
+response can use up to 1 MiB. The final reply can use up to 128 KiB.
+Closing the window leaves the daemon and flow runner active. A refused
+request fails the step and shows the reason. A lost reply shows
+**Unknown**. The runner checks the original turn and never resends it.
+**Cancel run** stops local tracking.
+The agent can continue on the host. If the terminal ends, the step fails.
+Check the worktree before you start another task.
+
 ## Authentication and commands
 
 OpenSSH config aliases (with their `User`, `Port`, `ProxyJump` and

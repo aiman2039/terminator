@@ -64,6 +64,17 @@ fn a_queued_prompt_is_never_sent_without_the_click() {
 }
 
 #[test]
+fn remote_clipboard_never_sends_a_turn_or_a_probe() {
+    use egui_term::TerminalMode;
+    let text = "one\r\ntwo\u{2}\u{5}\n";
+    assert_eq!(remote_paste(text, TerminalMode::empty()), b"one two");
+    assert_eq!(
+        remote_paste(text, TerminalMode::BRACKETED_PASTE),
+        b"\x1b[200~one\rtwo\x1b[201~"
+    );
+}
+
+#[test]
 fn paste_never_carries_an_enter_and_flattens_without_bracketed_paste() {
     let text = "first line\nsecond line\n\n";
     let plain = paste_text(text, false);

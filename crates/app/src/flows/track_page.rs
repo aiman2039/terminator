@@ -206,16 +206,27 @@ impl App {
                 .size(appearance::FONT_CAPTION)
                 .weak(),
         );
+        if let Some(remote) = &lane.state.remote {
+            ui.label(caption(remote.summary()));
+        }
         // The agent's own numbers of a step that ran with no terminal.
         let usage = lane.job().map(terminator_core::flow::Job::usage_text);
         if let Some(usage) = usage.filter(|text| !text.is_empty()) {
             ui.label(caption(usage));
         }
         ui.horizontal(|ui| {
-            if let Some(result) = lane.job().and_then(|job| job.result.as_ref())
+            use super::run_page::results;
+            let result = if let Some(turn) = &lane.state.remote {
+                results::remote_file(&run.dir, turn)
+            } else {
+                lane.job().and_then(|job| {
+                    results::job_file(&run.dir, lane.step, lane.racer.map(|r| r.index), job)
+                })
+            };
+            if let Some(result) = result
                 && appearance::sidebar_action(ui, "FileText", "Show the agent's answer").clicked()
             {
-                *act = Some(Act::OpenResult(result.clone()));
+                *act = Some(Act::OpenResult(result));
             }
             if let Some(session) = lane.job().and_then(|job| job.agent_session.as_ref())
                 && appearance::sidebar_action(ui, "Copy", "Copy the agent's session ID").clicked()
@@ -330,6 +341,9 @@ impl App {
 
     /// The kind of the agent that reported hooks in this lane's terminal.
     fn lane_agent(&self, lane: &Lane<'_>) -> Option<&str> {
+        if let Some(remote) = &lane.state.remote {
+            return Some(remote.target.provider.command());
+        }
         // Only Claude Code runs as a background process.
         if lane.job().is_some() {
             return Some("claude");
@@ -380,6 +394,11 @@ impl App {
 /// The tone of a lane: its racer's status, else its step's style. A done
 /// step whose gate waits is amber.
 fn lane_tone(lane: &Lane<'_>) -> Tone {
+    if lane.status() == StepStatus::Running
+        && lane.state.remote.as_ref().is_some_and(|turn| turn.unknown)
+    {
+        return Tone::Waits;
+    }
     if lane.asks() || (lane.gate.is_some() && lane.status() == StepStatus::Done) {
         return Tone::Waits;
     }

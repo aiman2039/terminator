@@ -6,13 +6,15 @@ impl App {
     /// unavailable-owner entries under Presence unverified.
     pub(in crate::sidebar_ui) fn agents_all_live(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| self.agents_search_bar(ui));
+        self.poll_remote_agents(ui.ctx());
         let rows = self.cached_live_rows();
         let query_empty = self.preferences.agents_search.trim().is_empty();
         let kind_filter = self.preferences.agents_filter.clone();
         let any_state = self.preferences.agents_state == AgentStateFilter::All;
         let unverified = &rows.unverified;
         appearance::sidebar_scroll("agents-live").show(ui, |ui| {
-            if rows.groups.is_empty() && unverified.is_empty() {
+            let remote = any_state && kind_filter.is_empty() && self.remote_agent_links(ui, None);
+            if !remote && rows.groups.is_empty() && unverified.is_empty() {
                 ui.weak(if query_empty && kind_filter.is_empty() && any_state {
                     "No live agents"
                 } else {

@@ -35,6 +35,7 @@ fn resolve_file(project: &RemoteProject, file: Option<&Path>) -> Result<Option<S
     .transpose()
 }
 pub(crate) struct PrepareInput<'a> {
+    pub agent: bool,
     pub project: &'a RemoteProject,
     pub control: Option<&'a Path>,
     /// `terminator-hook`, which starts Mosh sessions (`RemoteProject::mosh`).
@@ -89,6 +90,7 @@ pub(crate) fn prepare(
     input: PrepareInput<'_>,
 ) -> Result<(CommandBuilder, RemoteSession, Option<PathBuf>)> {
     let PrepareInput {
+        agent,
         project,
         control,
         helper,
@@ -104,17 +106,29 @@ pub(crate) fn prepare(
     let socket = file
         .as_ref()
         .map(|_| format!(".cache/terminator/e/{}.sock", sid.replace('-', "")));
-    let script = remote_script(
-        &cwd,
-        file.as_deref().zip(socket.as_deref()),
-        line.map(|line| (line, column)),
-        project.shell_command.as_deref(),
-    )?;
-    let (program, remote) = if project.mosh {
+    let script = if agent {
+        super::agent::script(&cwd, sid)?
+    } else {
+        remote_script(
+            &cwd,
+            file.as_deref().zip(socket.as_deref()),
+            line.map(|line| (line, column)),
+            project.shell_command.as_deref(),
+        )?
+    };
+    let mosh = agent || project.mosh;
+    let (program, remote) = if mosh {
         // The helper runs this over SSH, then becomes `mosh-client`.
         (
             helper.to_path_buf(),
-            terminator_core::remote::mosh::server_command(project.mosh_command.as_deref(), &script),
+            terminator_core::remote::mosh::server_command(
+                if agent {
+                    None
+                } else {
+                    project.mosh_command.as_deref()
+                },
+                &script,
+            ),
         )
     } else {
         (
@@ -123,12 +137,15 @@ pub(crate) fn prepare(
         )
     };
     let mut command = CommandBuilder::new(program);
-    if project.mosh {
+    if agent {
+        command.env("MOSH_PREDICTION_DISPLAY", "never");
+    }
+    if mosh {
         command.arg("mosh");
     }
     command.args(terminator_core::ssh::arguments(
         &project.ssh,
-        true,
+        !agent,
         control,
     )?);
     command.arg("--");
@@ -140,6 +157,7 @@ pub(crate) fn prepare(
     Ok((
         command,
         RemoteSession {
+            agent,
             ssh: project.ssh.clone(),
             root: project.root.clone(),
             cwd,
@@ -213,6 +231,7 @@ mod tests {
     fn shell<'a>(project: &'a RemoteProject, cwd: Option<&'a Path>) -> PrepareInput<'a> {
         PrepareInput {
             project,
+            agent: false,
             control: None,
             helper: Path::new("/fixture/terminator-hook"),
             sid: "00000000-0000-0000-0000-000000000000",
@@ -264,6 +283,29 @@ mod tests {
         assert!(remote.contains("mosh-server new"), "{remote}");
         assert!(remote.contains("/workspace"), "{remote}");
         assert_eq!(argv.len(), split + 3);
+    }
+
+    #[test]
+    fn agent_requires_mosh_and_never_uses_saved_shell_or_server_overrides() {
+        let mut p = project("/workspace with spaces", false);
+        p.shell_command = Some("unsafe-shell".into());
+        p.mosh_command = Some("skip-mosh".into());
+        let mut input = shell(&p, None);
+        input.agent = true;
+        let (cmd, meta, _) = prepare(input).unwrap();
+        let args: Vec<_> = cmd
+            .get_argv()
+            .iter()
+            .map(|arg| arg.to_string_lossy())
+            .collect();
+        assert!(meta.agent);
+        assert_eq!(args[1], "mosh");
+        assert!(args.iter().any(|s| s == "-oBatchMode=yes"));
+        let script = args.last().unwrap();
+        assert!(script.contains("mosh-server new"));
+        assert!(script.contains("exec python3 -I"));
+        assert!(!script.contains("unsafe-shell"));
+        assert!(!script.contains("skip-mosh"));
     }
 
     #[test]

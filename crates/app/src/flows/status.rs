@@ -82,6 +82,9 @@ pub(crate) fn step_style(step: &StepRun) -> StepStyle {
         reached: true,
     };
     match step.status {
+        StepStatus::Running if step.remote.as_ref().is_some_and(|turn| turn.unknown) => {
+            style("CircleAlert", Tone::Waits, "Unknown", "unknown")
+        }
         _ if step.question.is_some() => style(
             "MessageCircleQuestion",
             Tone::Waits,
@@ -117,7 +120,7 @@ pub(crate) fn step_style(step: &StepRun) -> StepStyle {
 
 /// A gate or a question of this step waits for the user.
 pub(crate) fn waits_for_user(step: &StepRun) -> bool {
-    step_style(step).tone == Tone::Waits
+    step.status == StepStatus::Running && (step.gate.is_some() || step.question.is_some())
 }
 
 /// The run's chip: one word and its tone. A running run with a gate or a
@@ -181,6 +184,7 @@ pub(crate) fn stall(
         .filter(|agent| agent.session_id == session)
         .map(|agent| agent.updated)
         .max();
+    // A successful poll only confirms that the worker can answer.
     let last = reported.max(step.started)?;
     let quiet = now.saturating_sub(last) / 60;
     (quiet >= u64::from(minutes)).then(|| format!("no activity {quiet} min"))

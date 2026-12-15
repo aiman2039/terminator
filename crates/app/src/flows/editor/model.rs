@@ -35,6 +35,8 @@ pub(crate) enum Node {
     /// A command step: a new terminal with `command`, then `prompt`.
     Step {
         id: String,
+        /// GUI only. Snapshots keep the selection with this node.
+        machine: Option<Box<terminator_core::remote::agent::Target>>,
         command: String,
         prompt: String,
         cwd: String,
@@ -61,6 +63,7 @@ impl Node {
     pub(crate) fn step(id: &str, command: &str, prompt: &str) -> Self {
         Self::Step {
             id: id.to_owned(),
+            machine: None,
             command: command.to_owned(),
             prompt: prompt.to_owned(),
             cwd: String::new(),
@@ -344,6 +347,7 @@ pub(crate) fn graph_of(flow: &Flow) -> Snarl<Node> {
                 };
                 Node::Step {
                     id: step.id.clone(),
+                    machine: None,
                     command: command.clone(),
                     prompt: prompt.clone().unwrap_or_default(),
                     cwd: cwd.clone().unwrap_or_default(),

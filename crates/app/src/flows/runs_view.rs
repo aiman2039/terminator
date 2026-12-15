@@ -421,6 +421,7 @@ impl App {
     ) {
         if run.ended()
             || step.status != StepStatus::Running
+            || step.remote.is_some()
             || step.gate.is_some()
             || step.question.is_some()
         {

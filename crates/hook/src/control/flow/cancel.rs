@@ -112,7 +112,7 @@ impl Runner {
     /// of a race step. A gate has none.
     pub(super) fn busy(&self) -> usize {
         let agents = self.phases.values().map(|(phase, _)| match phase {
-            Phase::Command(_) => 1,
+            Phase::Command(_) | Phase::Remote => 1,
             Phase::Race(racers) => racers.len(),
             Phase::Gate => 0,
         });

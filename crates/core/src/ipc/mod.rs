@@ -267,6 +267,13 @@ pub enum Request {
         project: String,
         command: Option<String>,
     },
+    CreateRemoteAgent {
+        project: String,
+    },
+    RemoteAgent {
+        session: String,
+        action: Box<crate::remote::agent::Action>,
+    },
     Create {
         project: String,
         cwd: Option<PathBuf>,
@@ -439,6 +446,8 @@ pub enum Response {
     SshPrompt(Option<crate::ssh::sign_in::SignInPrompt>),
     Forwards(crate::remote::ForwardStatus),
     Created(Session),
+    RemoteAgent(Box<crate::remote::agent::Report>),
+    RemoteAgentError(crate::remote::agent::CallError),
     Text(String),
     Data(String),
     End,

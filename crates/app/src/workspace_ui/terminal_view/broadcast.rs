@@ -108,7 +108,11 @@ impl App {
             })
             .filter(|sid| {
                 self.state.sessions.iter().any(|s| {
-                    &s.id == *sid && s.lifecycle.live() && s.kind == SessionKind::Shell && !s.review
+                    &s.id == *sid
+                        && s.lifecycle.live()
+                        && s.kind == SessionKind::Shell
+                        && !s.review
+                        && !s.remote.as_ref().is_some_and(|remote| remote.agent)
                 })
             })
             .cloned()
@@ -246,7 +250,10 @@ impl App {
 
 /// Paste events that type text (egui_term sends ^V for a plain Ctrl+V
 /// paste off macOS; that byte stays a key).
-fn take_pastes(events: &mut Vec<egui::Event>, modifiers: egui::Modifiers) -> Vec<String> {
+pub(super) fn take_pastes(
+    events: &mut Vec<egui::Event>,
+    modifiers: egui::Modifiers,
+) -> Vec<String> {
     let types_text = cfg!(target_os = "macos")
         || modifiers.contains(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT);
     if !types_text {

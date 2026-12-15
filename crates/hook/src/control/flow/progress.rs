@@ -6,6 +6,7 @@ use terminator_core::*;
 /// What the runner waits for in a running step.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Phase {
+    Remote,
     /// A command step: waits for its agent (see [`progress`]).
     Command(Wait),
     /// A best-of-N race step: waits for each active racer.
@@ -67,11 +68,9 @@ pub(super) fn progress(state: &State, session: &str, wait: &Wait) -> Progress {
 }
 
 /// Most characters of one result note in a prompt.
-const MAX_RESULT: usize = 2000;
+pub(super) const MAX_RESULT: usize = 4096;
 
-/// The prompt with the result notes of the needed steps after it. A note
-/// comes only from a step's own `flow report done --note`, never from
-/// terminal text.
+/// Append result notes from step reports or structured agent replies.
 pub(super) fn with_results<'a>(
     prompt: &str,
     results: impl Iterator<Item = (&'a str, &'a str)>,
@@ -203,9 +202,9 @@ mod tests {
             one_line(&text),
             "Build it. Results of the steps before this one: [plan] Use plan A. See PLAN.md; [api] v2"
         );
-        let long = "x".repeat(MAX_RESULT + 50);
+        let long = "λ".repeat(4200);
         let text = with_results("p", [("a", long.as_str())].into_iter());
-        assert_eq!(text.matches('x').count(), MAX_RESULT);
+        assert_eq!(text.matches('λ').count(), 4096);
         let keys = with_results("p", [("a", "ok\u{1b}[201~\u{3}rm -rf x")].into_iter());
         assert!(
             !keys.chars().any(|c| c.is_control() && c != '\n'),

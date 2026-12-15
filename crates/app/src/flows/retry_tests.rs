@@ -82,6 +82,26 @@ fn stall_badge_reads_only_session_and_hook_state() {
         Some("no activity 11 min")
     );
     assert_eq!(status::stall(&step, &snapshot, now, 0), None, "0 is off");
+    step.remote = Some(flow::machines::Turn {
+        target: terminator_core::remote::agent::Target {
+            session: "s1".into(),
+            host: "host".into(),
+            folder: "/work".into(),
+            provider: Default::default(),
+            challenge: "challenge".into(),
+            head: "base".into(),
+            thread: "conversation".into(),
+        },
+        id: "turn".into(),
+        last_report: Some(now),
+        unknown: false,
+        result: None,
+    });
+    assert_eq!(
+        status::stall(&step, &snapshot, now, 10).as_deref(),
+        Some("no activity 11 min"),
+        "an unchanged remote poll does not reset the activity clock"
+    );
     // A newer hook report is activity.
     snapshot.agents.push(agent("s1", now - 60));
     assert_eq!(status::stall(&step, &snapshot, now, 10), None);

@@ -1,4 +1,5 @@
 //! SSH project services. No remote path is passed to the local filesystem.
+mod agent;
 mod files;
 mod forwards;
 mod git;

@@ -118,7 +118,12 @@ pub(super) fn duplicate(snarl: &mut Snarl<Node>, node: NodeId) -> Option<NodeId>
     let id = free_id(snarl, copy.id());
     *copy.id_mut() = id;
     match &mut copy {
-        Node::Step { worktree, .. } => worktree.clear(),
+        Node::Step {
+            worktree, machine, ..
+        } => {
+            worktree.clear();
+            *machine = None;
+        }
         Node::Gate { pick, .. } => pick.clear(),
     }
     let branch = copy.branch_mut();

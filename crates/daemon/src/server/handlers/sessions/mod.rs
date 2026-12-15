@@ -65,6 +65,16 @@ impl Shared {
             "Daemon is shutting down"
         );
         let target = self.resolve_target(&project, cwd)?;
+        if matches!(launch, Launch::RemoteAgent) {
+            let state = relock(&self.state);
+            if let Some(existing) = state.sessions.iter().find(|s| {
+                s.project_id == project
+                    && s.lifecycle.live()
+                    && s.remote.as_ref().is_some_and(|remote| remote.agent)
+            }) {
+                return Ok(existing.clone());
+            }
+        }
         let file = target.absolute_file(file);
         let sid = id();
         let review_files =

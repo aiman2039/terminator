@@ -12,6 +12,7 @@ impl Request {
         Duration::from_secs(match self {
             // Above the longest SSH command timeout the daemon allows.
             Self::RemoteProject { .. } | Self::ProbeRemoteProject { .. } => 130,
+            Self::RemoteAgent { .. } => 15,
             // A person types each answer; the daemon stops at 5 minutes.
             Self::SshSignIn { .. } => 310,
             Self::ScanHostKey { .. }
@@ -88,6 +89,8 @@ impl Request {
             Self::SelectProject { .. } => "SelectProject",
             Self::SetInitCommand { .. } => "SetInitCommand",
             Self::Create { .. } => "Create",
+            Self::CreateRemoteAgent { .. } => "CreateRemoteAgent",
+            Self::RemoteAgent { .. } => "RemoteAgent",
             Self::Stop { .. } => "Stop",
             Self::Rename { .. } => "Rename",
             Self::Remove { .. } => "Remove",

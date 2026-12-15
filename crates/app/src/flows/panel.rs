@@ -104,6 +104,7 @@ fn remove_all(data: &std::path::Path, dirs: &[PathBuf]) -> Result<(), RunError> 
 impl App {
     /// Takes finished reads and answers, and starts the next read.
     pub(super) fn poll_flow_runs(&mut self, ctx: &egui::Context) {
+        self.poll_flow_result(ctx);
         self.flows.checks.poll();
         if let Some(rx) = &self.flows.report_export {
             match rx.try_recv() {
@@ -329,7 +330,7 @@ impl App {
             let window = self.popups.window(ctx, "Cancel flow run?");
             let dialog = appearance::Confirm::new(
                 "Cancel this run?",
-                "Background jobs stop. Running terminals stay open. No new step starts.",
+                "Local background jobs stop. Terminals stay open. Remote agents can continue. No new step starts.",
             )
             .cancel(appearance::ConfirmButton::new("Keep"))
             .destructive(appearance::ConfirmButton::new("Cancel run"));
@@ -376,12 +377,7 @@ impl App {
                 cwd: path,
                 staged: false,
             }),
-            Act::OpenResult(path) => self.open_file(crate::app::OpenFileInput {
-                path,
-                line: None,
-                split: None,
-                external: false,
-            }),
+            Act::OpenResult(path) => self.check_flow_result(path),
             Act::Gate(dir, step, choice) => {
                 self.flow_act(move || control::answer_gate(&dir, &step, choice.answer()));
             }

@@ -14,7 +14,7 @@ pub const SSH_ERROR_EXIT: u32 = 255;
 /// the host's Mosh setting is the one the terminal started with.
 #[must_use]
 pub fn connection_lost(session: &Session, projects: &[RemoteProject]) -> bool {
-    session.remote.is_some()
+    session.remote.as_ref().is_some_and(|remote| !remote.agent)
         && session.kind == SessionKind::Shell
         && session.lifecycle == Lifecycle::Ended
         && session.exit_code == Some(SSH_ERROR_EXIT)
@@ -56,6 +56,7 @@ mod tests {
                 root: "/srv".into(),
                 cwd: "/srv".into(),
                 editor_socket: None,
+                agent: false,
             }),
             id: "s".into(),
             project_id: "host".into(),

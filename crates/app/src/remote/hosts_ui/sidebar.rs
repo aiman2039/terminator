@@ -26,6 +26,10 @@ impl App {
             return;
         }
         let managed = self.hosts_supported();
+        if ui.link("Set up remote agents").clicked() {
+            self.open_agent_setup();
+        }
+        self.poll_remote_agents(ui.ctx());
         self.poll_host_status(ui.ctx());
         self.poll_forwards(ui.ctx());
 

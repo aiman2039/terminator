@@ -54,8 +54,83 @@ struct Loaded {
     events: Vec<RunEvent>,
 }
 
+fn regular_result(file: &Path) -> bool {
+    let Some(jobs) = file.parent() else {
+        return false;
+    };
+    jobs.file_name() == Some(terminator_core::flow::job::JOBS.as_ref())
+        && jobs
+            .parent()
+            .is_some_and(|p| p.symlink_metadata().is_ok_and(|m| m.is_dir()))
+        && jobs.symlink_metadata().is_ok_and(|m| m.is_dir())
+        && file.symlink_metadata().is_ok_and(|m| m.is_file())
+}
+
+pub(in crate::flows) fn remote_file(
+    dir: &Path,
+    turn: &terminator_core::flow::machines::Turn,
+) -> Option<PathBuf> {
+    let key = uuid::Uuid::parse_str(&turn.id).ok()?.to_string();
+    let expected = Job::file(dir, &key, "md");
+    (key == turn.id && turn.result.as_ref() == Some(&expected)).then_some(expected)
+}
+
+pub(in crate::flows) fn job_file(
+    dir: &Path,
+    step: &str,
+    index: Option<u32>,
+    job: &Job,
+) -> Option<PathBuf> {
+    let expected = Job::file(dir, &control::racer_key(step, index), "md");
+    (super::super::files::plain_name(step) && job.result.as_ref() == Some(&expected))
+        .then_some(expected)
+}
+
+impl App {
+    /// Recheck on click, including files that changed since the preview.
+    pub(in crate::flows) fn check_flow_result(&mut self, path: PathBuf) {
+        let (tx, rx) = channel();
+        if std::thread::Builder::new()
+            .name("flow-open-result".into())
+            .spawn(move || {
+                let _ = tx.send(regular_result(&path).then_some(path));
+            })
+            .is_ok()
+        {
+            self.flows.open_result = Some((self.selected.clone(), rx));
+        } else {
+            self.error.set("Could not check the flow result.");
+        }
+    }
+
+    pub(in crate::flows) fn poll_flow_result(&mut self, ctx: &egui::Context) {
+        let Some((project, rx)) = &self.flows.open_result else {
+            return;
+        };
+        let checked = match rx.try_recv() {
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(50));
+                return;
+            }
+            Ok(Some(path)) if project == &self.selected => Some(path),
+            _ => None,
+        };
+        self.flows.open_result = None;
+        if let Some(path) = checked {
+            self.open_file(crate::app::OpenFileInput {
+                path,
+                line: None,
+                split: None,
+                external: false,
+            });
+        } else {
+            self.error.set("Flow result unavailable.");
+        }
+    }
+}
+
 fn read_preview(file: &Path) -> Option<String> {
-    if !file.symlink_metadata().ok()?.is_file() {
+    if !regular_result(file) {
         return None;
     }
     let mut bytes = Vec::new();
@@ -72,12 +147,8 @@ fn read_preview(file: &Path) -> Option<String> {
 fn result_files(run: &Run) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for (id, step) in &run.state.steps {
-        if !super::super::files::plain_name(id) {
-            continue;
-        }
         let mut add = |job: &Job, index| {
-            let path = Job::file(&run.dir, &control::racer_key(id, index), "md");
-            if job.result.as_ref() == Some(&path) {
+            if let Some(path) = job_file(&run.dir, id, index, job) {
                 files.push(path);
             }
         };
@@ -260,6 +331,53 @@ mod tests {
     use terminator_core::flow::{RunState, STATE_FILE, files};
 
     #[test]
+    fn remote_results_only_use_the_turn_file_inside_jobs() {
+        let data = tempfile::tempdir().unwrap();
+        let dir = data.path();
+        let id = terminator_core::id();
+        let path = Job::file(dir, &id, "md");
+        let jobs = path.parent().unwrap();
+        let other = dir.join("other.md");
+        let mut turn = terminator_core::flow::machines::Turn {
+            target: terminator_core::remote::agent::Target {
+                session: "s1".into(),
+                host: "host".into(),
+                folder: "/work".into(),
+                provider: Default::default(),
+                challenge: "challenge".into(),
+                head: "base".into(),
+                thread: "conversation".into(),
+            },
+            id,
+            result: Some(other.clone()),
+            last_report: None,
+            unknown: false,
+        };
+        std::fs::write(&other, "other").unwrap();
+        assert!(remote_file(dir, &turn).is_none());
+        turn.result = Some(path.clone());
+        assert_eq!(remote_file(dir, &turn).as_ref(), Some(&path));
+        assert!(!regular_result(&path));
+        turn.id = "../other".into();
+        turn.result = Some(Job::file(dir, &turn.id, "md"));
+        assert!(remote_file(dir, &turn).is_none());
+        std::fs::create_dir(jobs).unwrap();
+        std::fs::write(&path, "reply").unwrap();
+        assert!(regular_result(&path));
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink(&other, &path).unwrap();
+            assert!(!regular_result(&path));
+            let moved = dir.join("moved");
+            std::fs::rename(jobs, &moved).unwrap();
+            std::os::unix::fs::symlink(&moved, jobs).unwrap();
+            std::fs::write(jobs.join("real.md"), "answer").unwrap();
+            assert!(!regular_result(&jobs.join("real.md")));
+        }
+    }
+
+    #[test]
     fn history_filters_by_project_and_flow_and_previews_are_bounded() {
         let project = super::super::super::tests::project_with_flows();
         let flow = files::load(project.path(), "build").unwrap();
@@ -278,7 +396,8 @@ mod tests {
         let list = history(data.path(), "p", "build");
         assert_eq!(list.len(), 1);
         assert!(list[0].dir.ends_with("wanted"));
-        let preview = data.path().join("preview.md");
+        let preview = Job::file(data.path(), "preview", "md");
+        std::fs::create_dir(preview.parent().unwrap()).unwrap();
         std::fs::write(&preview, "x".repeat(10000)).unwrap();
         assert_eq!(read_preview(&preview).unwrap().len(), 8192);
         assert!(read_preview(data.path()).is_none());

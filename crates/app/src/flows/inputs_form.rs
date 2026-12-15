@@ -16,7 +16,7 @@ pub(crate) struct Field {
 pub(crate) struct InputsForm {
     pub(crate) loaded: LoadedFlows,
     pub(crate) file: String,
-    preparation: Preparation,
+    pub(super) preparation: Preparation,
     pub(crate) fields: Vec<Field>,
 }
 
@@ -100,6 +100,7 @@ impl App {
         let Some(mut form) = self.flows.inputs_form.take() else {
             return;
         };
+        self.poll_remote_agents(ctx);
         let mut open = true;
         let mut run = false;
         let mut cancel = ctx.input(|input| input.key_pressed(egui::Key::Escape));
@@ -116,7 +117,14 @@ impl App {
             });
         if run && open && !cancel && form.problem().is_none() {
             let values = form.values();
-            self.run_flow_with(&form.loaded, &form.file, &values);
+            let machines = &form.preparation.assignments;
+            if machines.targets.is_empty() {
+                self.run_flow_with(&form.loaded, &form.file, &values);
+            } else if let Ok(json) = serde_json::to_string(machines) {
+                self.run_assigned_flow((&form.loaded, &form.file), &values, Some(json));
+            } else {
+                self.info = Some("Could not save the machine assignments.".into());
+            }
         } else if open && !cancel {
             self.flows.inputs_form = Some(form);
         }

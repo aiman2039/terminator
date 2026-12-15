@@ -42,6 +42,7 @@ fn dropped(sid: &str) -> terminator_core::Session {
         root: "/srv".into(),
         cwd: "/srv/app".into(),
         editor_socket: None,
+        agent: false,
     });
     session
 }

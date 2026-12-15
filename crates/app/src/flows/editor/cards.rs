@@ -266,7 +266,11 @@ impl Viewer<'_> {
     }
 
     fn footer_actions(&mut self, ui: &mut egui::Ui, id: &str, step: &StepRun) {
-        if self.live && step.status == StepStatus::Running && step.gate.is_none() {
+        if self.live
+            && step.status == StepStatus::Running
+            && step.gate.is_none()
+            && step.remote.is_none()
+        {
             if step.inbox > 0 {
                 clipped(
                     ui,

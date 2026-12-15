@@ -238,6 +238,8 @@ impl App {
         let mut graph_ui = ui.new_child(egui::UiBuilder::new().max_rect(graph));
         self.flow_graph((&mut graph_ui, beside), path, (editor, run, error));
         if inspect {
+            self.poll_remote_agents(ui.ctx());
+            let machines = self.verified_machines();
             let colors = Colors::of(&self.theme);
             let panel = egui::Rect::from_min_max(egui::pos2(split, full.top()), full.max);
             ui.painter()
@@ -246,6 +248,7 @@ impl App {
                 .vline(split, full.y_range(), egui::Stroke::new(1.0, colors.border));
             let mut panel_ui = ui.new_child(egui::UiBuilder::new().max_rect(panel.shrink(12.0)));
             let show = inspector::Show {
+                machines: &machines,
                 colors,
                 run: run.map(|run| &run.state.steps),
                 error,
@@ -423,6 +426,15 @@ impl App {
         };
         let inputs: Vec<_> = editor.saved.inputs.clone().into_iter().collect();
         self.request_flow_run(&loaded, &editor.file, &inputs);
+        if let Some(form) = &mut self.flows.inputs_form
+            && form.loaded.project == loaded.project
+            && form.file == editor.file
+        {
+            form.preparation.assignments.targets = editor
+                .machines()
+                .map(|(id, target)| (id.to_owned(), target.clone()))
+                .collect();
+        }
     }
 }
 

@@ -1,6 +1,8 @@
 //! Opt-in live SSH checks against the Docker fixture in `fixtures/ssh-project`.
 //! Drives a real isolated daemon over IPC. Skips (exit 0) without Docker or
 //! the fixture unless `--require` is given.
+#[cfg(all(test, unix))]
+mod agent_tests;
 mod steps;
 
 use crate::harness::{Harness, root};

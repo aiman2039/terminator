@@ -19,6 +19,15 @@ impl App {
             return;
         };
         self.step_heading(ui, id, step);
+        if let Some(remote) = &step.remote {
+            ui.label(remote.summary());
+            ui.monospace(&remote.target.folder);
+            if let Some(path) = results::remote_file(&run.dir, remote)
+                && ui.link("Open full reply").clicked()
+            {
+                *act = Some(Act::OpenResult(path));
+            }
+        }
         if !step.needs.is_empty() {
             if step.gate.is_some() {
                 gate_results(ui, (run, page), step, act);

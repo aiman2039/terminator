@@ -37,6 +37,7 @@ pub(super) const WAITS_FOR_HOOK: &str =
 pub(super) type End = Option<Result<(), String>>;
 
 pub(super) struct Runner {
+    pub(super) machines: super::machines::Machines,
     pub(super) paths: Paths,
     pub(super) project: Project,
     pub(super) flow: Flow,
@@ -94,6 +95,7 @@ impl Runner {
             limit: control::DEFAULT_PARALLEL,
             step_limit: None,
             jobs: BTreeMap::new(),
+            machines: super::machines::Machines::default(),
             paths,
             project,
             flow,
@@ -159,7 +161,7 @@ impl Runner {
     }
 
     fn run_loop(&mut self) -> Result<()> {
-        self.save()?;
+        self.preflight()?;
         loop {
             if self.cancelled() {
                 self.state.cancel();
@@ -226,6 +228,11 @@ impl Runner {
     }
 
     pub(super) fn start(&mut self, step: &Step) {
+        if let Some(target) = self.machines.assignments.targets.get(&step.id).cloned() {
+            let started = self.start_remote(step, target);
+            self.started(step, started);
+            return;
+        }
         let started = match &step.kind {
             StepKind::Gate {
                 message,
@@ -387,6 +394,7 @@ impl Runner {
     fn poll(&mut self, id: &str, snapshot: Option<&State>) -> End {
         match &self.phases.get(id)?.0 {
             Phase::Gate => return self.gate_answer(id),
+            Phase::Remote => return self.poll_remote(id),
             Phase::Race(_) => return self.poll_race(id, snapshot),
             Phase::Command(Wait::Job) => return self.poll_job_step(id),
             Phase::Command(_) => {}

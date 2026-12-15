@@ -102,6 +102,7 @@ pub(crate) fn error_place(error: &FlowError) -> (Option<String>, Field) {
 
 /// What the inspector shows with each card.
 pub(super) struct Show<'a> {
+    pub(super) machines: &'a [terminator_core::remote::agent::Target],
     pub(super) colors: Colors,
     pub(super) run: Option<&'a BTreeMap<String, StepRun>>,
     pub(super) error: Option<&'a CheckError>,
@@ -206,6 +207,10 @@ fn node_fields(
     let gate = editor.snarl.get_node(node)?.is_gate();
     node_fields_header(ui, editor, gate, show.colors);
     let error = |field| error_of(show, Some(&id), field);
+    let inherits_winner = editor.snarl.node_ids().any(|(parent, value)| {
+        matches!(value, Node::Gate { pick, .. } if !pick.trim().is_empty())
+            && super::model::would_cycle(&editor.snarl, node, parent)
+    });
     let value = editor.snarl.get_node_mut(node)?;
     field(
         ui,
@@ -215,6 +220,38 @@ fn node_fields(
     );
     let new_id = value.id().trim().to_owned();
     node_kind_fields(ui, value, error);
+    if let Node::Step {
+        machine,
+        command,
+        prompt,
+        cwd,
+        worktree,
+        race_agents,
+        race_count,
+        ..
+    } = value
+        && !prompt.trim().is_empty()
+        && [cwd, worktree, race_agents, race_count]
+            .iter()
+            .all(|s| s.trim().is_empty())
+        && let Some(provider) =
+            terminator_core::remote::agent::Provider::from_command(command.trim())
+    {
+        if inherits_winner {
+            ui.weak("The winning worktree is local.");
+            if machine.is_some() && ui.link("Clear machine assignment").clicked() {
+                *machine = None;
+            }
+        } else {
+            *machine = super::super::prepare::machine_picker(
+                ui,
+                machine.as_deref(),
+                (&new_id, provider),
+                show.machines,
+            )
+            .map(Box::new);
+        }
+    }
     if !id.is_empty() && !new_id.is_empty() && new_id != id {
         rename_references(&mut editor.snarl, &id, &new_id);
     }

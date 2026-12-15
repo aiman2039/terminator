@@ -63,7 +63,11 @@ impl App {
             } else if self.remote_ui.onboard.is_some() {
                 self.onboard_body(ui);
             } else if self.remote_supported() {
-                self.ssh_address_book(ui);
+                if self.remote_ui.hosts.agents.open {
+                    self.agent_setup(ui);
+                } else {
+                    self.ssh_address_book(ui);
+                }
             } else {
                 ui.colored_label(
                     appearance::color(&self.theme.status_waiting),
@@ -108,6 +112,9 @@ impl App {
     }
 
     fn ssh_address_book(&mut self, ui: &mut egui::Ui) {
+        if ui.link("Set up remote agents").clicked() {
+            self.remote_ui.hosts.agents.open = true;
+        }
         self.poll_host_status(ui.ctx());
         self.ssh_address_bar(ui);
         self.ssh_confirm_remove_bar(ui);

@@ -92,7 +92,7 @@ impl App {
         };
         let dialog = appearance::Confirm::new(
             format!("Cancel the run of {}?", run.state.flow),
-            "No new step starts. Running terminals continue.",
+            "No new step starts. Running terminals and remote agents can continue.",
         )
         .cancel(appearance::ConfirmButton::new("Keep running"))
         .destructive(appearance::ConfirmButton::new("Cancel run"));

@@ -299,6 +299,74 @@ fn save_of_a_wrong_graph_shows_the_error_and_writes_nothing() {
 }
 
 #[test]
+fn machine_belongs_to_one_node_and_never_goes_into_the_draft() {
+    let project = project_with_flows();
+    let (mut app, _, _) = app_with_project(project.path());
+    let ctx = egui::Context::default();
+    let path = flow_path(project.path(), "build");
+    settle(&mut app, &ctx, &path);
+    let tab = Tab::Document {
+        path: path.clone(),
+        kind: DocumentKind::Flow,
+    };
+    app.insert("p", tab, None);
+    let editor = ready(&mut app, &path);
+    let one = editor
+        .snarl
+        .node_ids()
+        .find(|(_, n)| n.id() == "one")
+        .unwrap()
+        .0;
+    let Node::Step { machine, .. } = editor.snarl.get_node_mut(one).unwrap() else {
+        panic!()
+    };
+    *machine = Some(Box::new(terminator_core::remote::agent::Target {
+        session: "s1".into(),
+        host: "server".into(),
+        folder: "/work".into(),
+        provider: terminator_core::remote::agent::Provider::Claude,
+        challenge: "challenge".into(),
+        head: "base".into(),
+        thread: "conversation".into(),
+    }));
+    editor.sync_history();
+    assert!(!editor.dirty());
+    assert_eq!(editor.draft(), editor.saved);
+    app.flows.begin_frame();
+    app.flow_editors_end_frame();
+    let editor = ready(&mut app, &path);
+    assert_eq!(editor.machines().next().unwrap().0, "one");
+    *editor.snarl.get_node_mut(one).unwrap().id_mut() = "new".into();
+    editor.sync_history();
+    assert_eq!(editor.machines().next().unwrap().0, "new");
+    assert!(editor.undo());
+    assert_eq!(editor.machines().next().unwrap().0, "one");
+    assert!(editor.redo());
+    assert_eq!(editor.machines().next().unwrap().0, "new");
+    let node = editor
+        .snarl
+        .node_ids()
+        .find(|(_, n)| n.id() == "new")
+        .unwrap()
+        .0;
+    canvas::duplicate(&mut editor.snarl, node).unwrap();
+    assert_eq!(editor.machines().count(), 1);
+    editor.snarl.remove_node(node);
+    editor
+        .snarl
+        .insert_node(egui::Pos2::ZERO, Node::step("new", "claude", "next"));
+    editor.sync_history();
+    assert_eq!(editor.machines().count(), 0);
+    assert!(editor.undo());
+    assert_eq!(editor.machines().next().unwrap().0, "new");
+    assert!(editor.undo());
+    assert!(!editor.dirty());
+    app.layouts.clear();
+    app.flow_editors_end_frame();
+    assert!(!app.flows.editors.contains_key(&path));
+}
+
+#[test]
 fn closed_tab_keeps_a_flow_with_changes_and_drops_a_clean_one() {
     let project = project_with_flows();
     let (mut app, _received, _data) = app_with_project(project.path());
@@ -488,6 +556,45 @@ fn banner_says_starting_after_run_and_an_ended_run_banner_can_be_hidden() {
         vec![run("Build-200", true), run("Build-100", true)],
     );
     assert_eq!(count(&text, "Stopped"), 1, "{text:?}");
+}
+
+#[test]
+fn unknown_remote_step_keeps_cancel_and_has_no_gate_actions() {
+    use terminator_core::flow::{RunState, StepStatus};
+    let project = project_with_flows();
+    let (mut app, _received, _data) = app_with_project(project.path());
+    let ctx = egui::Context::default();
+    let path = flow_path(project.path(), "build");
+    let flow = flow::files::load(project.path(), "build").unwrap();
+    let mut state = RunState::new(&flow, "build", "p");
+    let step = state.steps.get_mut("one").unwrap();
+    step.status = StepStatus::Running;
+    step.remote = Some(flow::machines::Turn {
+        id: terminator_core::id(),
+        unknown: true,
+        last_report: None,
+        result: None,
+        target: terminator_core::remote::agent::Target {
+            session: "s1".into(),
+            host: "server".into(),
+            folder: "/work".into(),
+            provider: Default::default(),
+            challenge: "challenge".into(),
+            head: "base".into(),
+            thread: "conversation".into(),
+        },
+    });
+    assert!(!crate::flows::status::waits_for_user(step));
+    app.flows.set_runs(vec![crate::flows::Run {
+        dir: project.path().join("run"),
+        state,
+        gone: false,
+    }]);
+    let text = settle(&mut app, &ctx, &path);
+    assert_eq!(count(&text, "Cancel run…"), 1, "{text:?}");
+    for label in ["Approve", "Reject"] {
+        assert_eq!(count(&text, label), 0, "{text:?}");
+    }
 }
 
 #[test]

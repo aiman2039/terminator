@@ -2,6 +2,7 @@
 use crate::ssh::SshOptions;
 use serde::{Deserialize, Serialize};
 
+pub mod agent;
 mod commands;
 mod forward;
 pub mod host_check;
@@ -213,6 +214,8 @@ impl RemoteProject {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteSession {
+    #[serde(default)]
+    pub agent: bool,
     pub ssh: SshOptions,
     pub root: String,
     pub cwd: String,

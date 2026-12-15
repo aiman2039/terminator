@@ -22,6 +22,7 @@ mod cancel;
 mod dirs;
 mod gates;
 mod jobs;
+mod machines;
 mod progress;
 mod race;
 mod retry;
@@ -78,6 +79,9 @@ enum Command {
         /// input with no value refuses the run before anything starts.
         #[arg(long = "set", value_name = "NAME=VALUE")]
         set: Vec<String>,
+        /// Reviewed remote agent assignments, for this run only.
+        #[arg(long, value_name = "JSON")]
+        machines: Option<String>,
         /// End the run when a step fails and nothing else can start. By
         /// default the runner waits for Retry or Cancel.
         #[arg(long)]
@@ -225,6 +229,7 @@ pub fn run(args: &[String]) -> Result<()> {
             name,
             run_id,
             set,
+            machines,
             end_on_failure,
             max_parallel,
             step_timeout,
@@ -235,6 +240,7 @@ pub fn run(args: &[String]) -> Result<()> {
                 name,
                 run: run_id,
                 set,
+                machines,
                 hold: !end_on_failure,
                 parallel: max_parallel,
                 step_limit: step_timeout
@@ -396,6 +402,7 @@ fn project_of(paths: &Paths, name: &str) -> Result<Project> {
 
 /// What `flow run` starts.
 struct Start {
+    machines: Option<String>,
     project: String,
     name: String,
     run: Option<String>,
@@ -434,6 +441,7 @@ fn run_flow(paths: Paths, start: Start) -> Result<()> {
         bail!("This project is not trusted; its flows stay off");
     }
     let (flow, values) = flow_with_inputs(&project, name, &start.set)?;
+    let assignments = machines::parse(start.machines.as_deref())?;
     // Before the folder exists: a signal from now on ends the run with a
     // state file, never an empty folder.
     let interrupted = runner::interrupt_flag()?;
@@ -448,6 +456,7 @@ fn run_flow(paths: Paths, start: Start) -> Result<()> {
     let outcome = runner::Runner::new(paths, project, (flow, name), (dir, interrupted))
         .with_inputs(values, start.hold)
         .with_limits(start.parallel, start.step_limit)
+        .with_machines(assignments)
         .run()?;
     let outcome = match outcome {
         Outcome::Done => "done",

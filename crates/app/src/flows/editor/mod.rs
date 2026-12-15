@@ -181,6 +181,17 @@ impl FlowEditor {
         editor
     }
 
+    fn machines(&self) -> impl Iterator<Item = (&str, &terminator_core::remote::agent::Target)> {
+        self.snarl.nodes().filter_map(|node| match node {
+            Node::Step {
+                id,
+                machine: Some(target),
+                ..
+            } => Some((id.trim(), target.as_ref())),
+            _ => None,
+        })
+    }
+
     fn draft(&self) -> Draft {
         Draft {
             rules: Some(self.rules.trim().to_owned()).filter(|text| !text.is_empty()),
@@ -258,8 +269,9 @@ impl Slot {
         }
     }
 
-    fn keep(&self) -> bool {
-        matches!(self, Self::Ready(editor) if editor.dirty() || editor.saving.is_some())
+    fn keep(&self, open: bool) -> bool {
+        matches!(self, Self::Ready(editor) if editor.saving.is_some()
+            || (open && editor.machines().next().is_some()) || editor.dirty())
     }
 }
 
@@ -323,18 +335,13 @@ impl App {
         if self.flows.editors.is_empty() {
             return;
         }
-        let visible = std::mem::take(&mut self.flows.visible);
-        self.flows
-            .editors
-            .retain(|path, slot| visible.contains(path) || slot.keep());
         let hidden: Vec<PathBuf> = self
             .flows
             .editors
             .keys()
-            .filter(|path| !visible.contains(*path))
+            .filter(|path| !self.flows.visible.contains(*path))
             .cloned()
             .collect();
-        self.flows.visible = visible;
         if hidden.is_empty() {
             return;
         }
@@ -349,13 +356,22 @@ impl App {
             })
             .collect();
         for path in hidden {
+            let closed = !open.contains(&path);
+            if self
+                .flows
+                .editors
+                .get(&path)
+                .is_some_and(|slot| !slot.keep(!closed))
+            {
+                self.flows.editors.remove(&path);
+                continue;
+            }
             let Some(Slot::Ready(editor)) = self.flows.editors.get_mut(&path) else {
                 continue;
             };
             if let Some(note) = editor.poll() {
                 self.info = Some(note);
             }
-            let closed = !open.contains(&path);
             if closed && editor.changed() && !editor.warned {
                 editor.warned = true;
                 self.info = Some(format!(

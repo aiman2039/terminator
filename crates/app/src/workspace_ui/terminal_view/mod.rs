@@ -248,6 +248,12 @@ impl Viewer<'_> {
         self.paste_clipboard_images(ui, sid, focused);
         self.app.broadcast_paste_bar(ui, sid);
         if focused {
+            if session.remote.as_ref().is_some_and(|remote| remote.agent) {
+                let pastes = ui.input_mut(|i| broadcast::take_pastes(&mut i.events, i.modifiers));
+                for text in pastes {
+                    self.app.handle_clipboard_paste(sid, &text);
+                }
+            }
             self.app.broadcast_pre_input(ui.ctx(), sid);
         }
         let gates = TerminalGates {

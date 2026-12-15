@@ -1,6 +1,7 @@
 //! SSH hosts: the Hosts sidebar lists saved SSH projects in collapsible
 //! groups with live connection dots; the SSH page in the main pane (like
 //! the VNC page) finds, adds, edits and imports hosts.
+mod agents;
 mod page;
 mod rows;
 mod sidebar;
@@ -27,6 +28,7 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub(crate) struct HostsState {
+    agents: agents::Panel,
     /// The page's address bar: filters cards, or names a new host.
     pub address: String,
     pub page_error: Option<String>,

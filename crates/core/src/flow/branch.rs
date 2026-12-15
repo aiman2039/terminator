@@ -156,7 +156,7 @@ impl Flow {
     }
 
     /// The steps that `id` needs, directly or through other steps.
-    fn before(&self, id: &str) -> BTreeSet<&str> {
+    pub(super) fn before(&self, id: &str) -> BTreeSet<&str> {
         let mut found = BTreeSet::new();
         let mut next = vec![id];
         while let Some(at) = next.pop() {

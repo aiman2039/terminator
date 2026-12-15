@@ -4,13 +4,25 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use terminator_core::{
     agents,
-    flow::{self, StepKind, job},
+    flow::{
+        self, StepKind, job,
+        machines::{self, Assignments},
+    },
+    remote::agent::{Provider, Target},
 };
 
 type Values = Vec<(String, String)>;
-type Review = Result<Vec<Row>, String>;
+type Review = Result<Checked, String>;
+
+struct Checked {
+    flow: flow::Flow,
+    head: Option<String>,
+    rows: Vec<Row>,
+    digest: String,
+}
 
 struct Row {
+    machine: Option<(String, Provider)>,
     title: String,
     detail: String,
     warning: Option<String>,
@@ -19,6 +31,7 @@ struct Row {
 
 #[derive(Default)]
 pub(super) struct Preparation {
+    pub(super) assignments: Assignments,
     values: Option<Values>,
     changed: Option<Instant>,
     reading: Option<Receiver<Review>>,
@@ -74,7 +87,7 @@ impl Preparation {
             ui.ctx().request_repaint_after(Duration::from_millis(80));
             return Some("Checking the saved flow…".into());
         };
-        let rows = match review {
+        let checked = match review {
             Ok(rows) => rows,
             Err(error) => {
                 ui.colored_label(ui.visuals().error_fg_color, error);
@@ -84,9 +97,21 @@ impl Preparation {
         ui.separator();
         ui.strong("Steps and checks");
         ui.weak(root.display().to_string());
-        for row in rows {
+        let targets = app.verified_machines();
+        self.assignments.digest.clone_from(&checked.digest);
+        for row in &checked.rows {
             ui.add_space(5.0);
-            ui.strong(&row.title);
+            if let Some((step, provider)) = &row.machine {
+                let current = self.assignments.targets.get(step);
+                if let Some(target) = machine_picker(ui, current, (step, *provider), &targets) {
+                    self.assignments.targets.insert(step.clone(), target);
+                    ui.label(&row.detail);
+                    continue;
+                }
+                self.assignments.targets.remove(step);
+            } else {
+                ui.strong(&row.title);
+            }
             ui.label(&row.detail);
             if let Some(warning) = &row.warning {
                 ui.colored_label(ui.visuals().warn_fg_color, warning);
@@ -110,8 +135,58 @@ impl Preparation {
                 }
             }
         }
-        None
+        if !self.assignments.targets.is_empty() {
+            ui.weak("Only this run uses these machines. Remote agents receive their prompts, flow rules and prior step results.");
+            if ui.link("Clear machine assignments").clicked() {
+                self.assignments.targets.clear();
+                return Some("Review the local steps.".into());
+            }
+        }
+        if self
+            .assignments
+            .targets
+            .values()
+            .any(|t| !targets.contains(t))
+        {
+            return Some(
+                "Remote agent unavailable. Check the original session in SSH Hosts.".into(),
+            );
+        }
+        self.assignments
+            .validate(&checked.flow, checked.head.as_deref().unwrap_or_default())
+            .err()
     }
+}
+
+pub(super) fn machine_picker(
+    ui: &mut egui::Ui,
+    current: Option<&Target>,
+    (step, provider): (&str, Provider),
+    targets: &[Target],
+) -> Option<Target> {
+    let mut selected = current.cloned();
+    let name = |t: &Target| format!("{} · {:.8}", t.host, t.session);
+    ui.horizontal_wrapped(|ui| {
+        ui.strong(format!("{step} · {}", provider.command()));
+        ui.label("Machine");
+        egui::ComboBox::from_id_salt(("flow-machine", step))
+            .selected_text(selected.as_ref().map_or_else(|| "Local".into(), name))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut selected, None, "Local");
+                let mut any = false;
+                for target in targets.iter().filter(|t| t.provider == provider) {
+                    any = true;
+                    ui.selectable_value(&mut selected, Some(target.clone()), name(target));
+                }
+                if !any {
+                    ui.weak("Verify an agent in SSH Hosts first.");
+                }
+            });
+    });
+    if let Some(t) = &selected {
+        ui.weak(format!("Mosh · {} · Base {:.10}", t.folder, t.head));
+    }
+    selected
 }
 
 fn review(root: &Path, file: &str, values: &Values) -> Review {
@@ -119,17 +194,21 @@ fn review(root: &Path, file: &str, values: &Values) -> Review {
     let inputs = flow.input_values(values).map_err(|e| e.to_string())?;
     let flow = flow.with_values(&inputs).map_err(|e| e.to_string())?;
     let mut rows = Vec::new();
-    if let Some(rules) = flow.rules {
+    if let Some(rules) = flow.rules.clone() {
         rows.push(Row {
+            machine: None,
             title: "Flow rules".into(),
             detail: rules,
             warning: None,
             hook: None,
         });
     }
-    for step in flow.steps {
+    for step in flow.steps.clone() {
+        let provider =
+            machines::provider(&step.kind).filter(|_| !machines::inherits_winner(&flow, &step.id));
         match step.kind {
             StepKind::Gate { message, .. } => rows.push(Row {
+                machine: None,
                 title: format!("{} · Approval", step.id),
                 detail: message,
                 warning: None,
@@ -157,6 +236,7 @@ fn review(root: &Path, file: &str, values: &Values) -> Review {
                     let port = name.as_deref().map(|wt| flow::worktree_port(root, wt));
                     let cmd = flow::race::fill_runtime(&command, agent.as_deref(), port, true)?;
                     let mut row = command_row(&step.id, &cmd, prompt.is_some());
+                    row.machine = provider.map(|p| (step.id.clone(), p));
                     if let Some(name) = name {
                         row.title.push_str(&format!(" · Worktree {name}"));
                     } else {
@@ -176,7 +256,18 @@ fn review(root: &Path, file: &str, values: &Values) -> Review {
             }
         }
     }
-    Ok(rows)
+    let digest = machines::digest(&flow)?;
+    let head = rows
+        .iter()
+        .any(|row| row.machine.is_some())
+        .then(|| terminator_core::worktrees::resolve_start(root, "HEAD").ok())
+        .flatten();
+    Ok(Checked {
+        flow,
+        head,
+        rows,
+        digest,
+    })
 }
 
 fn check_folder(row: &mut Row, root: &Path, cwd: Option<&str>) {
@@ -217,6 +308,7 @@ fn command_row(id: &str, command: &str, prompt: bool) -> Row {
         command.to_owned()
     };
     Row {
+        machine: None,
         title,
         detail,
         warning,
@@ -230,7 +322,7 @@ mod tests {
     #[test]
     fn review_uses_the_saved_steps_and_the_runners_mode() {
         let project = super::super::tests::project_with_flows();
-        let rows = review(project.path(), "build", &Vec::new()).unwrap();
+        let rows = review(project.path(), "build", &Vec::new()).unwrap().rows;
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].hook, Some("claude"));
         assert_eq!(rows[1].detail, "Good?");

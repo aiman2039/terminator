@@ -122,6 +122,7 @@ pub(crate) struct FlowsState {
     /// The editors that a pane painted this frame.
     visible: std::collections::HashSet<PathBuf>,
     pages: run_page::Pages,
+    open_result: Option<(Option<String>, Receiver<Option<PathBuf>>)>,
     /// One pending runner per flow file until its run appears or startup fails.
     starting: HashMap<PathBuf, launch::Pending>,
     /// Ended runs whose banner the user closed, by run folder.
@@ -329,6 +330,15 @@ impl App {
         file: &str,
         values: &[(String, String)],
     ) -> bool {
+        self.run_assigned_flow((loaded, file), values, None)
+    }
+
+    fn run_assigned_flow(
+        &mut self,
+        (loaded, file): (&LoadedFlows, &str),
+        values: &[(String, String)],
+        machines: Option<String>,
+    ) -> bool {
         if values
             .iter()
             .any(|(_, value)| !terminator_core::flow::inputs::value_ok(value))
@@ -369,9 +379,13 @@ impl App {
             terminator_core::id()
         );
         let folders = (self.paths.data.as_path(), self.paths.runtime.as_path());
+        let mut args = launch::runner_args(folders, (&loaded.project, file, &run), values);
+        if let Some(json) = machines {
+            args.insert(2, format!("--machines={json}"));
+        }
         let launch = launch::Launch {
             program: terminator_core::sibling_exe(&program, "terminator-hook"),
-            args: launch::runner_args(folders, (&loaded.project, file, &run), values),
+            args,
             root: loaded.root.clone(),
             run,
         };

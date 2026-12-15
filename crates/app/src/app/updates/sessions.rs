@@ -319,7 +319,15 @@ impl App {
         // Resolve by captured identity, never by current focus.
         if let Some(backend) = self.backends.get_mut(session) {
             let mode = backend.last_content().terminal_mode;
-            let bytes = egui_term::paste_input(text, mode);
+            let agent =
+                self.state.sessions.iter().any(|s| {
+                    s.id == session && s.remote.as_ref().is_some_and(|remote| remote.agent)
+                });
+            let bytes = if agent {
+                crate::composer::remote_paste(text, mode)
+            } else {
+                egui_term::paste_input(text, mode)
+            };
             backend.process_command(egui_term::BackendCommand::Write(bytes));
         }
     }

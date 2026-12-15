@@ -50,7 +50,10 @@ impl Pending {
         if let Some(rx) = &self.result {
             match rx.try_recv() {
                 Ok(Err(error)) => return Err(error),
-                Ok(Ok(())) => self.result = None,
+                Ok(Ok(())) => {
+                    self.result = None;
+                    self.since = Instant::now();
+                }
                 Err(TryRecvError::Disconnected) => return Err("The flow launcher stopped.".into()),
                 Err(TryRecvError::Empty) => {}
             }
@@ -61,7 +64,7 @@ impl Pending {
         {
             return Ok(false);
         }
-        if self.since.elapsed() > Duration::from_secs(30) {
+        if self.result.is_none() && self.since.elapsed() > Duration::from_secs(30) {
             return Err(format!("Could not read the state of run {}.", self.run));
         }
         Ok(true)
@@ -118,16 +121,9 @@ pub(crate) fn start(launch: &Launch, data: &Path) -> Result<Child, String> {
     terminator_sys::detach_session(&mut command);
     let mut child = command.spawn().map_err(|error| error.to_string())?;
     let state = data.join(RUN_DIR).join(&launch.run).join(STATE_FILE);
-    let begin = Instant::now();
-    while begin.elapsed() < START_WAIT {
-        if state.exists() {
-            let _ = std::fs::remove_file(&log);
-            return Ok(child);
-        }
-        if !matches!(child.try_wait(), Ok(None)) {
-            break;
-        }
-        std::thread::sleep(POLL);
+    if wait_for_start(&mut child, &state, START_WAIT)? {
+        let _ = std::fs::remove_file(&log);
+        return Ok(child);
     }
     let text = std::fs::read_to_string(&log).unwrap_or_default();
     let line = text.lines().rev().find(|line| !line.trim().is_empty());
@@ -135,6 +131,35 @@ pub(crate) fn start(launch: &Launch, data: &Path) -> Result<Child, String> {
         || "The flow runner did not start".to_owned(),
         |line| terminator_core::one_line(line.trim_start_matches("Error: ")),
     ))
+}
+
+/// A failed launch must not leave a detached runner that can dispatch later.
+#[cfg(any(not(test), unix))]
+fn wait_for_start(child: &mut Child, state: &Path, limit: Duration) -> Result<bool, String> {
+    let begin = Instant::now();
+    loop {
+        if state.is_file() {
+            return Ok(true);
+        }
+        match child.try_wait() {
+            Ok(Some(_)) => return Ok(state.is_file()),
+            Ok(None) if begin.elapsed() < limit => {
+                std::thread::sleep(POLL.min(limit.saturating_sub(begin.elapsed())));
+            }
+            result => {
+                if state.is_file() {
+                    return Ok(true);
+                }
+                // The process can exit between try_wait and kill. Always reap it.
+                let _ = child.kill();
+                child.wait().map_err(|error| error.to_string())?;
+                return Err(result.err().map_or_else(
+                    || "Flow startup timed out. The runner stopped.".to_owned(),
+                    |error| error.to_string(),
+                ));
+            }
+        }
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -148,6 +173,29 @@ mod tests {
             root: data.into(),
             run: "r".into(),
         }
+    }
+
+    #[test]
+    fn timeout_stops_and_reaps_a_runner_before_allowing_retry() {
+        let data = tempfile::tempdir().unwrap();
+        let mut child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let state = data.path().join(STATE_FILE);
+        let error = wait_for_start(&mut child, &state, Duration::ZERO).unwrap_err();
+        assert!(error.contains("timed out"));
+        assert!(!child.try_wait().unwrap().unwrap().success());
+    }
+
+    #[test]
+    fn published_state_wins_at_the_deadline() {
+        let data = tempfile::tempdir().unwrap();
+        let state = data.path().join(STATE_FILE);
+        std::fs::write(&state, "{}").unwrap();
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .unwrap();
+        assert!(wait_for_start(&mut child, &state, Duration::ZERO).unwrap());
+        assert!(child.wait().unwrap().success());
     }
 
     #[test]

@@ -70,6 +70,17 @@ pub(crate) fn paste_text(text: &str, bracketed: bool) -> String {
     }
 }
 
+/// Mosh can omit bracketed paste mode. Keep Enter and worker control
+/// bytes out of clipboard input in both modes.
+pub(crate) fn remote_paste(text: &str, mode: egui_term::TerminalMode) -> Vec<u8> {
+    let mut prompt = paste_text(
+        text,
+        mode.contains(egui_term::TerminalMode::BRACKETED_PASTE),
+    );
+    prompt.retain(|c| !c.is_control() || matches!(c, '\r' | '\n' | '\t'));
+    egui_term::paste_input(&prompt, mode)
+}
+
 /// `history` with `prompt` first, without duplicates, bounded.
 pub(crate) fn remember(history: &mut Vec<String>, prompt: &str) {
     let prompt = prompt.trim();

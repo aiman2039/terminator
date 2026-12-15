@@ -103,6 +103,7 @@ fn request_sessions(request: &Request) -> (Option<&str>, Option<&str>) {
         | Request::Rename { session, .. }
         | Request::Remove { session }
         | Request::Focus { session }
+        | Request::RemoteAgent { session, .. }
         | Request::Cwd { session, .. }
         | Request::Attach { session, .. }
         | Request::History { session }
