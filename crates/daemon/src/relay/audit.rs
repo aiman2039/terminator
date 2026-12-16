@@ -20,11 +20,25 @@ pub(crate) struct Audit {
 }
 
 impl Audit {
+    /// Settings → Activity starts with the newest lines of the log, so a
+    /// daemon restart does not hide earlier events.
     pub(crate) fn new(data: &Path) -> Self {
+        let file = data.join(FILE);
+        let mut recent = VecDeque::new();
+        // The log rotates at MAX_BYTES, so this read is bounded.
+        let text = std::fs::read(&file).unwrap_or_default();
+        for line in text.split(|byte| *byte == b'\n') {
+            if let Ok(entry) = serde_json::from_slice::<AuditEntry>(line) {
+                recent.push_back(entry);
+                if recent.len() > RECENT {
+                    recent.pop_front();
+                }
+            }
+        }
         Self {
-            file: data.join(FILE),
+            file,
             old: data.join(OLD),
-            recent: VecDeque::new(),
+            recent,
         }
     }
 
@@ -94,5 +108,25 @@ mod tests {
         assert!(dir.path().join(OLD).exists());
         assert!(std::fs::metadata(dir.path().join(FILE)).unwrap().len() <= MAX_BYTES);
         assert_eq!(audit.recent().len(), RECENT);
+    }
+
+    #[test]
+    fn activity_survives_a_daemon_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut audit = Audit::new(dir.path());
+        for n in 0..(RECENT + 5) {
+            audit.record(entry("d", "term_open", &format!("s{n}"), "view"));
+        }
+        // A damaged line is skipped, not fatal.
+        let mut damaged = std::fs::OpenOptions::new()
+            .append(true)
+            .open(dir.path().join(FILE))
+            .unwrap();
+        damaged.write_all(b"{not json\n").unwrap();
+        let reopened = Audit::new(dir.path());
+        let recent = reopened.recent();
+        assert_eq!(recent.len(), RECENT);
+        assert_eq!(recent.last().unwrap().session, format!("s{}", RECENT + 4));
+        assert_eq!(recent.first().unwrap().session, "s5");
     }
 }

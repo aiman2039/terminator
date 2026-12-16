@@ -193,6 +193,7 @@ fn advertise(state: &mut State, catalog: bool) -> Result<()> {
         terminator_core::remote_reply::CAPABILITY.into(),
         terminator_core::remote_relay::CAPABILITY.into(),
         terminator_core::remote_relay::prompt::CAPABILITY.into(),
+        terminator_core::remote_relay::terminal::CAPABILITY.into(),
     ];
     if catalog {
         state.daemon_build = Some(generations::build_identity(
@@ -331,4 +332,26 @@ pub(crate) fn install_waker() -> Result<Waker> {
         rx: wake_rx,
         drain: wake_drain,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Settings → iPhone app shows Terminal access, the scopes and
+    /// Activity only when the daemon advertises `remote-terminal-v1`.
+    #[test]
+    fn daemon_advertises_iphone_terminal_access() {
+        let mut state = State::default();
+        advertise(&mut state, false).unwrap();
+        for capability in [
+            terminator_core::remote_relay::CAPABILITY,
+            terminator_core::remote_relay::terminal::CAPABILITY,
+        ] {
+            assert!(
+                state.capabilities.iter().any(|c| c == capability),
+                "{capability} is not advertised"
+            );
+        }
+    }
 }

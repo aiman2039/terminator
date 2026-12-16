@@ -343,6 +343,7 @@ fn run_case(case: &str, mut opts: Options) -> Result<()> {
         "ssh-hostkey" => super::ssh_hostkey::run(&opts)?,
         "vnc" => super::vnc::run(&opts)?,
         "ui-review" => super::ui_review::run(&opts)?,
+        "feature-review" => super::feature_review::run(&opts)?,
         _ => anyhow::bail!("Unknown native fixture: {case}"),
     }
     println!(

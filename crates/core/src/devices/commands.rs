@@ -84,6 +84,18 @@ fn call(program: &Path, args: &[&str], timeout: std::time::Duration) -> Call {
 const ADB_HINT: &str =
     "Android: adb not found. Install the Android SDK platform-tools to list devices.";
 const XCRUN_HINT: &str = "iOS: xcrun not found. Install Xcode to list booted simulators.";
+/// `xcrun` of the Command Line Tools alone has no `simctl`.
+const SIMCTL_HINT: &str = "iOS: simctl not found. Install Xcode (the Command Line Tools have no simulators) to list booted simulators.";
+
+/// The hint for a list command of `platform` that failed with `error`.
+#[must_use]
+pub fn list_failure_hint(platform: Platform, error: &DeviceError) -> String {
+    let text = error.to_string();
+    if platform == Platform::Ios && text.contains("unable to find utility \"simctl\"") {
+        return SIMCTL_HINT.to_owned();
+    }
+    format!("{}: {text}", platform.label())
+}
 
 /// The list commands of the installed tools, and hints for missing ones.
 #[must_use]
@@ -254,7 +266,7 @@ pub fn list_blocking(tools: &Tools) -> Listing {
     for (platform, call) in calls {
         match run(call).and_then(|output| parse_list(platform, &output)) {
             Ok(found) => devices.extend(found),
-            Err(error) => hints.push(format!("{platform:?}: {error}")),
+            Err(error) => hints.push(list_failure_hint(platform, &error)),
         }
     }
     Listing { devices, hints }

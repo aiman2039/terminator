@@ -1,0 +1,103 @@
+name: iOS
+
+# Builds the iPhone app (ios/) without signing and runs its unit tests on a
+# simulator. Nothing is signed, archived, uploaded or published.
+on:
+  pull_request:
+    paths:
+      - 'ios/**'
+      - 'crates/relay-proto/**'
+      - 'crates/xtask/src/ios_core.rs'
+      - '.github/workflows/ios.yml'
+  push:
+    paths:
+      - 'ios/**'
+      - 'crates/relay-proto/**'
+      - 'crates/xtask/src/ios_core.rs'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_HUSKY_DONT_INSTALL_HOOKS: 'true'
+
+jobs:
+  ios:
+    name: iOS app (simulator, unsigned)
+    # Apple Silicon runner: RelayCore.xcframework has arm64 slices only.
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.97.1'
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ios
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Show Xcode
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-path
+      # Swift bindings (ios/RelayCoreGenerated) and ios/RelayCore.xcframework.
+      - name: Build RelayCore
+        run: cargo xtask ios-core --debug
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Pick a simulator
+        id: sim
+        run: |
+          udid=$(xcrun simctl list devices available -j \
+            | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in sorted(d, reverse=True) if "iOS" in k for x in d[k] if x["name"].startswith("iPhone")))')
+          echo "Simulator: $udid"
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      - name: Build (iOS Simulator, no signing)
+        working-directory: ios
+        run: |
+          xcodebuild build \
+            -project TerminatorRemote.xcodeproj \
+            -scheme TerminatorRemote \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=''
+      - name: Unit tests (simulator)
+        working-directory: ios
+        run: |
+          xcodebuild test \
+            -project TerminatorRemote.xcodeproj \
+            -scheme TerminatorRemote \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" \
+            ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=''
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-test-results
+          path: ${{ runner.temp }}/TestResults.xcresult
+          retention-days: 7

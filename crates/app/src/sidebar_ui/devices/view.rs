@@ -48,10 +48,7 @@ fn device_row(
     (text, waiting): (egui::Color32, egui::Color32),
 ) {
     let selected = tool.selected.as_deref() == Some(device.id.as_str());
-    let platform = match device.platform {
-        Platform::Android => "Android",
-        Platform::Ios => "iOS",
-    };
+    let platform = device.platform.label();
     let trailing = if device.ready() {
         platform.to_owned()
     } else {

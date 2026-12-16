@@ -21,7 +21,10 @@ impl App {
             && self.field_visible("Phone page", "phone remote reply approve tunnel pair qr");
         // Hidden on daemons without `remote-relay-v1`.
         let iphone = self.iphone_app_supported()
-            && self.field_visible("iPhone app", "iphone ios app relay pair qr approve push");
+            && self.field_visible(
+                "iPhone app",
+                "iphone ios app relay pair qr approve push terminal access scope view full control activity attached",
+            );
         if events || sound {
             settings_controls::sub_heading(ui, "Agent alerts");
             if events {

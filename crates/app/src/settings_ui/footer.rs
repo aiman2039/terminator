@@ -79,11 +79,13 @@ impl App {
         ui.add_space(6.0);
         let search_width = (ui.available_width() - 32.0).clamp(40.0, 280.0);
         ui.horizontal(|ui| {
-            ui.add(
+            let _search = ui.add(
                 appearance::singleline(&mut self.settings_search)
                     .hint_text("Search settings")
                     .desired_width(search_width),
             );
+            #[cfg(feature = "test-support")]
+            diagnostics::record(ui.ctx(), "settings-search", _search.rect);
             if !self.settings_search.is_empty()
                 && appearance::sidebar_action(ui, "X", "Clear search").clicked()
             {

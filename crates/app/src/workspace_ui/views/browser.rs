@@ -144,13 +144,15 @@ impl App {
                 } else {
                     bar.reload = appearance::sidebar_action(ui, "RefreshCw", "Reload").clicked();
                 }
-                bar.pick = appearance::selectable_icon(appearance::SelectableIconInput {
+                let pick = appearance::selectable_icon(appearance::SelectableIconInput {
                     ui,
                     icon: Action::PickElement.icon(),
                     tip: "Pick element (design mode)",
                     selected: picking,
-                })
-                .clicked();
+                });
+                #[cfg(feature = "test-support")]
+                crate::diagnostics::record(ui.ctx(), "browser-pick", pick.rect);
+                bar.pick = pick.clicked();
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     Self::browser_menu(ui, target, &mut bar, devtools);
                     if (zoom - 1.0).abs() > 0.001

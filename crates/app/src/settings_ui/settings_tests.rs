@@ -157,6 +157,8 @@ mod tests {
     fn every_painted_row_is_found_by_its_section_search() {
         let (mut app, ctx, _dir) = app();
         app.settings_draft.editor_mode = EditorMode::Native;
+        // Rows gated on a daemon capability must be painted to be checked.
+        app.state.capabilities = phone_capabilities();
         let mut missed = Vec::new();
         for section in SettingsSection::ALL {
             app.settings_section = section;
@@ -313,6 +315,47 @@ mod tests {
         frame(vec![egui::Event::PointerMoved(pos), button(true)], &mut app);
         frame(vec![button(false)], &mut app);
         assert!(!app.settings_open());
+    }
+
+    fn phone_capabilities() -> Vec<String> {
+        [
+            terminator_core::remote_reply::CAPABILITY,
+            terminator_core::remote_relay::CAPABILITY,
+            terminator_core::remote_relay::terminal::CAPABILITY,
+        ]
+        .map(String::from)
+        .to_vec()
+    }
+
+    /// Searching for the phone features finds Notifications and their rows,
+    /// the iPhone terminal access rows included.
+    #[test]
+    fn phone_and_iphone_searches_find_their_rows() {
+        let (mut app, ctx, _dir) = app();
+        app.state.capabilities = phone_capabilities();
+        for query in ["iphone", "phone page", "terminal access", "relay", "scope"] {
+            app.settings_search = query.to_owned();
+            assert!(
+                app.section_visible(SettingsSection::Notifications),
+                "{query} misses Notifications"
+            );
+            app.settings_section = SettingsSection::Notifications;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1100.0, 4000.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.settings_center(ui),
+            );
+            output.textures_delta.clear();
+            assert!(
+                app.section_match_count(SettingsSection::Notifications) > 0,
+                "{query} matches no Notifications row"
+            );
+        }
     }
 
     fn app() -> (App, egui::Context, tempfile::TempDir) {

@@ -147,7 +147,9 @@ impl SettingsSection {
                 "events waiting permission completed failed ntfy channel machine phone push alert \
                  server self-hosted access token click notice text \
                  os desktop dismiss notifications focus resolve manual position corner terminal osc \
-                 test place notifications at the side play sound with desktop notifications"
+                 test place notifications at the side play sound with desktop notifications \
+                 phone page remote reply tunnel pair qr approve devices revoke \
+                 iphone ios app relay terminal access scope view full control activity attached"
             }
             Self::Agents | Self::AgentHooks => {
                 "agents presets preset launcher program arguments new agent session terminal \

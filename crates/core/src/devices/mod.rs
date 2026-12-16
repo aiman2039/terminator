@@ -10,8 +10,8 @@ mod parse;
 mod tests;
 
 pub use commands::{
-    Call, Tools, input_blocking, input_call, list_blocking, list_calls, parse_list,
-    screenshot_blocking, screenshot_bytes, screenshot_call,
+    Call, Tools, input_blocking, input_call, list_blocking, list_calls, list_failure_hint,
+    parse_list, screenshot_blocking, screenshot_bytes, screenshot_call,
 };
 pub use parse::{parse_adb_devices, parse_simctl, png_size};
 
@@ -49,6 +49,17 @@ pub enum DeviceError {
 pub enum Platform {
     Android,
     Ios,
+}
+
+impl Platform {
+    /// The name people know: `Android` or `iOS`.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Android => "Android",
+            Self::Ios => "iOS",
+        }
+    }
 }
 
 /// One running device or simulator.

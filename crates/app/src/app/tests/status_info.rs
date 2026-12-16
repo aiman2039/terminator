@@ -767,3 +767,80 @@ fn a_dismissed_service_note_stays_hidden_until_the_note_changes() {
     app.state.degraded = Some("disk full".into());
     assert_eq!(app.degraded_note().as_deref(), Some("disk full"));
 }
+
+/// Header text and pane caption text of one frame.
+#[cfg(feature = "test-support")]
+fn header_and_dock_text(app: &mut App, ctx: &egui::Context) -> Vec<String> {
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 600.0));
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ui| {
+            let header =
+                egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(ui.available_width(), 40.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(header), |ui| {
+                app.window_header(ui);
+            });
+            let body = egui::Rect::from_min_max(egui::pos2(0.0, 40.0), screen.max);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+                let mut dock = app.layouts.remove("a").unwrap_or_else(Workspace::empty);
+                app.paint_dock(ui, "a", &mut dock);
+                app.layouts.insert("a".into(), dock);
+            });
+        },
+    );
+    output.textures_delta.clear();
+    painted_strings(&output.shapes)
+}
+
+/// An open iPhone stream (`remote-terminal-v1`) shows "iPhone attached (N)"
+/// in the header and a PHONE chip on the caption of the pane the iPhone
+/// shows, and neither without one.
+#[test]
+#[cfg(feature = "test-support")]
+fn iphone_streams_show_the_header_chip_and_the_phone_pane_chip() {
+    let (mut app, ctx, _dir) = fixture();
+    for sid in ["left", "right"] {
+        app.state
+            .sessions
+            .push(session_fixture(sid, SessionKind::Shell));
+    }
+    let mut workspace = Workspace::from_layout(DockState::new(vec![Tab::Terminal("left".into())]));
+    workspace.main_surface_mut().split_right(
+        NodeIndex::root(),
+        0.5,
+        vec![Tab::Terminal("right".into())],
+    );
+    app.layouts.insert("a".into(), workspace);
+    app.selected = Some("a".into());
+    let none = header_and_dock_text(&mut app, &ctx);
+    assert!(
+        !none
+            .iter()
+            .any(|t| t.contains("iPhone attached") || t == "PHONE"),
+        "{none:?}"
+    );
+    app.state.phone_attachments = vec![terminator_core::remote_relay::Attachment {
+        device: "d1".into(),
+        name: "Fixture iPhone".into(),
+        session: "right".into(),
+        mode: "view".into(),
+        since: 0,
+    }];
+    header_and_dock_text(&mut app, &ctx);
+    let shown = header_and_dock_text(&mut app, &ctx);
+    assert!(
+        shown.iter().any(|t| t.contains("iPhone attached (1)")),
+        "{shown:?}"
+    );
+    assert_eq!(
+        shown.iter().filter(|t| *t == "PHONE").count(),
+        1,
+        "{shown:?}"
+    );
+    let tip = app.phone_hover("right").expect("PHONE tip");
+    assert!(tip.contains("Fixture iPhone (view)"), "{tip}");
+    assert!(app.phone_hover("left").is_none());
+}

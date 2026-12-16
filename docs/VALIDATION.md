@@ -6813,3 +6813,41 @@ and headless egui fixture tests.
 
 Not verified on screen: the native app was not launched, and OSC 7 was not
 checked with a real remote zsh/bash in a live GUI terminal.
+
+## iPhone settings, recent features, dictation package, iOS CI (2026-12-16)
+
+macOS, no Xcode (Command Line Tools only). New native case
+`cargo xtask gui feature-review` (isolated daemon and data, config and HOME;
+Glow capture of the GUI): one paired fixture iPhone (`relay-devices.json`,
+relay off), a hook-reported Claude Code agent with a fixture conversation in
+the fixture HOME, a local fixture plugin, a generated PDF, an HTML page and
+an SSH host on a closed port.
+
+| Check | Result |
+|---|---|
+| Settings → Notifications → iPhone app: relay switch, Relay URL, notice text, Pair (off until Apply), paired device with Revoke | Works |
+| Terminal access switch, per-device scope picker (View), Activity | Was hidden: the daemon did not advertise `remote-terminal-v1`. Fixed; now shown |
+| Settings search "iphone", "phone page", "terminal access", "relay", "scope" | Was "No settings match". Fixed (section and row keywords) |
+| Activity after a daemon restart | Was empty until a new event. Fixed: loads the newest lines of `relay-audit.log` |
+| "iPhone attached (N)" header chip and PHONE pane chip | Needs a paired phone stream; covered by a headless egui test |
+| Settings → Phone page | Works |
+| Settings → Plugins | Fixture plugin listed as Off with Enable… and Remove… |
+| Settings → Dictation | Works; this test build has no engine and says so |
+| Prompt composer mic | Not on screen: the composer needs a verified live agent process; composer and dictation unit tests pass |
+| PDF viewer | Works: page 1 of 1 rendered |
+| Browser Pick element | Button toggles to selected; the WKWebView page is not in the egui capture, so the in-page pick was not checked |
+| Transcript | Works: found by the hook's session id; user, agent, tool rows |
+| New task Where row | Works: Local and the SSH host; an unreachable host shows its error and the tmux offer |
+| Devices tool window, no devices | Works, but xcrun without Xcode showed a raw `simctl` error and "Ios:". Fixed: "iOS: simctl not found. Install Xcode…" |
+| `cargo xtask package --debug` (dictation on) | Built `Terminator.app`; the bundled model SHA-256 equals the pin. A damaged cached model was downloaded again and checked |
+| `.github/workflows/ios.yml` | `actionlint` passes. `cargo xtask ios-core --debug` made the Swift bindings here and stopped at the Xcode check, as designed; the xcframework, simulator build and Swift tests run only on the macOS runner |
+
+Regressions: `daemon_advertises_iphone_terminal_access`,
+`phone_and_iphone_searches_find_their_rows` (and
+`every_painted_row_is_found_by_its_section_search` now paints the phone
+rows), `activity_survives_a_daemon_restart`,
+`missing_simctl_shows_an_install_xcode_hint`,
+`iphone_streams_show_the_header_chip_and_the_phone_pane_chip`.
+
+Not verified: a real iPhone, the relay, Face ID, push, a live phone stream on
+screen, audio capture, and the iOS app build (no Xcode on this computer).

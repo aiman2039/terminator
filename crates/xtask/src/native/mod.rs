@@ -5,6 +5,7 @@ mod cases_gui;
 mod cases_startup;
 mod codex;
 mod dispatch;
+mod feature_review;
 mod float;
 mod folder_access;
 mod generations;

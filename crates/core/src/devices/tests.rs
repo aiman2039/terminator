@@ -279,3 +279,19 @@ fn fake_adb_on_path_lists_screenshots_and_taps() {
         );
     }
 }
+
+/// xcrun of the Command Line Tools has no simctl: the panel says to
+/// install Xcode instead of showing the raw xcrun error.
+#[test]
+fn missing_simctl_shows_an_install_xcode_hint() {
+    let error = DeviceError::Failed(
+        "Command failed (exit status: 72): xcrun: error: unable to find utility \"simctl\", not a developer tool or in PATH".into(),
+    );
+    let hint = list_failure_hint(Platform::Ios, &error);
+    assert!(hint.starts_with("iOS: simctl not found"), "{hint}");
+    assert!(hint.contains("Install Xcode"), "{hint}");
+    let other = list_failure_hint(Platform::Ios, &DeviceError::Failed("timed out".into()));
+    assert_eq!(other, "iOS: timed out");
+    let android = list_failure_hint(Platform::Android, &DeviceError::Failed("x".into()));
+    assert_eq!(android, "Android: x");
+}

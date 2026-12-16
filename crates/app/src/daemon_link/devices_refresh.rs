@@ -136,7 +136,7 @@ impl Worker {
             let output = self.exec(call).await;
             match output.and_then(|output| devices::parse_list(platform, &output)) {
                 Ok(list) => found.extend(list),
-                Err(error) => hints.push(format!("{platform:?}: {error}")),
+                Err(error) => hints.push(devices::list_failure_hint(platform, &error)),
             }
         }
         let runtime = self.runtime.clone();
