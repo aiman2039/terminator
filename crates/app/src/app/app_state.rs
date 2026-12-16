@@ -227,6 +227,7 @@ pub struct App {
     pub(crate) metadata_generation: u64,
     pub(crate) ports_jobs: crate::ports_refresh::PortsJobs,
     pub(crate) ports: crate::sidebar_ui::ports::PortsTool,
+    pub(crate) devices: crate::sidebar_ui::devices::DevicesTool,
     pub(crate) quota_jobs: crate::quota_refresh::QuotaJobs,
     pub(crate) quota: crate::sidebar_ui::usage::UsageTool,
     pub(crate) resources: Option<resource_sample::Sample>,

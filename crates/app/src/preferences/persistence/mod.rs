@@ -64,6 +64,7 @@ pub enum SidebarTool {
     Ports,
     Usage,
     Flows,
+    Devices,
 }
 
 /// A tool this build does not know (written by a newer build) falls back to
@@ -249,15 +250,10 @@ pub struct UiPreferences {
     /// the Contents include/exclude globs.
     #[serde(default)]
     pub explorer_search_mode: ExplorerSearchMode,
-    #[serde(default)]
     pub explorer_include: String,
-    #[serde(default)]
     pub explorer_exclude: String,
-    #[serde(default)]
     pub explorer_match_case: bool,
-    #[serde(default)]
     pub explorer_whole_word: bool,
-    #[serde(default)]
     pub explorer_regex: bool,
     /// Git sidebar "View as list": flat file list instead of grouped sections.
     #[serde(default)]
@@ -326,6 +322,9 @@ pub struct UiPreferences {
     /// Agent quota alert channels; each is off until ticked.
     #[serde(default)]
     pub quota_alerts: crate::sidebar_ui::usage::QuotaAlerts,
+    /// Settings → Agents: the `device_*` MCP tools may run (default off).
+    /// `terminator_core::devices::agents_allowed` reads it by this name.
+    pub agent_device_control: bool,
     /// Release tag the user chose to skip: the update chip hides for it only.
     #[serde(default)]
     pub skipped_update_version: Option<String>,

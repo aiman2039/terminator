@@ -248,6 +248,8 @@ const UNBOUND_BY_DEFAULT: &[Action] = &[
     Action::SaveLaunchLayout,
     // Browser design mode: toolbar button and Find Action.
     Action::PickElement,
+    // The Devices tool window opens from the stripe and Find Action.
+    Action::ToolDevices,
 ];
 
 /// Task actions have no default keys either (bind them in Keymap).

@@ -140,3 +140,99 @@ fn mcp_send_presses_enter_only_when_enter_is_true() {
         ["send", "--enter", "--", "s", "go"]
     );
 }
+
+#[test]
+fn mcp_tool_list_has_device_tools_and_no_launch_tool() {
+    let server = Server::new(None, None);
+    let list = ask(&server, &modern("tools/list", json!({})));
+    let names: Vec<&str> = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "list",
+            "agents",
+            "wait",
+            "read",
+            "send",
+            "create",
+            "split",
+            "spawn",
+            "focus",
+            "open_file",
+            "notify",
+            "worktree_list",
+            "worktree_add",
+            "worktree_remove",
+            "flow_context",
+            "flow_inbox",
+            "flow_report",
+            "flow_ask",
+            "flow_propose",
+            "flow_status",
+            "device_list",
+            "device_screenshot",
+            "device_tap",
+            "device_type",
+            "device_key",
+        ]
+    );
+    for word in ["boot", "launch", "install", "erase", "kill", "start"] {
+        assert!(
+            !names.iter().any(|name| name.contains(word)),
+            "a tool named {word}"
+        );
+    }
+}
+
+#[test]
+fn mcp_device_tools_are_refused_until_the_user_allows_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::new(Some(dir.path().into()), None);
+    let prefs = dir.path().join(terminator_core::ui_preferences::FILE);
+    let calls = [
+        json!({"name": "device_list", "arguments": {}}),
+        json!({"name": "device_screenshot", "arguments": {"device": "emulator-5554"}}),
+        json!({"name": "device_tap", "arguments": {"device": "emulator-5554", "x": 1, "y": 2}}),
+        json!({"name": "device_type", "arguments": {"device": "emulator-5554", "text": "hi"}}),
+        json!({"name": "device_key", "arguments": {"device": "emulator-5554", "key": "home"}}),
+    ];
+    for prefs_text in [None, Some(r#"{"agent_device_control": false}"#)] {
+        if let Some(text) = prefs_text {
+            std::fs::write(&prefs, text).unwrap();
+        }
+        for call in &calls {
+            let reply = ask(&server, &modern("tools/call", call.clone()));
+            assert_eq!(reply["result"]["isError"], true, "{call}");
+            let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains("Allow agents to control devices"), "{text}");
+        }
+    }
+    // Allowed: bad arguments still fail before any device command.
+    std::fs::write(&prefs, r#"{"agent_device_control": true}"#).unwrap();
+    for arguments in [
+        json!({"device": "emulator-5554", "key": "power"}),
+        json!({"device": "emulator-5554", "key": "home", "boot": true}),
+    ] {
+        let reply = ask(
+            &server,
+            &modern(
+                "tools/call",
+                json!({"name": "device_key", "arguments": arguments}),
+            ),
+        );
+        assert_eq!(reply["result"]["isError"], true, "{arguments}");
+    }
+    let typed = ask(
+        &server,
+        &modern(
+            "tools/call",
+            json!({"name": "device_type", "arguments": {"device": "e", "text": "a\nb"}}),
+        ),
+    );
+    assert_eq!(typed["result"]["isError"], true);
+}

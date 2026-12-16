@@ -910,6 +910,7 @@ limits and refusals:
 | `send` | `ctl send`; Enter only when `"enter": true` |
 | `create`, `split`, `focus`, `open_file`, `notify` | the ctl command |
 | `worktree_list`, `worktree_add`, `worktree_remove` | `ctl worktree list/add/remove`; removal refuses dirty, locked and live-session checkouts |
+| `device_list`, `device_screenshot`, `device_tap`, `device_type`, `device_key` | no ctl command; see [Devices](#devices) |
 
 No tool starts an agent, shuts down the daemon, controls the window or the
 browser. Agent state comes from hooks, never from terminal text. A refusal or a
@@ -934,6 +935,37 @@ it yourself, for example in a client's `mcpServers` setting:
   }
 }
 ```
+
+### Devices
+
+The Devices tool window (tool stripe, or Find Action → Devices tool window)
+lists devices that already run: Android devices and emulators from
+`adb devices -l`, and on macOS booted iOS simulators from
+`xcrun simctl list devices booted -j`. Terminator uses `adb` (on PATH,
+`$ANDROID_HOME`, `$ANDROID_SDK_ROOT` or the default SDK folder) and `xcrun` only
+when they are installed; a missing tool shows a hint. It never boots, creates,
+erases or installs anything, and never runs `adb kill-server`. The tool is GUI
+memory only: the selection is not saved and the layout does not change.
+
+While the tool shows, the list refreshes every 3 seconds and the selected
+device's screenshot about twice a second (`adb exec-out screencap -p`, or
+`xcrun simctl io UDID screenshot` into a private file in the runtime folder that
+is removed at once). Each command has a 5-second limit and runs off the GUI
+thread. On Android, a click on the screenshot taps that point (`input tap`, in
+device pixels), Back, Home and Recent apps press those keys, and Type text sends
+printable ASCII text (at most 500 characters) with `input text`. On an iOS
+simulator, Open URL runs `simctl openurl`. Input goes only on these explicit
+clicks.
+
+Agents can use the same devices through the `terminator-hook mcp` tools
+`device_list`, `device_screenshot`, `device_tap`, `device_type` and `device_key`
+(Android keys `back`, `home`, `app_switch`, `enter`, `delete`). Every call is
+refused until you turn on Settings → Agents → **Allow agents to control
+devices** (default off). `device_screenshot` returns an MCP image block; a PNG
+larger than 5 MiB is saved as a 0600 file under `RUNTIME/devices/shots` (the
+newest 10 are kept) and the result names the path. After an agent's device
+call, the device shows an **agent controlled** chip in the tool for one minute.
+There is no tool to boot a device or launch an app.
 
 Run shutdown from Terminal.app or another terminal outside Terminator. The default
 refuses live sessions. Explicit `--stop-all` closes the GUI through its normal

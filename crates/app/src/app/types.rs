@@ -278,11 +278,6 @@ pub(crate) enum GitView {
     History(Result<Vec<git_log::HistoryEntry>, String>),
     Revision(Result<std::sync::Arc<crate::diff::DiffDocument>, String>),
 }
-impl Job {
-    pub(crate) fn rpc(request: Request, after: After) -> Self {
-        Self::Control(Box::new(request), after)
-    }
-}
 pub(crate) enum Update {
     #[cfg(test)]
     TestBarrier(mpsc::Sender<()>),
@@ -314,6 +309,7 @@ pub(crate) enum Update {
     ),
     Metadata(u64, metadata::Metadata),
     Ports(crate::ports_refresh::PortsUpdate),
+    Devices(crate::devices_refresh::DevicesUpdate),
     Quota(Vec<terminator_core::agents::quota::Quota>),
     Resources(resource_sample::Sample),
     OpenImage(String, PathBuf, After),

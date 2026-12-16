@@ -4,6 +4,12 @@ use terminator_core::*;
 
 use super::super::*;
 
+impl Job {
+    pub(crate) fn rpc(request: Request, after: After) -> Self {
+        Self::Control(Box::new(request), after)
+    }
+}
+
 /// Actions that need a focused session. Shortcuts, the palette and menus
 /// share this list through [`App::shortcut_applies`].
 pub(crate) const SESSION_ACTIONS: &[Action] = &[
@@ -256,6 +262,7 @@ impl App {
             | Action::ToolStructure
             | Action::ToolGit
             | Action::ToolTerminal
+            | Action::ToolDevices
             | Action::SelectIn => self.run_tool_window_key(ctx, action),
             Action::DiffNextChange
             | Action::DiffPrevChange
