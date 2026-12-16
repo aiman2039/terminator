@@ -87,6 +87,7 @@ shlex = "2"
 toml_edit = { version = "0.25", features = ["serde"] }
 # Quick terminal system-wide hotkey (macOS, X11, Windows); Apache-2.0 OR MIT.
 global-hotkey = "0.10"
+hayro = "0.10"
 
 [features]
 default = ["wgpu", "webview"]

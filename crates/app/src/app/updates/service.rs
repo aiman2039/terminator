@@ -66,6 +66,9 @@ impl App {
                 }
             }
             crate::document_view::SUBSYSTEM => self.tables.cancelled(context.generation),
+            crate::document_view::pdf::SUBSYSTEM => {
+                self.tables.pdfs.cancelled(context.generation);
+            }
             // Its view still waits: answer it as a failure.
             _ => self.service_ready.extend(owed),
         }
@@ -246,6 +249,9 @@ pub(crate) fn service_failure_update(
             context.generation,
             Err(error.to_string()),
         )),
+        crate::document_view::pdf::SUBSYSTEM => {
+            Some(Update::Pdf(context.generation, Err(error.to_string())))
+        }
         "vnc" => context
             .resource
             .strip_prefix("frame:")

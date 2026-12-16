@@ -377,6 +377,7 @@ pub(crate) enum Update {
         u64,
         Result<std::sync::Arc<crate::document_view::Table>, String>,
     ),
+    Pdf(u64, Result<crate::document_view::pdf::PdfResult, String>),
     TestPickerClosed,
     PickedProject(Option<PathBuf>, u64),
     OpenedProject(Box<State>, String, u64),

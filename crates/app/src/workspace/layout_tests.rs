@@ -321,7 +321,7 @@ mod tests {
     fn unsupported_layout_version_is_rejected() {
         let mut saved =
             terminator_core::sanitize_layout(serde_json::to_value(Workspace::empty()).unwrap());
-        saved["version"] = serde_json::json!(17);
+        saved["version"] = serde_json::json!(18);
         assert!(
             Workspace::load(saved)
                 .unwrap_err()
@@ -354,6 +354,32 @@ mod tests {
         assert_eq!(restored.version, 13);
         assert!(restored.contains(&table));
         assert!(restored.contains(&Tab::Terminal("shell".into())));
+    }
+
+    #[test]
+    fn pdf_tab_layout_v17_round_trips_and_newer_versions_stay_rejected() {
+        let pdf = Tab::Document {
+            path: "/docs/manual.pdf".into(),
+            kind: crate::document_view::DocumentKind::Pdf,
+        };
+        assert_eq!(pdf.layout_version(), 17);
+        let mut workspace = Workspace::empty();
+        workspace.add("shell".into(), Tab::Terminal("shell".into()));
+        workspace.add("pdf".into(), pdf.clone());
+        assert_eq!(workspace.version, 17);
+        let saved = terminator_core::sanitize_layout(serde_json::to_value(&workspace).unwrap());
+        assert_eq!(
+            serde_json::to_value(&pdf).unwrap(),
+            serde_json::json!({"Document": {"path": "/docs/manual.pdf", "kind": "pdf"}})
+        );
+        let restored = Workspace::load(saved.clone()).unwrap();
+        assert_eq!(restored.version, 17);
+        assert!(restored.contains(&pdf));
+        assert!(restored.contains(&Tab::Terminal("shell".into())));
+        // A layout from a newer GUI is not loaded, so it is not overwritten.
+        let mut newer = saved;
+        newer["version"] = serde_json::json!(18);
+        assert!(Workspace::load(newer).is_err());
     }
 
     #[test]

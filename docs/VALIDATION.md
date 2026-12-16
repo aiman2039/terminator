@@ -363,6 +363,26 @@ toolbar menu.
 Linux native rendering and live-provider behavior were not tested in this pass.
 The test fixtures used disposable data and did not replace the live daemon.
 
+## PDF viewer (hayro) — 2026-12-16
+
+Unit tests only; no GUI fixture or live daemon was run.
+
+- A checked-in two-page fixture parses to 2 pages (200 × 100 and 100 × 300
+  points); page 1 renders to 200 × 100 pixels with its blue box in place,
+  page 2 at scale 2 to 200 × 600, and a missing page is an error.
+- Corrupt bytes give "not a valid PDF"; password and unsupported encryption
+  map to their messages; a file over the read limit is refused before
+  parsing, and a folder is refused.
+- A 1,000,000 × 500,000 point MediaBox lays out at 14,400 points a side and
+  renders within 4096 pixels; a scale past the limit is refused.
+- Zoom clamp and steps, fit width, render scale cap, page tops and
+  page-at-offset, page keys, the LRU order, the 8-texture cap, stale
+  generations, cancelled renders of pages that scrolled away, and a failed
+  or cancelled load.
+- `.pdf` in any case maps to the PDF viewer.
+- Layout: a PDF tab persists as `{path, kind: "pdf"}`, bumps the layout to
+  v17, round-trips, and v18 is refused.
+
 ## Mermaid files and CSV/TSV table viewer — 2026-11-09
 
 Unit tests only; no GUI fixture or live daemon was run.
