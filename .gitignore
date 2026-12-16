@@ -29,3 +29,6 @@ vendor/egui_term/target/
 # Playwright CLI output (may contain credentials)
 .playwright-cli/
 output/
+# cargo xtask ios-core output
+/ios/RelayCore.xcframework/
+/ios/RelayCoreGenerated/

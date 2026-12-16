@@ -81,9 +81,12 @@ required; heartbeat is `setWebSocketAutoResponse("ping","pong")`. No timers.
 Phone is the initiator. Each side authenticates by signing the handshake hash `h`:
 
 - message 1 (phone → daemon): `e`. Payload empty.
-- message 2 (daemon → phone): `e, ee`. Payload `{"pub":…,"sig":SIG(ctx("bind",room_id,h))}`
-  with the daemon identity key. The phone checks `pub` against the pinned daemon key
-  (from the QR code fingerprint at pairing, saved after).
+- message 2 (daemon → phone): Noise `e, ee` with an empty payload (48 bytes), followed
+  by the first transport message `{"pub":…,"sig":SIG(ctx("bind",room_id,h))}` over the
+  final `h`, signed with the daemon identity key. (A signature inside the Noise payload
+  of message 2 cannot cover the final `h`, so a relay could swap the ephemeral key.)
+  The phone checks `pub` against the pinned daemon key (from the QR code fingerprint at
+  pairing, saved after) and that `room_id` is the hash of `pub`.
 - message 3 (phone → daemon, transport): `{"pub":…,"sig":SIG(ctx("bind",room_id,h))}` with
   the device key (Face ID). Daemon checks `pub` is a paired device (or, while pairing,
   continues with the pairing steps below).
