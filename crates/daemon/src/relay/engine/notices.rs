@@ -10,7 +10,8 @@ use crate::server::relock;
 
 impl Engine {
     pub(super) fn check_notices(&mut self, ctx: &Ctx<'_>) {
-        let items = ctx.host.notices(ctx.include_text);
+        let items =
+            super::super::ops::with_sessions(ctx.host.notices(ctx.include_text), ctx.terminal);
         if self.notices.as_ref() == Some(&items) {
             return;
         }
@@ -25,7 +26,7 @@ impl Engine {
         };
         let event = DaemonMessage::Event(DaemonEvent::Notices {
             items: items.clone(),
-            capabilities: super::super::ops::capabilities(),
+            capabilities: super::super::ops::capabilities(ctx.terminal),
         });
         let peers: Vec<[u8; 16]> = self.peers.keys().copied().collect();
         for peer in peers {

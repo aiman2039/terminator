@@ -318,6 +318,7 @@ impl App {
                 self.show_git_sidebar();
             }
         }
+        self.phone_attached_chip(ui);
         self.toolbar_search(ui);
     }
 

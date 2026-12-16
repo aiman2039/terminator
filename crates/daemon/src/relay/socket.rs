@@ -18,6 +18,8 @@ use crate::server::{Shared, relock};
 
 /// Socket read timeout: how often the worker looks at commands and notices.
 const POLL: Duration = Duration::from_millis(250);
+/// The read timeout while a phone stream or chat is open.
+const FAST_POLL: Duration = Duration::from_millis(20);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The relay answers the text `ping` with `pong` without waking up.
 const PING_EVERY: Duration = Duration::from_secs(30);
@@ -30,6 +32,8 @@ struct Link {
     socket: Socket,
     url: String,
     pinged: Instant,
+    /// The read timeout now set.
+    poll: Duration,
 }
 
 /// Runs until the daemon shuts down.
@@ -93,6 +97,7 @@ pub(super) fn run(weak: &Weak<Shared>) {
             service,
             host: &host,
             include_text: options.include_text,
+            terminal: options.terminal,
             now_ms: 0,
         };
         match step(active, engine, ctx) {
@@ -166,6 +171,11 @@ fn step(link: &mut Link, engine: &mut Engine, mut ctx: Ctx<'_>) -> Result<()> {
         };
         send(&mut link.socket, message)?;
     }
+    let poll = if engine.busy() { FAST_POLL } else { POLL };
+    if link.poll != poll {
+        link.socket.get_ref().sock.set_read_timeout(Some(poll))?;
+        link.poll = poll;
+    }
     flush(&mut link.socket)
 }
 
@@ -231,5 +241,6 @@ fn open(relay_url: &str, engine: &mut Engine) -> Result<Link> {
         socket,
         url: relay_url.to_owned(),
         pinged: Instant::now(),
+        poll: POLL,
     })
 }

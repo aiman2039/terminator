@@ -10,6 +10,7 @@ mod claude;
 mod codex;
 mod codex_patch;
 mod locate;
+mod source;
 mod tail;
 #[cfg(test)]
 mod tail_tests;
@@ -17,6 +18,7 @@ mod tail_tests;
 mod tests;
 
 pub use locate::locate;
+pub use source::source;
 pub use tail::Tail;
 
 use serde_json::Value;
@@ -115,6 +117,12 @@ impl Transcript {
     #[must_use]
     pub fn len(&self) -> usize {
         self.turns.len()
+    }
+
+    /// Absolute index of the oldest kept turn; later turns count up from it.
+    #[must_use]
+    pub fn first(&self) -> u64 {
+        self.first
     }
 
     #[must_use]

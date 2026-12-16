@@ -8,6 +8,7 @@ import {
   DAEMON_PEER,
   FRAME_WINDOW_MS,
   FRAMES_PER_WINDOW,
+  budgetFor,
   KIND_DATA,
   KIND_PEER_STATE,
   MAX_DEVICES,
@@ -38,6 +39,8 @@ interface Attachment {
   /** Data-frame window start and count. */
   dw: number;
   dn: number;
+  /** Data bytes in the window (absent on sockets from an older relay). */
+  db?: number;
   /** Control-frame window start and count. */
   cw: number;
   cn: number;
@@ -122,6 +125,7 @@ export class Room extends DurableObject<Env> {
       nonce,
       dw: 0,
       dn: 0,
+      db: 0,
       cw: 0,
       cn: 0,
     };
@@ -155,8 +159,13 @@ export class Room extends DurableObject<Env> {
         if (now - att.dw >= FRAME_WINDOW_MS) {
           att.dw = now;
           att.dn = 0;
+          att.db = 0;
         }
-        if (++att.dn > FRAMES_PER_WINDOW) throw new FrameError("rate_limited", true);
+        const budget = budgetFor(att.role);
+        att.db = (att.db ?? 0) + size;
+        if (++att.dn > budget.frames || att.db > budget.bytes) {
+          throw new FrameError("rate_limited", true);
+        }
         ws.serializeAttachment(att);
         this.route(ws, att, new Uint8Array(message));
       }
@@ -307,7 +316,7 @@ export class Room extends DurableObject<Env> {
     }
     if (kind === "devices") await this.setDevices(inner);
     else if (kind === "pairing") await this.setPairing(inner);
-    else await this.push(ws, inner);
+    else await this.push(ws, att.room, inner);
   }
 
   private async setDevices(o: Record<string, unknown>): Promise<void> {
@@ -370,7 +379,7 @@ export class Room extends DurableObject<Env> {
     } satisfies PairingSlot);
   }
 
-  private async push(ws: WebSocket, o: Record<string, unknown>): Promise<void> {
+  private async push(ws: WebSocket, room: string, o: Record<string, unknown>): Promise<void> {
     const { device, apns_token, payload, seq } = o;
     const payloadBytes = b64urlDecode(payload);
     if (
@@ -397,7 +406,7 @@ export class Room extends DurableObject<Env> {
     }
     let result;
     try {
-      result = await sendPush(this.env, apns_token, payload as string);
+      result = await sendPush(this.env, apns_token, payload as string, room);
     } catch {
       result = { status: 0, reason: undefined };
     }

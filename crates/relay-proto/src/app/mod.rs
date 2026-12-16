@@ -6,7 +6,9 @@
 //! (`permission-reply-v1`: one fixed key, bound to the notice and the hook
 //! event). No attach, spawn, shutdown or Enter.
 
+use crate::chat::ChatTurn;
 use crate::control::validate_apns_token;
+use crate::term::{HostsInfo, Mode, Opened};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 
@@ -71,6 +73,68 @@ pub enum PhoneOp {
         notice: String,
         event_seq: u64,
     },
+    /// `remote-terminal-v1` (see `term`): projects and sessions.
+    HostsInfo,
+    /// Opens a terminal stream; `auth` signs [`OpenAuth`](crate::term::OpenAuth).
+    TermOpen {
+        session: String,
+        mode: Mode,
+        #[serde(default)]
+        take: bool,
+        auth: String,
+        open_ctr: u64,
+    },
+    /// Re-attaches a stream or chat of this device after a reconnect.
+    Resume {
+        stream: u32,
+        resume: String,
+        #[serde(default)]
+        last_off: u64,
+    },
+    TermAck {
+        stream: u32,
+        off: u64,
+    },
+    TermPause {
+        stream: u32,
+    },
+    TermUnpause {
+        stream: u32,
+    },
+    TermClose {
+        stream: u32,
+    },
+    TermResize {
+        stream: u32,
+        rows: u16,
+        cols: u16,
+    },
+    /// Pasted text: never an added Enter (see `term::clean_paste`).
+    TermPaste {
+        stream: u32,
+        text: String,
+    },
+    /// A new local shell in a project.
+    TermCreate {
+        project: String,
+    },
+    ChatOpen {
+        session: String,
+        auth: String,
+        open_ctr: u64,
+    },
+    ChatClose {
+        chat: u32,
+    },
+    /// Types `text` into the agent; Enter only with `submit`, and only
+    /// while the agent is still in `state`.
+    ChatSend {
+        chat: u32,
+        text: String,
+        #[serde(default)]
+        submit: bool,
+        state: String,
+    },
 }
 
 /// Removes control characters (newlines included); refuses an empty or
@@ -122,6 +186,7 @@ impl PhoneRequest {
             // An empty token stops pushes to this device.
             PhoneOp::Apns { token } if token.is_empty() => {}
             PhoneOp::Apns { token } => validate_apns_token(token)?,
+            other => crate::term::validate(other)?,
         }
         Ok(self)
     }
@@ -153,6 +218,9 @@ pub struct NoticeItem {
     /// The one open permission prompt of this notice, from hook input only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<Permission>,
+    /// The terminal session, only with terminal access on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
 }
 
 /// A permission prompt the phone may answer with Allow once or Deny.
@@ -184,6 +252,12 @@ pub struct Response {
     /// `list` result: capabilities, as in the `notices` event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capabilities: Option<Vec<String>>,
+    /// `hosts_info` result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosts: Option<Box<HostsInfo>>,
+    /// `term_open`, `chat_open` and `resume` result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened: Option<Box<Opened>>,
 }
 
 impl Response {
@@ -195,6 +269,8 @@ impl Response {
             items: None,
             screen: None,
             capabilities: None,
+            hosts: None,
+            opened: None,
         }
     }
 
@@ -219,9 +295,49 @@ pub enum DaemonEvent {
         capabilities: Vec<String>,
     },
     /// Sent once after Approve: this device's push key (base64url, 32 bytes).
-    Paired { push_key: String },
+    Paired {
+        push_key: String,
+    },
     /// Sent when the desktop rejects or cancels pairing.
     PairingRejected,
+    /// The terminal size changed (`size_owner`: desktop, phone or none).
+    TermSize {
+        stream: u32,
+        rows: u16,
+        cols: u16,
+        size_owner: String,
+    },
+    /// The stream's mode changed (another phone took control).
+    TermMode {
+        stream: u32,
+        mode: Mode,
+    },
+    /// The stream ended; see `term::end_reason`.
+    TermEnd {
+        stream: u32,
+        reason: String,
+    },
+    /// New or changed chat turns; the phone replaces turns by `index`.
+    /// `first` is the oldest index the daemon keeps.
+    ChatTurns {
+        chat: u32,
+        turns: Vec<ChatTurn>,
+        first: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_state: Option<String>,
+    },
+    ChatEnd {
+        chat: u32,
+        reason: String,
+    },
+    /// The answer to `term_create`, when the session is made.
+    TermCreated {
+        request: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
 }
 
 /// Any daemon → phone message.

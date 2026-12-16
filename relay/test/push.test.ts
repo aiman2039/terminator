@@ -31,7 +31,7 @@ describe("APNs request", () => {
 
   it("builds the request from the spec", async () => {
     const jwt = await providerToken(env);
-    const req = buildApnsRequest(env, TOKEN.toUpperCase(), "cGF5bG9hZA", jwt);
+    const req = buildApnsRequest(env, TOKEN.toUpperCase(), "cGF5bG9hZA", jwt, "AAAAAAAAAAAAAAAAAAAAAA");
     expect(req.method).toBe("POST");
     expect(req.url).toBe(`https://api.push.apple.com/3/device/${TOKEN}`);
     expect(req.headers.get("authorization")).toBe(`bearer ${jwt}`);
@@ -40,6 +40,7 @@ describe("APNs request", () => {
     expect(await req.json()).toEqual({
       aps: { alert: { title: "Terminator", body: "New notice" }, "mutable-content": 1 },
       c: "cGF5bG9hZA",
+      r: "AAAAAAAAAAAAAAAAAAAAAA",
     });
     const { header, claims } = await verifyJwt(jwt);
     expect(header).toEqual({ alg: "ES256", kid: "TESTKEYID1" });

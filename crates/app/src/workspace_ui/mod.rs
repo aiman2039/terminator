@@ -27,6 +27,7 @@ mod terminal_view;
 pub(crate) use terminal_view::{Broadcast, KeyModes, TERMINAL_ACTIONS};
 mod quick_terminal;
 pub(crate) use quick_terminal::QuickTerminal;
+mod phone_chip;
 mod viewer;
 mod views;
 mod window_header;

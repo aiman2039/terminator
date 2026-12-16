@@ -18,6 +18,7 @@ use terminator_relay_proto::session::{DaemonHandshake, Expect, Transport};
 
 mod notices;
 mod pairing;
+mod remote;
 
 use super::ops::{self, Host};
 use super::store::Identity;
@@ -39,6 +40,8 @@ pub(super) struct Ctx<'a> {
     pub service: &'a Service,
     pub host: &'a dyn Host,
     pub include_text: bool,
+    /// Terminal access on this computer (`remote-terminal-v1`).
+    pub terminal: bool,
     pub now_ms: u64,
 }
 
@@ -81,6 +84,7 @@ pub(super) struct Engine {
     notices: Option<Vec<NoticeItem>>,
     notices_at: u64,
     outbox: Vec<Out>,
+    hub: super::terminal::Hub,
 }
 
 impl Engine {
@@ -94,6 +98,7 @@ impl Engine {
             notices: None,
             notices_at: 0,
             outbox: Vec::new(),
+            hub: super::terminal::Hub::default(),
         }
     }
 
@@ -138,6 +143,7 @@ impl Engine {
     /// The socket closed: sessions end, a phone waiting for Approve too.
     pub(super) fn disconnected(&mut self, service: &Service) {
         self.peers.clear();
+        self.hub.all_gone(super::now_ms());
         self.ready = false;
         self.sent_version = None;
         self.outbox.clear();
@@ -191,6 +197,7 @@ impl Engine {
 
     fn peer_gone(&mut self, peer: [u8; 16], service: &Service) {
         self.peers.remove(&peer);
+        self.hub.peer_gone(peer, super::now_ms());
         let pairing_peer = self.pairing.as_ref().and_then(|run| run.peer);
         if pairing_peer == Some(peer) {
             self.fail_pairing(service, "The iPhone went offline");
@@ -250,10 +257,10 @@ impl Engine {
         if bind.device_id != b64(&msg.peer) {
             return;
         }
-        let items = ctx.host.notices(ctx.include_text);
+        let items = ops::with_sessions(ctx.host.notices(ctx.include_text), ctx.terminal);
         let event = DaemonMessage::Event(DaemonEvent::Notices {
             items,
-            capabilities: ops::capabilities(),
+            capabilities: ops::capabilities(ctx.terminal),
         });
         self.send_message(msg.peer, &mut transport, &event);
         self.peers
@@ -264,6 +271,9 @@ impl Engine {
     fn on_request(&mut self, msg: Msg<'_>, session: &mut (Transport, String), ctx: &Ctx<'_>) {
         let (transport, device) = session;
         let Ok(plain) = transport.decrypt(msg.body) else {
+            return;
+        };
+        let Some(plain) = self.terminal_message(msg.peer, (transport, device), (plain, ctx)) else {
             return;
         };
         let response = match PhoneRequest::decode(&plain) {
@@ -280,7 +290,7 @@ impl Engine {
                     .find(device)
                     .map(|d| d.name.clone())
                     .unwrap_or_default();
-                ops::answer(ctx.host, (id, op), ctx.include_text, &name)
+                ops::answer(ctx.host, (id, op), (ctx.include_text, ctx.terminal), &name)
             }
         };
         self.send_message(msg.peer, transport, &DaemonMessage::Response(response));
@@ -335,6 +345,17 @@ impl Engine {
             self.notices_at = ctx.now_ms;
             self.check_notices(ctx);
         }
+        self.tick_terminal(ctx);
+    }
+
+    #[cfg(test)]
+    pub(super) fn hub(&self) -> &super::terminal::Hub {
+        &self.hub
+    }
+
+    /// Streams are open: the worker polls fast.
+    pub(super) fn busy(&self) -> bool {
+        self.hub.active()
     }
 }
 

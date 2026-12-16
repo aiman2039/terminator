@@ -6,8 +6,10 @@
 use serde::{Deserialize, Serialize};
 
 pub mod prompt;
+pub mod terminal;
 pub use crate::ssh::sign_in::Secret;
 pub use prompt::PromptSignal;
+pub use terminal::{Attachment, AuditEntry, Scope};
 
 /// The daemon runs the relay client and answers [`Control`] requests.
 pub const CAPABILITY: &str = "remote-relay-v1";
@@ -24,6 +26,9 @@ pub struct Options {
     pub relay_url: String,
     /// Put notice text in the app and in pushes.
     pub include_text: bool,
+    /// Allow terminal and chat streams (`remote-terminal-v1`); each device
+    /// also needs a scope above Notices.
+    pub terminal: bool,
 }
 
 impl Default for Options {
@@ -32,6 +37,7 @@ impl Default for Options {
             enabled: false,
             relay_url: DEFAULT_RELAY_URL.to_owned(),
             include_text: false,
+            terminal: false,
         }
     }
 }
@@ -70,6 +76,10 @@ pub enum Control {
     Cancel,
     /// Removes a device; its socket is closed at once.
     Revoke { id: String },
+    /// Sets what a paired device may do (`remote-terminal-v1`).
+    SetScope { id: String, scope: Scope },
+    /// Ends the terminal and chat streams of one device, or of all.
+    StopRemote { device: Option<String> },
 }
 
 /// The daemon's answer to every [`Control`] request.
@@ -89,6 +99,12 @@ pub struct Status {
     pub error: Option<String>,
     pub pairing: Pairing,
     pub devices: Vec<Device>,
+    /// Phone terminal and chat streams open now.
+    #[serde(default)]
+    pub attached: Vec<Attachment>,
+    /// The newest audit lines, newest last.
+    #[serde(default)]
+    pub activity: Vec<AuditEntry>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,6 +150,8 @@ pub struct Device {
     /// Connected through the relay now.
     #[serde(default)]
     pub online: bool,
+    #[serde(default)]
+    pub scope: Scope,
 }
 
 #[cfg(test)]

@@ -7,8 +7,22 @@ export const KIND_DATA = 1;
 export const KIND_PEER_STATE = 2;
 
 export const SOCKETS_PER_IP_PER_MIN = 20;
+/** Control frames (daemon text frames) per window. */
 export const FRAMES_PER_WINDOW = 60;
 export const FRAME_WINDOW_MS = 10_000;
+
+/** Data-frame budget per socket and window, by role (terminal streams). */
+export interface Budget {
+  frames: number;
+  bytes: number;
+}
+export const DAEMON_BUDGET: Budget = { frames: 2400, bytes: 16 * 1024 * 1024 };
+export const DEVICE_BUDGET: Budget = { frames: 600, bytes: 2 * 1024 * 1024 };
+
+/** The data budget of a role. A pairing socket gets the device budget. */
+export function budgetFor(role: string | undefined): Budget {
+  return role === "daemon" ? DAEMON_BUDGET : DEVICE_BUDGET;
+}
 export const ROOMS_PER_IP_PER_DAY = 10;
 export const PAIRING_TRIES = 5;
 export const PAIRING_MAX_MS = 10 * 60_000;

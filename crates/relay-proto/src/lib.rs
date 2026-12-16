@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 pub mod app;
+pub mod chat;
 pub mod control;
 mod error;
 pub mod frame;
@@ -12,6 +13,7 @@ pub mod keys;
 pub mod pairing;
 pub mod push;
 pub mod session;
+pub mod term;
 pub mod vectors;
 
 #[cfg(feature = "uniffi")]

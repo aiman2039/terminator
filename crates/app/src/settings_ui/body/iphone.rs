@@ -54,6 +54,8 @@ impl App {
         self.iphone_option_rows(ui);
         self.iphone_pairing_row(ui);
         self.iphone_devices_row(ui);
+        let status = self.phone_pairing.relay.status.clone().unwrap_or_default();
+        self.iphone_terminal_rows(ui, &status);
         ui.ctx().request_repaint_after(STATUS_EVERY);
     }
 

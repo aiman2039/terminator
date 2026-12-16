@@ -335,6 +335,7 @@ fn allow_and_deny_carry_the_notice_and_event_seq() {
             summary: "ls".into(),
             event_seq: 7,
         }),
+        session: None,
     };
     let event = DaemonMessage::Event(DaemonEvent::Notices {
         items: vec![item],

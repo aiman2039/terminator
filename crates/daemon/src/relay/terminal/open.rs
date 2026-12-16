@@ -1,0 +1,356 @@
+//! Opening, resuming and unpausing streams. Every open checks a fresh
+//! device signature over the Noise session hash and a growing counter.
+use std::sync::Arc;
+use terminator_core::SessionKind;
+use terminator_relay_proto::app::{DaemonMessage, Response, error_code};
+use terminator_relay_proto::keys::{self, unb64};
+use terminator_relay_proto::term::binary::flags;
+use terminator_relay_proto::term::{Mode, OpenAuth, Opened, end_reason, error_code as term_code};
+
+use super::stream::{Body, Chat, Stream, Term};
+use super::tap::Tap;
+use super::{Caller, Env, Hub, OPENS_PER_MINUTE, PARK_MS, PER_DAEMON, PER_DEVICE, host};
+use crate::server::relock;
+
+pub(super) struct TermOpen<'a> {
+    pub session: &'a str,
+    pub mode: Mode,
+    pub take: bool,
+    pub auth: &'a str,
+    pub open_ctr: u64,
+}
+
+const MINUTE_MS: u64 = 60_000;
+
+impl Hub {
+    /// Checks the signature, the counter and the limits of one open.
+    fn check_open(
+        &mut self,
+        env: &Env<'_>,
+        caller: Caller<'_>,
+        (auth, sig): (OpenAuth<'_>, &str),
+    ) -> Result<(), &'static str> {
+        let last = self.ctrs.get(&caller.peer).copied();
+        let key = relock(&env.service.store)
+            .find(caller.device)
+            .and_then(|d| unb64(&d.public_key).ok());
+        let signed = key.is_some_and(|key| {
+            auth.verify(&key, (env.room, caller.h), sig).is_ok()
+                && keys::device_id(&key).is_ok_and(|id| id == caller.device)
+        });
+        if !signed || last.is_some_and(|last| auth.open_ctr <= last) {
+            return Err(term_code::AUTH);
+        }
+        self.ctrs.insert(caller.peer, auth.open_ctr);
+        let opens = self.opens.entry(caller.device.to_owned()).or_default();
+        while opens
+            .front()
+            .is_some_and(|at| env.now_ms.saturating_sub(*at) >= MINUTE_MS)
+        {
+            opens.pop_front();
+        }
+        let mine = self
+            .streams
+            .values()
+            .filter(|s| s.device == caller.device)
+            .count();
+        if opens.len() >= OPENS_PER_MINUTE || mine >= PER_DEVICE || self.streams.len() >= PER_DAEMON
+        {
+            return Err(term_code::LIMIT);
+        }
+        opens.push_back(env.now_ms);
+        Ok(())
+    }
+
+    fn new_stream(
+        &mut self,
+        caller: Caller<'_>,
+        (session, name): (&str, String),
+        body: Body,
+    ) -> (u32, String) {
+        self.next_id = self.next_id.wrapping_add(1).max(1);
+        let id = self.next_id;
+        let resume = keys::b64(&keys::random_bytes::<16>());
+        self.streams.insert(
+            id,
+            Stream {
+                device: caller.device.to_owned(),
+                name,
+                session: session.to_owned(),
+                peer: Some(caller.peer),
+                parked_ms: None,
+                resume: resume.clone(),
+                since: crate::relay::now_ms() / 1000,
+                body,
+            },
+        );
+        (id, resume)
+    }
+
+    fn device_name(env: &Env<'_>, device: &str) -> String {
+        relock(&env.service.store)
+            .find(device)
+            .map(|d| d.name.clone())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn open_term(
+        &mut self,
+        env: &Env<'_>,
+        caller: Caller<'_>,
+        (id, request): (u64, &TermOpen<'_>),
+    ) -> Response {
+        let auth = OpenAuth {
+            kind: "term",
+            session: request.session,
+            mode: request.mode,
+            open_ctr: request.open_ctr,
+        };
+        let opened = self
+            .check_open(env, caller, (auth, request.auth))
+            .and_then(|()| self.attach_term(env, caller, request));
+        match opened {
+            Ok(opened) => {
+                let mode = request.mode.as_str();
+                self.audit(env, caller.device, ("term_open", request.session, mode));
+                let mut response = Response::ok(id);
+                response.opened = Some(Box::new(opened));
+                response
+            }
+            Err(code) => {
+                self.audit(env, caller.device, ("refused", request.session, code));
+                Response::error(id, code)
+            }
+        }
+    }
+
+    fn attach_term(
+        &mut self,
+        env: &Env<'_>,
+        caller: Caller<'_>,
+        request: &TermOpen<'_>,
+    ) -> Result<Opened, &'static str> {
+        let editor = relock(&env.shared.state)
+            .sessions
+            .iter()
+            .find(|s| s.id == request.session)
+            .map(|s| s.kind == SessionKind::Editor)
+            .ok_or(error_code::NOT_FOUND)?;
+        if request.mode == Mode::Control {
+            if editor {
+                return Err(term_code::FORBIDDEN);
+            }
+            self.claim_control(env, request.session, request.take)?;
+        }
+        let runtime =
+            host::live_runtime(env.shared, request.session).ok_or(error_code::NOT_FOUND)?;
+        let tap = Arc::new(Tap::default());
+        let snapshot = host::snapshot(&runtime, &tap, true);
+        let size = host::size_of(&runtime);
+        let owner = host::owner(size, false);
+        let mut term = Term::new(request.mode, tap);
+        term.size = Some((size.rows, size.cols, owner));
+        let name = Self::device_name(env, caller.device);
+        let body = Body::Term(term);
+        let (stream, resume) = self.new_stream(caller, (request.session, name), body);
+        if let Some(Body::Term(term)) = self.streams.get_mut(&stream).map(|s| &mut s.body) {
+            let flags = (flags::SNAPSHOT_START, flags::SNAPSHOT_END);
+            for frame in term.frames(stream, &snapshot, flags) {
+                self.out.push((caller.peer, frame));
+            }
+        }
+        Ok(Opened {
+            stream,
+            resume,
+            mode: Some(request.mode),
+            rows: size.rows,
+            cols: size.cols,
+            size_owner: Some(owner.to_owned()),
+            agent: None,
+        })
+    }
+
+    pub(super) fn open_chat(
+        &mut self,
+        env: &Env<'_>,
+        caller: Caller<'_>,
+        (id, session, sig, open_ctr): (u64, &str, &str, u64),
+    ) -> Response {
+        let auth = OpenAuth {
+            kind: "chat",
+            session,
+            mode: Mode::View,
+            open_ctr,
+        };
+        let opened = self
+            .check_open(env, caller, (auth, sig))
+            .and_then(|()| self.attach_chat(env, caller, session));
+        match opened {
+            Ok(opened) => {
+                self.audit(env, caller.device, ("chat_open", session, ""));
+                let mut response = Response::ok(id);
+                response.opened = Some(Box::new(opened));
+                response
+            }
+            Err(code) => {
+                self.audit(env, caller.device, ("refused", session, code));
+                Response::error(id, code)
+            }
+        }
+    }
+
+    fn attach_chat(
+        &mut self,
+        env: &Env<'_>,
+        caller: Caller<'_>,
+        session: &str,
+    ) -> Result<Opened, &'static str> {
+        let (source, folders) = {
+            let state = relock(&env.shared.state);
+            if !host::has_chat(&state, session) {
+                return Err(term_code::NO_CHAT);
+            }
+            let source = terminator_core::agents::transcript::source(&state, session)
+                .ok()
+                .flatten()
+                .ok_or(term_code::NO_CHAT)?;
+            let folders: Vec<std::path::PathBuf> = state
+                .sessions
+                .iter()
+                .find(|s| s.id == session)
+                .and_then(|s| state.projects.iter().find(|p| p.id == s.project_id))
+                .map(|p| p.path.clone())
+                .into_iter()
+                .collect();
+            (source, folders)
+        };
+        let agent = source.0.kind().to_owned();
+        let name = Self::device_name(env, caller.device);
+        let body = Body::Chat(Chat {
+            sent: std::collections::BTreeMap::new(),
+            agent_state: None,
+        });
+        let (stream, resume) = self.new_stream(caller, (session, name), body);
+        self.chats.open(stream, source, folders);
+        Ok(Opened {
+            stream,
+            resume,
+            mode: Some(Mode::View),
+            rows: 0,
+            cols: 0,
+            size_owner: None,
+            agent: Some(agent),
+        })
+    }
+
+    /// Re-attaches a parked stream of the same device after a reconnect.
+    pub(super) fn resume(
+        &mut self,
+        env: &Env<'_>,
+        caller: Caller<'_>,
+        (id, stream, token, last_off): (u64, u32, &str, u64),
+    ) -> Response {
+        let fits = self.streams.get(&stream).is_some_and(|s| {
+            s.device == caller.device
+                && s.resume == token
+                && s.parked_ms
+                    .is_none_or(|at| env.now_ms.saturating_sub(at) < PARK_MS)
+        });
+        if !fits {
+            self.audit(env, caller.device, ("refused", "", "resume"));
+            return Response::error(id, error_code::NOT_FOUND);
+        }
+        let Some(found) = self.streams.get_mut(&stream) else {
+            return Response::error(id, error_code::NOT_FOUND);
+        };
+        found.peer = Some(caller.peer);
+        found.parked_ms = None;
+        let session = found.session.clone();
+        let resume = found.resume.clone();
+        let mut opened = Opened {
+            stream,
+            resume,
+            mode: Some(Mode::View),
+            rows: 0,
+            cols: 0,
+            size_owner: None,
+            agent: None,
+        };
+        match &mut found.body {
+            Body::Chat(chat) => {
+                // The phone replaces turns by index: send all it may lack.
+                let turns: Vec<_> = chat.sent.values().cloned().collect();
+                let first = chat.sent.keys().next().copied().unwrap_or(0);
+                let state = chat.agent_state.clone();
+                for event in super::tick::chat_events(stream, turns, first, state) {
+                    if let Ok(bytes) = DaemonMessage::Event(event).encode() {
+                        self.out.push((caller.peer, bytes));
+                    }
+                }
+            }
+            Body::Term(term) => {
+                opened.mode = Some(term.mode);
+                if let Some((rows, cols, owner)) = term.size {
+                    (opened.rows, opened.cols) = (rows, cols);
+                    opened.size_owner = Some(owner.to_owned());
+                }
+                match term.replay_from(stream, last_off) {
+                    Some(frames) => {
+                        for frame in frames {
+                            self.out.push((caller.peer, frame));
+                        }
+                    }
+                    None => self.resync(env, stream),
+                }
+            }
+        }
+        self.audit(env, caller.device, ("resume", &session, ""));
+        let mut response = Response::ok(id);
+        response.opened = Some(Box::new(opened));
+        response
+    }
+
+    /// Drops waiting output and sends a fresh snapshot.
+    pub(super) fn resync(&mut self, env: &Env<'_>, id: u32) {
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return;
+        };
+        let (Some(peer), Body::Term(term)) = (stream.peer, &mut stream.body) else {
+            return;
+        };
+        let Some(runtime) = host::live_runtime(env.shared, &stream.session) else {
+            self.end(env, id, end_reason::EXITED);
+            return;
+        };
+        let register = term.tap.is_none();
+        let tap = Arc::clone(term.tap.get_or_insert_with(Arc::default));
+        term.pending.clear();
+        term.pending_since = None;
+        let snapshot = host::snapshot(&runtime, &tap, register);
+        let flags = (flags::SNAPSHOT_START | flags::RESYNC, flags::SNAPSHOT_END);
+        for frame in term.frames(id, &snapshot, flags) {
+            self.out.push((peer, frame));
+        }
+    }
+
+    pub(super) fn unpause(
+        &mut self,
+        env: &Env<'_>,
+        caller: Caller<'_>,
+        stream: u32,
+    ) -> Result<(), &'static str> {
+        self.owned(caller, stream)?;
+        self.resync(env, stream);
+        Ok(())
+    }
+
+    /// Phase B claims control; until then a control open is refused.
+    fn claim_control(
+        &mut self,
+        _env: &Env<'_>,
+        _session: &str,
+        _take: bool,
+    ) -> Result<(), &'static str> {
+        Err(error_code::UNSUPPORTED)
+    }
+}

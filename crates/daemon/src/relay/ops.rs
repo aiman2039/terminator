@@ -54,11 +54,18 @@ pub(super) trait Host {
     fn notice_action(&self, notice: &str, action: &str) -> Result<(), Refusal>;
     /// Sends the agent's allow-once or deny key, only while the gate holds.
     fn permission(&self, answer: &Answer<'_>) -> Result<(), PromptRefusal>;
+    /// The daemon, for terminal and chat streams (`remote-terminal-v1`).
+    fn shared(&self) -> &Arc<Shared>;
 }
 
-/// The capabilities the phone sees with the notices.
-pub(super) fn capabilities() -> Vec<String> {
-    vec![PERMISSION_REPLY.to_owned()]
+/// The capabilities the phone sees with the notices; terminal access
+/// only while the computer switch is on.
+pub(super) fn capabilities(terminal: bool) -> Vec<String> {
+    let mut out = vec![PERMISSION_REPLY.to_owned()];
+    if terminal {
+        out.push(terminator_relay_proto::term::CAPABILITY.to_owned());
+    }
+    out
 }
 
 /// Answers one validated phone operation from `device` (its name). `Apns`
@@ -66,15 +73,15 @@ pub(super) fn capabilities() -> Vec<String> {
 pub(super) fn answer(
     host: &dyn Host,
     (id, op): (u64, PhoneOp),
-    include_text: bool,
+    (include_text, terminal): (bool, bool),
     device: &str,
 ) -> Response {
     let allow = matches!(op, PhoneOp::Allow { .. });
     let done = match op {
         PhoneOp::List => {
             let mut response = Response::ok(id);
-            response.items = Some(host.notices(include_text));
-            response.capabilities = Some(capabilities());
+            response.items = Some(with_sessions(host.notices(include_text), terminal));
+            response.capabilities = Some(capabilities(terminal));
             return response;
         }
         PhoneOp::Peek { notice } => match host.peek(&notice) {
@@ -106,7 +113,8 @@ pub(super) fn answer(
                 allow,
                 device,
             }),
-        PhoneOp::Apns { .. } => return Response::error(id, error_code::UNSUPPORTED),
+        // Apns is the engine's; terminal and chat ops are the hub's.
+        _ => return Response::error(id, error_code::UNSUPPORTED),
     };
     match done {
         Ok(()) => Response::ok(id),
@@ -114,6 +122,16 @@ pub(super) fn answer(
         Err(PromptRefusal::NotFound) => Response::error(id, error_code::NOT_FOUND),
         Err(PromptRefusal::UnsupportedAgent) => Response::error(id, error_code::UNSUPPORTED_AGENT),
     }
+}
+
+/// Notice sessions go to the phone only with terminal access on.
+pub(super) fn with_sessions(mut items: Vec<NoticeItem>, terminal: bool) -> Vec<NoticeItem> {
+    if !terminal {
+        for item in &mut items {
+            item.session = None;
+        }
+    }
+    items
 }
 
 fn parse_state(state: &str) -> Option<AgentState> {
@@ -207,6 +225,10 @@ impl SharedHost {
 }
 
 impl Host for SharedHost {
+    fn shared(&self) -> &Arc<Shared> {
+        &self.0
+    }
+
     fn notices(&self, include_text: bool) -> Vec<NoticeItem> {
         let (views, runs) = {
             let state = relock(&self.0.state);
@@ -245,6 +267,7 @@ impl Host for SharedHost {
                     created_ms: n.created.saturating_mul(1000),
                     text: n.text,
                     permission,
+                    session: Some(n.session),
                 }
             })
             .collect()

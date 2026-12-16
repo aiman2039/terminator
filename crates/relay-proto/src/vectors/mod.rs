@@ -6,6 +6,8 @@ use crate::keys::{self, b64, ctx};
 use crate::pairing::{self, PairingSecret, PairingUrl};
 use crate::push::{self, PushAlert};
 use crate::session::BindPayload;
+use crate::term::binary::{Input, Output};
+use crate::term::{Mode, OpenAuth};
 use crate::{LocalSigner, Result};
 use serde::Serialize;
 
@@ -18,6 +20,12 @@ const PAIRING_SECRET: [u8; 32] = [0x44; 32];
 const HANDSHAKE_HASH: [u8; 32] = [0x55; 32];
 const PUSH_KEY: [u8; 32] = [0x66; 32];
 const NOW_MS: u64 = 1_800_000_000_000;
+const TERM_OPEN: OpenAuth<'static> = OpenAuth {
+    kind: "term",
+    session: "s-1",
+    mode: Mode::Control,
+    open_ctr: 1,
+};
 
 fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
@@ -83,6 +91,40 @@ struct Vectors {
     daemon_bind: String,
     sas: String,
     mac: String,
+    #[serde(flatten)]
+    term: TermVectors,
+}
+
+/// `remote-terminal-v1` vectors.
+#[derive(Serialize)]
+struct TermVectors {
+    /// Open auth message (hex) and its device signature.
+    term_open_hex: String,
+    term_open_sig: String,
+    /// An output frame: stream 3, off 10, flags 1, bytes "hi" (hex).
+    term_output_hex: String,
+    /// An input frame: stream 3, seq 2, bytes "ls\r" (hex).
+    term_input_hex: String,
+}
+
+fn term_vectors(device: &LocalSigner, room: &str) -> Result<TermVectors> {
+    Ok(TermVectors {
+        term_open_hex: hex(&TERM_OPEN.message(room, &HANDSHAKE_HASH)),
+        term_open_sig: TERM_OPEN.sign(device, room, &HANDSHAKE_HASH)?,
+        term_output_hex: hex(&Output {
+            stream: 3,
+            off: 10,
+            flags: 1,
+            bytes: b"hi".to_vec(),
+        }
+        .encode()?),
+        term_input_hex: hex(&Input {
+            stream: 3,
+            seq: 2,
+            bytes: b"ls\r".to_vec(),
+        }
+        .encode()?),
+    })
 }
 
 /// The vectors as pretty JSON with a trailing newline.
@@ -152,6 +194,7 @@ pub fn generate() -> Result<String> {
         daemon_bind: serde_json::to_string(&BindPayload::sign(&daemon, &room, &HANDSHAKE_HASH)?)?,
         sas: pairing::sas(&room, &HANDSHAKE_HASH),
         mac: b64(&secret.mac(&room, &HANDSHAKE_HASH)?),
+        term: term_vectors(&device, &room)?,
         daemon: daemon_key,
         device: device_key,
     };

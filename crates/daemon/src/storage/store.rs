@@ -86,6 +86,7 @@ impl Store {
         state.presence.clear();
         state.terminal_titles.clear();
         state.program_status.clear();
+        state.phone_attachments.clear();
         Ok((Self { conn, owner: None }, state))
     }
     pub fn bind_owner(&mut self, owner: String) {

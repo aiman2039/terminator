@@ -1,0 +1,451 @@
+//! iPhone terminal access (`remote-terminal-v1`): opt-ins, open auth,
+//! streams, resume, chat and the tap that never blocks the PTY reader.
+use super::fake::{FakeRelay, Phone, handshake};
+use super::{Fixture, fixture, paired_phone};
+use crate::relay::engine::{Ctx, Engine};
+use crate::relay::ops::SharedHost;
+use crate::server::relock;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use terminator_core::remote_relay::{Control, Scope};
+use terminator_relay_proto::LocalSigner;
+use terminator_relay_proto::app::{DaemonEvent, DaemonMessage, PhoneOp, PhoneRequest, Response};
+use terminator_relay_proto::frame::{DataFrame, FrameKind};
+use terminator_relay_proto::keys;
+use terminator_relay_proto::term::binary::{self, Kind, Output, flags};
+use terminator_relay_proto::term::{Mode, OpenAuth, end_reason, error_code as term_code};
+
+pub(super) enum Msg {
+    Json(DaemonMessage),
+    Out(Output),
+}
+
+pub(super) struct Rig {
+    pub f: Fixture,
+    pub host: SharedHost,
+    pub engine: Engine,
+    pub relay: FakeRelay,
+    pub key: LocalSigner,
+    pub phone: Phone,
+    pub device: String,
+    pub terminal: bool,
+    next_id: u64,
+    pub ctr: u64,
+}
+
+/// A paired phone with `scope`; the computer switch is `terminal`.
+pub(super) fn rig(scope: Scope, terminal: bool) -> Rig {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let identity = f.shared.remote_relay.identity().unwrap();
+    let mut engine = Engine::new(Arc::clone(&identity));
+    let mut relay = FakeRelay::new(&identity.public_key);
+    let key = LocalSigner::generate();
+    let phone = paired_phone(&f, &host, (&mut engine, &mut relay), &key);
+    let device = keys::device_id(&key.public_key_bytes()).unwrap();
+    relock(&f.shared.remote_relay.store)
+        .set_scope(&device, scope)
+        .unwrap();
+    let mut rig = Rig {
+        f,
+        host,
+        engine,
+        relay,
+        key,
+        phone,
+        device,
+        terminal,
+        next_id: 0,
+        ctr: 0,
+    };
+    rig.take();
+    rig
+}
+
+/// A context `offset_ms` after now.
+fn ctx_of<'a>(f: &'a Fixture, host: &'a SharedHost, terminal: bool, offset_ms: u64) -> Ctx<'a> {
+    Ctx {
+        service: &f.shared.remote_relay,
+        host,
+        include_text: false,
+        terminal,
+        now_ms: crate::relay::now_ms().saturating_add(offset_ms),
+    }
+}
+
+impl Rig {
+    /// Everything the daemon sent the phone.
+    pub(super) fn take(&mut self) -> Vec<Msg> {
+        self.relay
+            .phone_takes(self.phone.conn)
+            .into_iter()
+            .map(|body| {
+                let plain = self.phone.transport.decrypt(&body).unwrap();
+                match binary::kind(&plain) {
+                    Kind::Output => Msg::Out(Output::decode(&plain).unwrap()),
+                    _ => Msg::Json(DaemonMessage::decode(&plain).unwrap()),
+                }
+            })
+            .collect()
+    }
+
+    pub(super) fn send_plain(&mut self, plain: &[u8]) {
+        let sealed = self.phone.transport.encrypt(plain).unwrap();
+        self.relay.phone_sends(self.phone.conn, sealed);
+        let ctx = ctx_of(&self.f, &self.host, self.terminal, 0);
+        self.relay.pump(&mut self.engine, &ctx);
+    }
+
+    /// Sends one request and returns what came back.
+    pub(super) fn ask(&mut self, op: PhoneOp) -> Vec<Msg> {
+        self.next_id = self.next_id.saturating_add(1);
+        let request = PhoneRequest {
+            id: self.next_id,
+            op,
+        };
+        self.send_plain(&request.encode().unwrap());
+        self.take()
+    }
+
+    pub(super) fn tick(&mut self, offset_ms: u64) -> Vec<Msg> {
+        let ctx = ctx_of(&self.f, &self.host, self.terminal, offset_ms);
+        self.engine.tick(&ctx);
+        self.relay.pump(&mut self.engine, &ctx);
+        self.take()
+    }
+
+    /// A signed open `auth` for the next counter.
+    pub(super) fn auth(&mut self, kind: &str, session: &str, mode: Mode) -> (String, u64) {
+        self.ctr = self.ctr.saturating_add(1);
+        let auth = OpenAuth {
+            kind,
+            session,
+            mode,
+            open_ctr: self.ctr,
+        };
+        let room = self.relay.room().to_owned();
+        let sig = auth
+            .sign(&self.key, &room, self.phone.transport.handshake_hash())
+            .unwrap();
+        (sig, self.ctr)
+    }
+
+    pub(super) fn open(&mut self, mode: Mode) -> Vec<Msg> {
+        let (auth, open_ctr) = self.auth("term", "s1", mode);
+        self.ask(PhoneOp::TermOpen {
+            session: "s1".into(),
+            mode,
+            take: false,
+            auth,
+            open_ctr,
+        })
+    }
+
+    /// PTY output through the daemon's reader path.
+    pub(super) fn output(&self, data: &[u8]) {
+        let runtime = self.f.shared.runtime("s1").unwrap();
+        self.f.shared.apply_output("s1", &runtime, data);
+    }
+
+    /// The phone's socket dropped; a new session connects.
+    pub(super) fn reconnect(&mut self) {
+        let offline = DataFrame {
+            kind: FrameKind::PeerState,
+            peer: self.relay.conns[self.phone.conn].peer,
+            body: vec![0],
+        };
+        let ctx = ctx_of(&self.f, &self.host, self.terminal, 0);
+        self.engine.on_binary(&offline.encode().unwrap(), &ctx);
+        self.relay.conns[self.phone.conn].open = false;
+        let conn = self.relay.connect_device(&self.key).unwrap();
+        self.phone = handshake(
+            &mut self.relay,
+            (&mut self.engine, &ctx),
+            (conn, &self.key),
+            None,
+        )
+        .unwrap();
+        self.ctr = 0;
+        self.take();
+    }
+}
+
+pub(super) fn response(msgs: &[Msg]) -> &Response {
+    msgs.iter()
+        .find_map(|m| match m {
+            Msg::Json(DaemonMessage::Response(r)) => Some(r),
+            _ => None,
+        })
+        .expect("a response")
+}
+
+pub(super) fn outputs(msgs: &[Msg]) -> Vec<&Output> {
+    msgs.iter()
+        .filter_map(|m| match m {
+            Msg::Out(o) => Some(o),
+            Msg::Json(_) => None,
+        })
+        .collect()
+}
+
+pub(super) fn events(msgs: &[Msg]) -> Vec<&DaemonEvent> {
+    msgs.iter()
+        .filter_map(|m| match m {
+            Msg::Json(DaemonMessage::Event(e)) => Some(e),
+            _ => None,
+        })
+        .collect()
+}
+
+fn error(msgs: &[Msg]) -> Option<&str> {
+    response(msgs).error.as_deref()
+}
+
+#[test]
+fn terminal_ops_refused_without_computer_toggle() {
+    let mut r = rig(Scope::Control, false);
+    assert_eq!(
+        error(&r.ask(PhoneOp::HostsInfo)),
+        Some(term_code::FORBIDDEN)
+    );
+    assert_eq!(error(&r.open(Mode::View)), Some(term_code::FORBIDDEN));
+    let list = r.ask(PhoneOp::List);
+    let caps = response(&list).capabilities.clone().unwrap();
+    assert!(!caps.iter().any(|c| c == "remote-terminal-v1"));
+    assert!(response(&list).items.as_ref().unwrap()[0].session.is_none());
+}
+
+#[test]
+fn notices_scope_cannot_open_terminal() {
+    let mut r = rig(Scope::Notices, true);
+    assert_eq!(
+        error(&r.ask(PhoneOp::HostsInfo)),
+        Some(term_code::FORBIDDEN)
+    );
+    assert_eq!(error(&r.open(Mode::View)), Some(term_code::FORBIDDEN));
+    let list = r.ask(PhoneOp::List);
+    assert!(
+        response(&list)
+            .capabilities
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|c| c == "remote-terminal-v1")
+    );
+}
+
+#[test]
+fn view_scope_streams_snapshot_then_output_and_never_resizes() {
+    let mut r = rig(Scope::View, true);
+    let hosts = r.ask(PhoneOp::HostsInfo);
+    let info = response(&hosts).hosts.clone().unwrap();
+    assert_eq!(
+        (info.scope.as_str(), info.sessions[0].id.as_str()),
+        ("view", "s1")
+    );
+    assert_eq!(
+        error(&r.open(Mode::Control)),
+        Some(term_code::FORBIDDEN),
+        "view scope"
+    );
+    let opened = r.open(Mode::View);
+    let open = response(&opened).opened.clone().unwrap();
+    assert_eq!((open.rows, open.cols), (24, 80));
+    let frames = outputs(&opened);
+    assert_eq!(
+        frames[0].flags & flags::SNAPSHOT_START,
+        flags::SNAPSHOT_START
+    );
+    assert!(frames.last().unwrap().flags & flags::SNAPSHOT_END != 0);
+    let snapshot: Vec<u8> = frames.iter().flat_map(|f| f.bytes.clone()).collect();
+    assert!(String::from_utf8_lossy(&snapshot).contains("screen of the agent"));
+    r.output(b"hello");
+    std::thread::sleep(Duration::from_millis(250));
+    let live = r.tick(0);
+    let out = outputs(&live);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].bytes, b"hello");
+    assert_eq!(out[0].off, snapshot.len() as u64);
+    let runtime = r.f.shared.runtime("s1").unwrap();
+    assert_eq!(relock(&runtime).parser.screen().size(), (24, 80));
+    assert!(r.f.typed().is_empty(), "view sends no input");
+    let typed = binary::Input {
+        stream: open.stream,
+        seq: 1,
+        bytes: b"x".to_vec(),
+    };
+    r.send_plain(&typed.encode().unwrap());
+    assert!(r.f.typed().is_empty(), "view scope cannot send input");
+    assert_eq!(relock(&r.f.shared.state).phone_attachments.len(), 1);
+}
+
+#[test]
+fn open_auth_must_be_fresh_and_bound_to_the_session() {
+    let mut r = rig(Scope::View, true);
+    let (auth, ctr) = r.auth("term", "s1", Mode::View);
+    let open = |auth: String, open_ctr: u64| PhoneOp::TermOpen {
+        session: "s1".into(),
+        mode: Mode::View,
+        take: false,
+        auth,
+        open_ctr,
+    };
+    assert!(response(&r.ask(open(auth.clone(), ctr))).ok);
+    assert_eq!(
+        error(&r.ask(open(auth, ctr))),
+        Some(term_code::AUTH),
+        "reused counter"
+    );
+    let other = OpenAuth {
+        kind: "term",
+        session: "s1",
+        mode: Mode::View,
+        open_ctr: 9,
+    }
+    .sign(&r.key, r.relay.room(), &[0u8; 32])
+    .unwrap();
+    assert_eq!(
+        error(&r.ask(open(other, 9))),
+        Some(term_code::AUTH),
+        "wrong h"
+    );
+    let stranger = LocalSigner::generate();
+    let forged = OpenAuth {
+        kind: "term",
+        session: "s1",
+        mode: Mode::View,
+        open_ctr: 10,
+    }
+    .sign(
+        &stranger,
+        r.relay.room(),
+        r.phone.transport.handshake_hash(),
+    )
+    .unwrap();
+    assert_eq!(
+        error(&r.ask(open(forged, 10))),
+        Some(term_code::AUTH),
+        "wrong key"
+    );
+}
+
+#[test]
+fn scope_downgrade_ends_streams_at_once() {
+    let mut r = rig(Scope::View, true);
+    let stream = response(&r.open(Mode::View)).opened.clone().unwrap().stream;
+    let device = r.device.clone();
+    r.f.shared
+        .remote_relay
+        .control(
+            Control::SetScope {
+                id: device,
+                scope: Scope::Notices,
+            },
+            &super::options(),
+        )
+        .unwrap();
+    let msgs = r.tick(0);
+    assert!(
+        events(&msgs).iter().any(|e| matches!(e,
+        DaemonEvent::TermEnd { stream: s, reason } if *s == stream && reason == end_reason::SCOPE))
+    );
+    assert!(relock(&r.f.shared.state).phone_attachments.is_empty());
+}
+
+#[test]
+fn revoke_ends_streams_and_audits_without_text() {
+    let mut r = rig(Scope::View, true);
+    r.open(Mode::View);
+    let device = r.device.clone();
+    r.f.shared
+        .remote_relay
+        .control(Control::Revoke { id: device }, &super::options())
+        .unwrap();
+    r.tick(0);
+    assert!(r.f.shared.remote_relay.status().attached.is_empty());
+    let log = std::fs::read_to_string(r.f.shared.paths.data.join("relay-audit.log")).unwrap();
+    assert!(
+        log.contains("\"term_open\"") && log.contains("\"revoked\""),
+        "{log}"
+    );
+    assert!(!log.contains("screen of the agent"));
+}
+
+#[test]
+fn slow_phone_never_stalls_pty_reader() {
+    let mut r = rig(Scope::View, true);
+    let stream = response(&r.open(Mode::View)).opened.clone().unwrap().stream;
+    // The phone never acknowledges and the worker never runs: 4 MiB of
+    // output must still go through the reader path at once.
+    let chunk = vec![b'y'; 8192];
+    let start = Instant::now();
+    for _ in 0..512 {
+        r.output(&chunk);
+    }
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "the reader was held"
+    );
+    let msgs = r.tick(0);
+    let out = outputs(&msgs);
+    assert!(
+        out.iter()
+            .any(|o| o.stream == stream && o.flags & flags::RESYNC != 0)
+    );
+}
+
+#[test]
+fn resume_replays_from_offset_or_resyncs() {
+    let mut r = rig(Scope::View, true);
+    let opened = r.open(Mode::View);
+    let open = response(&opened).opened.clone().unwrap();
+    let snap_end = outputs(&opened)
+        .iter()
+        .map(|o| o.bytes.len() as u64)
+        .sum::<u64>();
+    r.output(b"abcdef");
+    std::thread::sleep(Duration::from_millis(250));
+    r.tick(0);
+    r.reconnect();
+    let resume = |last_off| PhoneOp::Resume {
+        stream: open.stream,
+        resume: open.resume.clone(),
+        last_off,
+    };
+    let back = r.ask(resume(snap_end.saturating_add(3)));
+    assert!(response(&back).ok);
+    let out = outputs(&back);
+    assert_eq!(
+        (out[0].bytes.as_slice(), out[0].off),
+        (&b"def"[..], snap_end + 3)
+    );
+    r.ask(PhoneOp::TermAck {
+        stream: open.stream,
+        off: snap_end + 6,
+    });
+    r.reconnect();
+    let old = r.ask(resume(1));
+    assert!(
+        outputs(&old)[0].flags & flags::RESYNC != 0,
+        "acked bytes are gone"
+    );
+    let mut wrong = resume(0);
+    if let PhoneOp::Resume { resume, .. } = &mut wrong {
+        *resume = "wrong-token".into();
+    }
+    assert!(!response(&r.ask(wrong)).ok);
+}
+
+#[test]
+fn parked_stream_ends_after_the_resume_time() {
+    let mut r = rig(Scope::View, true);
+    r.open(Mode::View);
+    r.reconnect();
+    assert_eq!(
+        r.f.shared.remote_relay.status().attached.len(),
+        0,
+        "parked is not attached"
+    );
+    r.tick(121_000);
+    assert!(!r.engine.busy());
+}

@@ -102,6 +102,7 @@ impl Shared {
             commands: crate::commands::Commands::default(),
             osc_limit: Default::default(),
             last_input: 0,
+            taps: Vec::new(),
         }));
         Ok(Spawned {
             child,

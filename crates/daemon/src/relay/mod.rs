@@ -6,11 +6,14 @@
 //! operations use the same allowlist as the loopback phone page. Pairing
 //! needs the QR secret, the same 6-digit code on both sides and an explicit
 //! Approve here.
+mod audit;
+mod chat;
 mod engine;
 pub(crate) mod gate;
 mod ops;
 mod socket;
 mod store;
+mod terminal;
 #[cfg(test)]
 mod tests;
 
@@ -24,6 +27,7 @@ use terminator_relay_proto::pairing::{PairingSecret, PairingUrl};
 
 use crate::server::{Shared, relock};
 use store::{Identity, Store};
+pub(crate) use terminal::tap::Tap;
 
 /// A slot closes a little before the relay's 10-minute bound.
 const PAIRING_MS: u64 = MAX_PAIRING_AHEAD_MS.saturating_sub(5_000);
@@ -39,6 +43,12 @@ pub(crate) enum Command {
         code: String,
     },
     Cancel,
+    /// Ends the terminal and chat streams of one device, or of all.
+    Stop {
+        device: Option<String>,
+    },
+    /// An audit line from IPC; only the worker writes the log.
+    Note(terminator_core::remote_relay::AuditEntry),
 }
 
 /// What the GUI sees: connection, pairing and online devices.
@@ -48,6 +58,8 @@ pub(crate) struct View {
     pub(crate) error: Option<String>,
     pub(crate) pairing: Pairing,
     pub(crate) online: Vec<String>,
+    /// Phone streams open now.
+    pub(crate) attached: Vec<terminator_core::remote_relay::Attachment>,
 }
 
 /// Relay state shared by IPC and the worker.
@@ -60,6 +72,8 @@ pub(crate) struct Service {
     /// Open permission prompts from hooks. Lock after `terminal_operations`
     /// and `state`, before a session runtime.
     pub(crate) gate: Mutex<gate::Gate>,
+    /// `relay-audit.log`; the worker writes it.
+    pub(crate) audit: Mutex<audit::Audit>,
 }
 
 impl Service {
@@ -73,6 +87,7 @@ impl Service {
             view: Mutex::new(View::default()),
             commands: Mutex::new(Vec::new()),
             gate: Mutex::new(gate::Gate::default()),
+            audit: Mutex::new(audit::Audit::new(data)),
         }
     }
 
@@ -123,7 +138,13 @@ impl Service {
             Control::Revoke { id } => {
                 let removed = relock(&self.store).revoke(&id)?;
                 ensure!(removed, "No paired iPhone with this ID");
+                self.queue(Command::Note(audit::entry(&id, "revoke", "", "")));
             }
+            Control::SetScope { id, scope } => {
+                relock(&self.store).set_scope(&id, scope)?;
+                self.queue(Command::Note(audit::entry(&id, "scope", "", scope.wire())));
+            }
+            Control::StopRemote { device } => self.queue(Command::Stop { device }),
         }
         Ok(Reply {
             status: self.status(),
@@ -151,13 +172,14 @@ impl Service {
     }
 
     pub(crate) fn status(&self) -> Status {
-        let (connection, error, pairing, online) = {
+        let (connection, error, pairing, online, attached) = {
             let view = relock(&self.view);
             (
                 view.connection,
                 view.error.clone(),
                 view.pairing.clone(),
                 view.online.clone(),
+                view.attached.clone(),
             )
         };
         Status {
@@ -165,6 +187,8 @@ impl Service {
             error,
             pairing,
             devices: relock(&self.store).views(&online),
+            attached,
+            activity: relock(&self.audit).recent(),
         }
     }
 }

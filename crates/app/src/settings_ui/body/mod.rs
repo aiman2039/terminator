@@ -10,6 +10,7 @@ mod editor;
 mod fonts;
 mod hooks;
 mod iphone;
+mod iphone_terminal;
 mod languages;
 mod notifications;
 mod phone;

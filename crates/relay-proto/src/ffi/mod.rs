@@ -9,6 +9,9 @@ use crate::session::{PairingProof, PhoneHandshake, Transport};
 use crate::{Error, Result, Signer};
 use std::sync::{Arc, Mutex};
 
+mod term;
+pub use term::{OpenRequest, TermOutput};
+
 /// Errors seen by Swift. A Swift signer throws `Signer { reason }`
 /// (for example Face ID cancelled).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]

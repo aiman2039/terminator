@@ -1,0 +1,309 @@
+//! Phone terminal and chat streams (`remote-terminal-v1`).
+//!
+//! Two opt-ins, both checked on every operation and on every tick: the
+//! computer switch and the device scope. Every open needs a fresh device
+//! signature bound to the Noise session and a growing counter. Output
+//! comes from a bounded tap that never blocks the PTY reader. The hub runs
+//! on the relay worker thread only; IPC only queues work for it.
+mod flow;
+mod host;
+mod open;
+mod stream;
+pub(crate) mod tap;
+mod tick;
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::Arc;
+use terminator_core::remote_relay::{Attachment, Scope};
+use terminator_relay_proto::app::{DaemonEvent, DaemonMessage, PhoneOp, Response, error_code};
+use terminator_relay_proto::term::{Mode, end_reason, error_code as term_code};
+
+use super::Service;
+use super::audit;
+use super::chat::Reader;
+use crate::server::{Shared, relock};
+use stream::{Body, Stream};
+
+/// Most streams and chats per device, and per daemon.
+const PER_DEVICE: usize = 4;
+const PER_DAEMON: usize = 8;
+/// Opens per device per minute.
+const OPENS_PER_MINUTE: usize = 10;
+/// A disconnected stream waits this long for `resume`.
+const PARK_MS: u64 = 120_000;
+
+/// What one hub call may use.
+pub(crate) struct Env<'a> {
+    pub shared: &'a Arc<Shared>,
+    pub service: &'a Service,
+    /// The computer switch (`Options::terminal`).
+    pub enabled: bool,
+    pub room: &'a str,
+    pub now_ms: u64,
+}
+
+/// The phone that sent a request.
+#[derive(Clone, Copy)]
+pub(crate) struct Caller<'a> {
+    pub peer: [u8; 16],
+    pub device: &'a str,
+    /// The Noise handshake hash of its session.
+    pub h: &'a [u8],
+}
+
+#[derive(Default)]
+pub(crate) struct Hub {
+    streams: BTreeMap<u32, Stream>,
+    next_id: u32,
+    /// Highest `open_ctr` per Noise session (peer).
+    ctrs: HashMap<[u8; 16], u64>,
+    /// Open times per device, for the per-minute limit.
+    opens: HashMap<String, VecDeque<u64>>,
+    out: Vec<([u8; 16], Vec<u8>)>,
+    published: Vec<Attachment>,
+    chats: Reader,
+}
+
+impl Drop for Hub {
+    fn drop(&mut self) {
+        for id in self.streams.keys() {
+            self.chats.close(*id);
+        }
+    }
+}
+
+impl Hub {
+    /// Any stream or chat exists: the worker polls fast.
+    pub(crate) fn active(&self) -> bool {
+        !self.streams.is_empty()
+    }
+
+    /// Plaintexts to encrypt for each peer, in order.
+    pub(crate) fn take_out(&mut self) -> Vec<([u8; 16], Vec<u8>)> {
+        std::mem::take(&mut self.out)
+    }
+
+    fn send(&mut self, peer: [u8; 16], plaintext: Vec<u8>) {
+        self.out.push((peer, plaintext));
+    }
+
+    fn event(&mut self, peer: [u8; 16], event: DaemonEvent) {
+        if let Ok(bytes) = DaemonMessage::Event(event).encode() {
+            self.send(peer, bytes);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn chats(&self) -> &Reader {
+        &self.chats
+    }
+
+    /// Typed keys need Full control; until that phase they are dropped.
+    pub(crate) fn input(&mut self, _env: &Env<'_>, _caller: Caller<'_>, _plain: &[u8]) {}
+
+    /// Answers a terminal or chat operation; `None` for any other op.
+    pub(crate) fn handle(
+        &mut self,
+        env: &Env<'_>,
+        caller: Caller<'_>,
+        (id, op): (u64, PhoneOp),
+    ) -> Option<Response> {
+        let need = match &op {
+            PhoneOp::TermOpen {
+                mode: Mode::Control,
+                ..
+            } => Scope::Control,
+            PhoneOp::TermResize { .. }
+            | PhoneOp::TermPaste { .. }
+            | PhoneOp::TermCreate { .. }
+            | PhoneOp::ChatSend { .. } => Scope::Control,
+            PhoneOp::HostsInfo
+            | PhoneOp::TermOpen { .. }
+            | PhoneOp::Resume { .. }
+            | PhoneOp::TermAck { .. }
+            | PhoneOp::TermPause { .. }
+            | PhoneOp::TermUnpause { .. }
+            | PhoneOp::TermClose { .. }
+            | PhoneOp::ChatOpen { .. }
+            | PhoneOp::ChatClose { .. } => Scope::View,
+            _ => return None,
+        };
+        if let Err(code) = allowed(env, caller.device, need) {
+            self.audit(env, caller.device, ("refused", "", code));
+            return Some(Response::error(id, code));
+        }
+        Some(self.dispatch(env, caller, (id, op)))
+    }
+
+    fn dispatch(
+        &mut self,
+        env: &Env<'_>,
+        caller: Caller<'_>,
+        (id, op): (u64, PhoneOp),
+    ) -> Response {
+        let result = match op {
+            PhoneOp::HostsInfo => {
+                let mut response = Response::ok(id);
+                response.hosts = Some(Box::new(self.hosts_info(env, caller.device)));
+                return response;
+            }
+            PhoneOp::TermOpen {
+                session,
+                mode,
+                take,
+                auth,
+                open_ctr,
+            } => {
+                let request = open::TermOpen {
+                    session: &session,
+                    mode,
+                    take,
+                    auth: &auth,
+                    open_ctr,
+                };
+                return self.open_term(env, caller, (id, &request));
+            }
+            PhoneOp::ChatOpen {
+                session,
+                auth,
+                open_ctr,
+            } => return self.open_chat(env, caller, (id, &session, &auth, open_ctr)),
+            PhoneOp::Resume {
+                stream,
+                resume,
+                last_off,
+            } => return self.resume(env, caller, (id, stream, &resume, last_off)),
+            PhoneOp::TermAck { stream, off } => self.with_term(caller, stream, |t| t.ack(off)),
+            PhoneOp::TermPause { stream } => self.with_term(caller, stream, |t| {
+                t.tap = None;
+                t.pending.clear();
+                t.pending_since = None;
+            }),
+            PhoneOp::TermUnpause { stream } => self.unpause(env, caller, stream),
+            PhoneOp::TermClose { stream } | PhoneOp::ChatClose { chat: stream } => {
+                self.owned(caller, stream).map(|()| {
+                    self.end(env, stream, end_reason::CLOSED);
+                })
+            }
+            _ => Err(error_code::UNSUPPORTED),
+        };
+        match result {
+            Ok(()) => Response::ok(id),
+            Err(code) => Response::error(id, code),
+        }
+    }
+
+    fn hosts_info(&self, env: &Env<'_>, device: &str) -> terminator_relay_proto::term::HostsInfo {
+        let controllers: Vec<(String, String)> = self
+            .streams
+            .values()
+            .filter(|s| matches!(&s.body, Body::Term(t) if t.mode == Mode::Control))
+            .map(|s| (s.session.clone(), s.name.clone()))
+            .collect();
+        let scope = relock(&env.service.store).scope(device);
+        host::hosts_info(env.shared, scope.wire(), &controllers)
+    }
+
+    /// The stream exists and belongs to this phone session.
+    fn owned(&self, caller: Caller<'_>, stream: u32) -> Result<(), &'static str> {
+        match self.streams.get(&stream) {
+            Some(s) if s.device == caller.device && s.peer == Some(caller.peer) => Ok(()),
+            _ => Err(error_code::NOT_FOUND),
+        }
+    }
+
+    fn with_term(
+        &mut self,
+        caller: Caller<'_>,
+        stream: u32,
+        run: impl FnOnce(&mut stream::Term),
+    ) -> Result<(), &'static str> {
+        self.owned(caller, stream)?;
+        match self.streams.get_mut(&stream).map(|s| &mut s.body) {
+            Some(Body::Term(term)) => {
+                run(term);
+                Ok(())
+            }
+            _ => Err(error_code::NOT_FOUND),
+        }
+    }
+
+    /// Ends one stream: tells the phone (when connected) and audits it.
+    fn end(&mut self, env: &Env<'_>, id: u32, reason: &str) {
+        let Some(stream) = self.streams.remove(&id) else {
+            return;
+        };
+        self.chats.close(id);
+        if let Some(peer) = stream.peer {
+            let event = match stream.body {
+                Body::Term(_) => DaemonEvent::TermEnd {
+                    stream: id,
+                    reason: reason.to_owned(),
+                },
+                Body::Chat(_) => DaemonEvent::ChatEnd {
+                    chat: id,
+                    reason: reason.to_owned(),
+                },
+            };
+            self.event(peer, event);
+        }
+        let event = match stream.body {
+            Body::Term(_) => "term_close",
+            Body::Chat(_) => "chat_close",
+        };
+        self.audit(env, &stream.device, (event, &stream.session, reason));
+    }
+
+    /// Desktop Stop: ends the streams of one device, or of all.
+    pub(crate) fn stop(&mut self, env: &Env<'_>, device: Option<&str>) {
+        let ids: Vec<u32> = self
+            .streams
+            .iter()
+            .filter(|(_, s)| device.is_none_or(|d| s.device == d))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            self.end(env, id, end_reason::DESKTOP_STOP);
+        }
+        self.audit(env, device.unwrap_or_default(), ("stop", "", ""));
+    }
+
+    /// The phone's Noise session ended: its streams wait for `resume`.
+    pub(crate) fn peer_gone(&mut self, peer: [u8; 16], now_ms: u64) {
+        self.ctrs.remove(&peer);
+        for stream in self.streams.values_mut() {
+            if stream.peer == Some(peer) {
+                stream.peer = None;
+                stream.parked_ms = Some(now_ms);
+            }
+        }
+    }
+
+    /// The relay socket closed: every session ended.
+    pub(crate) fn all_gone(&mut self, now_ms: u64) {
+        let peers: Vec<[u8; 16]> = self.streams.values().filter_map(|s| s.peer).collect();
+        for peer in peers {
+            self.peer_gone(peer, now_ms);
+        }
+        self.out.clear();
+    }
+
+    fn audit(&self, env: &Env<'_>, device: &str, (event, session, detail): (&str, &str, &str)) {
+        relock(&env.service.audit).record(audit::entry(device, event, session, detail));
+    }
+}
+
+/// The computer switch and the device scope allow `need`.
+fn allowed(env: &Env<'_>, device: &str, need: Scope) -> Result<(), &'static str> {
+    if !env.enabled {
+        return Err(term_code::FORBIDDEN);
+    }
+    let store = relock(&env.service.store);
+    let Some(found) = store.find(device) else {
+        return Err(error_code::NOT_FOUND);
+    };
+    if found.scope < need {
+        return Err(term_code::FORBIDDEN);
+    }
+    Ok(())
+}

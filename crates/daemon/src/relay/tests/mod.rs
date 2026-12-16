@@ -1,5 +1,7 @@
+mod chat;
 mod fake;
 mod permission;
+mod terminal;
 
 use super::engine::{Ctx, Engine};
 use super::ops::{self, SharedHost};
@@ -58,6 +60,7 @@ fn options() -> Options {
         enabled: true,
         relay_url: "wss://relay.test".into(),
         include_text: false,
+        terminal: false,
     }
 }
 
@@ -81,6 +84,7 @@ fn ctx<'a>(f: &'a Fixture, host: &'a SharedHost, offset_ms: u64) -> Ctx<'a> {
         service: &f.shared.remote_relay,
         host,
         include_text: false,
+        terminal: false,
         now_ms: super::now_ms().saturating_add(offset_ms),
     }
 }
@@ -147,20 +151,20 @@ fn a_reply_is_typed_without_enter_and_a_stale_reply_types_nothing() {
         state: "waiting_permission".into(),
         text: "yes".into(),
     };
-    let answer = ops::answer(&host, (1, stale), false, "iPhone");
+    let answer = ops::answer(&host, (1, stale), (false, false), "iPhone");
     assert_eq!(answer.error.as_deref(), Some(error_code::STALE));
     assert!(f.typed().is_empty());
     let unknown = PhoneOp::Peek {
         notice: "other".into(),
     };
-    let answer = ops::answer(&host, (2, unknown), false, "iPhone");
+    let answer = ops::answer(&host, (2, unknown), (false, false), "iPhone");
     assert_eq!(answer.error.as_deref(), Some(error_code::NOT_FOUND));
     let reply = PhoneOp::Reply {
         notice: "n1".into(),
         state: "waiting_input".into(),
         text: "yes please".into(),
     };
-    assert!(ops::answer(&host, (3, reply), false, "iPhone").ok);
+    assert!(ops::answer(&host, (3, reply), (false, false), "iPhone").ok);
     assert_eq!(f.typed(), b"yes please");
 }
 
@@ -168,12 +172,12 @@ fn a_reply_is_typed_without_enter_and_a_stale_reply_types_nothing() {
 fn notice_text_is_listed_only_with_the_opt_in() {
     let f = fixture();
     let host = SharedHost(Arc::clone(&f.shared));
-    let hidden = ops::answer(&host, (1, PhoneOp::List), false, "")
+    let hidden = ops::answer(&host, (1, PhoneOp::List), (false, false), "")
         .items
         .unwrap();
     assert_eq!(hidden[0].state, "waiting_input");
     assert_eq!(hidden[0].text, None);
-    let shown = ops::answer(&host, (2, PhoneOp::List), true, "")
+    let shown = ops::answer(&host, (2, PhoneOp::List), (true, false), "")
         .items
         .unwrap();
     assert_eq!(shown[0].text.as_deref(), Some("private question"));

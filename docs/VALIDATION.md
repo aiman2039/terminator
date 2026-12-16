@@ -1,5 +1,29 @@
 # Validation evidence — 2026-09-08
 
+## iPhone terminal access, view phase (`remote-terminal-v1`) — 2026-12-16
+
+- Protocol (`relay-proto`, unit): an open signature verifies only for the
+  same device key, Noise hash, session, mode, kind and counter; the largest
+  output frame fits one transport message; JSON, `0x01` and `0x02` are told
+  apart by the first byte; paste text loses escapes and the end marker and
+  gets no Enter; old responses decode. Fixed vectors added to
+  `testdata/vectors.json` (`term_*`).
+- Daemon (fake relay + fixture daemon, `relay::tests::terminal`, `chat`):
+  terminal ops refused without the computer switch and with the Notices
+  scope; View streams the attach snapshot, then output with its offset, and
+  never resizes or types; reused counter, wrong `h` and wrong key give
+  `auth`; a scope downgrade and a revoke end the stream at once and the audit
+  log has no screen text; 4 MiB of output with a phone that never reads
+  goes through the PTY reader path at once and the phone gets a resync;
+  resume replays from an offset or resyncs, and a wrong token is refused; a
+  parked stream ends after 120 s; a chat opens only with a hook-reported id
+  and reads a fixture Codex rollout, and its reader thread ends on close.
+- Tap, flow and audit units: a full or busy tap drops and asks for a resync
+  and never waits; batching and the echo path; the 256 KiB window; the audit
+  file is 0600, rotates and keeps 50 lines.
+- Not verified: a live relay, the iPhone app on a device, the GUI header
+  chip and Settings rows on screen.
+
 ## Agent hook controls — 2026-12-16
 
 All 16 selected app tests and 36 integration crate tests passed. The new

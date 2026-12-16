@@ -135,6 +135,7 @@ pub(crate) fn runtime(typed: &Capture) -> Arc<Mutex<crate::server::Runtime>> {
         commands: crate::commands::Commands::default(),
         osc_limit: Default::default(),
         last_input: 0,
+        taps: Vec::new(),
     }))
 }
 

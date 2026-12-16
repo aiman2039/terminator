@@ -71,7 +71,7 @@ fn answer(host: &SharedHost, allow: bool, (notice, event_seq): (String, u64)) ->
     } else {
         PhoneOp::Deny { notice, event_seq }
     };
-    ops::answer(host, (9, op), false, "Test iPhone")
+    ops::answer(host, (9, op), (false, false), "Test iPhone")
 }
 
 fn stale(response: &Response) -> bool {
@@ -248,7 +248,7 @@ fn a_reply_still_never_sends_enter() {
         .validated()
         .unwrap()
         .op;
-    assert!(ops::answer(&host, (1, reply), false, "").ok);
+    assert!(ops::answer(&host, (1, reply), (false, false), "").ok);
     assert_eq!(f.typed(), b"go");
 }
 

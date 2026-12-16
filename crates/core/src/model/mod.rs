@@ -339,6 +339,8 @@ pub struct State {
     /// Display only; absent on older daemons.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub session_parents: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub phone_attachments: Vec<crate::remote_relay::Attachment>,
 }
 impl State {
     /// True when at least one agent left a provider resume command for this

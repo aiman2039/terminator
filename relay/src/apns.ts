@@ -70,16 +70,21 @@ export async function providerToken(env: Env, nowMs = Date.now()): Promise<strin
   return jwt;
 }
 
-/** The exact APNs request for one push. `payloadB64` goes into `c` unchanged. */
+/**
+ * The exact APNs request for one push. `payloadB64` goes into `c` unchanged.
+ * `r` is the room id, so an app paired with more than one computer picks the key.
+ */
 export function buildApnsRequest(
   env: Env,
   apnsToken: string,
   payloadB64: string,
   jwt: string,
+  room: string,
 ): Request {
   const body = {
     aps: { alert: { title: "Terminator", body: "New notice" }, "mutable-content": 1 },
     c: payloadB64,
+    r: room,
   };
   return new Request(`https://${apnsHost(env)}/3/device/${apnsToken.toLowerCase()}`, {
     method: "POST",
@@ -99,9 +104,14 @@ export interface PushResult {
   reason?: string;
 }
 
-export async function sendPush(env: Env, apnsToken: string, payloadB64: string): Promise<PushResult> {
+export async function sendPush(
+  env: Env,
+  apnsToken: string,
+  payloadB64: string,
+  room: string,
+): Promise<PushResult> {
   const jwt = await providerToken(env);
-  const res = await fetch(buildApnsRequest(env, apnsToken, payloadB64, jwt));
+  const res = await fetch(buildApnsRequest(env, apnsToken, payloadB64, jwt, room));
   if (res.status === 200) return { status: 200 };
   let reason: string | undefined;
   try {

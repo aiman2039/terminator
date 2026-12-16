@@ -17,7 +17,6 @@ use crate::App;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use terminator_core::agents::conversations::valid_id;
 use terminator_core::agents::transcript::{Agent, Tail, Turn};
 use terminator_core::async_service::CancellationToken;
 
@@ -119,23 +118,7 @@ impl App {
         &self,
         session: &str,
     ) -> Result<Option<(Agent, String)>, String> {
-        let Some(agent) = self
-            .state
-            .agents
-            .iter()
-            .filter(|agent| agent.session_id == session)
-            .max_by_key(|agent| agent.updated)
-        else {
-            return Ok(None);
-        };
-        let Some(kind) = Agent::from_kind(&agent.kind) else {
-            return Err(terminator_core::agents::display_name(&agent.kind).to_owned());
-        };
-        Ok(agent
-            .provider_session_id
-            .as_deref()
-            .filter(|id| valid_id(id))
-            .map(|id| (kind, id.to_owned())))
+        terminator_core::agents::transcript::source(&self.state, session)
     }
 
     /// Opens the Transcript window for `session` (an agent terminal).

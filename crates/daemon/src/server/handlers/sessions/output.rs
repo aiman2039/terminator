@@ -173,7 +173,7 @@ impl Shared {
 
     /// Feeds output to the parser and subscribers, raises the notices the
     /// output carried, and returns the terminal query replies to send.
-    fn apply_output(
+    pub(crate) fn apply_output(
         &self,
         sid: &str,
         runtime: &Arc<Mutex<Runtime>>,
@@ -201,6 +201,13 @@ impl Shared {
                 }
                 Err(TrySendError::Disconnected(_)) => false,
             });
+        rt.taps.retain(|tap| match tap.upgrade() {
+            Some(tap) => {
+                tap.push(data);
+                true
+            }
+            None => false,
+        });
         drop(rt);
         for (tx, frame) in blocked {
             send_with_backpressure(&tx, frame, SUBSCRIBER_STALL);

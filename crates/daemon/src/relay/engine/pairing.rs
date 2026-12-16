@@ -53,6 +53,8 @@ impl Engine {
                 self.pairing = None;
                 self.close_slot();
             }
+            Command::Stop { device } => self.stop_streams(device.as_deref(), ctx),
+            Command::Note(entry) => relock(&ctx.service.audit).record(entry),
         }
     }
 

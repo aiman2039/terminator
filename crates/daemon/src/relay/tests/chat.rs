@@ -1,0 +1,108 @@
+//! Phone agent chat: only the hook-reported conversation, read only while
+//! open, from fixture folders (never the user's own).
+use super::terminal::{Rig, events, response, rig};
+use crate::server::relock;
+use std::time::{Duration, Instant};
+use terminator_core::agents::conversations::Roots;
+use terminator_core::remote_relay::Scope;
+use terminator_relay_proto::app::{DaemonEvent, PhoneOp};
+use terminator_relay_proto::chat::Role;
+use terminator_relay_proto::term::{Mode, error_code as term_code};
+
+const CODEX: &str = include_str!("../../../../core/tests/fixtures/transcript/codex.jsonl");
+const ID: &str = "0199abcd-1234-7000-8000-00000000chat";
+
+/// Points the chat reader at a fixture Codex folder with one rollout.
+fn codex_fixture(r: &Rig) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let day = dir.path().join("2026/12/16");
+    std::fs::create_dir_all(&day).unwrap();
+    std::fs::write(
+        day.join(format!("rollout-2026-12-16T10-00-00-{ID}.jsonl")),
+        CODEX,
+    )
+    .unwrap();
+    r.engine.hub().chats().set_roots(Roots {
+        claude_projects: None,
+        codex_sessions: Some(dir.path().to_path_buf()),
+    });
+    dir
+}
+
+fn open_chat(r: &mut Rig) -> Vec<super::terminal::Msg> {
+    let (auth, open_ctr) = r.auth("chat", "s1", Mode::View);
+    r.ask(PhoneOp::ChatOpen {
+        session: "s1".into(),
+        auth,
+        open_ctr,
+    })
+}
+
+/// Ticks until chat turns arrive (the reader polls once a second).
+fn turns(r: &mut Rig) -> Vec<terminator_relay_proto::chat::ChatTurn> {
+    let deadline = Instant::now().checked_add(Duration::from_secs(10)).unwrap();
+    while Instant::now() < deadline {
+        let msgs = r.tick(0);
+        let turns: Vec<_> = events(&msgs)
+            .into_iter()
+            .filter_map(|e| match e {
+                DaemonEvent::ChatTurns { turns, .. } => Some(turns.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        if !turns.is_empty() {
+            return turns;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!("no chat turns");
+}
+
+#[test]
+fn chat_reads_only_hook_reported_session_id() {
+    let mut r = rig(Scope::View, true);
+    let _dir = codex_fixture(&r);
+    assert_eq!(
+        response(&open_chat(&mut r)).error.as_deref(),
+        Some(term_code::NO_CHAT),
+        "no id reported: no chat, even with a file there"
+    );
+    relock(&r.f.shared.state).agents[0].provider_session_id = Some(ID.into());
+    let opened = open_chat(&mut r);
+    let open = response(&opened).opened.clone().unwrap();
+    assert_eq!(open.agent.as_deref(), Some("codex"));
+    let turns = turns(&mut r);
+    assert_eq!(turns[0].role, Role::User);
+    assert_eq!(turns[0].text.as_deref(), Some("Add a test"));
+    assert!(turns.iter().any(|t| t.role == Role::Diff));
+    assert!(r.f.typed().is_empty(), "chat types nothing");
+    r.reconnect();
+    let back = r.ask(PhoneOp::Resume {
+        stream: open.stream,
+        resume: open.resume.clone(),
+        last_off: 0,
+    });
+    assert!(
+        events(&back)
+            .iter()
+            .any(|e| matches!(e, DaemonEvent::ChatTurns { turns, .. } if !turns.is_empty())),
+        "a resumed chat gets every kept turn again"
+    );
+}
+
+#[test]
+fn chat_tail_stops_when_closed() {
+    let mut r = rig(Scope::View, true);
+    let _dir = codex_fixture(&r);
+    relock(&r.f.shared.state).agents[0].provider_session_id = Some(ID.into());
+    let open = response(&open_chat(&mut r)).opened.clone().unwrap();
+    turns(&mut r);
+    assert!(r.engine.hub().chats().running());
+    assert!(response(&r.ask(PhoneOp::ChatClose { chat: open.stream })).ok);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while r.engine.hub().chats().running() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!r.engine.hub().chats().running(), "the reader thread ended");
+}

@@ -316,12 +316,30 @@ describe("data frames", () => {
     expect(await r2.p.json()).toEqual({ t: "error", code: "bad_frame" });
   });
 
-  it("limits a socket to 60 data frames per 10 s", async () => {
+  it("limits a device socket to 600 data frames per 10 s", async () => {
     const { d, p } = await roomWithDevice();
-    for (let i = 0; i < 61; i++) p.send(dataFrame(ZERO_PEER, `f${i}`));
-    for (let i = 0; i < 60; i++) expect((await d.binary())[0]).toBe(1);
+    for (let i = 0; i < 601; i++) p.send(dataFrame(ZERO_PEER, `f${i}`));
+    for (let i = 0; i < 600; i++) expect((await d.binary())[0]).toBe(1);
     expect(await p.json()).toEqual({ t: "error", code: "rate_limited" });
     expect((await p.closed).code).toBe(1008);
+  });
+
+  it("limits a device socket to 2 MiB of data per 10 s", async () => {
+    const { d, p } = await roomWithDevice();
+    const body = new Uint8Array(64 * 1024 - 17);
+    // 32 frames are just under 2 MiB; the 33rd is over.
+    for (let i = 0; i < 33; i++) p.send(dataFrame(ZERO_PEER, body));
+    for (let i = 0; i < 32; i++) expect((await d.binary())[0]).toBe(1);
+    expect(await p.json()).toEqual({ t: "error", code: "rate_limited" });
+    expect((await p.closed).code).toBe(1008);
+  });
+
+  it("gives the daemon socket a larger budget than a device", async () => {
+    const { d, p, device } = await roomWithDevice();
+    for (let i = 0; i < 700; i++) d.send(dataFrame(idBytes(device.id), `f${i}`));
+    for (let i = 0; i < 700; i++) expect((await p.binary())[0]).toBe(1);
+    d.send(dataFrame(idBytes(device.id), "still open"));
+    expect((await p.binary())[0]).toBe(1);
   });
 });
 

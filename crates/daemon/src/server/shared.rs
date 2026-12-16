@@ -44,6 +44,8 @@ pub(crate) struct Runtime {
     /// Gate tick of the newest client input (GUI, ctl, phone, broadcast);
     /// terminal query replies do not count (`permission-reply-v1`).
     pub(crate) last_input: u64,
+    /// Phone output taps (`remote-terminal-v1`); never a channel.
+    pub(crate) taps: Vec<std::sync::Weak<crate::relay::Tap>>,
 }
 impl Runtime {
     /// The child is still ours to signal: not reaped and not ended. Between

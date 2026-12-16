@@ -4,7 +4,7 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use terminator_core::remote_relay::Device;
+use terminator_core::remote_relay::{Device, Scope};
 use terminator_relay_proto::LocalSigner;
 use terminator_relay_proto::control::{DeviceEntry, DeviceList};
 use terminator_relay_proto::keys::{self, b64};
@@ -60,6 +60,9 @@ pub(super) struct StoredDevice {
     /// Last push `seq` used; the next push uses one more.
     #[serde(default)]
     pub push_seq: u64,
+    /// What the device may do (`remote-terminal-v1`); Notices by default.
+    #[serde(default)]
+    pub scope: Scope,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -120,6 +123,7 @@ impl Store {
                 created: d.created,
                 push: d.apns_token.is_some(),
                 online: online.contains(&d.id),
+                scope: d.scope,
             })
             .collect()
     }
@@ -143,6 +147,7 @@ impl Store {
                 push_key: b64(push_key),
                 apns_token: None,
                 push_seq: 0,
+                scope: Scope::default(),
             });
             let extra = devices.len().saturating_sub(MAX_DEVICES);
             devices.drain(..extra);
@@ -170,6 +175,24 @@ impl Store {
             .context("Unknown device")?;
         device.apns_token = (!token.is_empty()).then(|| token.to_owned());
         self.save()
+    }
+
+    /// Sets a device's scope. The device list the relay holds does not
+    /// change: the relay never sees scopes.
+    pub(super) fn set_scope(&mut self, id: &str, scope: Scope) -> Result<()> {
+        let device = self
+            .data
+            .devices
+            .iter_mut()
+            .find(|d| d.id == id)
+            .context("Unknown device")?;
+        device.scope = scope;
+        self.save()
+    }
+
+    /// A device's scope; Notices for an unknown device.
+    pub(super) fn scope(&self, id: &str) -> Scope {
+        self.find(id).map(|d| d.scope).unwrap_or_default()
     }
 
     /// The next push `seq` of a device, saved before it is used.

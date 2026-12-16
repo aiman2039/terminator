@@ -74,8 +74,10 @@ Close codes: `4000` another socket of the same key replaced this one (reconnect 
 foreground); `4001` the device was revoked (the app stops and shows "This iPhone was
 removed").
 
-Limits in the relay: 20 new sockets per IP per minute, 60 data frames per socket per
-10 s, 10 rooms created per IP per day, pairing tokens tried 5 times per slot. Rooms with
+Limits in the relay: 20 new sockets per IP per minute; per 10 s, the daemon socket may
+send 2400 data frames and 16 MiB, a device socket 600 data frames and 2 MiB, and the
+daemon 60 control frames (an older relay with 60 data frames per 10 s answers
+`rate_limited`; the app then shows "Update your relay"); 10 rooms created per IP per day, pairing tokens tried 5 times per slot. Rooms with
 no hello for 30 days are deleted by a Durable Object alarm. WebSocket hibernation is
 required; heartbeat is `setWebSocketAutoResponse("ping","pong")`. No timers.
 
@@ -140,6 +142,74 @@ characters removed, typed without Enter; reply is bound to notice id and state (
 error, nothing typed); notice text only with the opt-in; no attach, spawn, shutdown, Enter.
 Allow and deny send only the fixed keys above.
 
+### Terminal and chat (`remote-terminal-v1`)
+
+Off by default. Two opt-ins, both checked by the daemon on every operation (never by the
+relay): Settings → iPhone "Allow terminal access" (`Options::terminal`) on that computer,
+and the device scope in `relay-devices.json` (`notices` by default, `view`, `control`).
+The daemon lists `remote-terminal-v1` in `capabilities` only while the switch is on.
+Without the switch or with a too low scope the answer is `forbidden`.
+
+Binary transport messages: a plaintext that starts with `{` is JSON. `0x01` is terminal
+output (daemon → phone): `0x01 || stream u32 || off u64 || flags u8 || bytes` (at most
+32 KiB; flags `1` snapshot start, `2` snapshot end, `4` resync). `0x02` is typed keys
+(phone → daemon, Full control only): `0x02 || stream u32 || seq u32 || bytes` (1 to
+4096 bytes; `seq` grows by one per frame; the app coalesces keys for 30 ms). Big endian.
+
+Phone → daemon (JSON, `id` as above):
+
+- `hosts_info` (View): `{"hosts":{"projects":[{id,name,remote}],"sessions":[{id,project,
+  label,kind:"shell"|"editor"|"agent",agent?,agent_state?,live,rows,cols,
+  desktop_attached,chat,controller?}],"scope":"view"}}`. No VNC.
+- `term_open {session, mode:"view"|"control", take?, auth, open_ctr}` →
+  `{"opened":{stream,resume,mode,rows,cols,size_owner}}`, then a snapshot (`0x01` frames
+  from `SNAPSHOT_START` to `SNAPSHOT_END`) and live output. `auth` is
+  `base64url(SIG(ctx("term",room_id, h || "term" 0 session 0 mode 0 || open_ctr u64 BE)))`
+  made with the device key (a fresh Face ID per open); `open_ctr` must be greater than
+  every earlier one in this Noise session. Editors are view only. A second `control`
+  open of a controlled session answers `busy` unless `take:true`; then the earlier
+  phone gets `term_mode {stream, mode:"view"}`.
+- `resume {stream, resume, last_off}` after a reconnect (120 s, same device, no Face ID):
+  replays from `last_off` when the daemon still has it, else a resync snapshot. It never
+  raises the mode; a lowered scope ends the stream.
+- `term_ack {stream, off}` at least every 64 KiB or 250 ms; the daemon sends at most
+  256 KiB ahead of the last ack. `term_pause` / `term_unpause` (a hidden screen; unpause
+  resyncs) and `term_close`.
+- `term_resize {stream, rows, cols}` (Full control): refused with `size_owned` while a
+  desktop pane is attached. A desktop attach later wins; the phone gets `term_size`.
+- `term_paste {stream, text}` (Full control, at most 64 KiB): control characters other
+  than line ends and tab and the end-of-paste marker are removed, bracketed when the
+  program asked for it, never an added Enter. The app asks before a multi-line paste.
+- `term_create {project}` (Full control): a new local shell; `ok`, then
+  `{"op":"term_created","request":ID,"session"|"error":…}`.
+- `chat_open {session, auth, open_ctr}` (`auth` with `kind` "chat", mode "view") →
+  `{"opened":{stream,resume,agent}}` then `chat_turns`. Only for a session whose newest
+  hook report carries a Claude Code or Codex conversation id; else `no_chat`.
+  `chat_close {chat}`.
+- `chat_send {chat, text, submit, state}` (Full control, at most 16 KiB): typed through
+  the Ask agent paste path; Enter only with `submit`. Refused as `stale` (nothing typed)
+  unless the agent is still in `state`; `submit` also needs `waiting_input` or
+  `completed`.
+
+Daemon → phone: `term_size {stream,rows,cols,size_owner}`, `term_mode {stream,mode}`,
+`term_end {stream,reason}` (`exited`, `revoked`, `scope`, `desktop_stop`, `closed`,
+`gone`), `chat_turns {chat, turns:[{index, role:"user"|"assistant"|"thinking"|"tool"|
+"diff"|"notice", text?, tool?:{name,summary,input_preview,result_preview?,error}, path?,
+unified?}], first, agent_state?}` (replace turns by `index`; text cut to 16 KiB, tool
+previews to 4 KiB), `chat_end {chat,reason}`, `term_created`. Notice items carry
+`session` while the switch is on.
+
+Limits per device: 4 streams and chats, 10 opens per minute, 50 input frames per second
+per stream, 256 KiB of paste per minute; 8 streams per daemon. Error codes: `forbidden`,
+`auth`, `busy`, `limit`, `size_owned`, `no_chat`, `not_found`, `invalid`.
+
+The daemon taps output with a bounded 1 MiB buffer that never blocks the PTY reader;
+an overflow drops the buffer and sends a resync snapshot. It flushes a stream when 16 KiB
+wait or the oldest byte is 50 ms old (200 ms when the phone sent no key for 2 s), and at
+once after a phone key. `relay-audit.log` (0600, 1 MiB, two files) records opens, closes,
+takes, creates, scope changes, stops, revokes and refusals, and the byte count of a chat
+send, never typed or chat text.
+
 ## Pairing
 
 1. Desktop: Pair iPhone. Daemon makes secret `S` (32 bytes), `token = HMAC-SHA256(S,"token")`,
@@ -164,6 +234,8 @@ Plaintext JSON `{"title":…,"body":…,"notice":ID}`; `body` is present only wi
 notice-text opt-in. Push `c` = base64url(`seq` u64 BE || ciphertext || tag); `seq` starts at 1.
 In notice items, `created_ms: 0` means "no time". The app's
 notification service extension decrypts and replaces the alert, and rejects a `seq` it saw.
+The APNs body also carries `"r": ROOM_ID` (not secret: the relay knows it), so an app
+paired with more than one computer picks that computer's push key and `seq` record.
 APNs key (`.p8`), key id, team id and topic are Worker secrets.
 
 ## Placeholders until the end
