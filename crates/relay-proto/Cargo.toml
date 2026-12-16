@@ -1,0 +1,38 @@
+[package]
+name = "terminator-relay-proto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Phone relay protocol core shared by the daemon and the iPhone app (docs/PHONE_RELAY.md)."
+
+[lib]
+name = "terminator_relay_proto"
+
+[features]
+# UniFFI exports for the iPhone app. The default build has no UniFFI code.
+uniffi = ["dep:uniffi"]
+# The `uniffi-bindgen` binary that `cargo xtask ios-core` runs to make Swift bindings.
+uniffi-cli = ["uniffi", "uniffi/cli"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "bindgen/main.rs"
+required-features = ["uniffi-cli"]
+
+[dependencies]
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
+sha2 = "0.10"
+hmac = "0.12"
+chacha20poly1305 = "0.10"
+rand_core = { version = "0.6", features = ["getrandom"] }
+snow = { version = "0.10", default-features = false, features = ["std", "use-chacha20poly1305", "use-sha2", "use-curve25519", "use-getrandom"] }
+url = "2"
+uniffi = { version = "0.30", optional = true }
+
+[lints]
+workspace = true

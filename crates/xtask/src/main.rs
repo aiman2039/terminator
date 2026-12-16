@@ -17,6 +17,7 @@ mod browser_fixture;
 mod harness;
 mod idle_fixture;
 mod integration;
+mod ios_core;
 mod launch;
 mod linux;
 mod native;
@@ -183,6 +184,12 @@ enum Task {
         #[arg(long)]
         muse: PathBuf,
     },
+    /// Build the relay protocol core for iOS: Swift bindings and ios/RelayCore.xcframework.
+    IosCore {
+        /// Debug build instead of release.
+        #[arg(long)]
+        debug: bool,
+    },
 }
 fn main() -> Result<()> {
     if invoked_as(|name| name == "terminator-test-shell") {
@@ -301,6 +308,7 @@ fn dispatch(task: Task) -> Result<()> {
         Task::NotificationPerf(options) => notification_perf::run(options),
         Task::CommandCounts { seconds, output } => integration::command_counts(seconds, output),
         Task::MuseEcho { muse } => integration::muse(&muse),
+        Task::IosCore { debug } => ios_core::run(debug),
     }
 }
 /// One integration group: its `--only` name and its checks.
