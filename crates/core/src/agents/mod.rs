@@ -377,6 +377,7 @@ fn match_shell_script(argv: &[&str]) -> Option<&'static str> {
 pub mod conversations;
 mod detect;
 pub mod quota;
+pub mod transcript;
 pub use detect::{
     DetectAgentsInput, DetectedAgent, PresenceOutcome, ProcView, ProcessIdentity, ShellDetection,
     ShellTarget, TerminalPresence, detect_agents, inspect_shells, observation_fresh,
