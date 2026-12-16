@@ -73,6 +73,8 @@ enum DataFrame: Equatable {
 
     static let maxFrame = 64 * 1024
     static let peerLength = 16
+    /// The relay's `peer` for the daemon in frames to a phone (`DAEMON_PEER`, 16 zero bytes).
+    static let daemonPeer = Data(repeating: 0, count: peerLength)
 
     static func decode(_ frame: Data) throws -> DataFrame {
         guard frame.count >= 1 + peerLength else { throw Failure.badFrame }
@@ -82,9 +84,12 @@ enum DataFrame: Equatable {
         let body = Data(bytes[(1 + peerLength)...])
         switch bytes[0] {
         case 1:
+            guard peer == daemonPeer else { throw Failure.badFrame }
             return .data(peer: peer, body: body)
         case 2:
             guard body.count == 1, body[0] <= 1 else { throw Failure.badFrame }
+            // A phone only hears about the daemon.
+            guard peer == daemonPeer else { throw Failure.badFrame }
             return .peerState(online: body[0] == 1)
         default:
             throw Failure.badFrame

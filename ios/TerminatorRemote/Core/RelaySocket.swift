@@ -42,7 +42,16 @@ final class RelaySocket: @unchecked Sendable {
 
     func receive() async throws -> SocketMessage {
         while true {
-            switch try await task.receive() {
+            let message: URLSessionWebSocketTask.Message
+            do {
+                message = try await task.receive()
+            } catch {
+                if let closed = ChannelError.closed(code: task.closeCode.rawValue, reason: task.closeReason) {
+                    throw closed
+                }
+                throw error
+            }
+            switch message {
             case let .string(text):
                 if text == "pong" { continue }
                 return .text(text)

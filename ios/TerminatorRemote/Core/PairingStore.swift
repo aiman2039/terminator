@@ -11,6 +11,9 @@ struct Pairing: Codable, Equatable {
     /// Secure Enclave key handle (`dataRepresentation`).
     let keyBlob: Data
     let pairedAt: Date
+    /// Set when the computer's key changed or this iPhone was removed. The app
+    /// then never connects again; only Forget pairing clears it.
+    var blocked: PairingBlock? = nil
 
     var socketURL: URL {
         PairingLink.socketURL(relay: relayURL, roomId: roomId)
@@ -30,6 +33,12 @@ struct PairingStore {
     func save(_ pairing: Pairing, pushKey: Data) throws {
         try keychain.write(JSONEncoder().encode(pairing), account: Self.account)
         try push.save(PushSecrets(roomId: pairing.roomId, deviceId: pairing.deviceId, pushKey: pushKey))
+    }
+
+    /// Saves the block; the push secrets are deleted so no alert is decrypted.
+    func block(_ pairing: Pairing) throws {
+        try keychain.write(JSONEncoder().encode(pairing), account: Self.account)
+        push.delete()
     }
 
     func forget() {

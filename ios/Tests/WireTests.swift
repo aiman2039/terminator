@@ -33,8 +33,13 @@ struct DataFrameTests {
     }
 
     @Test func decodesPeerState() throws {
-        #expect(try DataFrame.decode(Data([2]) + Data(repeating: 1, count: 16) + Data([1])) == .peerState(online: true))
-        #expect(try DataFrame.decode(Data([2]) + Data(repeating: 1, count: 16) + Data([0])) == .peerState(online: false))
+        #expect(try DataFrame.decode(Data([2]) + Data(repeating: 0, count: 16) + Data([1])) == .peerState(online: true))
+        #expect(try DataFrame.decode(Data([2]) + Data(repeating: 0, count: 16) + Data([0])) == .peerState(online: false))
+    }
+
+    @Test func refusesFramesFromAnotherPeerThanTheDaemon() {
+        #expect(throws: DataFrame.Failure.badFrame) { try DataFrame.decode(Data([1]) + Data(repeating: 1, count: 16) + Data([7])) }
+        #expect(throws: DataFrame.Failure.badFrame) { try DataFrame.decode(Data([2]) + Data(repeating: 1, count: 16) + Data([1])) }
     }
 
     @Test func refusesBadAndLargeFrames() {

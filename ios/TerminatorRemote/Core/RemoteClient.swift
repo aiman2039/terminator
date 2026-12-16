@@ -49,7 +49,7 @@ final class RemoteClient: ObservableObject {
 
     /// Starts the connect loop (one Face ID per foreground session).
     func connect() {
-        guard pairing != nil, runTask == nil else { return }
+        guard let pairing, pairing.blocked == nil, runTask == nil else { return }
         runGeneration += 1
         let generation = runGeneration
         runTask = Task {
@@ -70,28 +70,43 @@ final class RemoteClient: ObservableObject {
     }
 
     private func runLoop() async {
-        var backoff = Backoff()
-        while !Task.isCancelled, let pairing {
-            status = .connecting
-            do {
-                try await session(pairing) { backoff.reset() }
-            } catch is CancellationError {
-                break
-            } catch DeviceKeyError.authentication {
-                status = .locked
-                break
-            } catch {
-                if Task.isCancelled { break }
-                status = .offline(Self.describe(error))
-                if Self.isFinal(error) { break }
-            }
-            rpc = nil
-            pushTokenSent = false
-            try? await Task.sleep(for: .seconds(backoff.next()))
-        }
+        let decision = await ConnectLoop.run(
+            attempt: { online in
+                guard let pairing, pairing.blocked == nil else { throw CancellationError() }
+                status = .connecting
+                defer {
+                    rpc = nil
+                    pushTokenSent = false
+                }
+                try await session(pairing, online: online)
+            },
+            report: { decision in
+                switch decision {
+                case let .retry(text), let .stop(text): status = .offline(text)
+                case .locked: status = .locked
+                case .block: status = .idle
+                }
+            },
+            sleep: { try await Task.sleep(for: .seconds($0)) }
+        )
+        if case let .block(reason) = decision { block(reason) }
+    }
+
+    /// Stops for good: the pairing keeps the block until Forget pairing.
+    private func block(_ reason: PairingBlock) {
+        guard var current = pairing else { return }
+        current.blocked = reason
+        try? store.block(current)
+        pairing = current
+        notices = []
+        unlock.lock()
     }
 
     private func session(_ pairing: Pairing, online: () -> Void) async throws {
+        // The room id is the start of the pinned fingerprint; anything else is a key change.
+        guard PairingLink.roomMatches(pairing.roomId, fingerprint: pairing.daemonFingerprint) else {
+            throw RelayEngineError.wrongDaemon
+        }
         let key = try await unlock.key(blob: pairing.keyBlob, reason: "Connect to your computer")
         let channel = SecureChannel(
             socketURL: pairing.socketURL,
@@ -222,6 +237,9 @@ final class RemoteClient: ObservableObject {
             connect()
         } catch is CancellationError {
             channel?.close()
+        } catch RelayEngineError.wrongDaemon {
+            channel?.close()
+            pairingProgress = .failed("The computer's key does not match the QR code. This can be an attack. Nothing was paired.")
         } catch {
             channel?.close()
             pairingProgress = .failed(Self.describe(error))
@@ -266,19 +284,13 @@ final class RemoteClient: ObservableObject {
         case badApproval
     }
 
-    /// Errors that a retry cannot fix.
-    private static func isFinal(_ error: Error) -> Bool {
-        switch error {
-        case RelayEngineError.coreNotLinked, DeviceKeyError.noSecureEnclave, ChannelError.relay("unknown_device"):
-            return true
-        default:
-            return false
-        }
-    }
-
-    static func describe(_ error: Error) -> String {
+    nonisolated static func describe(_ error: Error) -> String {
         switch error {
         case RelayEngineError.coreNotLinked: return "The protocol core is not in this build."
+        case RelayEngineError.wrongDaemon: return PairingBlock.daemonKeyChanged.message
+        case let RelayEngineError.protocolFailure(reason): return "Secure connection failed: \(reason)."
+        case ChannelError.revoked: return PairingBlock.revoked.message
+        case ChannelError.replaced: return "This iPhone connected again in another session."
         case DeviceKeyError.noSecureEnclave: return "This device has no Secure Enclave."
         case DeviceKeyError.authentication: return "Face ID is needed."
         case PairingFailure.rejected: return "The computer did not approve this iPhone."
@@ -292,7 +304,7 @@ final class RemoteClient: ObservableObject {
         }
     }
 
-    private static func relayText(_ code: String) -> String {
+    private nonisolated static func relayText(_ code: String) -> String {
         switch code {
         case "unknown_device": return "This iPhone is not paired with the computer any more."
         case "pairing_closed": return "Pairing is closed on the computer. Start it again."

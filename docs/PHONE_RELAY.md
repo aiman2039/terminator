@@ -68,7 +68,11 @@ Binary data frames: `kind (1 byte) || peer (16 bytes) || body`.
 - `kind 2`: peer state, body `0` offline / `1` online (relay → client only).
 A pairing connection gets a random 16-byte session id as its `peer`.
 Max frame 64 KiB. If the target is offline the relay answers `kind 2` offline; nothing
-is queued.
+is queued. The daemon's peer id, as devices see it, is 16 zero bytes.
+
+Close codes: `4000` another socket of the same key replaced this one (reconnect on next
+foreground); `4001` the device was revoked (the app stops and shows "This iPhone was
+removed").
 
 Limits in the relay: 20 new sockets per IP per minute, 60 data frames per socket per
 10 s, 10 rooms created per IP per day, pairing tokens tried 5 times per slot. Rooms with
@@ -124,7 +128,9 @@ Revoke on the desktop sends a new device list without that device.
 
 The daemon encrypts each alert for a device with ChaCha20-Poly1305, key = push key, nonce
 = 4 zero bytes || `seq` (u64 big endian), AAD = `ctx("push",room_id,device_id)`.
-Plaintext JSON `{"title":…,"body":…,"notice":ID}`; body text only with the opt-in. The app's
+Plaintext JSON `{"title":…,"body":…,"notice":ID}`; `body` is present only with the
+notice-text opt-in. Push `c` = base64url(`seq` u64 BE || ciphertext || tag); `seq` starts at 1.
+In notice items, `created_ms: 0` means "no time". The app's
 notification service extension decrypts and replaces the alert, and rejects a `seq` it saw.
 APNs key (`.p8`), key id, team id and topic are Worker secrets.
 

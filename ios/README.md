@@ -7,7 +7,10 @@ dismiss, snooze, and encrypted push alerts.
 ## Build
 
 1. `brew install xcodegen`
-2. `cargo xtask ios-core` (builds `ios/Frameworks/RelayCore.xcframework` from `crates/relay-proto`)
+2. `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`, then `cargo xtask ios-core`.
+   It writes `ios/RelayCoreGenerated/` (UniFFI Swift file, C header and module map; needs
+   only the Command Line Tools) and `ios/RelayCore.xcframework` (needs Xcode). Both are
+   build output and are not committed.
 3. `cd ios && xcodegen`
 4. Open `ios/TerminatorRemote.xcodeproj` in Xcode, pick your iPhone, Run.
 
@@ -52,5 +55,22 @@ The UI-free files compile and test against the macOS SDK:
 swiftc -typecheck -swift-version 5 -target arm64-apple-macosx14.0 ios/Shared/*.swift ios/TerminatorRemote/Core/*.swift
 ```
 
+To check `RelayCoreAdapter.swift` against the real bindings, run `cargo xtask ios-core`
+first, then add `-I ios/RelayCoreGenerated/include ios/RelayCoreGenerated/*.swift` to the
+command above (`xcrun --sdk macosx swiftc …` if plain `swiftc` finds no standard library).
+
 For the tests, put `Shared/` and `Core/` in a SwiftPM target named `TerminatorRemote`
-and `Tests/` in a test target, then run `swift test`.
+and `Tests/` in a test target, then run `swift test` (with the Command Line Tools only:
+`swift test -Xswiftc -plugin-path -Xswiftc <toolchain>/usr/lib/swift/host/plugins/testing`).
+`VectorTests` reads `crates/relay-proto/testdata/vectors.json` from the repository.
+
+## Security stops
+
+The app never retries these; only Forget pairing leaves the screen:
+
+- The computer's key does not match the pinned key (`NoiseError.WrongDaemon`, or a saved
+  room id that is not the start of the fingerprint): "The computer's key changed".
+- The relay closes with 4001 or answers `unknown_device`: "This iPhone was removed".
+
+Close 4000 (a newer socket of this iPhone took over) stops the loop until the next
+foreground; it does not block the pairing.

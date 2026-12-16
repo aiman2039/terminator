@@ -1,16 +1,18 @@
 import CryptoKit
 import Foundation
 
-/// Decrypted push alert: `{"title":…,"body":…,"notice":ID}`.
+/// Decrypted push alert: `{"title":…,"body":…,"notice":ID}`. The daemon leaves out
+/// `body` unless notice text is opted in (`crates/relay-proto/src/push`).
 struct PushAlert: Codable, Equatable {
     let title: String
-    let body: String
+    let body: String?
     let notice: String?
 }
 
 /// ChaCha20-Poly1305 push payloads.
 ///
-/// Payload layout (assumed, must match the daemon): `seq (u64 big endian) || ciphertext || tag (16)`.
+/// Payload layout (as `crates/relay-proto/src/push`): `seq (u64 big endian) || ciphertext || tag (16)`;
+/// the APNs `c` field is that, base64url.
 /// Nonce is `4 zero bytes || seq`. AAD is `ctx("push", room_id, device_id)`.
 enum PushCrypto {
     enum Failure: Error, Equatable {
