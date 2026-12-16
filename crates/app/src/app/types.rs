@@ -371,15 +371,13 @@ pub(crate) enum Update {
     SshSignIn(ssh::SshOptions, onboard::SignInUpdate),
     /// Empty when the check was not run.
     SshControlStatus(Vec<(String, bool)>),
-    /// The (project, local port) the request toggled, if any, and the
-    /// daemon's forward status after it.
+    /// Toggled (project, local port), if any, and the forward status after it.
     Forwards(
         Option<(String, u16)>,
         Result<terminator_core::remote::ForwardStatus, crate::remote_ui::Failure>,
     ),
     RemoteAsset(String, PathBuf, After),
-    /// Project, the polled transfer ID, and its status (`None` when the
-    /// picker was cancelled).
+    /// Project, polled transfer ID and its status (`None`: picker cancelled).
     RemoteTransfer(
         String,
         Option<String>,
@@ -475,6 +473,7 @@ pub(crate) enum Update {
     WorktreeStats(PathBuf, Option<crate::worktree_stats::WorktreeGit>),
     GitView(String, GitView),
     LocalHistory(crate::local_history::Reply),
+    PhonePairing(terminator_core::remote_reply::Reply),
     Fonts(crate::appearance::fonts::Reply),
     DirectoryPreview(
         u64,

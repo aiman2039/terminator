@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Terminator</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>Terminator</h1>
+  <span id="status" role="status"></span>
+  <button id="forget" hidden>Forget this phone</button>
+</header>
+<main>
+  <section id="pair" hidden>
+    <p>Type the pairing code from Settings → Phone page on your computer.</p>
+    <label>Code <input id="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="16"></label>
+    <label>Name of this phone <input id="name" maxlength="40" placeholder="Phone"></label>
+    <button id="pair-button">Pair</button>
+  </section>
+  <section id="list" hidden></section>
+  <section id="peek" hidden>
+    <div class="row"><strong id="peek-title"></strong><button id="peek-close">Close</button></div>
+    <pre id="peek-text"></pre>
+  </section>
+</main>
+<template id="card">
+  <article class="card">
+    <div class="row"><strong class="agent"></strong><span class="state"></span></div>
+    <div class="where"></div>
+    <p class="text"></p>
+    <div class="row actions">
+      <button class="peek">Peek</button>
+      <button class="snooze">Snooze 15 min</button>
+      <button class="dismiss">Dismiss</button>
+    </div>
+    <div class="reply">
+      <input class="reply-text" maxlength="2048" placeholder="Reply (typed without Enter)">
+      <button class="reply-button">Type</button>
+    </div>
+  </article>
+</template>
+</body>
+</html>

@@ -245,6 +245,10 @@ file's timeline, so requests cannot read or write outside the store.
 
 macOS builds use Cocoa/native dialogs and a locally signed `.app` bundle. Linux builds use native windowing with X11/Wayland and portal file dialogs. The daemon's OS-notification callback worker is separate from terminal handling. macOS pumps its native notification run loop on the daemon thread; Linux uses the desktop notification service. Desktop banners may include a platform sound name when `notification_sound` is on (`notification-sound-v1`). In-app attention stays silent. No Electron, Chromium, CEF, or Servo is included. GUI-only OS webview tabs use WKWebView / WebKitGTK via wry and die with the GUI.
 
+## Phone page listener
+
+`crates/daemon/src/remote_reply` owns the opt-in phone page (`remote-reply-v1`). A worker thread follows `Settings::remote_reply` once a second and runs an axum server on its own current-thread Tokio runtime, bound to `127.0.0.1` only. It holds a `Weak<Shared>` and calls the daemon in process: notice state from `State`, Peek from the session's vt100 screen, Reply through `Shared::forward_input` (no Enter), and Dismiss/Snooze through `Shared::handle(Request::Notice)`. Blocking work runs in `spawn_blocking`. Pairing codes and device hashes live in `Service` on `Shared`; the device file is in the shared data directory, so pairings outlive a daemon generation. The GUI talks to it only through `Request::RemoteReply` (pair, devices, revoke). The page (`crates/daemon/assets/remote_reply`) is plain HTML, CSS and JS, embedded with `include_str!`. See `docs/INTEGRATIONS.md` for the security rules.
+
 ## Appearance
 
 `crates/app/src/appearance` owns the native look: theme colors and chrome

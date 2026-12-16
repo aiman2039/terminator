@@ -105,6 +105,7 @@ impl Default for Settings {
             local_history_mib: crate::local_history::DEFAULT_MIB,
             local_history_file_entries: crate::local_history::DEFAULT_FILE_ENTRIES,
             ntfy_options: NtfyOptions::default(),
+            remote_reply: crate::remote_reply::Options::default(),
         }
     }
 }
@@ -253,6 +254,12 @@ impl Settings {
             return Err(SettingsError::SshTuning {
                 tuning: self.ssh_tuning(),
             });
+        }
+        // Like ntfy: turning the phone page off always saves.
+        if self.remote_reply.enabled
+            && let Some(reason) = self.remote_reply.problem()
+        {
+            return Err(SettingsError::RemoteReply { reason });
         }
         Ok(())
     }

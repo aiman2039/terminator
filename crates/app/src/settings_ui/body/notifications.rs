@@ -16,6 +16,9 @@ impl App {
             "channel machine phone push server token click notice text",
         );
         let terminal = self.field_visible("Terminal notifications", "osc terminal desktop");
+        // Hidden on daemons without `remote-reply-v1`.
+        let phone = self.phone_page_supported()
+            && self.field_visible("Phone page", "phone remote reply approve tunnel pair qr");
         if events || sound {
             settings_controls::sub_heading(ui, "Agent alerts");
             if events {
@@ -41,6 +44,10 @@ impl App {
         if terminal {
             settings_controls::sub_heading(ui, "Terminal");
             self.terminal_notice_toggles(ui);
+        }
+        if phone {
+            settings_controls::sub_heading(ui, "Phone page");
+            self.phone_page_settings(ui);
         }
     }
 

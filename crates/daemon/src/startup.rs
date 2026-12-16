@@ -189,6 +189,7 @@ fn advertise(state: &mut State, catalog: bool) -> Result<()> {
         crate::terminal_events::kitty_keys::CAPABILITY.into(),
         terminator_core::program_status::CAPABILITY.into(),
         terminator_core::local_history::TURN_CAPABILITY.into(),
+        terminator_core::remote_reply::CAPABILITY.into(),
     ];
     if catalog {
         state.daemon_build = Some(generations::build_identity(
@@ -258,6 +259,8 @@ pub(crate) fn start_shared(input: StartInput) -> Started {
         mpsc::sync_channel::<crate::workers::LocalHistoryJob>(4096);
     // The credential store entry follows the shared data directory.
     let ntfy = ntfy::start(catalog_paths.as_ref().unwrap_or(&paths).data.clone());
+    let remote_reply =
+        crate::remote_reply::Service::new(&catalog_paths.as_ref().unwrap_or(&paths).data);
     let shared = Arc::new(Shared {
         helper,
         catalog_paths,
@@ -281,6 +284,7 @@ pub(crate) fn start_shared(input: StartInput) -> Started {
         remote_transfers: Mutex::new(crate::remote::Transfers::default()),
         local_history,
         turns: Mutex::new(HashMap::new()),
+        remote_reply,
     });
     Started {
         shared,

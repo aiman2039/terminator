@@ -10,6 +10,8 @@ mod fonts;
 mod hooks;
 mod languages;
 mod notifications;
+mod phone;
+pub(crate) use phone::PhonePairing;
 mod ssh;
 mod terminal;
 mod theme;
