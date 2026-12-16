@@ -40,6 +40,8 @@ pub(crate) enum BrowseTarget {
     Lsp(&'static str),
     /// A terminal theme file for Settings → Appearance import.
     ThemeFile,
+    /// A whisper.cpp model file for Settings → Dictation.
+    DictationModel,
 }
 
 impl App {

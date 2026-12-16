@@ -156,6 +156,8 @@ actions! {
     FlowRemove => "flow_remove", "Flow: Remove selected cards", "Trash";
     FlowDuplicate => "flow_duplicate", "Flow: Duplicate card", "Copy";
     FlowFit => "flow_fit", "Flow: Fit to view", "Maximize";
+    // Composer push-to-talk; unbound by default; never reaches a PTY.
+    Dictate => "dictate", "Dictate into prompt composer (push-to-talk)", "Mic";
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

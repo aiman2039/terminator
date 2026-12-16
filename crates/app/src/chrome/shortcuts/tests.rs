@@ -246,6 +246,8 @@ const UNBOUND_BY_DEFAULT: &[Action] = &[
     Action::QuickTerminal,
     Action::OpenLaunchLayout,
     Action::SaveLaunchLayout,
+    // Push-to-talk dictation in the composer.
+    Action::Dictate,
 ];
 
 /// Task actions have no default keys either (bind them in Keymap).

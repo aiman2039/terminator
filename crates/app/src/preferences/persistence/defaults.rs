@@ -17,6 +17,7 @@ impl Default for UiPreferences {
             long_command_notice_secs: 0,
             flow_stall_minutes: 10,
             quick_terminal: super::QuickTerminalPrefs::default(),
+            dictation: super::DictationPrefs::default(),
             tool: SidebarTool::Explorer,
             visible: true,
             ide_mode: true,

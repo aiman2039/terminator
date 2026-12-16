@@ -4,7 +4,9 @@
 //! through the Ask agent paste path on an explicit click or key: Paste
 //! types it without Enter, Paste and send also presses Enter. A queued
 //! prompt never sends itself: when a hook reports the agent waiting or
-//! completed, the composer offers "Send next" for one click.
+//! completed, the composer offers "Send next" for one click. Dictation
+//! (`dictation`) only edits the draft.
+pub(crate) mod dictation;
 mod mention;
 mod view;
 
@@ -44,6 +46,7 @@ pub(crate) struct Composer {
 pub(crate) struct ComposerState {
     pub(crate) open: Option<Composer>,
     pub(crate) queues: HashMap<String, VecDeque<String>>,
+    pub(crate) dictation: dictation::Dictation,
 }
 
 /// Whether a queued prompt may be offered for sending: the agent's last

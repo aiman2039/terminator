@@ -42,6 +42,10 @@ impl App {
                     .insert(language.to_owned(), text);
             }
             BrowseTarget::ThemeFile => self.start_theme_import(path),
+            BrowseTarget::DictationModel => {
+                self.preferences.dictation.model = Some(path);
+                self.composer.dictation.note = None;
+            }
             BrowseTarget::WorktreeDest => {
                 if let Some(draft) = &mut self.worktree_draft {
                     let leaf = draft

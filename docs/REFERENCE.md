@@ -33,6 +33,8 @@ cargo xtask package
 open target/package/Terminator.app
 ```
 
+Packages include offline dictation, so `cargo xtask package` also needs `cmake`, a C++ compiler and network access to download the speech model once (see [Dictation in the prompt composer](#dictation-in-the-prompt-composer)).
+
 `--debug` produces a faster development bundle. Bundles are signed ad hoc locally; they are not notarized or published. On Linux, the same task produces a relocatable archive and desktop entry. X11 and Wayland backends are compiled; native file selection uses the desktop's XDG portal on Linux and NSOpenPanel on macOS.
 
 Debian/Ubuntu desktop runtime libraries include `libxkbcommon-x11-0`, `libxkbcommon0`, `libgl1`, and the usual X11/Wayland desktop libraries. Linux compilation also needs `pkg-config`, `libfontconfig1-dev` so resvg can use system fonts, `libasound2-dev` for rodio/ALSA, plus the matching X11/Wayland/GL headers. `libwebkit2gtk-4.1-dev` is required at build time; `libwebkit2gtk-4.1-0` is required at runtime. WebKitGTK is required for in-app Browser tabs on Linux (X11). Build with `--no-default-features --features wgpu` (or `cargo xtask package --portable`) to drop the `webview` feature and the WebKitGTK dependency; Browser tabs then show a message and Open in browser still works. Install an XDG desktop portal backend appropriate to your desktop for file dialogs. `cargo xtask linux-check` configures a disposable Linux test container; `scripts/README.md` lists the Rust validation tasks.
@@ -795,6 +797,43 @@ parent's row when both are in the same project, and each parent row shows one
 line that counts its live children by hook state (`2 child sessions · 1
 waiting`). An older daemon keeps no link: the child still runs and the reply
 says `"parent_linked": false`.
+
+### Dictation in the prompt composer
+
+The prompt composer has a mic button. Click it to record, and click it
+again to stop. The text goes into the draft at the caret as one undo
+step. Dictation never pastes, never writes to a terminal and never
+presses Enter: send the draft with Paste or Paste and send as usual.
+Esc cancels a recording or a transcription in progress. Recording stops
+by itself after 2 minutes.
+
+- Speech to text runs offline with whisper.cpp (`whisper-rs`) on one
+  background thread. The model loads on the first use and unloads after
+  5 minutes without use. The GUI thread never calls whisper.
+- Audio stays in memory. It is never written to disk and never sent.
+- The microphone opens only on a click of the mic button or the bound
+  push-to-talk key while the composer is open. On macOS the first use
+  asks for microphone access; when access is denied, the composer shows
+  how to allow it in System Settings.
+- Push-to-talk: Settings → Keymap → "Dictate into prompt composer
+  (push-to-talk)", unbound by default. Hold the key to record; release
+  stops. The key works only in the composer, and its chord never reaches
+  a terminal.
+- Settings → Dictation: the model file (the bundled one, or Choose model
+  file… for another whisper.cpp ggml model), the language (`en`) and the
+  status.
+
+Release packages bundle the `ggml-base.en-q5_1` model (about 60 MB).
+`cargo xtask package` downloads it at package time from the whisper.cpp
+Hugging Face repository, checks the SHA-256 pinned in
+`crates/xtask/src/package/dictation_model.rs`, and puts it in
+`Contents/Resources/models` (macOS) or `models/` beside the executables
+(Linux, Windows). The app never downloads a model. The engine is the
+`dictation` cargo feature of the `terminator` crate: packages turn it on,
+plain `cargo build` leaves it off, and it needs `cmake` and a C++
+compiler. `--portable` packages and `TERMINATOR_PACKAGE_NO_DICTATION=1`
+leave out the engine and the model. A build without the engine or the
+model shows a disabled mic button or "Model not found" with the picker.
 
 ### Inbox in any terminal
 

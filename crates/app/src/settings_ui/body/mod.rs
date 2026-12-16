@@ -1,6 +1,7 @@
 mod agents;
 mod browser;
 mod custom_servers;
+mod dictation;
 pub(super) use custom_servers::CUSTOM_SERVER_KEYWORDS;
 mod theme_follow;
 pub(super) use theme_follow::THEME_FOLLOW_KEYWORDS;
@@ -109,6 +110,7 @@ impl App {
                 ui.add_space(12.0);
                 self.hook_settings(ui);
             }
+            SettingsSection::Dictation => self.dictation_settings(ui),
             SettingsSection::Remote => {
                 self.ssh_settings(ui);
                 settings_controls::sub_heading(ui, "VNC");

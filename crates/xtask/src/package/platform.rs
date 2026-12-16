@@ -18,6 +18,9 @@ pub(super) fn macos(app: &Path, destination: &Path) -> Result<()> {
         &resources.join("radio"),
     )?;
     licenses(&resources.join("licenses"))?;
+    if super::dictation_model::wanted(false) {
+        super::dictation_model::install(&resources)?;
+    }
     let mut sign = Command::new("codesign");
     sign.args(["--force", "--deep", "--sign", "-"]).arg(app);
     output(sign)?;
@@ -81,6 +84,10 @@ fn write_info_plist(app: &Path) -> Result<()> {
             "NSNetworkVolumesUsageDescription",
             "Access projects you choose on network volumes.",
         ),
+        (
+            "NSMicrophoneUsageDescription",
+            "Dictate prompts in the prompt composer. Audio stays on this Mac and is never saved or sent.",
+        ),
     ] {
         info.insert(key.into(), value.into());
     }
@@ -101,6 +108,9 @@ pub(super) fn windows(app: &Path, staging: &Path, destination: &Path) -> Result<
     fs::copy(root().join("README.md"), app.join("README.md"))?;
     copy_tree(&root().join("crates/app/assets/radio"), &app.join("radio"))?;
     licenses(&app.join("licenses"))?;
+    if super::dictation_model::wanted(false) {
+        super::dictation_model::install(app)?;
+    }
     let mut entries = Vec::new();
     crate::zip_writer::append_tree(&mut entries, "terminator", app)?;
     let staged = staging.join("terminator-windows.zip");
@@ -115,6 +125,9 @@ pub(super) fn windows(app: &Path, staging: &Path, destination: &Path) -> Result<
 /// the same staged tree.
 pub(super) fn linux(app: &Path, staging: &Path, destination: &Path, portable: bool) -> Result<()> {
     fs::copy(root().join("LICENSE"), app.join("LICENSE"))?;
+    if super::dictation_model::wanted(portable) {
+        super::dictation_model::install(app)?;
+    }
     linux_tarball(app, staging, destination)?;
     if portable {
         return Ok(());

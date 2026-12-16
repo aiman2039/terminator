@@ -96,6 +96,7 @@ mod tests {
                 "Keymap",
                 "Notifications",
                 "Agents",
+                "Dictation",
                 "Remote",
                 "History",
                 "Updates",

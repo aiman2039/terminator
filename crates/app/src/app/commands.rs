@@ -79,6 +79,7 @@ impl App {
             }
             Action::ZoomPane => self.pane_ops.zoomed.is_some() || self.zoom_target().is_some(),
             Action::ReopenBrowserTab => !self.browser_extras.closed.is_empty(),
+            Action::Dictate => self.composer.open.is_some(),
             action if SESSION_ACTIONS.contains(&action) => self.active_session.is_some(),
             action if crate::workspace_ui::TERMINAL_ACTIONS.contains(&action) => {
                 self.terminal_action_applies()
@@ -282,6 +283,7 @@ impl App {
             Action::QuickTerminal => self.quick_terminal_shortcut(ctx),
             Action::OpenLaunchLayout => self.open_launch_layout(),
             Action::SaveLaunchLayout => self.save_launch_layout(),
+            Action::Dictate => self.dictation_action(ctx),
         }
     }
 

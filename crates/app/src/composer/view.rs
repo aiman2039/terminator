@@ -22,6 +22,8 @@ pub(crate) enum ComposerAct {
     Unqueue(usize),
     Recall(String),
     Mention(PathBuf),
+    /// The mic button: start or stop dictation into the draft.
+    Dictate,
 }
 
 /// The text field's id, so tests and the caret code find it.
@@ -31,6 +33,8 @@ pub(crate) fn text_id() -> egui::Id {
 
 impl App {
     pub(crate) fn composer_dialog(&mut self, ctx: &egui::Context) {
+        self.poll_dictation(ctx);
+        self.dictation_escape(ctx);
         let Some(mut open) = self.composer.open.take() else {
             return;
         };
@@ -82,6 +86,7 @@ impl App {
             }
             ComposerAct::Recall(text) => open.text = text,
             ComposerAct::Mention(path) => self.take_mention(ctx, open, &path),
+            ComposerAct::Dictate => self.toggle_dictation(ctx, &target, false),
         }
         true
     }
@@ -168,6 +173,10 @@ impl App {
         if let Some(path) = mention_rows(ui, &matches, open.pick) {
             act = ComposerAct::Mention(path);
         }
+        if self.dictation_row(ui) {
+            act = ComposerAct::Dictate;
+        }
+        self.dictation_note(ui);
         if let Some(queued) = self.queue_rows(ui, &open.target, state) {
             act = queued;
         }
