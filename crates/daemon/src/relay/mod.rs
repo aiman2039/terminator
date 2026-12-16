@@ -13,6 +13,7 @@ pub(crate) mod gate;
 mod ops;
 mod socket;
 mod store;
+mod stream;
 mod terminal;
 #[cfg(test)]
 mod tests;

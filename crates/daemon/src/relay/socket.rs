@@ -13,6 +13,7 @@ use tungstenite::{Message, WebSocket, protocol::WebSocketConfig};
 
 use super::engine::{Ctx, Engine, Out};
 use super::ops::SharedHost;
+use super::stream::{self, Stream};
 use super::{Service, now_ms};
 use crate::server::{Shared, relock};
 
@@ -25,8 +26,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const PING_EVERY: Duration = Duration::from_secs(30);
 const MAX_BACKOFF: Duration = Duration::from_mins(1);
 
-type Tls = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
-type Socket = WebSocket<Tls>;
+type Socket = WebSocket<Stream>;
 
 struct Link {
     socket: Socket,
@@ -173,7 +173,7 @@ fn step(link: &mut Link, engine: &mut Engine, mut ctx: Ctx<'_>) -> Result<()> {
     }
     let poll = if engine.busy() { FAST_POLL } else { POLL };
     if link.poll != poll {
-        link.socket.get_ref().sock.set_read_timeout(Some(poll))?;
+        link.socket.get_ref().tcp().set_read_timeout(Some(poll))?;
         link.poll = poll;
     }
     flush(&mut link.socket)
@@ -203,7 +203,12 @@ fn would_block(error: &std::io::Error) -> bool {
 /// Connects to `RELAY/v1/rooms/ROOM/ws`. The relay's challenge arrives as
 /// the first frame and the engine answers it.
 fn open(relay_url: &str, engine: &mut Engine) -> Result<Link> {
-    let url = room_ws_url(relay_url, engine.room_id()).map_err(|e| anyhow!("{e}"))?;
+    let loopback = stream::loopback_url(relay_url, engine.room_id());
+    let plain = loopback.is_some();
+    let url = match loopback {
+        Some(url) => url,
+        None => room_ws_url(relay_url, engine.room_id()).map_err(|e| anyhow!("{e}"))?,
+    };
     let parsed = url::Url::parse(&url)?;
     let host = parsed
         .host_str()
@@ -220,14 +225,18 @@ fn open(relay_url: &str, engine: &mut Engine) -> Result<Link> {
     tcp.set_read_timeout(Some(CONNECT_TIMEOUT))?;
     tcp.set_write_timeout(Some(CONNECT_TIMEOUT))?;
     tcp.set_nodelay(true)?;
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let config = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()?
-        .with_platform_verifier()?
-        .with_no_client_auth();
-    let name = rustls::pki_types::ServerName::try_from(host)?;
-    let tls = rustls::ClientConnection::new(Arc::new(config), name)?;
-    let stream = rustls::StreamOwned::new(tls, tcp);
+    let stream = if plain {
+        Stream::Plain(tcp)
+    } else {
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()?
+            .with_platform_verifier()?
+            .with_no_client_auth();
+        let name = rustls::pki_types::ServerName::try_from(host)?;
+        let tls = rustls::ClientConnection::new(Arc::new(config), name)?;
+        Stream::Tls(Box::new(rustls::StreamOwned::new(tls, tcp)))
+    };
     let limits = WebSocketConfig::default()
         .max_message_size(Some(MAX_FRAME))
         .max_frame_size(Some(MAX_FRAME));
@@ -236,7 +245,7 @@ fn open(relay_url: &str, engine: &mut Engine) -> Result<Link> {
         tungstenite::HandshakeError::Failure(error) => anyhow!("Relay handshake failed: {error}"),
         tungstenite::HandshakeError::Interrupted(_) => anyhow!("Relay handshake timed out"),
     })?;
-    socket.get_ref().sock.set_read_timeout(Some(POLL))?;
+    socket.get_ref().tcp().set_read_timeout(Some(POLL))?;
     Ok(Link {
         socket,
         url: relay_url.to_owned(),

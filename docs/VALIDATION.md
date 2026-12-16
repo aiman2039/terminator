@@ -1,5 +1,47 @@
 # Validation evidence — 2026-09-08
 
+## iPhone relay end to end without an iPhone (`cargo xtask phone-e2e`) — 2026-12-16
+
+- Setup: `npm ci` in `relay/`, `cargo build --workspace --bins`, then
+  `cargo xtask phone-e2e --dir <short temp dir> --runs 2`. Real processes:
+  `wrangler dev --local` (Workers runtime and Durable Objects on
+  `127.0.0.1`, fresh `--persist-to` state, no account, no deploy, no APNs
+  secrets), an isolated debug daemon (`TERMINATOR_DATA_DIR`, `HOME` and
+  `CODEX_HOME` in the temp folder, `TERMINATOR_NO_NOTIFICATIONS=1`,
+  `TERMINATOR_RELAY_DEV_LOOPBACK=1`) and a software phone built on
+  `relay-proto` (P-256 key in memory in place of the Secure Enclave; no
+  Face ID). Fake agents are `awk` processes that send one fixture Claude Code
+  hook payload through `terminator-hook event claude`, then run `cat -uv` on
+  a raw TTY so each typed key shows on the screen (`Request::Screen`).
+- Passed five times in a row (`--runs 2`, then `--runs 3`; 16 to 18 s
+  each), with no process or temp folder left over:
+  pairing (QR secret, same 6-digit code on both sides, a wrong code refused,
+  Approve over IPC, `paired` push key, device hello); `list` with
+  `permission-reply-v1` and `remote-terminal-v1`; Peek; Allow types exactly
+  `1`, a second answer is `stale`; Allow after PTY input is `stale` and types
+  nothing; Deny types exactly Esc; scope Notices refuses `term_open`; scope
+  View opens with a signed `auth`, gets snapshot start/end and live `echo`
+  output, and refuses keys and paste; scope Control keys reach the shell and
+  a paste runs no command; `term_resize` works with no desktop pane and is
+  `size_owned` while a desktop attach exists; `chat_open` reads the fixture
+  conversation found by the hook-reported session id, `chat_send` without
+  submit types no Enter and a stale state types nothing; a relay
+  `push_failed` keeps the connection; `relay-audit.log` has opens and no
+  typed text; Revoke closes the phone socket with 4001, ends every stream,
+  and the next device hello gets `unknown_device`.
+- Bugs found and fixed: (1) a `PermissionRequest` hook closed its socket
+  right after the write; on macOS the daemon sometimes never accepted the
+  connection and the event was lost with no error (about one prompt in
+  five here). The hook now waits for the daemon's reply, at most 250 ms
+  (`hook_ack`). (2) A relay error after `ok` (`push_failed` with no APNs
+  secrets or a refused push) set the status to Connecting and hid online
+  devices although the socket stayed open; it now stays Connected with the
+  error shown. Focused unit tests cover both.
+- Not tested: the iOS app itself (no Xcode), Secure Enclave and Face ID,
+  real APNs delivery, the deployed Cloudflare relay over `wss://`, the GUI
+  pairing flow (`terminator-hook relay pair` needs a typed `y`; the test
+  approves over IPC with the same code).
+
 ## iPhone app: terminal, chat and many computers — 2026-12-16
 
 - Swift Core (SwiftPM package over `ios/TerminatorRemote/Core`,

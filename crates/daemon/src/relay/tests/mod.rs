@@ -185,6 +185,26 @@ fn notice_text_is_listed_only_with_the_opt_in() {
 }
 
 #[test]
+fn relay_error_after_ok_keeps_the_connection() {
+    use terminator_core::remote_relay::Connection;
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let identity = f.shared.remote_relay.identity().unwrap();
+    let mut engine = Engine::new(identity);
+    let push_failed = r#"{"t":"error","code":"push_failed","seq":3,"status":0}"#;
+    engine.on_text(push_failed, &ctx(&f, &host, 0));
+    let before = f.shared.remote_relay.status();
+    assert_eq!(before.connection, Connection::Connecting, "refused hello");
+    let mut relay = FakeRelay::new(&f.shared.remote_relay.identity().unwrap().public_key);
+    relay.daemon_connects();
+    relay.pump(&mut engine, &ctx(&f, &host, 0));
+    engine.on_text(push_failed, &ctx(&f, &host, 0));
+    let status = f.shared.remote_relay.status();
+    assert_eq!(status.connection, Connection::Connected);
+    assert!(status.error.unwrap().contains("PushFailed"));
+}
+
+#[test]
 fn pairing_needs_the_qr_secret_and_the_same_code_before_approve() {
     let f = fixture();
     let host = SharedHost(Arc::clone(&f.shared));

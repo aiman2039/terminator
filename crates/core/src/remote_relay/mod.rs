@@ -42,9 +42,43 @@ impl Default for Options {
     }
 }
 
+/// Debug builds only: with `TERMINATOR_RELAY_DEV_LOOPBACK=1` in the
+/// daemon's environment, the relay URL may be plain `ws://127.0.0.1:PORT`
+/// (a local `wrangler dev`, used by `cargo xtask phone-e2e`). Release
+/// builds never read the variable and accept only `wss://`.
+pub const DEV_LOOPBACK_ENV: &str = "TERMINATOR_RELAY_DEV_LOOPBACK";
+/// The only plain-WebSocket prefix [`dev_loopback`] accepts.
+pub const DEV_LOOPBACK_PREFIX: &str = "ws://127.0.0.1:";
+
+/// True only in a debug build with [`DEV_LOOPBACK_ENV`] set to `1`.
+#[must_use]
+pub fn dev_loopback() -> bool {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var_os(DEV_LOOPBACK_ENV).is_some_and(|v| v == "1")
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        false
+    }
+}
+
+/// `ws://127.0.0.1:PORT[/PATH]` with a valid port: the debug loopback form.
+fn loopback_problem(url: &str) -> Option<&'static str> {
+    let rest = url.strip_prefix(DEV_LOOPBACK_PREFIX)?;
+    let (port, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let valid = port.parse::<u16>().is_ok_and(|p| p > 0)
+        && path.bytes().all(|b| b.is_ascii_graphic())
+        && !path.contains(['?', '#', '@']);
+    (!valid).then_some("Relay URL must be ws://127.0.0.1:PORT[/PATH]")
+}
+
 impl Options {
     /// Why these options cannot be saved, if they cannot.
     pub fn problem(&self) -> Option<&'static str> {
+        if self.relay_url.starts_with(DEV_LOOPBACK_PREFIX) && dev_loopback() {
+            return loopback_problem(&self.relay_url);
+        }
         let Some(rest) = self.relay_url.strip_prefix("wss://") else {
             return Some("Relay URL must start with wss://");
         };
