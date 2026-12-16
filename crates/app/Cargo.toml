@@ -54,6 +54,10 @@ wry = { version = "0.57", optional = true, features = ["devtools"] }
 include_dir = { version = "0.7", optional = true }
 rodio = "0.23"
 cpal = "0.17"
+# Dictation: microphone audio to 16 kHz mono for whisper.cpp (MIT).
+rubato = "5"
+# Offline dictation through whisper.cpp; needs cmake and a C++ compiler.
+whisper-rs = { version = "0.16", optional = true }
 spectrum-analyzer = "2"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "hickory-dns"] }
 nucleo = "0.5"
@@ -98,6 +102,9 @@ default = ["wgpu", "webview"]
 wgpu = ["eframe/wgpu"]
 # OS webview Browser tabs (WKWebView / WebKitGTK). Off for the portable Linux build.
 webview = ["dep:wry", "dep:gtk", "dep:include_dir", "dep:egui-winit"]
+# Offline dictation in the prompt composer (whisper.cpp). Release packages
+# turn it on; the workspace builds without it.
+dictation = ["dep:whisper-rs"]
 test-support = ["dep:egui-winit", "egui-winit/test-support", "terminator-updater/test-support"]
 
 [dependencies.image]
@@ -122,6 +129,7 @@ x11rb = { version = "0.13", features = ["xinput"] }
 shlex = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.16", optional = true, features = ["metal"] }
 dispatch2 = "0.3.1"
 objc2 = "0.6.4"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSBundle", "NSString", "NSUserDefaults", "NSProcessInfo", "NSFileManager", "NSURL", "NSError"] }

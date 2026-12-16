@@ -1,6 +1,7 @@
 //! Bundled theme-tinted glyphs for Git stage verbs, diff review notes,
 //! the Flows tool window stripe, the Find in Files filter toggle and the
-//! Browser Pick element action (the main table in `ui_sources` is full).
+//! Browser Pick element action and the composer dictation button (the main
+//! table in `ui_sources` is full).
 
 use eframe::egui;
 
@@ -32,4 +33,5 @@ pub(super) static REVIEW_SOURCES: SourceTable = &[
         "SquareDashedMousePointer",
         egui::include_image!("../../assets/icons/square-dashed-mouse-pointer.svg"),
     ),
+    ("Mic", egui::include_image!("../../assets/icons/mic.svg")),
 ];

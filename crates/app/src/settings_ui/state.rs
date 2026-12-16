@@ -43,6 +43,8 @@ pub(crate) enum BrowseTarget {
     /// A plugin folder or `.zip` file for Settings → Plugins install.
     PluginFolder,
     PluginZip,
+    /// A whisper.cpp model file for Settings → Dictation.
+    DictationModel,
 }
 
 impl App {

@@ -250,6 +250,8 @@ const UNBOUND_BY_DEFAULT: &[Action] = &[
     Action::PickElement,
     // The Devices tool window opens from the stripe and Find Action.
     Action::ToolDevices,
+    // Push-to-talk dictation in the composer.
+    Action::Dictate,
 ];
 
 /// Task actions have no default keys either (bind them in Keymap).

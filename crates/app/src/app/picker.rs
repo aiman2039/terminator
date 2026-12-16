@@ -43,6 +43,7 @@ impl PickKind {
             Self::Browse(BrowseTarget::ThemeFile) => "Import terminal theme",
             Self::Browse(BrowseTarget::PluginFolder) => "Install plugin folder",
             Self::Browse(BrowseTarget::PluginZip) => "Install plugin .zip",
+            Self::Browse(BrowseTarget::DictationModel) => "Choose dictation model",
             Self::OpenFile => "Open file",
             Self::AudioFiles => "Add audio files",
             Self::VncFiles => "Import RealVNC connections",

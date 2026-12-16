@@ -1,4 +1,5 @@
 mod assemble;
+mod dictation_model;
 mod distro;
 mod dmg;
 mod manifests;
@@ -137,8 +138,12 @@ pub fn run(debug: bool, timings: bool, output_dir: Option<PathBuf>, portable: bo
     // xtask is already running; an optimized copy is not part of the package.
     let release_flag = (!debug).then_some("--release");
     let timing_flag = timings.then_some("--timings");
+    // Dictation (whisper.cpp, needs cmake) is on in packages; its model is
+    // downloaded and checked below. Portable builds leave it out.
     let feature_flags: &[&str] = if portable {
         &["--no-default-features", "--features", "terminator/wgpu"]
+    } else if dictation_model::wanted(portable) {
+        &["--features", "terminator/dictation"]
     } else {
         &[]
     };

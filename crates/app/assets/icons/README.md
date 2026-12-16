@@ -121,3 +121,6 @@ white-stroke adaptation, for the Flows tool window stripe.
 
 `square-dashed-mouse-pointer.svg` comes from Lucide 0.468.0 with the same license
 and white-stroke adaptation, for the Browser Pick element (design mode) action.
+
+`mic.svg` comes from Lucide 0.468.0 with the same license and white-stroke
+adaptation, for the prompt composer's dictation button.

@@ -93,6 +93,14 @@ impl App {
             if keys_captured {
                 continue;
             }
+            // Push-to-talk is composer-scoped: its chord is always taken,
+            // so it never reaches a PTY, and records only in the composer.
+            if action == Action::Dictate {
+                if self.shortcut_allowed(action) {
+                    self.dictation_shortcut(ctx);
+                }
+                continue;
+            }
             if !self.shortcut_allowed(action) || !self.shortcut_applies(action) {
                 continue;
             }

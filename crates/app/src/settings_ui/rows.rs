@@ -28,6 +28,7 @@ pub(crate) const SETTINGS_ROWS: &[(S, &str)] = &[
     (S::Git, "Pull requests"),
     (S::Notifications, "Play sound with desktop notifications"),
     (S::Notifications, "Dismiss notifications"),
+    (S::Dictation, "Model file"),
     (S::Remote, "Detached VNC sessions"),
     (S::History, "Local History days"),
 ];

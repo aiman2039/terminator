@@ -1,6 +1,7 @@
 mod agent_presets;
 mod agents;
 mod defaults;
+mod dictation;
 mod expanded;
 mod explorer;
 mod left_content;
@@ -9,6 +10,7 @@ mod quick;
 mod styles;
 pub use agent_presets::AgentPreset;
 pub use agents::AgentStateFilter;
+pub use dictation::DictationPrefs;
 pub use explorer::{ExplorerSearchMode, ExplorerView};
 pub use left_content::LeftContent;
 pub use quick::QuickTerminalPrefs;
@@ -158,18 +160,17 @@ pub struct UiPreferences {
     pub project_styles: HashMap<String, ProjectStyle>,
     pub vnc_paste_shortcut: VncPasteShortcut,
     /// Shell terminal type-ahead prediction (#83).
-    #[serde(default)]
     pub type_ahead: super::TypeAhead,
     /// A shell command that ran at least this long and ends in a pane
     /// without focus raises a terminal notice. 0 is off.
-    #[serde(default)]
     pub long_command_notice_secs: u32,
     /// A running flow step shows "no activity N min" after this many
     /// minutes with no hook report. 0 is off. Display only.
     pub flow_stall_minutes: u32,
     /// The quick terminal's project and scratch session.
-    #[serde(default)]
     pub quick_terminal: QuickTerminalPrefs,
+    /// Settings → Dictation: model file override and language.
+    pub dictation: DictationPrefs,
     #[serde(deserialize_with = "lenient_tool")]
     pub tool: SidebarTool,
     pub visible: bool,
@@ -177,7 +178,6 @@ pub struct UiPreferences {
     /// for fresh preferences; a saved value (either way) is never overridden.
     pub ide_mode: bool,
     /// Bottom IDE terminal strip collapsed (IDE mode only).
-    #[serde(default)]
     pub ide_terminal_collapsed: bool,
     /// IDE sidebars run beside the terminal strip instead of stopping above it.
     /// False gives the strip the full window width. Missing prefs stay full height.

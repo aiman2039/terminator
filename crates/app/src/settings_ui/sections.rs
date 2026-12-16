@@ -15,6 +15,7 @@ pub(crate) enum SettingsSection {
     Agents,
     /// Older deep link to the hooks part of Agents; it opens Agents.
     AgentHooks,
+    Dictation,
     Remote,
     History,
     /// Data-only plugins: install, enable and remove.
@@ -24,7 +25,7 @@ pub(crate) enum SettingsSection {
 
 impl SettingsSection {
     /// The sections in nav order. [`Self::AgentHooks`] is only an alias.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Appearance,
         Self::Terminal,
         Self::Editor,
@@ -34,6 +35,7 @@ impl SettingsSection {
         Self::Keymap,
         Self::Notifications,
         Self::Agents,
+        Self::Dictation,
         Self::Remote,
         Self::History,
         Self::Plugins,
@@ -59,6 +61,7 @@ impl SettingsSection {
             Self::Keymap => "Keymap",
             Self::Notifications => "Notifications",
             Self::Agents | Self::AgentHooks => "Agents",
+            Self::Dictation => "Dictation",
             Self::Remote => "Remote",
             Self::History => "History",
             Self::Plugins => "Plugins",
@@ -91,6 +94,7 @@ impl SettingsSection {
             Self::Keymap => "Keyboard",
             Self::Notifications => "Bell",
             Self::Agents | Self::AgentHooks => "AgentGeneric",
+            Self::Dictation => "Mic",
             Self::Remote => "Globe",
             Self::History => "History",
             Self::Plugins => "Plug",
@@ -151,6 +155,10 @@ impl SettingsSection {
                  copilot droid factory qwen install hook \
                  hello test verify notification flow stall badge no activity stalled step \
                  device control allow agents to control devices mobile android ios mcp emulator"
+            }
+            Self::Dictation => {
+                "dictation speech voice microphone mic whisper model file choose bundled \
+                 language spoken en status engine push-to-talk transcribe"
             }
             Self::Remote => {
                 "ssh remote host keep-alive keepalive serveraliveinterval idle drop keep shared \

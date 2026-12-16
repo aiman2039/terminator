@@ -160,6 +160,8 @@ actions! {
     FlowFit => "flow_fit", "Flow: Fit to view", "Maximize";
     // Browser design mode: a one-shot element picker; unbound by default.
     PickElement => "browser_pick_element", "Browser: Pick element", "SquareDashedMousePointer";
+    // Composer push-to-talk; unbound by default; never reaches a PTY.
+    Dictate => "dictate", "Dictate into prompt composer (push-to-talk)", "Mic";
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
