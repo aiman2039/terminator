@@ -5,7 +5,9 @@
 //! desktop. Off by default, and so is notice text.
 use serde::{Deserialize, Serialize};
 
+pub mod prompt;
 pub use crate::ssh::sign_in::Secret;
+pub use prompt::PromptSignal;
 
 /// The daemon runs the relay client and answers [`Control`] requests.
 pub const CAPABILITY: &str = "remote-relay-v1";

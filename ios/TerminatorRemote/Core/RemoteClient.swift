@@ -25,6 +25,8 @@ final class RemoteClient: ObservableObject {
     @Published private(set) var pairing: Pairing?
     @Published private(set) var status: LinkStatus = .idle
     @Published private(set) var notices: [Notice] = []
+    /// Capabilities the computer sent with its notices.
+    @Published private(set) var capabilities: Set<String> = []
     @Published private(set) var pairingProgress: PairingProgress?
     /// A pairing link opened from outside (QR camera app, `terminator://` URL).
     @Published var openedLink: PairingLink?
@@ -129,7 +131,9 @@ final class RemoteClient: ObservableObject {
             await sendPushTokenIfNeeded()
         }
         try await withTaskCancellationHandler {
-            try await rpc.run { [weak self] items in await self?.setNotices(items) }
+            try await rpc.run { [weak self] items, capabilities in
+                await self?.setNotices(items, capabilities: capabilities)
+            }
         } onCancel: {
             Task { await rpc.shutdown() }
         }
@@ -139,15 +143,32 @@ final class RemoteClient: ObservableObject {
         status = value
     }
 
-    private func setNotices(_ items: [Notice]) {
+    private func setNotices(_ items: [Notice], capabilities: [String]?) {
         notices = items
+        self.capabilities = Set(capabilities ?? [])
     }
 
     // MARK: Operations
 
     func refresh() async {
-        guard let rpc, let items = try? await rpc.call(.list).items else { return }
-        notices = items
+        guard let rpc, let reply = try? await rpc.call(.list), let items = reply.items else { return }
+        setNotices(items, capabilities: reply.capabilities)
+    }
+
+    /// The computer offers Allow once / Deny for this notice now.
+    func canAnswer(_ notice: Notice) -> Bool {
+        PermissionGate.offers(notice, capabilities: capabilities)
+    }
+
+    /// Face ID, then Allow once or Deny. Throws `RPCError.refused("stale")`
+    /// when the request closed on the computer; nothing was sent then.
+    func answer(_ notice: Notice, _ choice: PermissionChoice) async throws {
+        guard canAnswer(notice), let request = choice.request(for: notice) else {
+            throw RPCError.refused("stale")
+        }
+        try await PermissionAuth.confirm(choice)
+        defer { Task { await refresh() } }
+        _ = try await call(request)
     }
 
     func peek(_ notice: Notice) async throws -> String {
@@ -292,7 +313,7 @@ final class RemoteClient: ObservableObject {
         case ChannelError.revoked: return PairingBlock.revoked.message
         case ChannelError.replaced: return "This iPhone connected again in another session."
         case DeviceKeyError.noSecureEnclave: return "This device has no Secure Enclave."
-        case DeviceKeyError.authentication: return "Face ID is needed."
+        case DeviceKeyError.authentication, PermissionAuthError.cancelled: return "Face ID is needed."
         case PairingFailure.rejected: return "The computer did not approve this iPhone."
         case PairingFailure.badApproval: return "The computer sent a bad approval."
         case ChannelError.peerOffline: return "The computer went offline."

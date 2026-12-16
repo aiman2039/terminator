@@ -39,14 +39,15 @@ actor RPCChannel {
     }
 
     /// Reads until the channel fails. Unsolicited `notices` go to `onNotices`.
-    func run(onNotices: @escaping @Sendable ([Notice]) async -> Void) async throws {
+    /// `capabilities` is nil when the computer sent none (an older daemon).
+    func run(onNotices: @escaping @Sendable ([Notice], [String]?) async -> Void) async throws {
         do {
             while true {
                 let message = try IncomingMessage.decode(try await channel.receive())
                 if let id = message.id {
                     finish(id, .success(message))
                 } else if message.op == "notices", let items = message.items {
-                    await onNotices(items)
+                    await onNotices(items, message.capabilities)
                 }
             }
         } catch {

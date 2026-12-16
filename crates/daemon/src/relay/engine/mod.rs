@@ -251,7 +251,10 @@ impl Engine {
             return;
         }
         let items = ctx.host.notices(ctx.include_text);
-        let event = DaemonMessage::Event(DaemonEvent::Notices { items });
+        let event = DaemonMessage::Event(DaemonEvent::Notices {
+            items,
+            capabilities: ops::capabilities(),
+        });
         self.send_message(msg.peer, &mut transport, &event);
         self.peers
             .insert(msg.peer, Peer::Session(transport, bind.device_id));
@@ -272,7 +275,13 @@ impl Engine {
                 Ok(()) => Response::ok(id),
                 Err(_) => Response::error(id, error_code::NOT_FOUND),
             },
-            Ok(PhoneRequest { id, op }) => ops::answer(ctx.host, id, op, ctx.include_text),
+            Ok(PhoneRequest { id, op }) => {
+                let name = relock(&ctx.service.store)
+                    .find(device)
+                    .map(|d| d.name.clone())
+                    .unwrap_or_default();
+                ops::answer(ctx.host, (id, op), ctx.include_text, &name)
+            }
         };
         self.send_message(msg.peer, transport, &DaemonMessage::Response(response));
     }

@@ -130,6 +130,7 @@ fn pairing_then_paired_session_exchanges_app_messages() {
         project: "terminator".into(),
         created_ms: 1,
         text: None,
+        permission: None,
     }]);
     let reply = DaemonMessage::Response(response);
     let sealed = session.daemon.encrypt(&reply.encode().unwrap()).unwrap();

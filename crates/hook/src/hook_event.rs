@@ -62,7 +62,28 @@ impl HookCommand {
         else {
             return Ok(());
         };
-        let mut stream = connect(&paths, request, Some(token))?;
+        let event = match &request {
+            Request::Hook(event) => Some(event.clone()),
+            _ => None,
+        };
+        // A permission prompt waits for this hook: send and exit at once.
+        let fire_and_forget = event
+            .as_ref()
+            .is_some_and(|e| matches!(e.prompt, Some(remote_relay::PromptSignal::Open { .. })));
+        let mut stream = match connect(&paths, request, Some(token.clone())) {
+            Ok(stream) => stream,
+            // No daemon answers: keep the event for the next one.
+            Err(error) => {
+                let Some(event) = event else {
+                    return Err(error.into());
+                };
+                agent_workflow::spool::append(&paths.data, event, token, now())?;
+                return Ok(());
+            }
+        };
+        if fire_and_forget {
+            return Ok(());
+        }
         stream.set_read_timeout(Some(Duration::from_millis(500)))?;
         let response: Response = read_frame(&mut stream)?;
         if command == "prompt"

@@ -100,13 +100,45 @@ After that, application messages are JSON, one per transport message:
 Phone → daemon: `{"id":N,"op":"list"}`, `{"id":N,"op":"peek","notice":ID}`,
 `{"id":N,"op":"reply","notice":ID,"state":STATE,"text":"…"}`,
 `{"id":N,"op":"dismiss","notice":ID}`, `{"id":N,"op":"snooze","notice":ID,"minutes":15}`,
-`{"id":N,"op":"apns","token":HEX}`.
+`{"id":N,"op":"apns","token":HEX}`,
+`{"id":N,"op":"allow","notice":ID,"event_seq":N}`, `{"id":N,"op":"deny","notice":ID,"event_seq":N}`.
 Daemon → phone: `{"id":N,"ok":true,…}` / `{"id":N,"ok":false,"error":"stale"|"…"}`, and
-unsolicited `{"op":"notices","items":[…]}` when notices change.
+unsolicited `{"op":"notices","items":[…],"capabilities":["permission-reply-v1"]}` when
+notices change. The `list` response carries the same `capabilities`.
+
+Notice item: `{"id":…,"agent":…,"project":…,"state":"waiting_permission","created_ms":N,
+"text":…?,"permission":{"tool":"Bash","summary":"cargo test","event_seq":N}?}`.
+`permission` is present only when the phone may answer now; `tool` and `summary` come
+only from the agent's hook input (tool name and a short line of the tool input), never
+from terminal text.
+
+### Allow and deny (`permission-reply-v1`)
+
+The phone shows Allow once / Deny only when the daemon sent the capability and the
+item has `permission`. The daemon answers with one key per agent: `claude` and `codex`
+allow `1`, deny ESC. It never sends Enter, `2`, or an "always" key. Another agent gets
+`unsupported_agent` and nothing is typed. The key is sent only when all hold:
+
+- the notice is the newest open WaitingPermission notice of its agent run, from a hook;
+- exactly one prompt is open for that run (`PermissionRequest` opens one, keyed by a hash
+  of the tool name and input made in the hook helper; `PostToolUse`/`PostToolUseFailure`
+  with the same key closes it; `Stop`, `StopFailure`, `UserPromptSubmit`, `Interrupt`,
+  `SessionEnd` close all);
+- `event_seq` is that prompt's event and no counted hook event of the run came after it
+  (Claude Code's late `permission_prompt` notification does not count and opens nothing);
+- no client input reached the PTY after the event (GUI, ctl, phone reply, broadcast;
+  terminal query replies do not count), because a local Esc fires no hook;
+- no phone answered this notice before.
+
+Else the answer is `stale` and nothing is typed. After the key, the daemon resolves the
+notice (a deny fires no hook) and adds "Answered from iPhone NAME: Allow once|Deny" to its
+details. A spooled `PermissionRequest` (see `docs/INTEGRATIONS.md`) older than 60 s never
+offers Allow. Prompt state is memory only.
 
 Rules kept from the phone page: allowlist only; reply is one line, at most 2 KiB, control
 characters removed, typed without Enter; reply is bound to notice id and state (stale →
 error, nothing typed); notice text only with the opt-in; no attach, spawn, shutdown, Enter.
+Allow and deny send only the fixed keys above.
 
 ## Pairing
 

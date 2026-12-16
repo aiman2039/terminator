@@ -192,6 +192,7 @@ fn advertise(state: &mut State, catalog: bool) -> Result<()> {
         terminator_core::local_history::TURN_CAPABILITY.into(),
         terminator_core::remote_reply::CAPABILITY.into(),
         terminator_core::remote_relay::CAPABILITY.into(),
+        terminator_core::remote_relay::prompt::CAPABILITY.into(),
     ];
     if catalog {
         state.daemon_build = Some(generations::build_identity(
@@ -290,6 +291,8 @@ pub(crate) fn start_shared(input: StartInput) -> Started {
         remote_reply,
         remote_relay,
     });
+    // Hook events spooled while no daemon answered.
+    shared.drain_hook_spool();
     Started {
         shared,
         history_rx,

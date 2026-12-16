@@ -13,7 +13,7 @@ struct NoticesView: View {
                 StatusRow(status: client.status, reconnect: { client.connect() })
                 ForEach(client.notices) { notice in
                     NavigationLink(value: notice) {
-                        NoticeRow(notice: notice)
+                        NoticeRow(notice: notice, answerable: client.canAnswer(notice))
                     }
                     .swipeActions(edge: .trailing) {
                         Button("Dismiss", role: .destructive) { act { try await client.dismiss(notice) } }
@@ -32,7 +32,12 @@ struct NoticesView: View {
             .refreshable { await client.refresh() }
             .navigationTitle("Notices")
             .navigationDestination(for: Notice.self) { notice in
-                PeekView(notice: notice)
+                // Rows with an open permission prompt open the permission screen.
+                if client.canAnswer(notice) {
+                    PermissionView(notice: notice)
+                } else {
+                    PeekView(notice: notice)
+                }
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -90,11 +95,18 @@ private struct StatusRow: View {
 
 struct NoticeRow: View {
     let notice: Notice
+    var answerable = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(notice.agent).font(.headline)
+                if answerable {
+                    Label("Answer", systemImage: "hand.raised.fill")
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(.orange)
+                        .accessibilityLabel("Waiting for your answer")
+                }
                 Spacer()
                 if let created = notice.created {
                     Text(created, style: .relative)
@@ -109,7 +121,11 @@ struct NoticeRow: View {
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)
-            if let text = notice.text {
+            if answerable, let prompt = notice.permission {
+                Text(prompt.summary.isEmpty ? AgentName.title(notice) : prompt.summary)
+                    .font(.system(.callout, design: .monospaced))
+                    .lineLimit(2)
+            } else if let text = notice.text {
                 Text(text).font(.body).lineLimit(3)
             }
         }

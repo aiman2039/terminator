@@ -1,4 +1,5 @@
 mod fake;
+mod permission;
 
 use super::engine::{Ctx, Engine};
 use super::ops::{self, SharedHost};
@@ -146,20 +147,20 @@ fn a_reply_is_typed_without_enter_and_a_stale_reply_types_nothing() {
         state: "waiting_permission".into(),
         text: "yes".into(),
     };
-    let answer = ops::answer(&host, 1, stale, false);
+    let answer = ops::answer(&host, (1, stale), false, "iPhone");
     assert_eq!(answer.error.as_deref(), Some(error_code::STALE));
     assert!(f.typed().is_empty());
     let unknown = PhoneOp::Peek {
         notice: "other".into(),
     };
-    let answer = ops::answer(&host, 2, unknown, false);
+    let answer = ops::answer(&host, (2, unknown), false, "iPhone");
     assert_eq!(answer.error.as_deref(), Some(error_code::NOT_FOUND));
     let reply = PhoneOp::Reply {
         notice: "n1".into(),
         state: "waiting_input".into(),
         text: "yes please".into(),
     };
-    assert!(ops::answer(&host, 3, reply, false).ok);
+    assert!(ops::answer(&host, (3, reply), false, "iPhone").ok);
     assert_eq!(f.typed(), b"yes please");
 }
 
@@ -167,10 +168,14 @@ fn a_reply_is_typed_without_enter_and_a_stale_reply_types_nothing() {
 fn notice_text_is_listed_only_with_the_opt_in() {
     let f = fixture();
     let host = SharedHost(Arc::clone(&f.shared));
-    let hidden = ops::answer(&host, 1, PhoneOp::List, false).items.unwrap();
+    let hidden = ops::answer(&host, (1, PhoneOp::List), false, "")
+        .items
+        .unwrap();
     assert_eq!(hidden[0].state, "waiting_input");
     assert_eq!(hidden[0].text, None);
-    let shown = ops::answer(&host, 2, PhoneOp::List, true).items.unwrap();
+    let shown = ops::answer(&host, (2, PhoneOp::List), true, "")
+        .items
+        .unwrap();
     assert_eq!(shown[0].text.as_deref(), Some("private question"));
 }
 
@@ -350,7 +355,7 @@ fn a_paired_iphone_lists_replies_dismisses_gets_pushes_and_revoke_kicks_it() {
 
     let first = phone.messages(&mut relay);
     assert!(
-        matches!(first.as_slice(), [DaemonMessage::Event(DaemonEvent::Notices { items })] if items[0].id == "n1")
+        matches!(first.as_slice(), [DaemonMessage::Event(DaemonEvent::Notices { items, .. })] if items[0].id == "n1")
     );
     let reply = |text: &str, state: &str| PhoneOp::Reply {
         notice: "n1".into(),
@@ -397,7 +402,7 @@ fn a_paired_iphone_lists_replies_dismisses_gets_pushes_and_revoke_kicks_it() {
     relay.pump(&mut engine, &tick);
     assert!(matches!(
         phone.messages(&mut relay).as_slice(),
-        [DaemonMessage::Event(DaemonEvent::Notices { items })] if items.len() == 2
+        [DaemonMessage::Event(DaemonEvent::Notices { items, .. })] if items.len() == 2
     ));
     let [pushed] = relay.pushes.as_slice() else {
         panic!("one push expected: {:?}", relay.pushes);

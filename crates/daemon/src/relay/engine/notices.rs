@@ -25,6 +25,7 @@ impl Engine {
         };
         let event = DaemonMessage::Event(DaemonEvent::Notices {
             items: items.clone(),
+            capabilities: super::super::ops::capabilities(),
         });
         let peers: Vec<[u8; 16]> = self.peers.keys().copied().collect();
         for peer in peers {

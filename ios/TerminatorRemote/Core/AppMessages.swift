@@ -9,22 +9,28 @@ struct Notice: Decodable, Identifiable, Hashable {
     let createdMs: Int64?
     /// Only present when notice text is opted in on the computer.
     let text: String?
+    /// The one open permission prompt, when the computer lets this iPhone answer it.
+    let permission: PermissionPrompt?
 
     var created: Date? {
         createdMs.map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) }
     }
 
-    init(id: String, agent: String, project: String, state: String, createdMs: Int64?, text: String?) {
+    init(
+        id: String, agent: String, project: String, state: String, createdMs: Int64?, text: String?,
+        permission: PermissionPrompt? = nil
+    ) {
         self.id = id
         self.agent = agent
         self.project = project
         self.state = state
         self.createdMs = createdMs
         self.text = text
+        self.permission = permission
     }
 
     private enum Keys: String, CodingKey {
-        case id, agent, project, state, text
+        case id, agent, project, state, text, permission
         case createdMs = "created_ms"
     }
 
@@ -41,6 +47,57 @@ struct Notice: Decodable, Identifiable, Hashable {
         // The daemon sends 0 when it has no time.
         createdMs = try c.decodeIfPresent(Int64.self, forKey: .createdMs).flatMap { $0 > 0 ? $0 : nil }
         text = try c.decodeIfPresent(String.self, forKey: .text).flatMap { $0.isEmpty ? nil : $0 }
+        permission = try? c.decodeIfPresent(PermissionPrompt.self, forKey: .permission)
+    }
+}
+
+/// A permission prompt from the agent's own hook input (never terminal text).
+struct PermissionPrompt: Decodable, Hashable {
+    let tool: String
+    let summary: String
+    /// The hook event that opened the prompt; Allow and Deny send it back.
+    let eventSeq: UInt64
+
+    private enum Keys: String, CodingKey {
+        case tool, summary
+        case eventSeq = "event_seq"
+    }
+
+    init(tool: String, summary: String, eventSeq: UInt64) {
+        self.tool = tool
+        self.summary = summary
+        self.eventSeq = eventSeq
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        tool = try c.decodeIfPresent(String.self, forKey: .tool) ?? ""
+        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        eventSeq = try c.decode(UInt64.self, forKey: .eventSeq)
+    }
+}
+
+/// Capabilities the computer sends with its notices.
+enum Capability {
+    /// The computer answers Allow once / Deny with one key and never Enter.
+    static let permissionReply = "permission-reply-v1"
+}
+
+/// Plain names for the permission screen.
+enum AgentName {
+    static func display(_ agent: String) -> String {
+        switch agent {
+        case "claude": return "Claude Code"
+        case "codex": return "Codex"
+        default: return agent
+        }
+    }
+
+    /// "Claude Code wants to run Bash".
+    static func title(_ notice: Notice) -> String {
+        let tool = notice.permission?.tool ?? ""
+        let what = tool.isEmpty ? "a tool" : tool
+        return "\(display(notice.agent)) wants to run \(what)"
     }
 }
 
@@ -53,6 +110,10 @@ enum AppRequest: Equatable {
     case snooze(notice: String, minutes: Int)
     /// Hex APNs token. An empty token asks the daemon to stop pushing to this device.
     case apns(token: String)
+    /// Allow once: the computer presses the agent's allow-once key (never Enter).
+    case allow(notice: String, eventSeq: UInt64)
+    /// Deny: the computer presses Esc.
+    case deny(notice: String, eventSeq: UInt64)
 
     func json(id: Int) throws -> Data {
         var object: [String: Any] = ["id": id]
@@ -77,6 +138,14 @@ enum AppRequest: Equatable {
         case let .apns(token):
             object["op"] = "apns"
             object["token"] = token
+        case let .allow(notice, eventSeq):
+            object["op"] = "allow"
+            object["notice"] = notice
+            object["event_seq"] = eventSeq
+        case let .deny(notice, eventSeq):
+            object["op"] = "deny"
+            object["notice"] = notice
+            object["event_seq"] = eventSeq
         }
         return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }
@@ -92,9 +161,11 @@ struct IncomingMessage: Decodable, Equatable {
     let screen: String?
     /// `paired` message: the push key (base64url, 32 bytes).
     let pushKey: String?
+    /// `notices` and `list`: what the computer supports.
+    let capabilities: [String]?
 
     private enum CodingKeys: String, CodingKey {
-        case id, ok, error, op, items, screen
+        case id, ok, error, op, items, screen, capabilities
         case pushKey = "push_key"
     }
 
@@ -109,6 +180,7 @@ enum RemoteErrorText {
         switch code {
         case "stale": return "The notice changed on the computer. Nothing was typed."
         case "not_found": return "The notice is gone."
+        case "unsupported_agent": return "This agent cannot be answered from the iPhone. Nothing was sent."
         case "timeout": return "The computer did not answer."
         default: return "The computer refused: \(code)."
         }

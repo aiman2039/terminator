@@ -90,7 +90,9 @@ impl Shared {
         Ok(Outcome::Changed)
     }
 
-    pub(super) fn on_hook(&self, event: HookEvent) -> Result<Outcome> {
+    /// `fresh` is false for a spooled event older than the phone limit: it
+    /// still updates lifecycle but opens no prompt the phone may answer.
+    pub(super) fn on_hook(&self, event: HookEvent, fresh: bool) -> Result<Outcome> {
         let _operation = relock(&self.terminal_operations);
         self.label_agent_run(&event);
         let should_os = relock(&self.state)
@@ -106,6 +108,7 @@ impl Shared {
             event.agent_kind.clone(),
             event.state,
         );
+        let prompt = event.prompt.clone();
         let revision = state.revision;
         let nid = state.apply_hook(event)?;
         // A duplicate or out-of-order event changes nothing, turns included.
@@ -113,6 +116,13 @@ impl Shared {
         drop(state);
         if applied {
             self.mark_turn(&turn.0, (&turn.1, &turn.2), turn.3);
+            relock(&self.remote_relay.gate).on_hook(&crate::relay::gate::HookMark {
+                session: &turn.0,
+                invocation: &turn.1,
+                state: turn.3,
+                signal: prompt.as_ref(),
+                fresh,
+            });
         }
         if nid.is_some()
             && let Some(ping) = ping
@@ -122,6 +132,61 @@ impl Shared {
         }
         self.alert_unfocused(nid, should_os);
         Ok(Outcome::Deferred)
+    }
+
+    /// A new hook event: spooled ones go first, in order.
+    pub(super) fn on_new_hook(&self, event: HookEvent) -> Result<Outcome> {
+        self.drain_hook_spool();
+        self.on_hook(event, true)
+    }
+
+    /// Applies hook events the helper spooled while no daemon answered
+    /// (`agent_workflow::spool`). An event for a session this daemon does
+    /// not own stays for its owner. An event older than the agent's last
+    /// update changes nothing, and one older than 60 s opens no phone prompt.
+    pub(crate) fn drain_hook_spool(&self) {
+        use agent_workflow::spool;
+        let data = self
+            .catalog_paths
+            .as_ref()
+            .unwrap_or(&self.paths)
+            .data
+            .clone();
+        if !spool::pending(&data) {
+            return;
+        }
+        let now = now();
+        let mut applied = false;
+        let _ = spool::drain(&data, now, |entry| {
+            let e = &entry.event;
+            let (owned, newer) = {
+                let state = relock(&self.state);
+                let owned = state
+                    .sessions
+                    .iter()
+                    .any(|s| s.id == e.terminal_session_id && s.lifecycle.live());
+                let newer = state.agents.iter().any(|a| {
+                    a.session_id == e.terminal_session_id
+                        && a.invocation_id == e.agent_invocation_id
+                        && a.updated >= entry.at
+                });
+                (owned, newer)
+            };
+            // The same proof as a live hook connection: the terminal's token.
+            let token = entry.token == self.auth
+                || self.runtime(&e.terminal_session_id).is_ok_and(|r| {
+                    let r = relock(&r);
+                    !r.token.is_empty() && r.token == entry.token
+                });
+            if owned && token && !newer {
+                applied |= self.on_hook(e.clone(), entry.fresh(now)).is_ok();
+            }
+            owned
+        });
+        if applied {
+            self.persist_pending
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
     }
 
     /// Usage only (`agent-usage-statusline-v1`): no turn, notice, alert or

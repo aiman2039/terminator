@@ -146,7 +146,7 @@ impl Shared {
         let (tx, rx) = mpsc::sync_channel::<String>(REPLY_QUEUE);
         thread::spawn(move || {
             while let Ok(reply) = rx.recv() {
-                let _ = shared.forward_input(&runtime, reply.as_bytes());
+                let _ = shared.forward_terminal_reply(&runtime, reply.as_bytes());
             }
         });
         tx
