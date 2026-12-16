@@ -43,6 +43,7 @@ fn main() -> Result<()> {
         Some("flow") => control::flow::run(args.get(1..).unwrap_or_default()),
         Some("inbox") => control::inbox::run(args.get(1..).unwrap_or_default()),
         Some("remote") => control::remote::run(args.get(1..).unwrap_or_default()),
+        Some("relay") => control::relay::run(args.get(1..).unwrap_or_default()),
         Some("mcp") => mcp::run(args.get(1..).unwrap_or_default()),
         Some("mosh") => mosh::run(args.get(1..).unwrap_or_default()),
         Some("plugin") => plugin::run(args.get(1..).unwrap_or_default()),

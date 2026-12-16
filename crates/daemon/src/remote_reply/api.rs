@@ -8,7 +8,7 @@ const TEXT_LIMIT: usize = 500;
 
 /// One row of the phone page.
 #[derive(Debug, Serialize)]
-pub(super) struct NoticeView {
+pub(crate) struct NoticeView {
     pub id: String,
     pub agent: String,
     pub state: AgentState,
@@ -26,14 +26,14 @@ pub(super) struct NoticeView {
 
 /// Why a notice action was refused.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Refusal {
+pub(crate) enum Refusal {
     NotFound,
     /// The notice was dismissed or resolved, or the agent moved on.
     Stale,
 }
 
 /// Agent notices that are not dismissed or resolved, newest first.
-pub(super) fn notices(state: &State, include_text: bool, now: u64) -> Vec<NoticeView> {
+pub(crate) fn notices(state: &State, include_text: bool, now: u64) -> Vec<NoticeView> {
     let mut rows: Vec<NoticeView> = state
         .notifications
         .iter()
@@ -70,7 +70,7 @@ pub(super) fn notices(state: &State, include_text: bool, now: u64) -> Vec<Notice
 }
 
 /// The live session of a listed notice, for Peek.
-pub(super) fn peek_session(state: &State, id: &str) -> Result<String, Refusal> {
+pub(crate) fn peek_session(state: &State, id: &str) -> Result<String, Refusal> {
     let notice = state
         .notifications
         .iter()
@@ -82,7 +82,7 @@ pub(super) fn peek_session(state: &State, id: &str) -> Result<String, Refusal> {
 /// The session a reply to notice `id` goes to. The phone sends the state
 /// it showed (`seen`); the reply is refused unless the notice is still
 /// open in that state and its agent still waits for input or permission.
-pub(super) fn reply_session(state: &State, id: &str, seen: AgentState) -> Result<String, Refusal> {
+pub(crate) fn reply_session(state: &State, id: &str, seen: AgentState) -> Result<String, Refusal> {
     let notice = state
         .notifications
         .iter()

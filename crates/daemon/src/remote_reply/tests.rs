@@ -9,7 +9,7 @@ use terminator_core::*;
 
 /// Bytes the fixture terminal received.
 #[derive(Clone, Default)]
-struct Capture(Arc<Mutex<Vec<u8>>>);
+pub(crate) struct Capture(pub(crate) Arc<Mutex<Vec<u8>>>);
 impl Write for Capture {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         self.0.lock().unwrap().extend_from_slice(bytes);
@@ -58,7 +58,7 @@ fn fixture(include_text: bool) -> Fixture {
     }
 }
 
-fn seed(state: &mut State, include_text: bool) {
+pub(crate) fn seed(state: &mut State, include_text: bool) {
     state.settings.remote_reply.enabled = true;
     state.settings.remote_reply.include_text = include_text;
     state.projects.push(Project {
@@ -113,7 +113,7 @@ fn seed(state: &mut State, include_text: bool) {
     });
 }
 
-fn runtime(typed: &Capture) -> Arc<Mutex<crate::server::Runtime>> {
+pub(crate) fn runtime(typed: &Capture) -> Arc<Mutex<crate::server::Runtime>> {
     let pair = portable_pty::native_pty_system()
         .openpty(portable_pty::PtySize::default())
         .unwrap();

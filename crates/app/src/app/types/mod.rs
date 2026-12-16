@@ -441,6 +441,7 @@ pub(crate) enum Update {
     GitView(String, GitView),
     LocalHistory(crate::local_history::Reply),
     PhonePairing(terminator_core::remote_reply::Reply),
+    RelayPairing(Box<terminator_core::remote_relay::Reply>),
     Fonts(crate::appearance::fonts::Reply),
     DirectoryPreview(
         u64,

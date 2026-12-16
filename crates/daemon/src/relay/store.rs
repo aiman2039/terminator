@@ -1,0 +1,202 @@
+//! The daemon relay identity and the paired devices, both 0600 files in the
+//! shared data directory. Push keys and APNs tokens never leave these files
+//! except inside the encrypted session or a signed push frame.
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use terminator_core::remote_relay::Device;
+use terminator_relay_proto::LocalSigner;
+use terminator_relay_proto::control::{DeviceEntry, DeviceList};
+use terminator_relay_proto::keys::{self, b64};
+
+const IDENTITY_FILE: &str = "relay-identity.key";
+const DEVICES_FILE: &str = "relay-devices.json";
+/// The relay refuses longer lists.
+const MAX_DEVICES: usize = 32;
+
+/// The daemon identity key and its room.
+pub(crate) struct Identity {
+    pub(super) signer: LocalSigner,
+    pub(super) public_key: Vec<u8>,
+    pub(super) room_id: String,
+}
+
+impl Identity {
+    /// Reads `$data/relay-identity.key`, or makes a new key there (0600).
+    pub(super) fn load_or_create(data: &Path) -> Result<Self> {
+        let file = data.join(IDENTITY_FILE);
+        let signer = match std::fs::read(&file) {
+            Ok(bytes) => LocalSigner::from_secret_bytes(&bytes)
+                .map_err(|_| anyhow::anyhow!("The relay identity key file is damaged"))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let signer = LocalSigner::generate();
+                terminator_core::atomic_write(&file, &signer.secret_bytes())?;
+                signer
+            }
+            Err(error) => return Err(error).context("Cannot read the relay identity key"),
+        };
+        let public_key = signer.public_key_bytes();
+        let room_id = keys::room_id(&public_key)?;
+        Ok(Self {
+            signer,
+            public_key,
+            room_id,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct StoredDevice {
+    pub id: String,
+    /// base64url compressed P-256 key.
+    #[serde(rename = "pub")]
+    pub public_key: String,
+    pub name: String,
+    pub created: u64,
+    /// base64url 32-byte push key.
+    pub push_key: String,
+    #[serde(default)]
+    pub apns_token: Option<String>,
+    /// Last push `seq` used; the next push uses one more.
+    #[serde(default)]
+    pub push_seq: u64,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Devices {
+    version: u64,
+    devices: Vec<StoredDevice>,
+}
+
+/// Paired devices, read once and written on every change.
+pub(crate) struct Store {
+    file: PathBuf,
+    data: Devices,
+}
+
+impl Store {
+    /// A missing or damaged file means no devices: a damaged file never
+    /// grants access.
+    pub(super) fn load(data: &Path) -> Self {
+        let file = data.join(DEVICES_FILE);
+        let data = std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        Self { file, data }
+    }
+
+    /// The list the daemon signs for the relay.
+    pub(super) fn list(&self) -> DeviceList {
+        DeviceList {
+            version: self.data.version,
+            devices: self
+                .data
+                .devices
+                .iter()
+                .map(|d| DeviceEntry {
+                    id: d.id.clone(),
+                    public_key: d.public_key.clone(),
+                    name: d.name.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    pub(super) fn find(&self, id: &str) -> Option<&StoredDevice> {
+        self.data.devices.iter().find(|d| d.id == id)
+    }
+
+    pub(super) fn devices(&self) -> impl Iterator<Item = &StoredDevice> {
+        self.data.devices.iter()
+    }
+
+    /// Status rows without key material.
+    pub(super) fn views(&self, online: &[String]) -> Vec<Device> {
+        self.devices()
+            .map(|d| Device {
+                id: d.id.clone(),
+                name: d.name.clone(),
+                created: d.created,
+                push: d.apns_token.is_some(),
+                online: online.contains(&d.id),
+            })
+            .collect()
+    }
+
+    /// Adds (or replaces) a device and returns its id. The oldest device
+    /// goes first when the list is full.
+    pub(super) fn add(
+        &mut self,
+        entry: DeviceEntry,
+        created: u64,
+        push_key: &[u8; 32],
+    ) -> Result<String> {
+        let id = entry.id.clone();
+        self.change(|devices| {
+            devices.retain(|d| d.id != entry.id);
+            devices.push(StoredDevice {
+                id: entry.id,
+                public_key: entry.public_key,
+                name: entry.name,
+                created,
+                push_key: b64(push_key),
+                apns_token: None,
+                push_seq: 0,
+            });
+            let extra = devices.len().saturating_sub(MAX_DEVICES);
+            devices.drain(..extra);
+        })?;
+        Ok(id)
+    }
+
+    /// Removes a device. `false` when there was none with this id.
+    pub(super) fn revoke(&mut self, id: &str) -> Result<bool> {
+        if self.find(id).is_none() {
+            return Ok(false);
+        }
+        self.change(|devices| devices.retain(|d| d.id != id))?;
+        Ok(true)
+    }
+
+    /// Sets or clears (empty token) a device's APNs token. The device list
+    /// the relay holds does not change.
+    pub(super) fn set_apns(&mut self, id: &str, token: &str) -> Result<()> {
+        let device = self
+            .data
+            .devices
+            .iter_mut()
+            .find(|d| d.id == id)
+            .context("Unknown device")?;
+        device.apns_token = (!token.is_empty()).then(|| token.to_owned());
+        self.save()
+    }
+
+    /// The next push `seq` of a device, saved before it is used.
+    pub(super) fn next_seq(&mut self, id: &str) -> Result<u64> {
+        let device = self
+            .data
+            .devices
+            .iter_mut()
+            .find(|d| d.id == id)
+            .context("Unknown device")?;
+        device.push_seq = device.push_seq.checked_add(1).context("Push seq")?;
+        let seq = device.push_seq;
+        self.save()?;
+        Ok(seq)
+    }
+
+    /// A device list change: a new, higher version.
+    fn change(&mut self, edit: impl FnOnce(&mut Vec<StoredDevice>)) -> Result<()> {
+        edit(&mut self.data.devices);
+        self.data.version = self.data.version.checked_add(1).context("Device version")?;
+        self.save()
+    }
+
+    fn save(&self) -> Result<()> {
+        let bytes = serde_json::to_vec_pretty(&self.data)?;
+        // `atomic_write` makes the file 0600.
+        terminator_core::atomic_write(&self.file, &bytes)?;
+        Ok(())
+    }
+}

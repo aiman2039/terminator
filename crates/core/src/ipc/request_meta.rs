@@ -124,6 +124,7 @@ impl Request {
             Self::LocalHistoryTurn { .. } => "LocalHistoryTurn",
             Self::SetSessionParent { .. } => "SetSessionParent",
             Self::RemoteReply(_) => "RemoteReply",
+            Self::RemoteRelay(_) => "RemoteRelay",
         }
     }
 }

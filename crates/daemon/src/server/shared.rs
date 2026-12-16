@@ -97,6 +97,8 @@ pub(crate) struct Shared {
     pub(crate) turns: Mutex<HashMap<String, terminator_core::local_history::TurnMark>>,
     /// Phone page pairing and listener status (`remote-reply-v1`).
     pub(crate) remote_reply: crate::remote_reply::Service,
+    /// iPhone app relay identity, devices and status (`remote-relay-v1`).
+    pub(crate) remote_relay: crate::relay::Service,
 }
 
 #[cfg(test)]

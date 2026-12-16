@@ -34,6 +34,11 @@ version = "0.28"
 default-features = false
 features = ["handshake"]
 
+# `terminator-hook relay pair`: the pairing QR code in the terminal.
+[dependencies.qrcode]
+version = "0.15.0"
+default-features = false
+
 [dependencies.url]
 version = "2"
 

@@ -12,6 +12,7 @@ terminator-core = { path = "crates/core" }
 terminator-git = { path = "crates/git" }
 terminator-integrations = { path = "crates/integrations" }
 terminator-plugins = { path = "crates/plugins" }
+terminator-relay-proto = { path = "crates/relay-proto" }
 terminator-remote-apps = { path = "crates/remote-apps" }
 terminator-sys = { path = "crates/sys" }
 terminator-updater = { path = "crates/updater" }

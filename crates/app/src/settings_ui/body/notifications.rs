@@ -19,6 +19,9 @@ impl App {
         // Hidden on daemons without `remote-reply-v1`.
         let phone = self.phone_page_supported()
             && self.field_visible("Phone page", "phone remote reply approve tunnel pair qr");
+        // Hidden on daemons without `remote-relay-v1`.
+        let iphone = self.iphone_app_supported()
+            && self.field_visible("iPhone app", "iphone ios app relay pair qr approve push");
         if events || sound {
             settings_controls::sub_heading(ui, "Agent alerts");
             if events {
@@ -48,6 +51,10 @@ impl App {
         if phone {
             settings_controls::sub_heading(ui, "Phone page");
             self.phone_page_settings(ui);
+        }
+        if iphone {
+            settings_controls::sub_heading(ui, "iPhone app");
+            self.iphone_app_settings(ui);
         }
     }
 

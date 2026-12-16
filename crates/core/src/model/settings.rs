@@ -106,6 +106,7 @@ impl Default for Settings {
             local_history_file_entries: crate::local_history::DEFAULT_FILE_ENTRIES,
             ntfy_options: NtfyOptions::default(),
             remote_reply: crate::remote_reply::Options::default(),
+            remote_relay: crate::remote_relay::Options::default(),
         }
     }
 }
@@ -258,6 +259,11 @@ impl Settings {
         // Like ntfy: turning the phone page off always saves.
         if self.remote_reply.enabled
             && let Some(reason) = self.remote_reply.problem()
+        {
+            return Err(SettingsError::RemoteReply { reason });
+        }
+        if self.remote_relay.enabled
+            && let Some(reason) = self.remote_relay.problem()
         {
             return Err(SettingsError::RemoteReply { reason });
         }

@@ -16,6 +16,8 @@ pub(crate) struct PhonePairing {
     code: Option<(Secret, u64)>,
     status: Option<Status>,
     asked: Option<Instant>,
+    /// iPhone app relay status (`remote-relay-v1`).
+    pub(crate) relay: super::iphone::RelayPairing,
 }
 
 impl PhonePairing {
@@ -189,7 +191,7 @@ fn hosts_row(ui: &mut egui::Ui, hosts: &mut Vec<String>) {
 }
 
 /// The pairing code as a QR code (`qrcode`), painted as squares.
-fn qr(ui: &mut egui::Ui, text: &str) {
+pub(super) fn qr(ui: &mut egui::Ui, text: &str) {
     let Ok(code) = qrcode::QrCode::new(text.as_bytes()) else {
         return;
     };

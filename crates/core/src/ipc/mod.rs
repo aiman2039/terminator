@@ -408,6 +408,9 @@ pub enum Request {
     /// Phone page pairing. Replies `Response::RemoteReply`. Requires
     /// `remote-reply-v1`.
     RemoteReply(crate::remote_reply::Control),
+    /// iPhone app relay pairing. Replies `Response::RemoteRelay`. Requires
+    /// `remote-relay-v1`.
+    RemoteRelay(crate::remote_relay::Control),
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Envelope {
@@ -466,6 +469,7 @@ pub enum Response {
     /// `None` when the session had no agent turn since the daemon started.
     LocalHistoryTurn(Option<Box<crate::local_history::Turn>>),
     RemoteReply(crate::remote_reply::Reply),
+    RemoteRelay(Box<crate::remote_relay::Reply>),
 }
 impl Response {
     pub fn checked(self) -> Result<Self> {

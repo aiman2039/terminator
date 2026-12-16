@@ -1,0 +1,235 @@
+//! The relay worker: one blocking WSS socket (tungstenite over rustls with
+//! the platform verifier), reconnect with backoff, and the engine between.
+use anyhow::{Context, Result, anyhow};
+use rustls_platform_verifier::BuilderVerifierExt;
+use std::io::ErrorKind;
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::{Arc, Weak, atomic::Ordering};
+use std::time::{Duration, Instant};
+use terminator_core::remote_relay::{Connection, Pairing};
+use terminator_relay_proto::frame::MAX_FRAME;
+use terminator_relay_proto::pairing::room_ws_url;
+use tungstenite::{Message, WebSocket, protocol::WebSocketConfig};
+
+use super::engine::{Ctx, Engine, Out};
+use super::ops::SharedHost;
+use super::{Service, now_ms};
+use crate::server::{Shared, relock};
+
+/// Socket read timeout: how often the worker looks at commands and notices.
+const POLL: Duration = Duration::from_millis(250);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// The relay answers the text `ping` with `pong` without waking up.
+const PING_EVERY: Duration = Duration::from_secs(30);
+const MAX_BACKOFF: Duration = Duration::from_mins(1);
+
+type Tls = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
+type Socket = WebSocket<Tls>;
+
+struct Link {
+    socket: Socket,
+    url: String,
+    pinged: Instant,
+}
+
+/// Runs until the daemon shuts down.
+pub(super) fn run(weak: &Weak<Shared>) {
+    let mut engine: Option<Engine> = None;
+    let mut link: Option<Link> = None;
+    let mut backoff = Duration::from_secs(1);
+    let mut retry_at = Instant::now();
+    loop {
+        let Some(shared) = weak.upgrade() else { break };
+        if shared.shutdown.load(Ordering::Acquire) {
+            break;
+        }
+        let options = relock(&shared.state).settings.remote_relay.clone();
+        let service = &shared.remote_relay;
+        if !options.enabled || options.problem().is_some() {
+            turn_off(service, &mut engine, &mut link);
+            drop(shared);
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
+        }
+        if engine.is_none() {
+            match service.identity() {
+                Ok(identity) => engine = Some(Engine::new(identity)),
+                Err(error) => {
+                    service.set_connection(Connection::Off, Some(format!("{error:#}")));
+                    drop(shared);
+                    std::thread::sleep(MAX_BACKOFF);
+                    continue;
+                }
+            }
+        }
+        let Some(engine) = engine.as_mut() else {
+            continue;
+        };
+        if link.as_ref().is_some_and(|l| l.url != options.relay_url) {
+            link = None;
+            engine.disconnected(service);
+        }
+        if link.is_none() && Instant::now() >= retry_at {
+            service.set_connection(Connection::Connecting, None);
+            match open(&options.relay_url, engine) {
+                Ok(opened) => link = Some(opened),
+                Err(error) => {
+                    service.set_connection(Connection::Connecting, Some(format!("{error:#}")));
+                    retry_at = Instant::now()
+                        .checked_add(backoff)
+                        .unwrap_or_else(Instant::now);
+                    backoff = backoff.saturating_mul(2).min(MAX_BACKOFF);
+                }
+            }
+        }
+        let Some(active) = link.as_mut() else {
+            // Pairing commands wait in the engine until the relay answers.
+            drop(shared);
+            std::thread::sleep(POLL);
+            continue;
+        };
+        let host = SharedHost(Arc::clone(&shared));
+        let ctx = Ctx {
+            service,
+            host: &host,
+            include_text: options.include_text,
+            now_ms: 0,
+        };
+        match step(active, engine, ctx) {
+            Ok(()) if engine.ready() => backoff = Duration::from_secs(1),
+            Ok(()) => {}
+            Err(error) => {
+                link = None;
+                engine.disconnected(service);
+                service.set_connection(Connection::Connecting, Some(format!("{error:#}")));
+                retry_at = Instant::now()
+                    .checked_add(backoff)
+                    .unwrap_or_else(Instant::now);
+                backoff = backoff.saturating_mul(2).min(MAX_BACKOFF);
+            }
+        }
+    }
+}
+
+fn turn_off(service: &Service, engine: &mut Option<Engine>, link: &mut Option<Link>) {
+    if let Some(mut old) = link.take() {
+        let _ = old.socket.close(None);
+        let _ = old.socket.flush();
+    }
+    *engine = None;
+    service.take_commands();
+    service.set_connection(Connection::Off, None);
+    let mut view = relock(&service.view);
+    if matches!(
+        view.pairing,
+        Pairing::Waiting { .. } | Pairing::Confirm { .. }
+    ) {
+        view.pairing = Pairing::Idle;
+    }
+}
+
+/// Reads what arrived, runs the engine and writes its frames.
+fn step(link: &mut Link, engine: &mut Engine, mut ctx: Ctx<'_>) -> Result<()> {
+    for _ in 0..64 {
+        let message = match link.socket.read() {
+            Ok(message) => message,
+            Err(tungstenite::Error::Io(e))
+                if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+            {
+                break;
+            }
+            Err(error) => return Err(anyhow!("Relay connection ended: {error}")),
+        };
+        ctx.now_ms = now_ms();
+        match message {
+            Message::Text(text) => engine.on_text(text.as_str(), &ctx),
+            Message::Binary(bytes) => engine.on_binary(&bytes, &ctx),
+            Message::Close(frame) => {
+                let reason = frame
+                    .map(|f| format!(" ({})", u16::from(f.code)))
+                    .unwrap_or_default();
+                return Err(anyhow!("The relay closed the connection{reason}"));
+            }
+            _ => {}
+        }
+    }
+    ctx.now_ms = now_ms();
+    engine.tick(&ctx);
+    if link.pinged.elapsed() >= PING_EVERY {
+        link.pinged = Instant::now();
+        send(&mut link.socket, Message::text("ping"))?;
+    }
+    for out in engine.take_outbox() {
+        let message = match out {
+            Out::Text(text) => Message::text(text),
+            Out::Binary(bytes) => Message::binary(bytes),
+        };
+        send(&mut link.socket, message)?;
+    }
+    flush(&mut link.socket)
+}
+
+/// A write that would block stays queued in tungstenite for the next flush.
+fn send(socket: &mut Socket, message: Message) -> Result<()> {
+    match socket.send(message) {
+        Ok(()) => Ok(()),
+        Err(tungstenite::Error::Io(e)) if would_block(&e) => Ok(()),
+        Err(error) => Err(anyhow!("Relay write failed: {error}")),
+    }
+}
+
+fn flush(socket: &mut Socket) -> Result<()> {
+    match socket.flush() {
+        Ok(()) => Ok(()),
+        Err(tungstenite::Error::Io(e)) if would_block(&e) => Ok(()),
+        Err(error) => Err(anyhow!("Relay write failed: {error}")),
+    }
+}
+
+fn would_block(error: &std::io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+}
+
+/// Connects to `RELAY/v1/rooms/ROOM/ws`. The relay's challenge arrives as
+/// the first frame and the engine answers it.
+fn open(relay_url: &str, engine: &mut Engine) -> Result<Link> {
+    let url = room_ws_url(relay_url, engine.room_id()).map_err(|e| anyhow!("{e}"))?;
+    let parsed = url::Url::parse(&url)?;
+    let host = parsed
+        .host_str()
+        .context("Relay URL has no host")?
+        .to_owned();
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    let address = (host.as_str(), port)
+        .to_socket_addrs()
+        .context("Cannot resolve the relay host")?
+        .next()
+        .context("Cannot resolve the relay host")?;
+    let tcp =
+        TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).context("Cannot reach the relay")?;
+    tcp.set_read_timeout(Some(CONNECT_TIMEOUT))?;
+    tcp.set_write_timeout(Some(CONNECT_TIMEOUT))?;
+    tcp.set_nodelay(true)?;
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .with_platform_verifier()?
+        .with_no_client_auth();
+    let name = rustls::pki_types::ServerName::try_from(host)?;
+    let tls = rustls::ClientConnection::new(Arc::new(config), name)?;
+    let stream = rustls::StreamOwned::new(tls, tcp);
+    let limits = WebSocketConfig::default()
+        .max_message_size(Some(MAX_FRAME))
+        .max_frame_size(Some(MAX_FRAME));
+    let (socket, _) = tungstenite::client::client_with_config(url.as_str(), stream, Some(limits))
+        .map_err(|error| match error {
+        tungstenite::HandshakeError::Failure(error) => anyhow!("Relay handshake failed: {error}"),
+        tungstenite::HandshakeError::Interrupted(_) => anyhow!("Relay handshake timed out"),
+    })?;
+    socket.get_ref().sock.set_read_timeout(Some(POLL))?;
+    Ok(Link {
+        socket,
+        url: relay_url.to_owned(),
+        pinged: Instant::now(),
+    })
+}

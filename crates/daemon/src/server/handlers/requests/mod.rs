@@ -325,6 +325,12 @@ impl Shared {
             Request::RemoteReply(control) => Ok(Outcome::Reply(Response::RemoteReply(
                 self.remote_reply.control(control)?,
             ))),
+            Request::RemoteRelay(control) => {
+                let options = relock(&self.state).settings.remote_relay.clone();
+                Ok(Outcome::Reply(Response::RemoteRelay(Box::new(
+                    self.remote_relay.control(control, &options)?,
+                ))))
+            }
             _ => bail!("Request requires an attached stream"),
         }
     }

@@ -247,6 +247,7 @@ pub struct Settings {
     pub local_history_file_entries: u32,
     pub ntfy_options: NtfyOptions,
     pub remote_reply: crate::remote_reply::Options,
+    pub remote_relay: crate::remote_relay::Options,
 }
 mod error;
 mod history;

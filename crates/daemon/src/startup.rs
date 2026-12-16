@@ -191,6 +191,7 @@ fn advertise(state: &mut State, catalog: bool) -> Result<()> {
         terminator_core::program_status::CAPABILITY.into(),
         terminator_core::local_history::TURN_CAPABILITY.into(),
         terminator_core::remote_reply::CAPABILITY.into(),
+        terminator_core::remote_relay::CAPABILITY.into(),
     ];
     if catalog {
         state.daemon_build = Some(generations::build_identity(
@@ -262,6 +263,7 @@ pub(crate) fn start_shared(input: StartInput) -> Started {
     let ntfy = ntfy::start(catalog_paths.as_ref().unwrap_or(&paths).data.clone());
     let remote_reply =
         crate::remote_reply::Service::new(&catalog_paths.as_ref().unwrap_or(&paths).data);
+    let remote_relay = crate::relay::Service::new(&catalog_paths.as_ref().unwrap_or(&paths).data);
     let shared = Arc::new(Shared {
         helper,
         catalog_paths,
@@ -286,6 +288,7 @@ pub(crate) fn start_shared(input: StartInput) -> Started {
         local_history,
         turns: Mutex::new(HashMap::new()),
         remote_reply,
+        remote_relay,
     });
     Started {
         shared,

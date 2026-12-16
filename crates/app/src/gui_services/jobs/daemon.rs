@@ -244,6 +244,7 @@ impl Services {
                 }
             }
             Response::RemoteReply(reply) => updates.push(Update::PhonePairing(reply)),
+            Response::RemoteRelay(reply) => updates.push(Update::RelayPairing(reply)),
             Response::CommandBlocks(blocks) => {
                 if let After::CommandBlocks(sid) = after {
                     updates.push(Update::CommandBlocks(sid, blocks));

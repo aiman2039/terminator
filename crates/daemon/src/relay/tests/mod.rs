@@ -1,0 +1,441 @@
+mod fake;
+
+use super::engine::{Ctx, Engine};
+use super::ops::{self, SharedHost};
+use super::store::{Identity, Store};
+use crate::remote_reply::tests::{Capture, runtime, seed};
+use crate::server::{Shared, relock};
+use fake::{FakeRelay, Phone, handshake};
+use std::path::Path;
+use std::sync::Arc;
+use terminator_core::remote_relay::{Control, Options, Pairing};
+use terminator_core::*;
+use terminator_relay_proto::LocalSigner;
+use terminator_relay_proto::app::{DaemonEvent, DaemonMessage, PhoneOp, Response, error_code};
+use terminator_relay_proto::control::DeviceEntry;
+use terminator_relay_proto::keys;
+use terminator_relay_proto::pairing::PairingUrl;
+use terminator_relay_proto::push::{self, PushTarget};
+use terminator_relay_proto::session::PairingProof;
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    shared: Arc<Shared>,
+    typed: Capture,
+}
+
+/// A daemon with one live session whose Codex agent waits for input on
+/// notice `n1` (the phone page fixture).
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::at(dir.path().join("data"));
+    paths.init().unwrap();
+    let helper = crate::helper::Helper::stage(Path::new("/bin/sh"), &paths.data).unwrap();
+    let (store, mut state) = crate::storage::Store::open(&paths).unwrap();
+    seed(&mut state, true);
+    state.settings.remote_relay = options();
+    let shared = crate::startup::start_shared(crate::startup::StartInput {
+        helper,
+        catalog_paths: None,
+        store,
+        state,
+        paths,
+        auth: "fixture".into(),
+    })
+    .shared;
+    let typed = Capture::default();
+    relock(&shared.sessions).insert("s1".into(), runtime(&typed));
+    Fixture {
+        _dir: dir,
+        shared,
+        typed,
+    }
+}
+
+fn options() -> Options {
+    Options {
+        enabled: true,
+        relay_url: "wss://relay.test".into(),
+        include_text: false,
+    }
+}
+
+impl Fixture {
+    fn typed(&self) -> Vec<u8> {
+        self.typed.0.lock().unwrap().clone()
+    }
+
+    fn control(&self, control: Control) -> anyhow::Result<terminator_core::remote_relay::Reply> {
+        self.shared.remote_relay.control(control, &options())
+    }
+
+    fn pairing(&self) -> Pairing {
+        self.shared.remote_relay.status().pairing
+    }
+}
+
+/// `offset_ms` after the wall clock now.
+fn ctx<'a>(f: &'a Fixture, host: &'a SharedHost, offset_ms: u64) -> Ctx<'a> {
+    Ctx {
+        service: &f.shared.remote_relay,
+        host,
+        include_text: false,
+        now_ms: super::now_ms().saturating_add(offset_ms),
+    }
+}
+
+#[test]
+fn identity_key_is_made_once_and_kept_private() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = Identity::load_or_create(dir.path()).unwrap();
+    let again = Identity::load_or_create(dir.path()).unwrap();
+    assert_eq!(first.public_key, again.public_key);
+    assert_eq!(first.room_id, keys::room_id(&first.public_key).unwrap());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir.path().join("relay-identity.key"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}
+
+#[test]
+fn device_changes_raise_the_list_version_and_survive_a_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::load(dir.path());
+    let phone = LocalSigner::generate();
+    let id = store
+        .add(
+            DeviceEntry::new(&phone.public_key_bytes(), "My\niPhone").unwrap(),
+            5,
+            &[7; 32],
+        )
+        .unwrap();
+    assert_eq!(store.list().version, 1);
+    store.set_apns(&id, "abcd").unwrap();
+    assert_eq!(store.next_seq(&id).unwrap(), 1);
+    let mut store = Store::load(dir.path());
+    assert_eq!(store.list().devices[0].name, "MyiPhone");
+    assert!(store.views(&[]).first().unwrap().push);
+    assert_eq!(store.next_seq(&id).unwrap(), 2, "seq is never reused");
+    assert!(store.revoke(&id).unwrap());
+    assert!(!store.revoke(&id).unwrap());
+    assert_eq!(store.list().version, 2);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir.path().join("relay-devices.json"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    std::fs::write(dir.path().join("relay-devices.json"), b"{damaged").unwrap();
+    assert!(Store::load(dir.path()).list().devices.is_empty());
+}
+
+#[test]
+fn a_reply_is_typed_without_enter_and_a_stale_reply_types_nothing() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let stale = PhoneOp::Reply {
+        notice: "n1".into(),
+        state: "waiting_permission".into(),
+        text: "yes".into(),
+    };
+    let answer = ops::answer(&host, 1, stale, false);
+    assert_eq!(answer.error.as_deref(), Some(error_code::STALE));
+    assert!(f.typed().is_empty());
+    let unknown = PhoneOp::Peek {
+        notice: "other".into(),
+    };
+    let answer = ops::answer(&host, 2, unknown, false);
+    assert_eq!(answer.error.as_deref(), Some(error_code::NOT_FOUND));
+    let reply = PhoneOp::Reply {
+        notice: "n1".into(),
+        state: "waiting_input".into(),
+        text: "yes please".into(),
+    };
+    assert!(ops::answer(&host, 3, reply, false).ok);
+    assert_eq!(f.typed(), b"yes please");
+}
+
+#[test]
+fn notice_text_is_listed_only_with_the_opt_in() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let hidden = ops::answer(&host, 1, PhoneOp::List, false).items.unwrap();
+    assert_eq!(hidden[0].state, "waiting_input");
+    assert_eq!(hidden[0].text, None);
+    let shown = ops::answer(&host, 2, PhoneOp::List, true).items.unwrap();
+    assert_eq!(shown[0].text.as_deref(), Some("private question"));
+}
+
+#[test]
+fn pairing_needs_the_qr_secret_and_the_same_code_before_approve() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let identity = f.shared.remote_relay.identity().unwrap();
+    let mut engine = Engine::new(Arc::clone(&identity));
+    let mut relay = FakeRelay::new(&identity.public_key);
+    relay.daemon_connects();
+    relay.pump(&mut engine, &ctx(&f, &host, 0));
+    assert!(engine.ready());
+
+    let url = f.control(Control::Pair).unwrap().pairing_url.unwrap();
+    let qr = PairingUrl::parse(url.expose()).unwrap();
+    assert_eq!(qr.room_id, relay.room());
+    let c = ctx(&f, &host, 0);
+    engine.tick(&c);
+    relay.pump(&mut engine, &c);
+    assert!(relay.slot.is_open());
+
+    let phone_key = LocalSigner::generate();
+    let conn = relay.connect_pairing(&qr.secret.token().unwrap()).unwrap();
+    let proof = PairingProof {
+        secret: &qr.secret,
+        device_name: "Test iPhone",
+    };
+    let mut phone = handshake(
+        &mut relay,
+        (&mut engine, &c),
+        (conn, &phone_key),
+        Some(proof),
+    )
+    .unwrap();
+    let Pairing::Confirm { name, sas, .. } = f.pairing() else {
+        panic!("no code shown: {:?}", f.pairing());
+    };
+    assert_eq!((name.as_str(), &sas), ("Test iPhone", &phone.sas));
+    // A pairing session gets no operations before Approve.
+    assert!(
+        phone
+            .ask(&mut relay, (&mut engine, &c), PhoneOp::List)
+            .is_empty()
+    );
+    assert!(relay.devices.devices.is_empty());
+    assert!(
+        f.control(Control::Approve {
+            code: "000000x".into()
+        })
+        .is_err()
+    );
+
+    f.control(Control::Approve { code: sas }).unwrap();
+    engine.tick(&c);
+    relay.pump(&mut engine, &c);
+    assert_eq!(
+        f.pairing(),
+        Pairing::Done {
+            name: "Test iPhone".into()
+        }
+    );
+    assert_eq!(relay.devices.devices.len(), 1);
+    assert!(!relay.slot.is_open());
+    let paired = phone.messages(&mut relay);
+    assert!(matches!(
+        paired.as_slice(),
+        [DaemonMessage::Event(DaemonEvent::Paired { .. })]
+    ));
+    assert_eq!(f.shared.remote_relay.status().devices.len(), 1);
+}
+
+#[test]
+fn a_wrong_qr_secret_or_cancel_ends_pairing_without_a_device() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let identity = f.shared.remote_relay.identity().unwrap();
+    let mut engine = Engine::new(Arc::clone(&identity));
+    let mut relay = FakeRelay::new(&identity.public_key);
+    let c = ctx(&f, &host, 0);
+    relay.daemon_connects();
+    relay.pump(&mut engine, &c);
+
+    let url = f.control(Control::Pair).unwrap().pairing_url.unwrap();
+    let qr = PairingUrl::parse(url.expose()).unwrap();
+    engine.tick(&c);
+    relay.pump(&mut engine, &c);
+    let conn = relay.connect_pairing(&qr.secret.token().unwrap()).unwrap();
+    let wrong = terminator_relay_proto::pairing::PairingSecret::generate();
+    let proof = PairingProof {
+        secret: &wrong,
+        device_name: "Intruder",
+    };
+    handshake(
+        &mut relay,
+        (&mut engine, &c),
+        (conn, &LocalSigner::generate()),
+        Some(proof),
+    );
+    assert!(matches!(f.pairing(), Pairing::Failed { .. }));
+    assert!(relay.devices.devices.is_empty());
+
+    let url = f.control(Control::Pair).unwrap().pairing_url.unwrap();
+    let qr = PairingUrl::parse(url.expose()).unwrap();
+    engine.tick(&c);
+    relay.pump(&mut engine, &c);
+    let conn = relay.connect_pairing(&qr.secret.token().unwrap()).unwrap();
+    let proof = PairingProof {
+        secret: &qr.secret,
+        device_name: "iPhone",
+    };
+    let mut phone = handshake(
+        &mut relay,
+        (&mut engine, &c),
+        (conn, &LocalSigner::generate()),
+        Some(proof),
+    )
+    .unwrap();
+    f.control(Control::Cancel).unwrap();
+    engine.tick(&c);
+    relay.pump(&mut engine, &c);
+    assert!(matches!(
+        phone.messages(&mut relay).as_slice(),
+        [DaemonMessage::Event(DaemonEvent::PairingRejected)]
+    ));
+    assert!(relay.devices.devices.is_empty());
+
+    // The slot closes by itself after 10 minutes.
+    f.control(Control::Pair).unwrap();
+    engine.tick(&c);
+    relay.pump(&mut engine, &c);
+    assert!(relay.slot.is_open());
+    let late = ctx(&f, &host, 11 * 60 * 1000);
+    engine.tick(&late);
+    relay.pump(&mut engine, &late);
+    assert!(!relay.slot.is_open());
+    assert!(matches!(f.pairing(), Pairing::Failed { .. }));
+}
+
+/// Pairs one phone and connects it again as a paired device.
+fn paired_phone(
+    f: &Fixture,
+    host: &SharedHost,
+    (engine, relay): (&mut Engine, &mut FakeRelay),
+    key: &LocalSigner,
+) -> Phone {
+    let c = ctx(f, host, 0);
+    relay.daemon_connects();
+    relay.pump(engine, &c);
+    let url = f.control(Control::Pair).unwrap().pairing_url.unwrap();
+    let qr = PairingUrl::parse(url.expose()).unwrap();
+    engine.tick(&c);
+    relay.pump(engine, &c);
+    let conn = relay.connect_pairing(&qr.secret.token().unwrap()).unwrap();
+    let proof = PairingProof {
+        secret: &qr.secret,
+        device_name: "iPhone",
+    };
+    let phone = handshake(relay, (engine, &c), (conn, key), Some(proof)).unwrap();
+    f.control(Control::Approve { code: phone.sas }).unwrap();
+    engine.tick(&c);
+    relay.pump(engine, &c);
+    let conn = relay.connect_device(key).unwrap();
+    handshake(relay, (engine, &c), (conn, key), None).unwrap()
+}
+
+#[test]
+fn a_paired_iphone_lists_replies_dismisses_gets_pushes_and_revoke_kicks_it() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let identity = f.shared.remote_relay.identity().unwrap();
+    let mut engine = Engine::new(Arc::clone(&identity));
+    let mut relay = FakeRelay::new(&identity.public_key);
+    let key = LocalSigner::generate();
+    let mut phone = paired_phone(&f, &host, (&mut engine, &mut relay), &key);
+    let c = ctx(&f, &host, 0);
+
+    let first = phone.messages(&mut relay);
+    assert!(
+        matches!(first.as_slice(), [DaemonMessage::Event(DaemonEvent::Notices { items })] if items[0].id == "n1")
+    );
+    let reply = |text: &str, state: &str| PhoneOp::Reply {
+        notice: "n1".into(),
+        state: state.into(),
+        text: text.into(),
+    };
+    let answer = phone.ask(
+        &mut relay,
+        (&mut engine, &c),
+        reply("ok\r\n", "waiting_input"),
+    );
+    assert!(matches!(
+        answer.as_slice(),
+        [DaemonMessage::Response(Response { ok: true, .. })]
+    ));
+    assert_eq!(f.typed(), b"ok", "typed without Enter");
+    let answer = phone.ask(
+        &mut relay,
+        (&mut engine, &c),
+        reply("no", "waiting_permission"),
+    );
+    assert!(matches!(
+        answer.as_slice(),
+        [DaemonMessage::Response(Response { error: Some(e), .. })] if e == error_code::STALE
+    ));
+    assert_eq!(f.typed(), b"ok");
+
+    let token = PhoneOp::Apns {
+        token: "aabbcc".into(),
+    };
+    phone.ask(&mut relay, (&mut engine, &c), token);
+    let tick = ctx(&f, &host, 10_000);
+    engine.tick(&tick);
+    relay.pump(&mut engine, &tick);
+    phone.messages(&mut relay);
+    let first = relock(&f.shared.state).notifications[0].clone();
+    relock(&f.shared.state).notifications.push(Notification {
+        id: "n2".into(),
+        created: 2,
+        ..first
+    });
+    let tick = ctx(&f, &host, 20_000);
+    engine.tick(&tick);
+    relay.pump(&mut engine, &tick);
+    assert!(matches!(
+        phone.messages(&mut relay).as_slice(),
+        [DaemonMessage::Event(DaemonEvent::Notices { items })] if items.len() == 2
+    ));
+    let [pushed] = relay.pushes.as_slice() else {
+        panic!("one push expected: {:?}", relay.pushes);
+    };
+    let device = keys::device_id(&key.public_key_bytes()).unwrap();
+    let stored = relock(&f.shared.remote_relay.store)
+        .find(&device)
+        .unwrap()
+        .clone();
+    let push_key = keys::unb64_array::<32>(&stored.push_key).unwrap();
+    let target = PushTarget {
+        key: &push_key,
+        room_id: relay.room(),
+        device_id: &device,
+    };
+    let (seq, alert) = push::open(target, &pushed.payload).unwrap();
+    assert_eq!((seq, alert.notice.as_str(), alert.body), (1, "n2", None));
+
+    let answer = phone.ask(
+        &mut relay,
+        (&mut engine, &c),
+        PhoneOp::Dismiss {
+            notice: "n1".into(),
+        },
+    );
+    assert!(matches!(
+        answer.as_slice(),
+        [DaemonMessage::Response(Response { ok: true, .. })]
+    ));
+    assert!(relock(&f.shared.state).notifications[0].dismissed);
+
+    f.control(Control::Revoke { id: device }).unwrap();
+    engine.tick(&tick);
+    relay.pump(&mut engine, &tick);
+    assert!(
+        !relay.conns[phone.conn].open,
+        "the relay closed the revoked socket"
+    );
+    assert!(relay.devices.devices.is_empty());
+    assert!(relay.connect_device(&key).is_none());
+}

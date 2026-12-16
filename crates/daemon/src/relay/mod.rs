@@ -1,0 +1,180 @@
+//! iPhone app over a relay (`remote-relay-v1`, `docs/PHONE_RELAY.md`).
+//!
+//! Off by default. When Settings turn it on, a worker keeps one outbound WSS
+//! connection to the relay as the room's daemon. The relay passes opaque
+//! bytes; each phone runs a Noise session with the daemon, and the phone
+//! operations use the same allowlist as the loopback phone page. Pairing
+//! needs the QR secret, the same 6-digit code on both sides and an explicit
+//! Approve here.
+mod engine;
+mod ops;
+mod socket;
+mod store;
+#[cfg(test)]
+mod tests;
+
+use anyhow::{Context, Result, ensure};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
+use terminator_core::remote_relay::{Connection, Control, Options, Pairing, Reply, Secret, Status};
+use terminator_relay_proto::control::MAX_PAIRING_AHEAD_MS;
+use terminator_relay_proto::keys;
+use terminator_relay_proto::pairing::{PairingSecret, PairingUrl};
+
+use crate::server::{Shared, relock};
+use store::{Identity, Store};
+
+/// A slot closes a little before the relay's 10-minute bound.
+const PAIRING_MS: u64 = MAX_PAIRING_AHEAD_MS.saturating_sub(5_000);
+
+/// Requests for the worker that owns the relay session.
+pub(crate) enum Command {
+    Pair {
+        secret: PairingSecret,
+        expires_ms: u64,
+    },
+    /// `code` is the 6-digit code the desktop showed.
+    Approve {
+        code: String,
+    },
+    Cancel,
+}
+
+/// What the GUI sees: connection, pairing and online devices.
+#[derive(Default)]
+pub(crate) struct View {
+    pub(crate) connection: Connection,
+    pub(crate) error: Option<String>,
+    pub(crate) pairing: Pairing,
+    pub(crate) online: Vec<String>,
+}
+
+/// Relay state shared by IPC and the worker.
+pub(crate) struct Service {
+    data: PathBuf,
+    identity: Mutex<Option<Arc<Identity>>>,
+    pub(crate) store: Mutex<Store>,
+    pub(crate) view: Mutex<View>,
+    commands: Mutex<Vec<Command>>,
+}
+
+impl Service {
+    /// `data` is the shared data directory: the identity and paired
+    /// devices outlive a daemon generation.
+    pub(crate) fn new(data: &Path) -> Self {
+        Self {
+            data: data.to_path_buf(),
+            identity: Mutex::new(None),
+            store: Mutex::new(Store::load(data)),
+            view: Mutex::new(View::default()),
+            commands: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The identity key, made on first use.
+    pub(crate) fn identity(&self) -> Result<Arc<Identity>> {
+        let mut slot = relock(&self.identity);
+        if let Some(identity) = slot.as_ref() {
+            return Ok(Arc::clone(identity));
+        }
+        let identity = Arc::new(Identity::load_or_create(&self.data)?);
+        *slot = Some(Arc::clone(&identity));
+        Ok(identity)
+    }
+
+    /// Answers a GUI or CLI request. It only queues work for the worker and
+    /// never waits on the socket.
+    pub(crate) fn control(&self, control: Control, options: &Options) -> Result<Reply> {
+        let mut pairing_url = None;
+        match control {
+            Control::Status => {}
+            Control::Pair => {
+                ensure!(options.enabled, "Turn on the iPhone app first");
+                let identity = self.identity()?;
+                let secret = PairingSecret::generate();
+                let now_ms = now_ms();
+                let expires_ms = now_ms.saturating_add(PAIRING_MS);
+                let url = PairingUrl {
+                    relay: options.relay_url.clone(),
+                    room_id: identity.room_id.clone(),
+                    secret: secret.clone(),
+                    fingerprint: keys::fingerprint(&identity.public_key),
+                };
+                pairing_url = Some(Secret::new(url.to_url()));
+                self.queue(Command::Pair { secret, expires_ms });
+                relock(&self.view).pairing = Pairing::Waiting {
+                    expires: expires_ms / 1000,
+                };
+            }
+            Control::Approve { code } => {
+                let waiting = matches!(&relock(&self.view).pairing, Pairing::Confirm { sas, .. } if *sas == code);
+                ensure!(waiting, "No iPhone waits for approval with this code");
+                self.queue(Command::Approve { code });
+            }
+            Control::Cancel => {
+                self.queue(Command::Cancel);
+                relock(&self.view).pairing = Pairing::Idle;
+            }
+            Control::Revoke { id } => {
+                let removed = relock(&self.store).revoke(&id)?;
+                ensure!(removed, "No paired iPhone with this ID");
+            }
+        }
+        Ok(Reply {
+            status: self.status(),
+            pairing_url,
+        })
+    }
+
+    fn queue(&self, command: Command) {
+        relock(&self.commands).push(command);
+    }
+
+    pub(crate) fn take_commands(&self) -> Vec<Command> {
+        std::mem::take(&mut *relock(&self.commands))
+    }
+
+    pub(crate) fn set_connection(&self, connection: Connection, error: Option<String>) {
+        let mut view = relock(&self.view);
+        view.connection = connection;
+        if error.is_some() || connection == Connection::Connected {
+            view.error = error;
+        }
+        if connection != Connection::Connected {
+            view.online.clear();
+        }
+    }
+
+    pub(crate) fn status(&self) -> Status {
+        let (connection, error, pairing, online) = {
+            let view = relock(&self.view);
+            (
+                view.connection,
+                view.error.clone(),
+                view.pairing.clone(),
+                view.online.clone(),
+            )
+        };
+        Status {
+            connection,
+            error,
+            pairing,
+            devices: relock(&self.store).views(&online),
+        }
+    }
+}
+
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or_default()
+}
+
+/// Starts the worker that follows `Settings::remote_relay`.
+pub(crate) fn start(shared: Weak<Shared>) {
+    let _ = std::thread::Builder::new()
+        .name("remote-relay".into())
+        .spawn(move || socket::run(&shared))
+        .context("relay worker");
+}

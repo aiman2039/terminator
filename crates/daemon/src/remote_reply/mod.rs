@@ -4,11 +4,11 @@
 //! `127.0.0.1` only; the user reaches it through their own tunnel. The
 //! worker starts and stops the listener as settings change, without
 //! touching sessions. Requests need a paired device's bearer token.
-mod api;
+pub(crate) mod api;
 mod http;
 mod pairing;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use anyhow::Result;
 use std::{

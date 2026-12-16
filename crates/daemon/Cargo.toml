@@ -9,6 +9,7 @@ license.workspace = true
 terminator-core.workspace = true
 terminator-sys.workspace = true
 terminator-git.workspace = true
+terminator-relay-proto.workspace = true
 anyhow.workspace = true
 uuid.workspace = true
 serde.workspace = true
@@ -39,6 +40,9 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 axum = { version = "0.8.9", default-features = false, features = ["tokio", "http1", "json"] }
 subtle = "2.6"
 getrandom = "0.3"
+# iPhone app relay client (relay/): one blocking WSS socket over rustls.
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+url = "2"
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.4"
