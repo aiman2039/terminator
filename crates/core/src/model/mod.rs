@@ -112,6 +112,8 @@ pub struct HookEvent {
     /// Model and mode the agent reported in this hook (`agent-usage-v1`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<crate::agent_workflow::AgentUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<crate::remote_relay::PromptSignal>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resume {

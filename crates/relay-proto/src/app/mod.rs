@@ -2,7 +2,9 @@
 //!
 //! Allowlist only: list, peek, reply (one line, at most 2 KiB, control
 //! characters removed, typed without Enter, bound to notice id and state),
-//! dismiss, snooze, APNs token. No attach, spawn, shutdown or Enter.
+//! dismiss, snooze, APNs token, and allow or deny of one permission prompt
+//! (`permission-reply-v1`: one fixed key, bound to the notice and the hook
+//! event). No attach, spawn, shutdown or Enter.
 
 use crate::control::validate_apns_token;
 use crate::{Error, Result};
@@ -21,7 +23,12 @@ pub mod error_code {
     pub const NOT_FOUND: &str = "not_found";
     pub const INVALID: &str = "invalid";
     pub const UNSUPPORTED: &str = "unsupported";
+    /// Allow or deny for an agent without a known key map; nothing typed.
+    pub const UNSUPPORTED_AGENT: &str = "unsupported_agent";
 }
+
+/// The daemon answers `allow` and `deny` (sent in the `notices` event).
+pub const PERMISSION_REPLY: &str = "permission-reply-v1";
 
 /// Phone → daemon request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +61,16 @@ pub enum PhoneOp {
     Apns {
         token: String,
     },
+    /// Allow once: bound to the notice and the hook event the phone showed.
+    Allow {
+        notice: String,
+        event_seq: u64,
+    },
+    /// Deny: bound like `Allow`.
+    Deny {
+        notice: String,
+        event_seq: u64,
+    },
 }
 
 /// Removes control characters (newlines included); refuses an empty or
@@ -81,7 +98,10 @@ impl PhoneRequest {
     pub fn validated(mut self) -> Result<Self> {
         match &mut self.op {
             PhoneOp::List => {}
-            PhoneOp::Peek { notice } | PhoneOp::Dismiss { notice } => {
+            PhoneOp::Peek { notice }
+            | PhoneOp::Dismiss { notice }
+            | PhoneOp::Allow { notice, .. }
+            | PhoneOp::Deny { notice, .. } => {
                 check_field(notice, MAX_NOTICE_ID, "notice")?;
             }
             PhoneOp::Reply {
@@ -130,6 +150,22 @@ pub struct NoticeItem {
     pub created_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// The one open permission prompt of this notice, from hook input only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission: Option<Permission>,
+}
+
+/// A permission prompt the phone may answer with Allow once or Deny.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Permission {
+    /// The tool name the agent reported (may be empty).
+    #[serde(default)]
+    pub tool: String,
+    /// A short line from the tool input: a command, a file or a URL.
+    #[serde(default)]
+    pub summary: String,
+    /// The hook event that opened the prompt; `allow`/`deny` echo it.
+    pub event_seq: u64,
 }
 
 /// `{"id":N,"ok":true,…}` or `{"id":N,"ok":false,"error":"stale"|…}`.
@@ -145,6 +181,9 @@ pub struct Response {
     /// `peek` result: read-only screen text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<String>,
+    /// `list` result: capabilities, as in the `notices` event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Vec<String>>,
 }
 
 impl Response {
@@ -155,6 +194,7 @@ impl Response {
             error: None,
             items: None,
             screen: None,
+            capabilities: None,
         }
     }
 
@@ -172,7 +212,12 @@ impl Response {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum DaemonEvent {
     /// The notice list changed.
-    Notices { items: Vec<NoticeItem> },
+    Notices {
+        items: Vec<NoticeItem>,
+        /// Capabilities of the daemon, such as [`PERMISSION_REPLY`].
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        capabilities: Vec<String>,
+    },
     /// Sent once after Approve: this device's push key (base64url, 32 bytes).
     Paired { push_key: String },
     /// Sent when the desktop rejects or cancels pairing.

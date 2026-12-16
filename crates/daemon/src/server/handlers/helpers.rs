@@ -13,7 +13,29 @@ use super::archived::ArchivedOwner;
 use crate::storage;
 
 impl Shared {
+    /// Client input (GUI, ctl, phone reply, broadcast): the one entry point.
+    /// It marks the session so a phone permission answer that the hook
+    /// event preceded is refused.
     pub(crate) fn forward_input(&self, runtime: &Arc<Mutex<Runtime>>, bytes: &[u8]) -> Result<()> {
+        let writer = {
+            let _operation = relock(&self.terminal_operations);
+            let tick = relock(&self.remote_relay.gate).next_tick();
+            let mut runtime = relock(runtime);
+            ensure!(!runtime.ended && !runtime.closing, "Session is closing");
+            runtime.last_input = tick;
+            runtime.inputs_in_flight = runtime.inputs_in_flight.saturating_add(1);
+            Arc::clone(&runtime.writer)
+        };
+        self.write_reserved(runtime, &writer, bytes)
+    }
+
+    /// Terminal query replies (DA/DSR/OSC) the daemon writes for the
+    /// program: not client input, so they leave the input mark alone.
+    pub(crate) fn forward_terminal_reply(
+        &self,
+        runtime: &Arc<Mutex<Runtime>>,
+        bytes: &[u8],
+    ) -> Result<()> {
         let writer = {
             let _operation = relock(&self.terminal_operations);
             let mut runtime = relock(runtime);
@@ -21,10 +43,21 @@ impl Shared {
             runtime.inputs_in_flight = runtime.inputs_in_flight.saturating_add(1);
             Arc::clone(&runtime.writer)
         };
+        self.write_reserved(runtime, &writer, bytes)
+    }
+
+    /// Writes for a caller that already counted itself in
+    /// `inputs_in_flight`, then ends that count.
+    pub(crate) fn write_reserved(
+        &self,
+        runtime: &Arc<Mutex<Runtime>>,
+        writer: &Arc<Mutex<Box<dyn Write + Send>>>,
+        bytes: &[u8],
+    ) -> Result<()> {
         // A full PTY input buffer must not block other panes or Stop.
         // In-flight input makes idle-close ineligible until it finishes.
         let result = {
-            let mut writer = relock(&writer);
+            let mut writer = relock(writer);
             writer.write_all(bytes).and_then(|()| writer.flush())
         };
         {

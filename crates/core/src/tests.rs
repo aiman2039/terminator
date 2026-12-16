@@ -137,6 +137,7 @@ pub(crate) fn event(n: u64, state: AgentState) -> HookEvent {
         resume: None,
         process: None,
         usage: None,
+        prompt: None,
     }
 }
 
@@ -268,6 +269,18 @@ fn focus_under_on_resolve_leaves_the_notice_pending() {
     s.focus("s");
     let n = &s.notifications[0];
     assert!(!n.dismissed && !n.read && !n.resolved);
+}
+
+#[test]
+fn an_interrupt_resolves_the_runs_open_prompt() {
+    let mut s = setup();
+    s.apply_hook(event(1, AgentState::WaitingPermission))
+        .unwrap()
+        .unwrap();
+    let mut interrupt = event(2, AgentState::Unknown);
+    interrupt.prompt = Some(crate::remote_relay::PromptSignal::ClearAll);
+    s.apply_hook(interrupt).unwrap();
+    assert!(s.notifications[0].resolved);
 }
 
 fn invocation(n: u64, invocation: &str, state: AgentState) -> HookEvent {

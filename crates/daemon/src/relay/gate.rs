@@ -1,0 +1,176 @@
+//! Open permission prompts per agent run, from hook events only
+//! (`permission-reply-v1`). Memory only: a restarted daemon knows no prompt,
+//! so the phone gets no Allow until the next `PermissionRequest`.
+//!
+//! The iPhone may answer a prompt only when all of these hold: exactly one
+//! prompt is open for the run, it is the one the phone showed (`event_seq`),
+//! no hook event of that run came after it, no PTY input of the session came
+//! after it, and the notice was not answered from a phone before.
+use std::collections::{HashMap, VecDeque};
+use terminator_core::AgentState;
+use terminator_core::remote_relay::PromptSignal;
+use terminator_relay_proto::app::Permission;
+
+/// Notices answered from a phone, kept for the one-use rule.
+const USED: usize = 256;
+/// Agent runs kept; runs with no open prompt go first.
+const RUNS: usize = 512;
+
+/// Why the gate refused.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Closed {
+    /// Answered before, a newer event, input since, or not exactly one open.
+    Stale,
+}
+
+#[derive(Clone, Debug)]
+struct Open {
+    key: String,
+    tool: String,
+    summary: String,
+    seq: u64,
+}
+
+#[derive(Default, Debug)]
+struct Run {
+    /// Tick of the newest hook event of this run that counts.
+    last: u64,
+    open: Vec<Open>,
+}
+
+/// One hook event as the gate sees it.
+pub(crate) struct HookMark<'a> {
+    pub session: &'a str,
+    pub invocation: &'a str,
+    pub state: AgentState,
+    pub signal: Option<&'a PromptSignal>,
+    /// False for a spooled event older than the phone limit: it never opens
+    /// a prompt the phone may answer.
+    pub fresh: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Gate {
+    /// One clock for hook events and PTY input, so their order is known.
+    tick: u64,
+    runs: HashMap<(String, String), Run>,
+    used: VecDeque<String>,
+}
+
+impl Gate {
+    pub(crate) fn next_tick(&mut self) -> u64 {
+        self.tick = self.tick.saturating_add(1);
+        self.tick
+    }
+
+    /// Records one applied hook event. A reminder changes nothing.
+    pub(crate) fn on_hook(&mut self, mark: &HookMark<'_>) {
+        if mark.signal == Some(&PromptSignal::Reminder) {
+            return;
+        }
+        let tick = self.next_tick();
+        let run = self
+            .runs
+            .entry((mark.session.to_owned(), mark.invocation.to_owned()))
+            .or_default();
+        run.last = tick;
+        match mark.signal {
+            Some(PromptSignal::Open { key, tool, summary }) if mark.fresh => run.open.push(Open {
+                key: key.clone(),
+                tool: tool.clone(),
+                summary: summary.clone(),
+                seq: tick,
+            }),
+            Some(PromptSignal::Close { key }) => {
+                if let Some(i) = run.open.iter().position(|o| o.key == *key) {
+                    run.open.remove(i);
+                }
+            }
+            Some(PromptSignal::ClearAll) => run.open.clear(),
+            _ => {}
+        }
+        if matches!(
+            mark.state,
+            AgentState::Completed | AgentState::Failed | AgentState::Stopped
+        ) {
+            run.open.clear();
+        }
+        self.trim();
+    }
+
+    fn trim(&mut self) {
+        if self.runs.len() <= RUNS {
+            return;
+        }
+        self.runs.retain(|_, run| !run.open.is_empty());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_keys(&self, session: &str, invocation: &str) -> Vec<String> {
+        self.runs
+            .get(&(session.to_owned(), invocation.to_owned()))
+            .map(|run| run.open.iter().map(|o| o.key.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    fn single(&self, session: &str, invocation: &str) -> Option<(&Run, &Open)> {
+        let run = self
+            .runs
+            .get(&(session.to_owned(), invocation.to_owned()))?;
+        match run.open.as_slice() {
+            [open] => Some((run, open)),
+            _ => None,
+        }
+    }
+
+    /// The prompt the phone may show for `notice`, if it may answer it now.
+    pub(crate) fn permission(
+        &self,
+        notice: &str,
+        (session, invocation): (&str, &str),
+        last_input: u64,
+    ) -> Option<Permission> {
+        let (run, open) = self.single(session, invocation)?;
+        let answerable =
+            run.last == open.seq && last_input < open.seq && !self.used.iter().any(|n| n == notice);
+        answerable.then(|| Permission {
+            tool: open.tool.clone(),
+            summary: open.summary.clone(),
+            event_seq: open.seq,
+        })
+    }
+
+    /// Checks every rule and, when they hold, uses the notice and closes the
+    /// prompt; the caller then sends the key. `seen` is the phone's
+    /// `event_seq` and the session's last input tick.
+    pub(crate) fn take(
+        &mut self,
+        notice: &str,
+        run: (&str, &str),
+        (event_seq, last_input): (u64, u64),
+    ) -> Result<(), Closed> {
+        let shown = self
+            .permission(notice, run, last_input)
+            .ok_or(Closed::Stale)?;
+        if shown.event_seq != event_seq {
+            return Err(Closed::Stale);
+        }
+        if let Some(entry) = self.runs.get_mut(&(run.0.to_owned(), run.1.to_owned())) {
+            entry.open.clear();
+        }
+        self.used.push_back(notice.to_owned());
+        while self.used.len() > USED {
+            self.used.pop_front();
+        }
+        Ok(())
+    }
+}
+
+/// The fixed keys at the permission prompt: allow once, deny. Tested with
+/// Claude Code 2.x and Codex 0.177. Never Enter, never "always allow".
+pub(crate) fn key_for(agent: &str, allow: bool) -> Option<&'static [u8]> {
+    match agent {
+        "claude" | "codex" => Some(if allow { b"1" } else { b"\x1b" }),
+        _ => None,
+    }
+}

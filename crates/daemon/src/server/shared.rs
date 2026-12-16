@@ -41,6 +41,9 @@ pub(crate) struct Runtime {
     pub(crate) commands: crate::commands::Commands,
     /// Caps OSC strings fed to `parser` and `commands`.
     pub(crate) osc_limit: crate::terminal_events::osc_limit::OscLimit,
+    /// Gate tick of the newest client input (GUI, ctl, phone, broadcast);
+    /// terminal query replies do not count (`permission-reply-v1`).
+    pub(crate) last_input: u64,
 }
 impl Runtime {
     /// The child is still ours to signal: not reaped and not ended. Between

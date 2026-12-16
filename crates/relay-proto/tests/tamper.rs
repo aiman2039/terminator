@@ -298,3 +298,56 @@ fn daemon_messages_have_the_app_shapes() {
     let stop = br#"{"id":5,"op":"apns","token":""}"#;
     assert!(PhoneRequest::decode(stop).is_ok());
 }
+
+#[test]
+fn allow_and_deny_carry_the_notice_and_event_seq() {
+    use terminator_relay_proto::app::{DaemonEvent, DaemonMessage, NoticeItem, Permission};
+    let allow = PhoneRequest {
+        id: 3,
+        op: PhoneOp::Allow {
+            notice: "n".into(),
+            event_seq: 7,
+        },
+    };
+    assert_eq!(
+        allow.encode().unwrap(),
+        br#"{"id":3,"op":"allow","notice":"n","event_seq":7}"#
+    );
+    let deny = br#"{"id":4,"op":"deny","notice":"n","event_seq":7}"#;
+    assert_eq!(
+        PhoneRequest::decode(deny).unwrap().op,
+        PhoneOp::Deny {
+            notice: "n".into(),
+            event_seq: 7
+        }
+    );
+    assert!(PhoneRequest::decode(br#"{"id":1,"op":"allow","notice":""}"#).is_err());
+    assert!(PhoneRequest::decode(br#"{"id":1,"op":"allow","notice":"n"}"#).is_err());
+    let item = NoticeItem {
+        id: "n".into(),
+        agent: "claude".into(),
+        project: "p".into(),
+        state: "waiting_permission".into(),
+        created_ms: 0,
+        text: None,
+        permission: Some(Permission {
+            tool: "Bash".into(),
+            summary: "ls".into(),
+            event_seq: 7,
+        }),
+    };
+    let event = DaemonMessage::Event(DaemonEvent::Notices {
+        items: vec![item],
+        capabilities: vec!["permission-reply-v1".into()],
+    });
+    let json: serde_json::Value = serde_json::from_slice(&event.encode().unwrap()).unwrap();
+    assert_eq!(
+        json["items"][0]["permission"],
+        serde_json::json!({"tool":"Bash","summary":"ls","event_seq":7})
+    );
+    assert_eq!(json["capabilities"][0], "permission-reply-v1");
+    assert_eq!(
+        DaemonMessage::decode(&event.encode().unwrap()).unwrap(),
+        event
+    );
+}

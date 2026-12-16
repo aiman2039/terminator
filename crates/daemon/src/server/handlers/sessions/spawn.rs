@@ -101,6 +101,7 @@ impl Shared {
             shell_executable,
             commands: crate::commands::Commands::default(),
             osc_limit: Default::default(),
+            last_input: 0,
         }));
         Ok(Spawned {
             child,

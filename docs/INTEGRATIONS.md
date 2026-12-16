@@ -62,6 +62,29 @@ status-line command runs; that command's output passes through unchanged.
 Failures are silent. Older daemons reject the unknown request, so nothing
 changes there. Without the status-line source, only hook input is used.
 
+Permission prompts (`permission-reply-v1`, used by the iPhone app, see
+`docs/PHONE_RELAY.md`): the normalizer adds a `prompt` signal to hook events,
+made in the hook helper from the agent's own hook input. `PermissionRequest`
+opens a prompt with the tool name, a one-line summary of the tool input
+(command, file path, URL…, at most 160 characters) and a key (SHA-256 of tool
+name and input; the raw input never leaves the helper). `PostToolUse` and
+`PostToolUseFailure` close the prompt with the same key; `Stop`, `StopFailure`,
+`UserPromptSubmit`, `Interrupt` and `SessionEnd` close all. Claude Code's
+`Notification` with `permission_prompt` comes about 6 s after the prompt and is
+only a reminder: it never opens a prompt. Claude Code now also installs
+`PostToolUseFailure` (Repair adds it). Codex `Interrupt` resolves the run's
+open notices. The hook still prints no permission decision.
+
+Delivery: a `PermissionRequest` hook sends its event and exits without waiting
+for the daemon's reply, so the agent shows its prompt at once. When no daemon
+answers, the helper appends the event to `$data/hook-spool/events.jsonl`
+(folder 0700, file 0600, file lock, at most 256 events and 1 MiB, oldest
+dropped, events over 1 hour dropped). The daemon takes spooled events at start
+and before each new hook event, in order, with the terminal's token checked as
+for a live hook. An event for a session it does not own stays; an event older
+than the agent's last update changes nothing; a spooled `PermissionRequest`
+older than 60 s updates lifecycle but never offers a phone Allow.
+
 These are capability targets, not an assertion that all providers report identical lifecycle events. A missing callback cannot reliably be replaced with “the terminal was silent.” In particular, failures and clarification prompts are only reported when the integration receives an appropriate event. CLI upgrades may change their configuration or payloads.
 
 Installers add/remove only managed command entries (or the app's own OpenCode plugin), retain unrelated configuration, and create a backup before mutation. No credentials or account setup are modified. Installation does not launch a provider.

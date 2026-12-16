@@ -7,6 +7,7 @@
 //! needs the QR secret, the same 6-digit code on both sides and an explicit
 //! Approve here.
 mod engine;
+pub(crate) mod gate;
 mod ops;
 mod socket;
 mod store;
@@ -56,6 +57,9 @@ pub(crate) struct Service {
     pub(crate) store: Mutex<Store>,
     pub(crate) view: Mutex<View>,
     commands: Mutex<Vec<Command>>,
+    /// Open permission prompts from hooks. Lock after `terminal_operations`
+    /// and `state`, before a session runtime.
+    pub(crate) gate: Mutex<gate::Gate>,
 }
 
 impl Service {
@@ -68,6 +72,7 @@ impl Service {
             store: Mutex::new(Store::load(data)),
             view: Mutex::new(View::default()),
             commands: Mutex::new(Vec::new()),
+            gate: Mutex::new(gate::Gate::default()),
         }
     }
 

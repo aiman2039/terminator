@@ -1,5 +1,6 @@
 //! Agent hook events: validation, deduplication, agent records, and notifications.
 use super::*;
+use crate::remote_relay::PromptSignal;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TerminalNotice {
@@ -124,6 +125,7 @@ impl State {
                 .as_ref()
                 .is_some_and(|p| p.len() > 512)
             || e.resume.as_ref().is_some_and(resume_too_large)
+            || e.prompt.as_ref().is_some_and(PromptSignal::too_large)
         {
             return Err(StateError::HookTooLarge {
                 event: e.event_id.chars().take(256).collect(),
@@ -275,11 +277,14 @@ impl State {
         }
     }
 
+    /// An interrupt (Codex `Interrupt`, state Unknown) also closes the run's
+    /// open prompts and questions.
     fn resolve_hook_notifications(&mut self, e: &HookEvent) {
         if matches!(
             e.state,
             AgentState::Running | AgentState::Completed | AgentState::Failed | AgentState::Stopped
-        ) {
+        ) || e.prompt == Some(PromptSignal::ClearAll)
+        {
             self.resolve_notifications_where(|n| {
                 n.invocation_id == e.agent_invocation_id && n.session_id == e.terminal_session_id
             });

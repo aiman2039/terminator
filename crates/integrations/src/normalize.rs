@@ -1,4 +1,5 @@
 use super::*;
+use terminator_core::remote_relay::{PromptSignal, prompt};
 
 fn first_str<'a>(payload: &'a Value, keys: &[&str]) -> Option<&'a str> {
     keys.iter().find_map(|key| {
@@ -54,6 +55,37 @@ fn cursor_session_end_state(payload: &Value) -> AgentState {
     }
 }
 
+/// What a hook says about permission prompts (`permission-reply-v1`). The
+/// key and summary are made here, in the hook helper: the raw tool input
+/// never reaches the daemon.
+fn prompt_signal(name: &str, payload: &Value) -> Option<PromptSignal> {
+    let tool = first_str(payload, &["tool_name", "toolName"]).unwrap_or("");
+    let input = payload
+        .get("tool_input")
+        .or_else(|| payload.get("toolInput"))
+        .unwrap_or(&Value::Null);
+    let key = || prompt::tool_key(tool, input);
+    match name {
+        "PermissionRequest" | "permission_request" => Some(PromptSignal::Open {
+            key: key(),
+            tool: prompt::one_line(tool, prompt::MAX_TOOL),
+            summary: prompt::tool_summary(input),
+        }),
+        "PostToolUse" | "PostToolUseFailure" | "postToolUse" | "postToolUseFailure" => {
+            Some(PromptSignal::Close { key: key() })
+        }
+        "Stop" | "StopFailure" | "UserPromptSubmit" | "Interrupt" | "SessionEnd" => {
+            Some(PromptSignal::ClearAll)
+        }
+        "Notification" | "notification"
+            if notification_state(payload) == Some(AgentState::WaitingPermission) =>
+        {
+            Some(PromptSignal::Reminder)
+        }
+        _ => None,
+    }
+}
+
 struct HookStateInput<'a> {
     kind: &'a str,
     name: &'a str,
@@ -72,6 +104,7 @@ fn hook_state(input: HookStateInput<'_>) -> Option<AgentState> {
         "SessionStart" | "session.created" | "sessionStart" => Some(AgentState::Unknown),
         "UserPromptSubmit"
         | "PostToolUse"
+        | "PostToolUseFailure"
         | "BeforeAgent"
         | "AfterTool"
         | "beforeSubmitPrompt"
@@ -212,6 +245,7 @@ pub fn usage_event(
         resume: None,
         process: None,
         usage: Some(usage),
+        prompt: None,
     })
 }
 
@@ -270,5 +304,6 @@ pub fn normalize(input: NormalizeInput<'_>) -> Result<Option<HookEvent>> {
             first_str(payload, &["model"]),
             first_str(payload, &["permission_mode"]),
         ),
+        prompt: prompt_signal(name, payload),
     }))
 }

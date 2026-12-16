@@ -112,6 +112,79 @@ fn permission_and_resume_mapping() {
     assert_eq!(e.state, AgentState::WaitingPermission);
     assert_eq!(e.resume.unwrap().args, vec!["--resume", "a"]);
 }
+fn prompt_of(
+    payload: Value,
+) -> (
+    AgentState,
+    Option<terminator_core::remote_relay::PromptSignal>,
+) {
+    let e = normalize(NormalizeInput {
+        kind: "claude",
+        session: "s",
+        parent: "p",
+        payload: &payload,
+    })
+    .unwrap()
+    .unwrap();
+    (e.state, e.prompt)
+}
+#[test]
+fn permission_prompts_open_close_and_clear_from_hook_input_only() {
+    use terminator_core::remote_relay::{PromptSignal, prompt};
+    let input = json!({"command": "rm -rf build\n", "description": "clean"});
+    let key = prompt::tool_key("Bash", &input);
+    let (state, open) = prompt_of(
+        json!({"hook_event_name":"PermissionRequest","session_id":"a","tool_name":"Bash","tool_input":input}),
+    );
+    assert_eq!(state, AgentState::WaitingPermission);
+    assert_eq!(
+        open,
+        Some(PromptSignal::Open {
+            key: key.clone(),
+            tool: "Bash".into(),
+            summary: "rm -rf build".into()
+        })
+    );
+    for name in ["PostToolUse", "PostToolUseFailure"] {
+        let (state, close) = prompt_of(
+            json!({"hook_event_name":name,"session_id":"a","tool_name":"Bash","tool_input":input,"tool_use_id":"t1"}),
+        );
+        assert_eq!(state, AgentState::Running, "{name}");
+        assert_eq!(close, Some(PromptSignal::Close { key: key.clone() }));
+    }
+    // The late permission notification is only a reminder.
+    let (_, late) = prompt_of(
+        json!({"hook_event_name":"Notification","notification_type":"permission_prompt","session_id":"a"}),
+    );
+    assert_eq!(late, Some(PromptSignal::Reminder));
+    for name in [
+        "Stop",
+        "UserPromptSubmit",
+        "Interrupt",
+        "SessionEnd",
+        "StopFailure",
+    ] {
+        let (_, clear) = prompt_of(json!({"hook_event_name":name,"session_id":"a"}));
+        assert_eq!(clear, Some(PromptSignal::ClearAll), "{name}");
+    }
+    let (_, pre) = prompt_of(
+        json!({"hook_event_name":"PreToolUse","session_id":"a","tool_name":"Read","tool_input":{}}),
+    );
+    assert_eq!(pre, None);
+}
+#[test]
+fn claude_installs_post_tool_use_failure() {
+    let home = tempfile::tempdir().unwrap();
+    let path = install(InstallInput {
+        home: home.path(),
+        kind: "claude",
+        helper: Path::new("/tmp/hook"),
+        remove: false,
+    })
+    .unwrap();
+    let config = fs::read_to_string(path).unwrap();
+    assert!(config.contains("\"PostToolUseFailure\""));
+}
 #[test]
 fn hook_model_and_permission_mode_become_usage_without_changing_state() {
     let e = normalize(NormalizeInput {

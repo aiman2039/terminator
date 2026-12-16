@@ -3,6 +3,8 @@
 //! capability so a new GUI keeps working with an older daemon.
 use crate::Notification;
 
+pub mod spool;
+
 /// `Request::Notice` also takes `unread`, `restore` and `snooze-for:<secs>`.
 pub const TRIAGE_CAPABILITY: &str = "notice-triage-v1";
 /// `Request::CreateRestored` opens a fresh shell with saved output above it.

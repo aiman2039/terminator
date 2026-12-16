@@ -14,6 +14,20 @@ const DEFAULT_EVENTS: [&str; 9] = [
     "SessionEnd",
 ];
 
+/// Claude Code also reports a failed tool call, which ends its prompt.
+const CLAUDE_EVENTS: [&str; 10] = [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "PermissionRequest",
+    "Notification",
+    "Stop",
+    "StopFailure",
+    "SessionEnd",
+];
+
 /// Factory Droid has no `PermissionRequest` or `StopFailure` event.
 const DROID_EVENTS: [&str; 7] = [
     "SessionStart",
@@ -42,6 +56,7 @@ fn events(kind: &str) -> &'static [&'static str] {
         "muse" => muse_hook_events(),
         "droid" => &DROID_EVENTS,
         "gemini" => &GEMINI_EVENTS,
+        "claude" => &CLAUDE_EVENTS,
         _ => &DEFAULT_EVENTS,
     }
 }

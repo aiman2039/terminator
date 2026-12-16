@@ -254,6 +254,7 @@ mod tests {
             resume: None,
             process: None,
             usage: None,
+            prompt: None,
         }
     }
     #[test]
