@@ -111,6 +111,7 @@ impl App {
             Update::Table(path, generation, result) => {
                 self.tables.loaded(&path, generation, result);
             }
+            Update::Pdf(generation, result) => self.tables.pdfs.finished(ctx, generation, result),
             Update::FocusViewport(viewport) => Self::handle_focus_viewport(ctx, viewport),
             Update::RevealFileSession(session, project) => {
                 self.handle_reveal_file_session(ctx, session, project);

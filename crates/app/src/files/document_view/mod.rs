@@ -10,6 +10,7 @@ use std::{
 };
 use terminator_core::async_service::{self, CancellationToken, OperationContext, Policy};
 
+pub mod pdf;
 pub mod table;
 #[cfg(test)]
 mod tests;
@@ -40,12 +41,17 @@ pub enum DocumentKind {
     Track,
     /// One flow execution (layout v16). The path identifies its run folder.
     Run,
+    /// A read-only PDF (layout v17); see `pdf`.
+    Pdf,
 }
 
 impl DocumentKind {
     /// The default viewer for `path`, if it has one here.
     pub fn for_path(path: &Path) -> Option<Self> {
         let extension = path.extension()?.to_str()?;
+        if extension.eq_ignore_ascii_case("pdf") {
+            return Some(Self::Pdf);
+        }
         ["csv", "tsv", "tab"]
             .iter()
             .any(|known| extension.eq_ignore_ascii_case(known))
@@ -183,6 +189,8 @@ impl TableState {
 #[derive(Default)]
 pub struct Tables {
     pub entries: HashMap<PathBuf, TableState>,
+    /// Open PDFs; they follow the same frame and reload rules.
+    pub pdfs: pdf::Pdfs,
     visible: HashSet<PathBuf>,
     generation: u64,
 }
@@ -190,6 +198,7 @@ pub struct Tables {
 impl Tables {
     pub fn begin_frame(&mut self) {
         self.visible.clear();
+        self.pdfs.begin_frame();
     }
 
     pub fn mark_visible(&mut self, path: &Path) {
@@ -199,11 +208,13 @@ impl Tables {
     pub fn prune(&mut self) {
         let visible = &self.visible;
         self.entries.retain(|path, _| visible.contains(path));
+        self.pdfs.prune();
     }
 
     /// Forget `path` so the next paint reads it again.
     pub fn invalidate(&mut self, path: &Path) {
         self.entries.remove(path);
+        self.pdfs.invalidate(path);
     }
 
     /// The state of `path`, starting its load when needed; `None` when too

@@ -72,6 +72,9 @@ skip = [
     { crate = "phf_generator", reason = "0.13 via phf 0.13 vs 0.14 via phf 0.14" },
     { crate = "phf_shared", reason = "0.13 via phf 0.13 vs 0.14 via phf 0.14" },
     { crate = "pastey", reason = "0.1 via htmlize vs 0.2 via ksni" },
+    # hayro 0.10 (PDF viewer): phf 0.13 macros via hayro-font, pxfm 0.2 via pic-scale.
+    { crate = "phf_macros", reason = "0.13 via hayro-font vs 0.14 via web_atoms" },
+    { crate = "pxfm", reason = "0.1 via moxcms vs 0.2 via pic-scale/hayro" },
     # RustCrypto 0.10 (keyring, rpm, tungstenite, smithay) vs sha2 0.11 direct.
     { crate = "block-buffer", reason = "0.10 via digest 0.10 vs 0.12 via digest 0.11" },
     { crate = "crypto-common", reason = "0.1 via digest 0.10 vs 0.2 via digest 0.11" },

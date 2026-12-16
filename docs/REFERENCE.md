@@ -444,7 +444,7 @@ Explorer roots.
 
 Explorer **Contents** search lists matching lines by file. Click a line to open
 the file at that line. The native editor also puts the caret on the match.
-Images, HTML, CSV/TSV, and audio still open in their default viewer. A file that is
+Images, HTML, CSV/TSV, PDF, and audio still open in their default viewer. A file that is
 already open in a Neovim or terminal editor tab gets focus and keeps its cursor.
 
 **Find in Files** searches the text of project files. Press Cmd+Shift+F on
@@ -644,6 +644,22 @@ numbers is right-aligned, header included. The header row has Reload, Open as te
 Open externally. Up to 64 MiB and 100,000 rows load; a larger file shows a
 **showing the first N rows** note. Up to 8 tables stay loaded at once. Table
 tabs save only the path and the viewer, in layout version 13.
+
+PDF files (`.pdf`, any case) open as a read-only, GUI-only **PDF** tab (no
+PTY), rendered with the pure-Rust `hayro` crate. The file is read off the GUI
+thread (up to 256 MiB); parsing and page rendering run on the CPU pool. Pages
+show in one scroll area as white placeholders sized from each page until their
+render arrives. Only the visible pages render, at the current zoom, and a page
+that scrolls away cancels its render. Each tab keeps at most 8 page textures,
+and a page is at most 4096 pixels on its longest side. The header row has Zoom
+out, Zoom in, Fit width (the default), Reload, Open as text and Open
+externally, and shows **Page N of M** and the zoom. While the PDF is the
+focused pane, Cmd+= / Cmd+- / Cmd+0 (Ctrl on Linux) zoom and fit width, and
+Page Up, Page Down, Home and End move by page. Zoom is 25% to 500%. A file that
+is too large, corrupt or password protected shows a message and Open as text.
+PDF JavaScript, actions and links are never run or followed. Up to 4 PDFs stay
+loaded at once. PDF tabs save only the path and the viewer, in layout version
+17; older GUIs refuse that layout rather than overwrite it.
 
 Click mp3, flac, ogg, wav, m4a, opus, or aac to play in the chrome **Player**
 next to the project-sidebar Agents bell (no PTY). While audio is on, the bar
