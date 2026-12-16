@@ -1,0 +1,370 @@
+import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { b64urlEncode } from "../src/b64";
+import { ctx, sha256 } from "../src/crypto";
+import {
+  connect,
+  control,
+  dataFrame,
+  deviceList,
+  freshIp,
+  hello,
+  helloPairing,
+  idBytes,
+  newKey,
+  open,
+  roomWithDevice,
+  sign,
+  sleep,
+  sync,
+} from "./helpers";
+
+const ZERO_PEER = new Uint8Array(16);
+
+function peerState(peer: Uint8Array, online: boolean): Uint8Array {
+  return new Uint8Array([2, ...peer, online ? 1 : 0]);
+}
+
+describe("routing", () => {
+  it("rejects bad paths and room ids", async () => {
+    expect((await SELF.fetch("https://relay.test/")).status).toBe(404);
+    expect((await open("short")).status).toBe(400);
+    // 22 chars but the last char carries non-zero padding bits.
+    expect((await open("AAAAAAAAAAAAAAAAAAAAAB")).status).toBe(400);
+    const key = await newKey();
+    const res = await SELF.fetch(`https://relay.test/v1/rooms/${key.id}/ws`);
+    expect(res.status).toBe(426);
+  });
+});
+
+describe("daemon hello", () => {
+  it("creates the room and reports no peer", async () => {
+    const daemon = await newKey();
+    const { reply } = await hello("daemon", daemon.id, daemon);
+    expect(reply).toEqual({ t: "ok", peer_online: false });
+  });
+
+  it("refuses a bad signature", async () => {
+    const daemon = await newKey();
+    const { c, nonce } = await connect(daemon.id);
+    const sig = await sign(daemon, ctx("auth", daemon.id, new Uint8Array(32))); // wrong nonce
+    expect(nonce.length).toBe(32);
+    c.send(JSON.stringify({ t: "hello", role: "daemon", pub: daemon.pubB64, sig: b64urlEncode(sig) }));
+    expect(await c.json()).toEqual({ t: "error", code: "bad_sig" });
+    expect((await c.closed).code).toBe(1008);
+  });
+
+  it("refuses squatting: another key cannot own the room", async () => {
+    const owner = await newKey();
+    const squatter = await newKey();
+    await hello("daemon", owner.id, owner);
+    // Own key, someone else's room id.
+    const a = await hello("daemon", owner.id, squatter);
+    expect(a.reply).toEqual({ t: "error", code: "bad_sig" });
+    // Owner's public key, squatter's signature.
+    const { c, nonce } = await connect(owner.id);
+    const sig = await sign(squatter, ctx("auth", owner.id, nonce));
+    c.send(JSON.stringify({ t: "hello", role: "daemon", pub: owner.pubB64, sig: b64urlEncode(sig) }));
+    expect(await c.json()).toEqual({ t: "error", code: "bad_sig" });
+    // Also before the room exists.
+    const fresh = await newKey();
+    const b = await hello("daemon", fresh.id, squatter);
+    expect(b.reply).toEqual({ t: "error", code: "bad_sig" });
+  });
+
+  it("refuses binary or malformed frames before hello", async () => {
+    const daemon = await newKey();
+    const { c } = await connect(daemon.id);
+    c.send(new Uint8Array([1, 2, 3]));
+    expect(await c.json()).toEqual({ t: "error", code: "bad_frame" });
+    const { c: c2 } = await connect(daemon.id);
+    c2.send("{not json");
+    expect(await c2.json()).toEqual({ t: "error", code: "bad_frame" });
+  });
+
+  it("a second daemon socket replaces the first", async () => {
+    const daemon = await newKey();
+    const { c: first } = await hello("daemon", daemon.id, daemon);
+    const { reply } = await hello("daemon", daemon.id, daemon);
+    expect(reply.t).toBe("ok");
+    expect((await first.closed).code).toBe(4000);
+  });
+});
+
+describe("device hello", () => {
+  it("needs a room", async () => {
+    const ghost = await newKey();
+    const device = await newKey();
+    const { reply } = await hello("device", ghost.id, device);
+    expect(reply).toEqual({ t: "error", code: "no_room" });
+  });
+
+  it("needs the device in the signed list", async () => {
+    const daemon = await newKey();
+    const device = await newKey();
+    await hello("daemon", daemon.id, daemon);
+    const { reply } = await hello("device", daemon.id, device);
+    expect(reply).toEqual({ t: "error", code: "unknown_device" });
+  });
+
+  it("succeeds for a listed device and tells both sides", async () => {
+    const { d, p } = await roomWithDevice();
+    expect(p).toBeDefined();
+    d.close();
+    expect(await p.binary()).toEqual(peerState(ZERO_PEER, false));
+  });
+
+  it("reports peer_online to the device", async () => {
+    const daemon = await newKey();
+    const device = await newKey();
+    const { c: d } = await hello("daemon", daemon.id, daemon);
+    d.send(await control(daemon, "devices", deviceList(1, [device])));
+    await sync(d);
+    const { reply } = await hello("device", daemon.id, device);
+    expect(reply).toEqual({ t: "ok", peer_online: true });
+    expect(await d.binary()).toEqual(peerState(idBytes(device.id), true));
+  });
+
+  it("refuses a bad device signature", async () => {
+    const daemon = await newKey();
+    const device = await newKey();
+    const other = await newKey();
+    const { c: d } = await hello("daemon", daemon.id, daemon);
+    d.send(await control(daemon, "devices", deviceList(1, [device])));
+    await sync(d);
+    const { c, nonce } = await connect(daemon.id);
+    const sig = await sign(other, ctx("auth", daemon.id, nonce));
+    c.send(JSON.stringify({ t: "hello", role: "device", pub: device.pubB64, sig: b64urlEncode(sig) }));
+    expect(await c.json()).toEqual({ t: "error", code: "bad_sig" });
+  });
+});
+
+describe("device list", () => {
+  it("keeps only a strictly higher version", async () => {
+    const daemon = await newKey();
+    const a = await newKey();
+    const b = await newKey();
+    const { c: d } = await hello("daemon", daemon.id, daemon);
+    d.send(await control(daemon, "devices", deviceList(5, [a])));
+    await sync(d);
+    d.send(await control(daemon, "devices", deviceList(5, [a, b])));
+    expect(await d.json()).toEqual({ t: "error", code: "bad_frame" });
+    d.send(await control(daemon, "devices", deviceList(4, [a, b])));
+    expect(await d.json()).toEqual({ t: "error", code: "bad_frame" });
+    expect((await hello("device", daemon.id, b)).reply.code).toBe("unknown_device");
+    d.send(await control(daemon, "devices", deviceList(6, [a, b])));
+    await sync(d);
+    expect((await hello("device", daemon.id, b)).reply.t).toBe("ok");
+  });
+
+  it("refuses a list not signed by the daemon", async () => {
+    const daemon = await newKey();
+    const evil = await newKey();
+    const a = await newKey();
+    const { c: d } = await hello("daemon", daemon.id, daemon);
+    const bytes = new TextEncoder().encode(JSON.stringify(deviceList(1, [a])));
+    const sig = await sign(evil, ctx("devices", daemon.id, bytes));
+    d.send(JSON.stringify({ t: "devices", list: b64urlEncode(bytes), sig: b64urlEncode(sig) }));
+    expect(await d.json()).toEqual({ t: "error", code: "bad_sig" });
+  });
+
+  it("refuses a list whose id does not match the key", async () => {
+    const daemon = await newKey();
+    const a = await newKey();
+    const b = await newKey();
+    const { c: d } = await hello("daemon", daemon.id, daemon);
+    d.send(
+      await control(daemon, "devices", {
+        version: 1,
+        devices: [{ id: b.id, pub: a.pubB64, name: "x" }],
+      }),
+    );
+    expect(await d.json()).toEqual({ t: "error", code: "bad_frame" });
+  });
+
+  it("revoke closes the removed device at once", async () => {
+    const { daemon, d, p } = await roomWithDevice();
+    d.send(await control(daemon, "devices", deviceList(2, [])));
+    expect(await p.json()).toEqual({ t: "error", code: "unknown_device" });
+    expect((await p.closed).code).toBe(4001);
+  });
+
+  it("refuses control frames from a device", async () => {
+    const { daemon, p } = await roomWithDevice();
+    p.send(await control(daemon, "devices", deviceList(9, [])));
+    expect(await p.json()).toEqual({ t: "error", code: "bad_frame" });
+  });
+});
+
+describe("pairing", () => {
+  async function openSlot(expiresIn = 60_000) {
+    const daemon = await newKey();
+    const { c: d } = await hello("daemon", daemon.id, daemon);
+    const token = crypto.getRandomValues(new Uint8Array(32));
+    const slot = { token_hash: b64urlEncode(await sha256(token)), expires_ms: Date.now() + expiresIn };
+    d.send(await control(daemon, "pairing", slot));
+    await sync(d);
+    return { daemon, d, token };
+  }
+
+  it("lets the token in once, with a session peer id", async () => {
+    const { daemon, d, token } = await openSlot();
+    const { c: p, reply } = await helloPairing(daemon.id, token);
+    expect(reply).toEqual({ t: "ok", peer_online: true });
+    const online = await d.binary();
+    expect(online[0]).toBe(2);
+    expect(online[17]).toBe(1);
+    const session = online.subarray(1, 17);
+    // Data both ways through the session id.
+    p.send(dataFrame(ZERO_PEER, "m1"));
+    expect(await d.binary()).toEqual(dataFrame(session, "m1"));
+    d.send(dataFrame(session, "m2"));
+    expect(await p.binary()).toEqual(dataFrame(session, "m2"));
+    // Single use.
+    const again = await helloPairing(daemon.id, token);
+    expect(again.reply).toEqual({ t: "error", code: "pairing_closed" });
+  });
+
+  it("closes after five wrong tokens", async () => {
+    const { daemon, token } = await openSlot();
+    for (let i = 0; i < 5; i++) {
+      const bad = await helloPairing(daemon.id, crypto.getRandomValues(new Uint8Array(32)));
+      expect(bad.reply).toEqual({ t: "error", code: "bad_sig" });
+    }
+    const late = await helloPairing(daemon.id, token);
+    expect(late.reply).toEqual({ t: "error", code: "pairing_closed" });
+  });
+
+  it("closes at expiry", async () => {
+    const { daemon, token } = await openSlot(300);
+    await sleep(450);
+    const { reply } = await helloPairing(daemon.id, token);
+    expect(reply).toEqual({ t: "error", code: "pairing_closed" });
+  });
+
+  it("an empty slot closes pairing", async () => {
+    const { daemon, d, token } = await openSlot();
+    d.send(await control(daemon, "pairing", {}));
+    await sync(d);
+    const { reply } = await helloPairing(daemon.id, token);
+    expect(reply).toEqual({ t: "error", code: "pairing_closed" });
+  });
+
+  it("refuses a slot more than 10 minutes ahead or in the past", async () => {
+    const daemon = await newKey();
+    const { c: d } = await hello("daemon", daemon.id, daemon);
+    const token_hash = b64urlEncode(new Uint8Array(32));
+    d.send(await control(daemon, "pairing", { token_hash, expires_ms: Date.now() + 20 * 60_000 }));
+    expect(await d.json()).toEqual({ t: "error", code: "bad_frame" });
+    d.send(await control(daemon, "pairing", { token_hash, expires_ms: Date.now() - 1 }));
+    expect(await d.json()).toEqual({ t: "error", code: "bad_frame" });
+  });
+
+  it("needs a room and an open slot", async () => {
+    const ghost = await newKey();
+    expect((await helloPairing(ghost.id, new Uint8Array(32))).reply.code).toBe("no_room");
+    const daemon = await newKey();
+    await hello("daemon", daemon.id, daemon);
+    expect((await helloPairing(daemon.id, new Uint8Array(32))).reply.code).toBe("pairing_closed");
+  });
+});
+
+describe("data frames", () => {
+  it("routes device to daemon with the sender id, and back", async () => {
+    const { device, d, p } = await roomWithDevice();
+    const id = idBytes(device.id);
+    // The device cannot pick the peer: the relay writes its id.
+    p.send(dataFrame(new Uint8Array(16).fill(7), "hello"));
+    expect(await d.binary()).toEqual(dataFrame(id, "hello"));
+    d.send(dataFrame(id, "reply"));
+    expect(await p.binary()).toEqual(dataFrame(id, "reply"));
+  });
+
+  it("answers offline for a missing target and queues nothing", async () => {
+    const { device, d, p } = await roomWithDevice();
+    const stranger = new Uint8Array(16).fill(9);
+    d.send(dataFrame(stranger, "x"));
+    expect(await d.binary()).toEqual(peerState(stranger, false));
+    p.close();
+    expect(await d.binary()).toEqual(peerState(idBytes(device.id), false));
+    d.send(dataFrame(idBytes(device.id), "late"));
+    expect(await d.binary()).toEqual(peerState(idBytes(device.id), false));
+  });
+
+  it("answers offline to a device when the daemon is away", async () => {
+    const { device, daemon, d } = await roomWithDevice();
+    d.close();
+    const { c: p2, reply } = await hello("device", daemon.id, device);
+    expect(reply).toEqual({ t: "ok", peer_online: false });
+    p2.send(dataFrame(ZERO_PEER, "x"));
+    expect(await p2.binary()).toEqual(peerState(ZERO_PEER, false));
+  });
+
+  it("refuses a frame over 64 KiB", async () => {
+    const { d, device } = await roomWithDevice();
+    d.send(dataFrame(idBytes(device.id), new Uint8Array(64 * 1024)));
+    expect(await d.json()).toEqual({ t: "error", code: "too_large" });
+    expect((await d.closed).code).toBe(1009);
+  });
+
+  it("refuses a short frame or a wrong kind", async () => {
+    const { p } = await roomWithDevice();
+    p.send(new Uint8Array([1, 2]));
+    expect(await p.json()).toEqual({ t: "error", code: "bad_frame" });
+    const r2 = await roomWithDevice();
+    r2.p.send(peerState(ZERO_PEER, true));
+    expect(await r2.p.json()).toEqual({ t: "error", code: "bad_frame" });
+  });
+
+  it("limits a socket to 60 data frames per 10 s", async () => {
+    const { d, p } = await roomWithDevice();
+    for (let i = 0; i < 61; i++) p.send(dataFrame(ZERO_PEER, `f${i}`));
+    for (let i = 0; i < 60; i++) expect((await d.binary())[0]).toBe(1);
+    expect(await p.json()).toEqual({ t: "error", code: "rate_limited" });
+    expect((await p.closed).code).toBe(1008);
+  });
+});
+
+describe("limits per IP", () => {
+  it("allows 20 new sockets per minute", async () => {
+    const ip = freshIp();
+    const key = await newKey();
+    for (let i = 0; i < 20; i++) {
+      const res = await open(key.id, ip);
+      expect(res.status).toBe(101);
+      res.webSocket!.accept();
+      res.webSocket!.close(1000);
+    }
+    expect((await open(key.id, ip)).status).toBe(429);
+    expect((await open(key.id, freshIp())).status).toBe(101);
+  });
+
+  it("allows 10 new rooms per day", async () => {
+    const ip = freshIp();
+    for (let i = 0; i < 10; i++) {
+      const k = await newKey();
+      expect((await hello("daemon", k.id, k, ip)).reply.t).toBe("ok");
+    }
+    const k = await newKey();
+    expect((await hello("daemon", k.id, k, ip)).reply).toEqual({ t: "error", code: "rate_limited" });
+  });
+});
+
+describe("room expiry", () => {
+  it("deletes a room after 30 days without hello", async () => {
+    const daemon = await newKey();
+    const { c } = await hello("daemon", daemon.id, daemon);
+    c.close();
+    const stub = env.ROOM.get(env.ROOM.idFromName(daemon.id));
+    // Not due yet: the room stays.
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect(await runInDurableObject(stub, (_, s) => s.storage.get("daemon_pub"))).toBe(daemon.pubB64);
+    await runInDurableObject(stub, async (_, s) => {
+      await s.storage.put("last_hello", Date.now() - 31 * 86_400_000);
+    });
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect(await runInDurableObject(stub, async (_, s) => (await s.storage.list()).size)).toBe(0);
+    const device = await newKey();
+    expect((await hello("device", daemon.id, device)).reply.code).toBe("no_room");
+  });
+});

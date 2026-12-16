@@ -1,0 +1,26 @@
+import type { Env } from "./env";
+import { MINUTE_MS } from "./limiter";
+import { roomFromPath, SOCKETS_PER_IP_PER_MIN } from "./protocol";
+
+export { IpLimiter } from "./limiter";
+export { Room } from "./room";
+export type { Env } from "./env";
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith("/v1/rooms/")) return new Response("not found", { status: 404 });
+    const room = roomFromPath(url.pathname);
+    if (!room) return new Response("bad room id", { status: 400 });
+    if (request.method !== "GET") return new Response("method not allowed", { status: 405 });
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+      return new Response("expected websocket", { status: 426 });
+    }
+    const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+    const limiter = env.IP_LIMITER.get(env.IP_LIMITER.idFromName(ip));
+    if (!(await limiter.hit("sock", SOCKETS_PER_IP_PER_MIN, MINUTE_MS))) {
+      return new Response("rate_limited", { status: 429 });
+    }
+    return env.ROOM.get(env.ROOM.idFromName(room)).fetch(request);
+  },
+} satisfies ExportedHandler<Env>;

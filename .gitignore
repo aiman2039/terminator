@@ -23,6 +23,9 @@ scripts/signing-github.sh
 scripts/signing.sh
 refs-research/*
 vendor/egui_term/target/
+relay/node_modules/
+relay/.wrangler/
+relay/.dev.vars
 .idea/
 .claude/worktrees/
 .env

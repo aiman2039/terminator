@@ -1,0 +1,21 @@
+{
+  "name": "terminator-relay",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Terminator phone relay: Cloudflare Worker with the Room Durable Object",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "types": "wrangler types --include-runtime=false"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.12.0",
+    "@cloudflare/workers-types": "^5.20261214.1",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.174.0"
+  }
+}

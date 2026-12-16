@@ -1,0 +1,499 @@
+import { DurableObject } from "cloudflare:workers";
+import { apnsConfigured, sendPush } from "./apns";
+import { b64urlDecode, b64urlEncode } from "./b64";
+import { ctx, equalBytes, idFromPub, randomBytes, sha256, verifyP256 } from "./crypto";
+import type { Env } from "./env";
+import { DAY_MS } from "./limiter";
+import {
+  DAEMON_PEER,
+  FRAME_WINDOW_MS,
+  FRAMES_PER_WINDOW,
+  KIND_DATA,
+  KIND_PEER_STATE,
+  MAX_DEVICES,
+  MAX_FRAME,
+  MAX_PUSH_PAYLOAD,
+  NONCE_LEN,
+  PAIRING_MAX_MS,
+  PAIRING_SKEW_MS,
+  PAIRING_TRIES,
+  PEER_LEN,
+  ROOM_TTL_MS,
+  ROOMS_PER_IP_PER_DAY,
+  roomFromPath,
+  type ErrorCode,
+} from "./protocol";
+
+type Role = "daemon" | "device" | "pairing";
+
+/** Per-socket state, kept across hibernation with serializeAttachment. */
+interface Attachment {
+  room: string;
+  ip: string;
+  /** Challenge nonce (base64url) until the hello succeeds. */
+  nonce?: string;
+  role?: Role;
+  /** base64url of the 16-byte peer id (device id or pairing session id). */
+  peer?: string;
+  /** Data-frame window start and count. */
+  dw: number;
+  dn: number;
+  /** Control-frame window start and count. */
+  cw: number;
+  cn: number;
+}
+
+interface DeviceList {
+  version: number;
+  /** device id -> compressed public key (base64url). Names are not kept. */
+  ids: Record<string, string>;
+}
+
+interface PairingSlot {
+  token_hash: string;
+  expires_ms: number;
+  tries: number;
+}
+
+const K_DAEMON = "daemon_pub";
+const K_DEVICES = "devices";
+const K_PAIRING = "pairing";
+const K_LAST_HELLO = "last_hello";
+const seqKey = (device: string) => `seq:${device}`;
+
+const enc = new TextEncoder();
+
+class FrameError extends Error {
+  constructor(
+    readonly code: ErrorCode,
+    readonly close: boolean,
+  ) {
+    super(code);
+  }
+}
+
+function parseJson(text: string): Record<string, unknown> {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    throw new FrameError("bad_frame", true);
+  }
+  if (typeof v !== "object" || v === null || Array.isArray(v)) {
+    throw new FrameError("bad_frame", true);
+  }
+  return v as Record<string, unknown>;
+}
+
+function bytesField(o: Record<string, unknown>, key: string, len?: number): Uint8Array {
+  const b = b64urlDecode(o[key]);
+  if (!b || (len !== undefined && b.length !== len)) throw new FrameError("bad_frame", true);
+  return b;
+}
+
+function peerStateFrame(peer: Uint8Array, online: boolean): Uint8Array {
+  const out = new Uint8Array(1 + PEER_LEN + 1);
+  out[0] = KIND_PEER_STATE;
+  out.set(peer, 1);
+  out[1 + PEER_LEN] = online ? 1 : 0;
+  return out;
+}
+
+export class Room extends DurableObject<Env> {
+  constructor(state: DurableObjectState, env: Env) {
+    super(state, env);
+    // Answered by the runtime without waking the object.
+    state.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const room = roomFromPath(new URL(request.url).pathname);
+    if (!room) return new Response("not found", { status: 404 });
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+      return new Response("expected websocket", { status: 426 });
+    }
+    const pair = new WebSocketPair();
+    const [client, server] = [pair[0], pair[1]];
+    this.ctx.acceptWebSocket(server);
+    const nonce = b64urlEncode(randomBytes(NONCE_LEN));
+    const att: Attachment = {
+      room,
+      ip: request.headers.get("CF-Connecting-IP") ?? "unknown",
+      nonce,
+      dw: 0,
+      dn: 0,
+      cw: 0,
+      cn: 0,
+    };
+    server.serializeAttachment(att);
+    server.send(JSON.stringify({ t: "challenge", nonce }));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    const att = ws.deserializeAttachment() as Attachment | null;
+    if (!att) return;
+    try {
+      const size = typeof message === "string" ? enc.encode(message).length : message.byteLength;
+      if (size > MAX_FRAME) throw new FrameError("too_large", true);
+      if (!att.role) {
+        if (!att.nonce || typeof message !== "string") throw new FrameError("bad_frame", true);
+        await this.hello(ws, att, message);
+        return;
+      }
+      const now = Date.now();
+      if (typeof message === "string") {
+        if (now - att.cw >= FRAME_WINDOW_MS) {
+          att.cw = now;
+          att.cn = 0;
+        }
+        if (++att.cn > FRAMES_PER_WINDOW) throw new FrameError("rate_limited", true);
+        ws.serializeAttachment(att);
+        if (att.role !== "daemon") throw new FrameError("bad_frame", true);
+        await this.control(ws, att, message);
+      } else {
+        if (now - att.dw >= FRAME_WINDOW_MS) {
+          att.dw = now;
+          att.dn = 0;
+        }
+        if (++att.dn > FRAMES_PER_WINDOW) throw new FrameError("rate_limited", true);
+        ws.serializeAttachment(att);
+        this.route(ws, att, new Uint8Array(message));
+      }
+    } catch (e) {
+      if (!(e instanceof FrameError)) throw e;
+      this.sendError(ws, e.code, e.close);
+    }
+  }
+
+  async webSocketClose(ws: WebSocket, code: number): Promise<void> {
+    try {
+      ws.close(code === 1005 || code === 1006 ? 1000 : code, "closed");
+    } catch {
+      // Already closed.
+    }
+    this.gone(ws);
+  }
+
+  async webSocketError(ws: WebSocket): Promise<void> {
+    this.gone(ws);
+  }
+
+  /** Deletes the room when no hello came for 30 days. */
+  async alarm(): Promise<void> {
+    const last = (await this.ctx.storage.get<number>(K_LAST_HELLO)) ?? 0;
+    const due = last + ROOM_TTL_MS;
+    if (Date.now() < due) {
+      await this.ctx.storage.setAlarm(due);
+      return;
+    }
+    for (const ws of this.ctx.getWebSockets()) this.kick(ws, 1001, "room expired");
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
+
+  // ---- hello ----
+
+  private async hello(ws: WebSocket, att: Attachment, text: string): Promise<void> {
+    const f = parseJson(text);
+    if (f.t !== "hello") throw new FrameError("bad_frame", true);
+    const nonce = b64urlDecode(att.nonce)!;
+    const room = att.room;
+    let peer: Uint8Array;
+    if (f.role === "daemon") {
+      const pub = bytesField(f, "pub", 33);
+      const sig = bytesField(f, "sig", 64);
+      if ((await idFromPub(pub)) !== room) throw new FrameError("bad_sig", true);
+      if (!(await verifyP256(pub, sig, ctx("auth", room, nonce)))) {
+        throw new FrameError("bad_sig", true);
+      }
+      if ((await this.ctx.storage.get<string>(K_DAEMON)) === undefined) {
+        const limiter = this.env.IP_LIMITER.get(this.env.IP_LIMITER.idFromName(att.ip));
+        if (!(await limiter.hit("room", ROOMS_PER_IP_PER_DAY, DAY_MS))) {
+          throw new FrameError("rate_limited", true);
+        }
+        await this.ctx.storage.put(K_DAEMON, b64urlEncode(pub));
+      }
+      peer = DAEMON_PEER;
+    } else if (f.role === "device") {
+      const pub = bytesField(f, "pub", 33);
+      const sig = bytesField(f, "sig", 64);
+      if ((await this.ctx.storage.get<string>(K_DAEMON)) === undefined) {
+        throw new FrameError("no_room", true);
+      }
+      const id = await idFromPub(pub);
+      const list = await this.ctx.storage.get<DeviceList>(K_DEVICES);
+      if (!list || list.ids[id] !== b64urlEncode(pub)) throw new FrameError("unknown_device", true);
+      if (!(await verifyP256(pub, sig, ctx("auth", room, nonce)))) {
+        throw new FrameError("bad_sig", true);
+      }
+      peer = b64urlDecode(id)!;
+    } else if (f.role === "pairing") {
+      const token = bytesField(f, "token", 32);
+      if ((await this.ctx.storage.get<string>(K_DAEMON)) === undefined) {
+        throw new FrameError("no_room", true);
+      }
+      const slot = await this.ctx.storage.get<PairingSlot>(K_PAIRING);
+      if (!slot || Date.now() >= slot.expires_ms || slot.tries >= PAIRING_TRIES) {
+        throw new FrameError("pairing_closed", true);
+      }
+      if (!equalBytes(await sha256(token), b64urlDecode(slot.token_hash)!)) {
+        slot.tries += 1;
+        if (slot.tries >= PAIRING_TRIES) await this.ctx.storage.delete(K_PAIRING);
+        else await this.ctx.storage.put(K_PAIRING, slot);
+        throw new FrameError("bad_sig", true);
+      }
+      await this.ctx.storage.delete(K_PAIRING);
+      peer = randomBytes(PEER_LEN);
+    } else {
+      throw new FrameError("bad_frame", true);
+    }
+
+    const role = f.role as Role;
+    const peerId = b64urlEncode(peer);
+    // One socket per daemon and per device: a new hello replaces the old socket.
+    if (role !== "pairing") {
+      for (const other of this.sockets(role, peerId)) {
+        if (other !== ws) this.kick(other, 4000, "replaced");
+      }
+    }
+    att.nonce = undefined;
+    att.role = role;
+    att.peer = peerId;
+    ws.serializeAttachment(att);
+    await this.touch();
+
+    let peerOnline: boolean;
+    if (role === "daemon") {
+      const clients = [...this.sockets("device"), ...this.sockets("pairing")];
+      peerOnline = clients.length > 0;
+      for (const c of clients) this.trySend(c, peerStateFrame(DAEMON_PEER, true));
+    } else {
+      const daemon = this.daemonSocket();
+      peerOnline = daemon !== null;
+      if (daemon) this.trySend(daemon, peerStateFrame(peer, true));
+    }
+    ws.send(JSON.stringify({ t: "ok", peer_online: peerOnline }));
+  }
+
+  private async touch(): Promise<void> {
+    const now = Date.now();
+    await this.ctx.storage.put(K_LAST_HELLO, now);
+    await this.ctx.storage.setAlarm(now + ROOM_TTL_MS);
+  }
+
+  // ---- daemon control frames ----
+
+  private async control(ws: WebSocket, att: Attachment, text: string): Promise<void> {
+    const f = parseJson(text);
+    const daemonPub = b64urlDecode(await this.ctx.storage.get<string>(K_DAEMON));
+    if (!daemonPub) throw new FrameError("no_room", true);
+    const kind = f.t;
+    if (kind !== "devices" && kind !== "pairing" && kind !== "push") {
+      throw new FrameError("bad_frame", false);
+    }
+    const field = kind === "devices" ? "list" : kind === "pairing" ? "slot" : "req";
+    const body = b64urlDecode(f[field]);
+    const sig = b64urlDecode(f.sig);
+    if (!body || !sig) throw new FrameError("bad_frame", false);
+    if (!(await verifyP256(daemonPub, sig, ctx(kind, att.room, body)))) {
+      throw new FrameError("bad_sig", false);
+    }
+    let inner: Record<string, unknown>;
+    try {
+      inner = parseJson(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(body));
+    } catch {
+      throw new FrameError("bad_frame", false);
+    }
+    if (kind === "devices") await this.setDevices(inner);
+    else if (kind === "pairing") await this.setPairing(inner);
+    else await this.push(ws, inner);
+  }
+
+  private async setDevices(o: Record<string, unknown>): Promise<void> {
+    const version = o.version;
+    const devices = o.devices;
+    if (
+      typeof version !== "number" ||
+      !Number.isSafeInteger(version) ||
+      version < 0 ||
+      !Array.isArray(devices) ||
+      devices.length > MAX_DEVICES
+    ) {
+      throw new FrameError("bad_frame", false);
+    }
+    const ids: Record<string, string> = {};
+    for (const d of devices) {
+      if (typeof d !== "object" || d === null) throw new FrameError("bad_frame", false);
+      const { id, pub } = d as Record<string, unknown>;
+      const pubBytes = b64urlDecode(pub);
+      if (typeof id !== "string" || !pubBytes || pubBytes.length !== 33) {
+        throw new FrameError("bad_frame", false);
+      }
+      if ((await idFromPub(pubBytes)) !== id) throw new FrameError("bad_frame", false);
+      ids[id] = pub as string;
+    }
+    const old = await this.ctx.storage.get<DeviceList>(K_DEVICES);
+    if (old && version <= old.version) throw new FrameError("bad_frame", false);
+    await this.ctx.storage.put(K_DEVICES, { version, ids } satisfies DeviceList);
+    for (const ws of this.sockets("device")) {
+      const peer = (ws.deserializeAttachment() as Attachment).peer!;
+      if (!ids[peer]) {
+        this.sendError(ws, "unknown_device", false);
+        this.kick(ws, 4001, "revoked");
+      }
+    }
+  }
+
+  private async setPairing(o: Record<string, unknown>): Promise<void> {
+    if (Object.keys(o).length === 0) {
+      await this.ctx.storage.delete(K_PAIRING);
+      return;
+    }
+    const hash = b64urlDecode(o.token_hash);
+    const expires = o.expires_ms;
+    const now = Date.now();
+    if (
+      !hash ||
+      hash.length !== 32 ||
+      typeof expires !== "number" ||
+      !Number.isSafeInteger(expires) ||
+      expires <= now ||
+      expires > now + PAIRING_MAX_MS + PAIRING_SKEW_MS
+    ) {
+      throw new FrameError("bad_frame", false);
+    }
+    await this.ctx.storage.put(K_PAIRING, {
+      token_hash: o.token_hash as string,
+      expires_ms: expires,
+      tries: 0,
+    } satisfies PairingSlot);
+  }
+
+  private async push(ws: WebSocket, o: Record<string, unknown>): Promise<void> {
+    const { device, apns_token, payload, seq } = o;
+    const payloadBytes = b64urlDecode(payload);
+    if (
+      typeof device !== "string" ||
+      typeof apns_token !== "string" ||
+      !/^(?:[0-9a-fA-F]{2}){8,100}$/.test(apns_token) ||
+      !payloadBytes ||
+      payloadBytes.length > MAX_PUSH_PAYLOAD ||
+      typeof seq !== "number" ||
+      !Number.isSafeInteger(seq) ||
+      seq < 0
+    ) {
+      throw new FrameError("bad_frame", false);
+    }
+    const list = await this.ctx.storage.get<DeviceList>(K_DEVICES);
+    if (!list || !list.ids[device]) throw new FrameError("unknown_device", false);
+    // A signed request is sent at most once: seq must grow per device.
+    const last = await this.ctx.storage.get<number>(seqKey(device));
+    if (last !== undefined && seq <= last) throw new FrameError("bad_frame", false);
+    await this.ctx.storage.put(seqKey(device), seq);
+    if (!apnsConfigured(this.env)) {
+      ws.send(JSON.stringify({ t: "error", code: "push_failed", seq, status: 0 }));
+      return;
+    }
+    let result;
+    try {
+      result = await sendPush(this.env, apns_token, payload as string);
+    } catch {
+      result = { status: 0, reason: undefined };
+    }
+    if (result.status !== 200) {
+      this.trySend(
+        ws,
+        JSON.stringify({ t: "error", code: "push_failed", seq, status: result.status, reason: result.reason }),
+      );
+    }
+  }
+
+  // ---- data frames ----
+
+  private route(ws: WebSocket, att: Attachment, frame: Uint8Array): void {
+    if (frame.length < 1 + PEER_LEN || frame[0] !== KIND_DATA) {
+      throw new FrameError("bad_frame", true);
+    }
+    const peer = frame.subarray(1, 1 + PEER_LEN);
+    if (att.role === "daemon") {
+      const target = this.peerSocket(b64urlEncode(peer));
+      if (!target) {
+        ws.send(peerStateFrame(peer, false));
+        return;
+      }
+      target.send(frame);
+      return;
+    }
+    const daemon = this.daemonSocket();
+    if (!daemon) {
+      ws.send(peerStateFrame(DAEMON_PEER, false));
+      return;
+    }
+    const out = frame.slice();
+    out.set(b64urlDecode(att.peer)!, 1);
+    daemon.send(out);
+  }
+
+  // ---- sockets ----
+
+  private sockets(role: Role, peer?: string): WebSocket[] {
+    return this.ctx.getWebSockets().filter((ws) => {
+      const a = ws.deserializeAttachment() as Attachment | null;
+      return a?.role === role && (peer === undefined || a.peer === peer);
+    });
+  }
+
+  private daemonSocket(): WebSocket | null {
+    return this.sockets("daemon")[0] ?? null;
+  }
+
+  private peerSocket(peer: string): WebSocket | null {
+    return this.sockets("device", peer)[0] ?? this.sockets("pairing", peer)[0] ?? null;
+  }
+
+  /** Notifies the other side that this socket's peer went offline. */
+  private gone(ws: WebSocket): void {
+    const att = ws.deserializeAttachment() as Attachment | null;
+    if (!att?.role || !att.peer) return;
+    ws.serializeAttachment({ ...att, role: undefined });
+    if (att.role === "daemon") {
+      if (this.sockets("daemon").some((o) => o !== ws)) return;
+      for (const c of [...this.sockets("device"), ...this.sockets("pairing")]) {
+        this.trySend(c, peerStateFrame(DAEMON_PEER, false));
+      }
+    } else {
+      if (this.sockets(att.role, att.peer).some((o) => o !== ws)) return;
+      const daemon = this.daemonSocket();
+      if (daemon) this.trySend(daemon, peerStateFrame(b64urlDecode(att.peer)!, false));
+    }
+  }
+
+  /** Closes a socket from the relay side; it no longer counts as online. */
+  private kick(ws: WebSocket, code: number, reason: string): void {
+    const att = ws.deserializeAttachment() as Attachment | null;
+    if (att) ws.serializeAttachment({ ...att, role: undefined });
+    try {
+      ws.close(code, reason);
+    } catch {
+      // Already closed.
+    }
+  }
+
+  private sendError(ws: WebSocket, code: ErrorCode, close: boolean): void {
+    this.trySend(ws, JSON.stringify({ t: "error", code }));
+    if (close) {
+      const wasOnline = (ws.deserializeAttachment() as Attachment | null)?.role !== undefined;
+      if (wasOnline) this.gone(ws);
+      this.kick(ws, code === "too_large" ? 1009 : 1008, code);
+    }
+  }
+
+  private trySend(ws: WebSocket, data: string | Uint8Array): void {
+    try {
+      ws.send(data);
+    } catch {
+      // Socket is closing.
+    }
+  }
+}

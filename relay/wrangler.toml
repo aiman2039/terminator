@@ -1,0 +1,28 @@
+# Terminator phone relay. Placeholders only: nothing here points to a real account.
+# See README.md for deploy steps and the secrets to set.
+name = "terminator-relay"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# Replace with your own domain before deploy, for example:
+# routes = [{ pattern = "relay.example.com", custom_domain = true }]
+
+[vars]
+# "1" sends pushes to api.sandbox.push.apple.com (development builds of the app).
+APNS_SANDBOX = "0"
+
+[[durable_objects.bindings]]
+name = "ROOM"
+class_name = "Room"
+
+[[durable_objects.bindings]]
+name = "IP_LIMITER"
+class_name = "IpLimiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room", "IpLimiter"]
+
+[observability]
+enabled = false
