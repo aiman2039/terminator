@@ -5,6 +5,8 @@ use std::cmp::Ordering;
 pub const MAX_ROWS: usize = 100_000;
 /// Columns kept per row; extra cells are dropped.
 const MAX_COLUMNS: usize = 1024;
+/// Cells kept in all; bounds memory for files of many tiny cells.
+const MAX_CELLS: usize = 5_000_000;
 /// Records read to choose between `,` and `;`.
 const SAMPLE_RECORDS: usize = 20;
 
@@ -115,8 +117,9 @@ pub fn parse(bytes: &[u8], delimiter: u8, truncated: bool) -> Table {
         Some(Err(_)) => table.truncated = true,
         None => {}
     }
+    let mut kept_cells = table.headers.len();
     for record in records {
-        if table.rows.len() >= MAX_ROWS {
+        if table.rows.len() >= MAX_ROWS || kept_cells >= MAX_CELLS {
             table.truncated = true;
             break;
         }
@@ -124,7 +127,9 @@ pub fn parse(bytes: &[u8], delimiter: u8, truncated: bool) -> Table {
             table.truncated = true;
             break;
         };
-        table.rows.push(cells(&record));
+        let row = cells(&record);
+        kept_cells = kept_cells.saturating_add(row.len());
+        table.rows.push(row);
     }
     table.numeric = table.numeric_columns();
     table

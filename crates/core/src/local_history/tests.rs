@@ -122,17 +122,47 @@ fn prune_removes_only_expired_entries_and_orphaned_blobs() {
 }
 
 #[test]
-fn prune_with_zero_days_keeps_everything() {
+fn prune_with_zero_days_keeps_everything_by_age() {
     let (_dir, store) = store();
     let path = Path::new("/p/a.rs");
     record(&store, path, b"old", 1);
-    let off = Limits {
+    let no_age = Limits {
         max_age_days: 0,
-        total_bytes: 0,
-        file_entries: 0,
+        ..week()
     };
-    assert_eq!(store.prune(NOW, off).unwrap(), Pruned::default());
+    assert_eq!(store.prune(NOW, no_age).unwrap(), Pruned::default());
     assert_eq!(store.list(path).unwrap().len(), 1);
+}
+
+#[test]
+fn prune_with_zero_days_still_applies_the_entry_cap() {
+    let (_dir, store) = store();
+    let path = Path::new("/p/a.rs");
+    for n in 0..4u8 {
+        record(&store, path, &[b'a' + n], 1 + u64::from(n));
+    }
+    let limits = Limits {
+        max_age_days: 0,
+        file_entries: 2,
+        ..week()
+    };
+    assert_eq!(store.prune(NOW, limits).unwrap().entries, 2);
+    assert_eq!(store.list(path).unwrap().len(), 2);
+}
+
+#[test]
+fn a_non_utf8_index_line_does_not_hide_later_entries() {
+    let (dir, store) = store();
+    let path = Path::new("/p/a.rs");
+    record(&store, path, b"first", RECENT);
+    let index = list_dir(&dir.path().join(DIR).join("files"))
+        .unwrap()
+        .remove(0);
+    let mut bytes = fs::read(&index).unwrap();
+    bytes.extend_from_slice(b"\xff\xfe broken\n");
+    fs::write(&index, bytes).unwrap();
+    record(&store, path, b"second", RECENT + 1);
+    assert_eq!(store.list(path).unwrap().len(), 2);
 }
 
 fn week() -> Limits {

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::{
     fs,
-    io::{BufRead, Write},
+    io::{BufRead, Read, Seek, Write},
     path::{Path, PathBuf},
 };
 
@@ -315,9 +315,9 @@ fn read_lines<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Vec<T>> {
         Err(error) => return Err(error.into()),
     };
     Ok(std::io::BufReader::new(file)
-        .lines()
+        .split(b'\n')
         .map_while(std::result::Result::ok)
-        .filter_map(|line| serde_json::from_str(&line).ok())
+        .filter_map(|line| serde_json::from_slice(&line).ok())
         .collect())
 }
 
@@ -328,10 +328,20 @@ fn append_line<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let mut line = serde_json::to_vec(value)?;
     line.push(b'\n');
     let mut options = fs::OpenOptions::new();
-    options.create(true).append(true);
+    options.create(true).append(true).read(true);
     #[cfg(unix)]
     options.mode(0o600);
-    options.open(path)?.write_all(&line)?;
+    let mut file = options.open(path)?;
+    // A crash can leave a torn last line; a new entry must not join it.
+    if let Some(end) = file.metadata()?.len().checked_sub(1) {
+        let mut last = [0u8; 1];
+        file.seek(std::io::SeekFrom::Start(end))?;
+        file.read_exact(&mut last)?;
+        if last != *b"\n" {
+            line.insert(0, b'\n');
+        }
+    }
+    file.write_all(&line)?;
     Ok(())
 }
 

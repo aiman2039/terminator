@@ -256,11 +256,11 @@ impl Runner {
         {
             std::thread::sleep(Duration::from_millis(100));
         }
+        // The leader may be gone while its children ignored Ctrl-C: the group
+        // gets the kill either way. An empty group makes this a no-op.
         for child in &mut stopped {
-            if matches!(child.try_wait(), Ok(None)) {
-                let _ = signal_group(child.id(), ProcSignal::Kill);
-                let _ = child.wait();
-            }
+            let _ = signal_group(child.id(), ProcSignal::Kill);
+            let _ = child.wait();
         }
     }
 }
