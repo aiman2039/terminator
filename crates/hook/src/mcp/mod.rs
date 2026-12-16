@@ -1,7 +1,9 @@
 //! `terminator-hook mcp`: a stdio Model Context Protocol server for tools.
 //! Dual-era: it serves `2026-07-28` requests (version in `_meta`, plus
 //! `server/discover`) and the `initialize` handshake of earlier revisions.
-//! Every tool runs a `ctl` command line, with the same limits and refusals.
+//! Every tool runs a `ctl` command line, with the same limits and refusals,
+//! except the `device_*` tools (see `devices`).
+mod devices;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -24,11 +26,15 @@ const INSTRUCTIONS: &str = "Controls Terminator terminals with the limits of `te
 Tools never start an agent. `send` presses Enter only when `enter` is true. \
 Agent state comes from hooks, never from terminal text. \
 The `flow_*` tools are for the agent of a flow step: context, report and ask. \
-No tool runs, approves, rejects, answers or cancels a flow.";
+No tool runs, approves, rejects, answers or cancels a flow. \
+The `device_*` tools work only when the user allowed agents to control devices in Settings; \
+they use running devices only and never boot, install or launch anything.";
 
 /// Global `ctl` options given to `terminator-hook mcp`.
 pub(crate) struct Server {
     globals: Vec<String>,
+    data_dir: Option<PathBuf>,
+    runtime_dir: Option<PathBuf>,
 }
 
 fn supported() -> Vec<&'static str> {
@@ -59,13 +65,17 @@ fn server_info() -> Value {
 impl Server {
     pub(crate) fn new(data_dir: Option<PathBuf>, runtime_dir: Option<PathBuf>) -> Self {
         let mut globals = Vec::new();
-        if let Some(path) = data_dir {
+        if let Some(path) = &data_dir {
             globals.push(format!("--data-dir={}", path.display()));
         }
-        if let Some(path) = runtime_dir {
+        if let Some(path) = &runtime_dir {
             globals.push(format!("--runtime-dir={}", path.display()));
         }
-        Self { globals }
+        Self {
+            globals,
+            data_dir,
+            runtime_dir,
+        }
     }
 
     /// Answers one JSON-RPC message; `None` for a notification.
@@ -124,7 +134,11 @@ impl Server {
                 "instructions": INSTRUCTIONS,
             })),
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({"tools": tools::list()})),
+            "tools/list" => {
+                let mut list = tools::list();
+                list.extend(devices::list());
+                Ok(json!({"tools": list}))
+            }
             "tools/call" => self.call(params),
             _ => Err((-32601, format!("Method not found: {method}"))),
         }
@@ -141,6 +155,12 @@ impl Server {
             Some(Value::Object(arguments)) => arguments,
             Some(_) => return Err((-32602, "Tool arguments must be an object".to_owned())),
         };
+        let paths = || crate::control::cli_paths(self.data_dir.clone(), self.runtime_dir.clone());
+        if let Some(result) = devices::call(paths, name, arguments) {
+            return Ok(
+                result.unwrap_or_else(|failure| tool_result(format!("{failure:#}"), None, true))
+            );
+        }
         let argv = tools::argv(name, arguments).ok_or((-32602, format!("Unknown tool: {name}")))?;
         Ok(match argv.and_then(|argv| self.run(argv)) {
             Ok(value) => value,

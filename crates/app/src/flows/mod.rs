@@ -27,6 +27,7 @@ mod review;
 mod run_page;
 mod runs_view;
 mod status;
+pub(crate) use status::chip;
 #[cfg(test)]
 mod tests;
 mod track;

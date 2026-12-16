@@ -1,5 +1,6 @@
 //! GUI-side daemon connection, services and refresh workers.
 pub mod daemon_connection;
+pub(super) mod devices_refresh;
 pub(super) mod metadata_refresh;
 pub(super) mod native_jobs;
 pub(super) mod nvim_rpc;

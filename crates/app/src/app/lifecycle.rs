@@ -59,6 +59,7 @@ impl App {
         let refresh = refresh::spawn_async(services.clone());
         let metadata_jobs = metadata_refresh::spawn(services.clone());
         let ports_jobs = crate::ports_refresh::spawn(services.clone());
+        let devices_jobs = crate::devices_refresh::spawn(services.clone(), paths.runtime.clone());
         let quota_jobs = crate::quota_refresh::spawn(services.clone(), paths.data.clone());
         let resource_tx = resource_sample::spawn(tx.clone(), {
             let ctx = ctx.clone();
@@ -231,6 +232,7 @@ impl App {
             metadata_generation: 0,
             ports_jobs,
             ports: Default::default(),
+            devices: crate::sidebar_ui::devices::DevicesTool::new(devices_jobs),
             quota_jobs,
             quota: Default::default(),
             resources: None,

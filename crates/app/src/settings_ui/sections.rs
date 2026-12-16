@@ -144,7 +144,8 @@ impl SettingsSection {
                 "agents presets preset launcher program arguments new agent session terminal \
                  installed path detected hooks claude codex opencode muse grok cursor gemini \
                  copilot droid factory qwen install hook \
-                 hello test verify notification flow stall badge no activity stalled step"
+                 hello test verify notification flow stall badge no activity stalled step \
+                 device control allow agents to control devices mobile android ios mcp emulator"
             }
             Self::Remote => {
                 "ssh remote host keep-alive keepalive serveraliveinterval idle drop keep shared \

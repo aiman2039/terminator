@@ -29,6 +29,19 @@ impl App {
                 },
             });
         }
+        if self.field_visible("Device control", "mobile devices android ios mcp emulator") {
+            settings_controls::settings_row(settings_controls::SettingsRowInput {
+                ui,
+                label: "Device control",
+                description: "Let agents use the `terminator-hook mcp` device tools: list running devices, take screenshots, and tap, type or press keys on Android. Off by default. No tool boots, installs or launches anything.",
+                add_control: |ui| {
+                    ui.checkbox(
+                        &mut self.preferences.agent_device_control,
+                        "Allow agents to control devices",
+                    );
+                },
+            });
+        }
         if self.field_visible("Installed agents", "path detected") {
             ui.add_space(12.0);
             ui.strong("Installed agents");

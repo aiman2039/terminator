@@ -121,6 +121,8 @@ actions! {
     ToolStructure => "tool_structure", "Structure tool window", "ListTree";
     ToolGit => "tool_git", "Git tool window", "GitBranch";
     ToolTerminal => "tool_terminal", "Terminal tool window", "Terminal";
+    // Running Android devices and iOS simulators; unbound by default.
+    ToolDevices => "tool_devices", "Devices tool window", "Smartphone";
     SelectIn => "select_in", "Select in Explorer", "LocateFixed";
     ReopenBrowserTab => "reopen_browser_tab", "Reopen closed browser tab", "Globe";
     NewAgentSession => "new_agent_session", "New agent session…", "AgentGeneric";

@@ -54,11 +54,12 @@ impl ToolPlace {
 }
 
 /// Each tool window key and the tool it toggles.
-const TOOL_KEYS: [(Action, SidebarTool); 4] = [
+const TOOL_KEYS: [(Action, SidebarTool); 5] = [
     (Action::ToolExplorer, SidebarTool::Explorer),
     (Action::ToolProblems, SidebarTool::Problems),
     (Action::ToolStructure, SidebarTool::Structure),
     (Action::ToolGit, SidebarTool::Git),
+    (Action::ToolDevices, SidebarTool::Devices),
 ];
 
 /// The key action that toggles `tool`, if it has one.

@@ -102,6 +102,7 @@ impl App {
                 .unwrap_or_default(),
             Update::Metadata(generation, data) => self.handle_metadata(generation, data),
             Update::Ports(update) => self.handle_ports(update),
+            Update::Devices(update) => self.handle_devices(ctx, update),
             Update::Quota(read) => self.handle_quota(read),
             Update::Resources(sample) => self.resources = Some(sample),
             Update::OpenImage(project, path, after) => {

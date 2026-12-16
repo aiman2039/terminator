@@ -4,7 +4,7 @@ use super::StripeTool;
 use crate::*;
 
 /// Stripe buttons top to bottom: tool, Lucide icon, caption.
-const STRIPE_TOOLS: [(StripeTool, &str, &str); 14] = [
+const STRIPE_TOOLS: [(StripeTool, &str, &str); 15] = [
     (StripeTool::Projects, "Folder", "Projects"),
     (StripeTool::Tool(SidebarTool::Explorer), "Files", "Explorer"),
     (StripeTool::Tool(SidebarTool::Agents), "Bell", "Agents"),
@@ -26,6 +26,11 @@ const STRIPE_TOOLS: [(StripeTool, &str, &str); 14] = [
     (StripeTool::Tool(SidebarTool::Ports), "Plug", "Ports"),
     (StripeTool::Tool(SidebarTool::Usage), "Gauge", "Usage"),
     (StripeTool::Tool(SidebarTool::Flows), "Workflow", "Flows"),
+    (
+        StripeTool::Tool(SidebarTool::Devices),
+        "Smartphone",
+        "Devices",
+    ),
     (StripeTool::Track, "AgentMultiple", "Track"),
 ];
 

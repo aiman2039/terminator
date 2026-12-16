@@ -81,6 +81,7 @@ impl Default for UiPreferences {
             hosts_collapsed: HashSet::new(),
             hosts_recent_first: false,
             quota_alerts: Default::default(),
+            agent_device_control: false,
             skipped_update_version: None,
             recent_native_files: Vec::new(),
             pinned_native_files: HashSet::new(),
