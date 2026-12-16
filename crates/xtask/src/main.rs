@@ -23,6 +23,7 @@ mod linux;
 mod native;
 mod notification_perf;
 mod package;
+mod phone_e2e;
 mod regressions;
 mod release;
 mod ssh_fixture;
@@ -190,6 +191,17 @@ enum Task {
         #[arg(long)]
         debug: bool,
     },
+    /// iPhone relay end to end without an iPhone: local `wrangler dev`
+    /// relay, isolated debug daemon and a software phone. Build the
+    /// workspace and run `npm ci` in relay/ first.
+    PhoneE2e {
+        /// Parent folder for the temp state (keep the path short).
+        #[arg(long, default_value = "/tmp")]
+        dir: PathBuf,
+        /// How many full runs (fresh relay and daemon each).
+        #[arg(long, default_value_t = 1)]
+        runs: u32,
+    },
 }
 fn main() -> Result<()> {
     if invoked_as(|name| name == "terminator-test-shell") {
@@ -309,6 +321,7 @@ fn dispatch(task: Task) -> Result<()> {
         Task::CommandCounts { seconds, output } => integration::command_counts(seconds, output),
         Task::MuseEcho { muse } => integration::muse(&muse),
         Task::IosCore { debug } => ios_core::run(debug),
+        Task::PhoneE2e { dir, runs } => phone_e2e::run(&dir, runs),
     }
 }
 /// One integration group: its `--only` name and its checks.

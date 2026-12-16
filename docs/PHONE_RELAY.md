@@ -244,6 +244,17 @@ The APNs body also carries `"r": ROOM_ID` (not secret: the relay knows it), so a
 paired with more than one computer picks that computer's push key and `seq` record.
 APNs key (`.p8`), key id, team id and topic are Worker secrets.
 
+## End-to-end test without an iPhone
+
+`cargo xtask phone-e2e` (after `npm ci` in `relay/` and a workspace build) runs
+`wrangler dev --local` on `127.0.0.1` with fresh state and no APNs secrets, an
+isolated debug daemon and a software phone made with `relay-proto` (an
+in-memory P-256 key in place of the Secure Enclave). Only for this, a debug
+daemon with `TERMINATOR_RELAY_DEV_LOOPBACK=1` accepts the relay URL
+`ws://127.0.0.1:PORT` and connects without TLS; release builds never read the
+variable and accept only `wss://`. The phone reads the QR link itself because
+`PairingUrl::parse` accepts only `https`/`wss` relays.
+
 ## Placeholders until the end
 
 Relay URL default, Apple team id, bundle id (`com.example.terminator`), APNs key: all are

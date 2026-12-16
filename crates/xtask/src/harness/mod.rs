@@ -34,9 +34,17 @@ impl Harness {
     /// OS notifications enabled. Notification benchmarks need the real
     /// notification path, so they opt out of the quiet default.
     pub fn configured(daemon: Option<PathBuf>, notifications: bool) -> Result<Self> {
+        let mut harness = Self::unstarted(Path::new("/tmp"), daemon, notifications)?;
+        harness.start()?;
+        Ok(harness)
+    }
+    /// The isolated environment in a new folder under `parent` (keep it
+    /// short: the daemon socket path is limited), before the daemon starts,
+    /// so a fixture can add to `env` first.
+    pub fn unstarted(parent: &Path, daemon: Option<PathBuf>, notifications: bool) -> Result<Self> {
         let temp = tempfile::Builder::new()
             .prefix("term-")
-            .tempdir_in("/tmp")?;
+            .tempdir_in(parent)?;
         let root = temp.path().canonicalize()?;
         let mut env = BTreeMap::new();
         for (key, path) in [
@@ -63,14 +71,12 @@ impl Harness {
                 daemon.to_string_lossy().into_owned(),
             );
         }
-        let mut harness = Self {
+        Ok(Self {
             _temp: temp,
             root,
             env,
             daemon: None,
-        };
-        harness.start()?;
-        Ok(harness)
+        })
     }
     pub fn command(&self, name: &str) -> Command {
         let executable = if name == "terminator" {

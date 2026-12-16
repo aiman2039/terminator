@@ -3,6 +3,7 @@ mod askpass;
 mod attach;
 mod browser;
 mod control;
+mod hook_ack;
 mod hook_event;
 mod mcp;
 mod mosh;

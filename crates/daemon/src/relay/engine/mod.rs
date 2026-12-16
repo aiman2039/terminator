@@ -173,8 +173,15 @@ impl Engine {
             }
             ControlFrame::Error { code } => {
                 let error = format!("The relay refused: {code:?}");
-                ctx.service
-                    .set_connection(Connection::Connecting, Some(error));
+                // After `ok`, an error such as `push_failed` answers one frame
+                // and the socket stays open: still connected. A refusal that
+                // closes the socket ends it in the worker.
+                let connection = if self.ready {
+                    Connection::Connected
+                } else {
+                    Connection::Connecting
+                };
+                ctx.service.set_connection(connection, Some(error));
             }
             _ => {}
         }

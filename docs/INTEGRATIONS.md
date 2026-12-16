@@ -75,8 +75,10 @@ only a reminder: it never opens a prompt. Claude Code now also installs
 `PostToolUseFailure` (Repair adds it). Codex `Interrupt` resolves the run's
 open notices. The hook still prints no permission decision.
 
-Delivery: a `PermissionRequest` hook sends its event and exits without waiting
-for the daemon's reply, so the agent shows its prompt at once. When no daemon
+Delivery: a `PermissionRequest` hook sends its event and waits for the
+daemon's reply at most 250 ms, so the agent shows its prompt almost at once
+(the daemon's answer is not used; on macOS a socket closed before the daemon
+accepted it could lose the event). When no daemon
 answers, the helper appends the event to `$data/hook-spool/events.jsonl`
 (folder 0700, file 0600, file lock, at most 256 events and 1 MiB, oldest
 dropped, events over 1 hour dropped). The daemon takes spooled events at start

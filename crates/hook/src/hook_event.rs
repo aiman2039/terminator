@@ -66,7 +66,8 @@ impl HookCommand {
             Request::Hook(event) => Some(event.clone()),
             _ => None,
         };
-        // A permission prompt waits for this hook: send and exit at once.
+        // A permission prompt waits for this hook: send, wait only until
+        // the daemon took the event (`hook_ack`), and exit.
         let fire_and_forget = event
             .as_ref()
             .is_some_and(|e| matches!(e.prompt, Some(remote_relay::PromptSignal::Open { .. })));
@@ -82,6 +83,7 @@ impl HookCommand {
             }
         };
         if fire_and_forget {
+            crate::hook_ack::wait_for_ack(&mut stream);
             return Ok(());
         }
         stream.set_read_timeout(Some(Duration::from_millis(500)))?;
