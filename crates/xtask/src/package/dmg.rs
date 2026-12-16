@@ -61,10 +61,16 @@ pub fn dmg(app: &Path, destination: &Path) -> Result<()> {
 }
 
 fn dmg_background(destination: &Path) -> Result<()> {
-    let mut options = resvg::usvg::Options::default();
-    options.fontdb_mut().load_system_fonts();
-    let tree =
-        resvg::usvg::Tree::from_str(include_str!("../../assets/dmg-background.svg"), &options)?;
+    let fonts = resvg::usvg::FontdbResolver::system();
+    let resolvers = resvg::usvg::Resolvers {
+        font: &fonts,
+        ..Default::default()
+    };
+    let tree = resvg::usvg::Tree::from_str(
+        include_str!("../../assets/dmg-background.svg"),
+        &resvg::usvg::Options::default(),
+        &resolvers,
+    )?;
     let mut pixels =
         resvg::tiny_skia::Pixmap::new(640, 400).context("DMG background allocation failed")?;
     resvg::render(

@@ -104,12 +104,18 @@ fn render(input: RenderInput<'_>) -> Result<()> {
 <text x="1228" y="737" fill="#aeb9c9" font-family="Inter" font-size="14" text-anchor="end">Native Rust · Free and open source</text>
 </svg>"##
     );
-    let mut options = resvg::usvg::Options::default();
-    options.fontdb_mut().load_system_fonts();
-    options
-        .fontdb_mut()
-        .load_fonts_dir(root().join("crates/app/assets/fonts"));
-    let tree = resvg::usvg::Tree::from_str(&svg, &options)?;
+    let fonts_dir = root().join("crates/app/assets/fonts");
+    let fonts = resvg::usvg::FontdbResolver::new(move || {
+        let mut db = resvg::usvg::fontdb::Database::new();
+        db.load_system_fonts();
+        db.load_fonts_dir(fonts_dir);
+        db
+    });
+    let resolvers = resvg::usvg::Resolvers {
+        font: &fonts,
+        ..Default::default()
+    };
+    let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default(), &resolvers)?;
     let mut pixels =
         resvg::tiny_skia::Pixmap::new(1270, 760).context("Cannot allocate gallery image")?;
     resvg::render(
