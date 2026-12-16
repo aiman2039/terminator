@@ -389,6 +389,8 @@ impl App {
     }
 
     pub(crate) fn apply_browser_navigation(&mut self, key: &str, target: BrowserTarget) {
+        // A picker never outlives its page, also on same-document changes.
+        self.cancel_browser_pick(key);
         let docked = self
             .layouts
             .values_mut()
@@ -433,6 +435,9 @@ impl App {
         self.browser_extras.closed.track(open);
         self.browser_extras
             .find
+            .retain(|key, _| browsers.contains(key));
+        self.browser_extras
+            .pick
             .retain(|key, _| browsers.contains(key));
         self.browser_host.retain(&browsers);
         self.browser_urls.retain(|key, _| browsers.contains(key));

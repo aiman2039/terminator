@@ -91,6 +91,8 @@ pub(crate) struct BrowserHost {
     devtools: bool,
     scenes: browser::draw::Scenes,
     dark: bool,
+    /// Design-mode poll answers per tab key, filled by script callbacks.
+    picks: Arc<Mutex<HashMap<String, String>>>,
 }
 
 pub(crate) struct SyncInput<'a> {
@@ -117,7 +119,49 @@ impl BrowserHost {
             devtools: false,
             scenes: browser::draw::Scenes::default(),
             dark: true,
+            picks: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Starts the one-shot element picker (design mode) in the tab's view.
+    /// False when the tab has no view.
+    pub fn start_pick(&self, key: &str, token: &str) -> bool {
+        let Some(hosted) = self.views.get(key) else {
+            return false;
+        };
+        if let Ok(mut picks) = self.picks.lock() {
+            picks.remove(key);
+        }
+        hosted
+            .view
+            .evaluate_script(&browser::pick::pick_script(token))
+            .is_ok()
+    }
+
+    pub fn cancel_pick(&self, key: &str, token: &str) {
+        self.run_script(key, &browser::pick::cancel_script(token));
+    }
+
+    /// Asks the page for the pick result; [`Self::take_pick`] returns it
+    /// once the callback ran. The answer is page data, never a command.
+    pub fn poll_pick(&self, key: &str, token: &str) {
+        let Some(hosted) = self.views.get(key) else {
+            return;
+        };
+        let picks = Arc::clone(&self.picks);
+        let owner = key.to_owned();
+        let _ = hosted.view.evaluate_script_with_callback(
+            &browser::pick::poll_script(token),
+            move |result| {
+                if let Ok(mut picks) = picks.lock() {
+                    picks.insert(owner.clone(), result);
+                }
+            },
+        );
+    }
+
+    pub fn take_pick(&self, key: &str) -> Option<String> {
+        self.picks.lock().ok()?.remove(key)
     }
 
     /// Page zoom of a tab; 1.0 until changed.
@@ -172,6 +216,9 @@ impl BrowserHost {
         self.zoom.retain(|key, _| keys.contains(key));
         self.scenes.retain(|key| keys.contains(key));
         self.nav.retain(|key| keys.contains(key));
+        if let Ok(mut picks) = self.picks.lock() {
+            picks.retain(|key, _| keys.contains(key));
+        }
     }
 
     /// Loading, title, and history flags for the toolbar and tab title.

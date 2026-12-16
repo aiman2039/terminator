@@ -118,3 +118,6 @@ viewer's Unstage and Undo actions and its review notes.
 
 `workflow.svg` comes from Lucide 0.468.0 with the same license and
 white-stroke adaptation, for the Flows tool window stripe.
+
+`square-dashed-mouse-pointer.svg` comes from Lucide 0.468.0 with the same license
+and white-stroke adaptation, for the Browser Pick element (design mode) action.

@@ -305,6 +305,12 @@ panes hide the native view. Legacy Player tabs (layout version 5) migrate to the
 Playback is GUI-only and uses the bounded async/native pipeline described below.
 Hiding that view does not stop playback; GUI exit does. Radio UI is native egui. Unknown layout versions remain read-only. Explicit text/external
 actions retain the editor paths. Open in browser still uses the system-browser worker.
+Browser design mode (`browser/pick.rs`) is GUI-initiated and one-shot: the GUI
+evaluates a picker script with JSON-quoted arguments, then polls a per-pick
+window property with `evaluate_script_with_callback` (WKWebView and WebKitGTK do
+not await a Promise there) until a click, Esc or navigation ends it. There is no
+IPC handler, initialization script or custom scheme; the result is treated as
+untrusted page text and is never saved in the layout.
 
 `gui.sock` is a separate, mode-0600 authenticated GUI endpoint for explicit
 presentation commands. It does not move PTY ownership into the GUI. The daemon's

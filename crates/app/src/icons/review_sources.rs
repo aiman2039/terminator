@@ -1,6 +1,6 @@
 //! Bundled theme-tinted glyphs for Git stage verbs, diff review notes,
-//! the Flows tool window stripe and the Find in Files filter toggle (the
-//! main table in `ui_sources` is full).
+//! the Flows tool window stripe, the Find in Files filter toggle and the
+//! Browser Pick element action (the main table in `ui_sources` is full).
 
 use eframe::egui;
 
@@ -27,5 +27,9 @@ pub(super) static REVIEW_SOURCES: SourceTable = &[
     (
         "Funnel",
         egui::include_image!("../../assets/icons/funnel.svg"),
+    ),
+    (
+        "SquareDashedMousePointer",
+        egui::include_image!("../../assets/icons/square-dashed-mouse-pointer.svg"),
     ),
 ];

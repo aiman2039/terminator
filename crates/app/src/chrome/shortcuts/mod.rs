@@ -156,6 +156,8 @@ actions! {
     FlowRemove => "flow_remove", "Flow: Remove selected cards", "Trash";
     FlowDuplicate => "flow_duplicate", "Flow: Duplicate card", "Copy";
     FlowFit => "flow_fit", "Flow: Fit to view", "Maximize";
+    // Browser design mode: a one-shot element picker; unbound by default.
+    PickElement => "browser_pick_element", "Browser: Pick element", "SquareDashedMousePointer";
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

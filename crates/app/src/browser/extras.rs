@@ -1,6 +1,7 @@
 //! GUI-side Browser tab extras: address-bar search, zoom steps, find in
-//! page, and the stack of closed tabs. Nothing here reads from the page:
-//! find runs a script the GUI sends, and no page script can call the app.
+//! page, design mode state, and the stack of closed tabs. Find runs a
+//! script the GUI sends; design mode reads one pick result the GUI asked
+//! for (see `pick`). No page script can call the app.
 use super::BrowserTarget;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -111,6 +112,18 @@ pub(crate) struct FindBar {
     pub sent: String,
 }
 
+/// Design mode per Browser tab key (GUI memory only).
+#[derive(Clone, Debug)]
+pub(crate) enum PickState {
+    /// The page shows the picker; the GUI polls `token` until a result.
+    Picking {
+        token: String,
+        polled: std::time::Instant,
+    },
+    /// The picked element, waiting for Copy, Paste to agent or Close.
+    Ready(Box<super::pick::Picked>),
+}
+
 const CLOSED_LIMIT: usize = 20;
 
 /// Browser tabs seen last frame and those closed since, newest last.
@@ -151,6 +164,7 @@ pub(crate) struct BrowserExtras {
     pub find: HashMap<String, FindBar>,
     /// Find bar that takes keyboard focus next frame.
     pub focus_find: Option<String>,
+    pub pick: HashMap<String, PickState>,
 }
 
 #[cfg(test)]

@@ -626,6 +626,21 @@ Browser tabs reload when it changes. On macOS this uses WebKit's developer-extra
 preference through wry. Right-click a status-bar port link for **Open in Browser
 tab**.
 
+**Pick element** (design mode; toolbar button beside Reload, or Find Action
+**Browser: Pick element**, unbound by default) outlines the element under the
+pointer. The first click in the page picks it; the click does not reach the
+page. Esc (in the page or the app), Cancel, a second click on the button or a
+navigation stops it, and the page then has no picker left. A bar shows the
+picked tag and a CSS selector (unique id, else a unique `data-*` attribute,
+else an `nth-of-type` path), with **Copy** and **Paste to agent**. Both use a
+Markdown block labelled as page content from the tab's URL: the outerHTML (at
+most 16 KiB; `value` attributes, password inputs and textarea text removed),
+about 40 computed styles and the box size. The result is page data: it is
+capped and loses control and bidi characters. Paste to agent types it into the
+chosen live agent through the Ask agent paste path and never presses Enter.
+The GUI starts the picker with one script and reads its result with a poll
+every 200 ms while it is on; the page still has no way to call the app.
+
 Click PNG, JPEG, WebP, GIF, BMP, ICO, TIFF, or SVG files to open a native image tab.
 Fit, 100%, pan/zoom, Reload, Open as text, and Open externally are available.
 Raster previews decode in a bounded worker and use the first frame of animated
