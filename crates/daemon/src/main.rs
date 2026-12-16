@@ -9,6 +9,7 @@ mod notifications;
 mod ntfy;
 mod ntfy_token;
 mod presence;
+mod remote_reply;
 mod review;
 mod terminal_env;
 mod terminal_events;
@@ -75,6 +76,7 @@ fn main() -> Result<()> {
     workers::GenerationWorker::spawn(Arc::downgrade(&shared));
     workers::LocalHistoryWorker::spawn(Arc::downgrade(&shared), started.local_history_rx);
     presence::start(Arc::downgrade(&shared));
+    remote_reply::start(Arc::downgrade(&shared));
     terminate::install(Arc::downgrade(&shared));
     let active = Arc::new(AtomicUsize::new(0));
     let mut wake = startup::install_waker()?;

@@ -26,6 +26,7 @@ pub mod program_status;
 pub mod recovery;
 pub mod remote;
 pub mod remote_apps;
+pub mod remote_reply;
 pub mod runtime_dir;
 pub mod session_parents;
 pub mod signals;

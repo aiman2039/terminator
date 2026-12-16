@@ -95,6 +95,8 @@ pub(crate) struct Shared {
     /// Newest agent turn per terminal session, from hook events only.
     /// Memory only: a restarted daemon knows no turns.
     pub(crate) turns: Mutex<HashMap<String, terminator_core::local_history::TurnMark>>,
+    /// Phone page pairing and listener status (`remote-reply-v1`).
+    pub(crate) remote_reply: crate::remote_reply::Service,
 }
 
 #[cfg(test)]

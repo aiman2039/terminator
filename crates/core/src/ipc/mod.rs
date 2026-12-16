@@ -405,6 +405,9 @@ pub enum Request {
         session: String,
         parent: String,
     },
+    /// Phone page pairing. Replies `Response::RemoteReply`. Requires
+    /// `remote-reply-v1`.
+    RemoteReply(crate::remote_reply::Control),
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Envelope {
@@ -462,6 +465,7 @@ pub enum Response {
     },
     /// `None` when the session had no agent turn since the daemon started.
     LocalHistoryTurn(Option<Box<crate::local_history::Turn>>),
+    RemoteReply(crate::remote_reply::Reply),
 }
 impl Response {
     pub fn checked(self) -> Result<Self> {

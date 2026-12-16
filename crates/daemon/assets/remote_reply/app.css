@@ -1,0 +1,32 @@
+/* Spacing scale: tight inside a group, wide between sections. */
+:root {
+  color-scheme: light dark;
+  font-family: -apple-system, system-ui, sans-serif;
+  --space-tight: 4px;
+  --space-group: 10px;
+  --space-section: 24px;
+}
+[hidden] { display: none !important; }
+body { margin: 0 auto; padding: 0 14px var(--space-section); max-width: 640px; }
+header { display: flex; align-items: center; gap: var(--space-group); padding: var(--space-group) 0; margin-bottom: var(--space-section); border-bottom: 1px solid #8884; }
+header h1 { font-size: 1.1rem; margin: 0; flex: 1; }
+main > section + section { margin-top: var(--space-section); }
+#status { font-size: 0.85rem; opacity: 0.7; }
+label { display: block; margin: var(--space-group) 0; }
+input { width: 100%; box-sizing: border-box; padding: 6px 8px; font-size: 1rem; margin-top: var(--space-tight); }
+button { padding: 6px 12px; font-size: 0.95rem; }
+.card { border: 1px solid #8884; border-radius: 8px; padding: var(--space-group) 12px; }
+.card + .card { margin-top: var(--space-group); }
+.card > * + * { margin-top: var(--space-tight); }
+.row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-tight); }
+.card > .actions { justify-content: flex-start; gap: 6px; margin-top: var(--space-group); }
+.where { font-size: 0.85rem; opacity: 0.7; }
+.text { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 0; }
+.text:empty { display: none; }
+.card > .reply { display: flex; gap: 6px; margin-top: var(--space-group); padding-top: var(--space-group); border-top: 1px solid #8883; }
+.reply input { margin-top: 0; }
+.state { font-size: 0.85rem; }
+.snoozed { opacity: 0.6; }
+#peek .row { margin-bottom: var(--space-tight); }
+#peek-text { white-space: pre; overflow: auto; font-size: 0.7rem; border: 1px solid #8884; padding: 6px; margin: 0; }
+.empty { opacity: 0.7; }

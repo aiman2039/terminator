@@ -173,6 +173,42 @@ from the same run (waiting, then completed) is its own budget. The
 Agents inbox likewise folds one session's pending notices into a
 single row; row actions apply to the whole group.
 
+## Phone page (approve and reply from a phone)
+
+With `remote-reply-v1`, Settings → Notifications → Phone page serves one small
+page from the daemon (axum) on `127.0.0.1:PORT` only (default 8787). It is off
+by default. Terminator has no TLS and never binds a LAN address: reach the page
+through your own tunnel (Tailscale Serve, `ssh -L 8787:127.0.0.1:8787 host`,
+Cloudflare Tunnel). Add the name the tunnel sends as Host (for example
+`laptop.tailnet.ts.net`) under Tunnel host names; any other Host header gets
+421. The daemon worker starts and stops the listener within a second of Apply,
+without touching sessions; a busy port shows its error and is tried again
+every 5 seconds (an older daemon generation may still hold it).
+
+Pairing: New pairing code (or `terminator-hook remote pair`) shows an
+8-character code as text and QR. It works once, for 5 minutes. The phone types
+it on the page and gets a 256-bit device token; the daemon keeps only its
+SHA-256 in `$data/remote-reply-devices.json` (mode 0600) and compares hashes in
+constant time (`subtle`). Five wrong codes in 5 minutes burn the code and lock
+pairing for 5 minutes; 20 unknown tokens in a minute lock the API for a
+minute. The page keeps the token in `localStorage` and sends it only as
+`Authorization: Bearer`; no cookies. Codes and tokens are redacted types and
+never appear in argv, URLs, logs or debug output. Paired devices and Revoke
+are in Settings and `terminator-hook remote devices|revoke ID`.
+
+The API is an allowlist, not a proxy of daemon requests: list agent notices,
+Peek (read-only screen snapshot, `screen-v1`) of a listed notice, Reply,
+Dismiss and Snooze 15 min. A reply is one line, at most 2 KiB, with control
+characters (line breaks and Escape included) removed, and is typed into the
+agent's terminal without Enter. It is bound to the notice id and the state the
+phone showed: a dismissed or resolved notice, another state, or an agent that
+no longer waits for input or permission answers 409 and types nothing. There is
+no attach, spawn, worktree, shutdown or Enter. By default the page shows the
+agent name, state, project and terminal name; the notice text (it can hold the
+agent's question) shows only with Show the notice text. Every answer has
+`Content-Security-Policy: default-src 'none'; script-src 'self'; style-src
+'self'; connect-src 'self'` and agent text is set with `textContent` only.
+
 ## Notification self-tests
 
 Settings → Notifications → Send test posts directly to ntfy.sh with the draft

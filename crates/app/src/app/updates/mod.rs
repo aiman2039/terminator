@@ -213,6 +213,7 @@ impl App {
             }
             Update::Restored(session, old) => self.handle_restored(session, &old),
             Update::Text(key, text) => self.handle_text(key, text),
+            Update::PhonePairing(reply) => self.phone_pairing.apply(reply),
             Update::CommandBlocks(sid, blocks) => self.handle_command_blocks(sid, blocks),
             Update::LoadFailed(key, error) => self.handle_load_failed(key, error),
             Update::Diff(key, result) => self.handle_diff(key, result),

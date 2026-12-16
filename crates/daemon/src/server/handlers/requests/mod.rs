@@ -322,6 +322,9 @@ impl Shared {
             Request::SetSessionParent { session, parent } => {
                 self.on_set_session_parent(&session, &parent)
             }
+            Request::RemoteReply(control) => Ok(Outcome::Reply(Response::RemoteReply(
+                self.remote_reply.control(control)?,
+            ))),
             _ => bail!("Request requires an attached stream"),
         }
     }

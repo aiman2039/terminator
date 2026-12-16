@@ -123,6 +123,7 @@ impl Request {
             Self::CreateRestored { .. } => "CreateRestored",
             Self::LocalHistoryTurn { .. } => "LocalHistoryTurn",
             Self::SetSessionParent { .. } => "SetSessionParent",
+            Self::RemoteReply(_) => "RemoteReply",
         }
     }
 }

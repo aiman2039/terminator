@@ -193,11 +193,7 @@ impl Services {
         let client = self.client();
         // A History or CommandBlocks pane waits on this key; a failure
         // must clear it, or the pane shows Loading forever.
-        let loading_key = match &after {
-            After::Text(key) => Some(key.clone()),
-            After::CommandBlocks(sid) => Some(format!("commands:{sid}")),
-            _ => None,
-        };
+        let loading_key = loading_key(&after);
         let response = match client.rpc(*request).await {
             Ok(response) => response,
             Err(error) => {
@@ -247,6 +243,7 @@ impl Services {
                     updates.push(Update::Text(key, text));
                 }
             }
+            Response::RemoteReply(reply) => updates.push(Update::PhonePairing(reply)),
             Response::CommandBlocks(blocks) => {
                 if let After::CommandBlocks(sid) = after {
                     updates.push(Update::CommandBlocks(sid, blocks));
@@ -457,5 +454,14 @@ impl Services {
             .map_err(|error| format!("{error:#}"));
         updates.push(Update::ServiceStarted(result));
         Ok(())
+    }
+}
+
+/// The `loading` key a History or CommandBlocks pane waits on, if any.
+fn loading_key(after: &After) -> Option<String> {
+    match after {
+        After::Text(key) => Some(key.clone()),
+        After::CommandBlocks(sid) => Some(format!("commands:{sid}")),
+        _ => None,
     }
 }

@@ -472,6 +472,8 @@ pub struct App {
     pub(crate) quick_terminal: crate::workspace_ui::QuickTerminal,
     /// Launch layout window, file reads and saves, and a launch in progress.
     pub(crate) launch: crate::workspace::launch::LaunchState,
+    /// Phone page pairing code and devices (`remote-reply-v1`), GUI memory.
+    pub(crate) phone_pairing: crate::settings_ui::PhonePairing,
 }
 
 pub(crate) fn observation_is_stale(current: &State, incoming: &State) -> bool {

@@ -11,6 +11,7 @@ terminator-sys.workspace = true
 terminator-git.workspace = true
 anyhow.workspace = true
 uuid.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 base64.workspace = true
 portable-pty = "0.9"
@@ -35,6 +36,9 @@ hex = "0.4"
 socket2 = "0.6"
 futures-util = "0.3"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+axum = { version = "0.8.9", default-features = false, features = ["tokio", "http1", "json"] }
+subtle = "2.6"
+getrandom = "0.3"
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.4"

@@ -6,6 +6,7 @@ mod lookup;
 #[cfg(test)]
 mod mcp_parity_tests;
 mod projects;
+pub(crate) mod remote;
 mod sessions;
 mod spawn;
 
