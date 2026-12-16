@@ -326,8 +326,7 @@ pub struct UiPreferences {
     /// Agent quota alert channels; each is off until ticked.
     #[serde(default)]
     pub quota_alerts: crate::sidebar_ui::usage::QuotaAlerts,
-    /// Release tag the user chose to skip: the status-bar update chip
-    /// stays hidden for this version only.
+    /// Release tag the user chose to skip: the update chip hides for it only.
     #[serde(default)]
     pub skipped_update_version: Option<String>,
     /// Most recently opened native editor files, newest first.
@@ -339,6 +338,8 @@ pub struct UiPreferences {
     /// Language-server workspace trust per project root (true = trusted).
     #[serde(default)]
     pub lsp_trust: HashMap<PathBuf, bool>,
+    /// Enabled data-only plugins: ID and the fingerprint the user enabled.
+    pub enabled_plugins: std::collections::BTreeMap<String, String>,
     pub playlists: Vec<Playlist>,
     pub selected_playlist: String,
     #[serde(default, skip_serializing)]
@@ -358,10 +359,9 @@ pub struct UiPreferences {
     /// Prompt composer history per project path, newest first (bounded).
     #[serde(default)]
     pub prompt_history: std::collections::BTreeMap<PathBuf, Vec<String>>,
-    /// IDE strip dock layouts per project (shell terminals). GUI-local view
-    /// state; validated on load, invalid docks dropped. Kept last so the
-    /// derived `PartialEq` (which gates saves) short-circuits on cheap
-    /// fields first. The dock compare itself is structural: see [`StripDocks`].
+    /// IDE strip dock layouts per project (GUI-local; invalid docks dropped on
+    /// load). Last, so the derived `PartialEq` that gates saves checks cheap
+    /// fields first; the dock compare is structural (see [`StripDocks`]).
     #[serde(default)]
     pub ide_strip_docks: StripDocks,
 }

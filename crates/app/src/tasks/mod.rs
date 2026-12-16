@@ -40,11 +40,14 @@ impl App {
         };
         let (id, root) = (project.id.clone(), project.path.clone());
         let user_file = self.user_task_file();
+        let plugin_tasks = self.plugin_tasks();
         let (sender, receiver) = channel();
         let spawned = std::thread::Builder::new()
             .name("task-files".into())
             .spawn(move || {
-                let _ = sender.send(model::load_tasks(id, root, user_file));
+                let mut loaded = model::load_tasks(id, root, user_file);
+                loaded.tasks.extend(plugin_tasks);
+                let _ = sender.send(loaded);
             });
         if spawned.is_err() {
             self.info = Some("Could not read the task files.".into());
@@ -58,6 +61,12 @@ impl App {
     /// Run the last task again, or open the picker when none ran yet.
     pub(crate) fn rerun_last_task(&mut self) {
         match self.tasks.last.clone() {
+            // A plugin task reruns only while its plugin is still enabled.
+            Some((_, _, task))
+                if task.source == TaskSource::Plugin && !self.plugin_tasks().contains(&task) =>
+            {
+                self.info = Some("That plugin task is no longer enabled.".into());
+            }
             Some((project, root, task)) => self.run_task(&project, &root, &task),
             None => self.open_task_picker(),
         }
@@ -154,7 +163,7 @@ fn task_trust_bar(ui: &mut egui::Ui, loaded: &LoadedTasks, answer: Option<bool>)
     let has_project = loaded
         .tasks
         .iter()
-        .any(|task| task.source == TaskSource::Project);
+        .any(|task| task.source != TaskSource::User);
     if !has_project || answer == Some(true) {
         return None;
     }

@@ -195,8 +195,15 @@ impl App {
     }
 
     fn browse_target_picker(&mut self, frame: &eframe::Frame, target: BrowseTarget) {
-        let folder = matches!(target, BrowseTarget::WorktreeDest);
-        let dialog = rfd::AsyncFileDialog::new()
+        let folder = matches!(
+            target,
+            BrowseTarget::WorktreeDest | BrowseTarget::PluginFolder
+        );
+        let mut dialog = rfd::AsyncFileDialog::new();
+        if target == BrowseTarget::PluginZip {
+            dialog = dialog.add_filter("Plugin", &["zip"]);
+        }
+        let dialog = dialog
             .set_parent(frame)
             .set_title(PickKind::Browse(target).title());
         let cwd = self.dialog_directory();

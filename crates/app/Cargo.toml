@@ -16,6 +16,7 @@ terminator-core = { workspace = true, features = ["async-client"] }
 terminator-git.workspace = true
 terminator-integrations.workspace = true
 terminator-native-edit = { path = "../native_edit" }
+terminator-plugins.workspace = true
 terminator-sys.workspace = true
 terminator-updater.workspace = true
 anyhow.workspace = true

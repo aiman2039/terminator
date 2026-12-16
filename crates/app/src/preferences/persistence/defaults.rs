@@ -85,6 +85,7 @@ impl Default for UiPreferences {
             recent_native_files: Vec::new(),
             pinned_native_files: HashSet::new(),
             lsp_trust: HashMap::new(),
+            enabled_plugins: std::collections::BTreeMap::new(),
             playlists: Vec::new(),
             selected_playlist: String::new(),
             player_playlists: HashMap::new(),

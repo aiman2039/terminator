@@ -29,6 +29,8 @@ pub(crate) enum TaskSource {
     User,
     /// The repository's file: needs the project trust answer.
     Project,
+    /// An enabled data-only plugin: a project marked not trusted refuses it.
+    Plugin,
 }
 
 impl TaskSource {
@@ -36,6 +38,7 @@ impl TaskSource {
         match self {
             Self::User => "User",
             Self::Project => "Project",
+            Self::Plugin => "Plugin",
         }
     }
 }
@@ -158,7 +161,7 @@ pub(crate) enum RunPlan {
 /// command names an agent program anywhere: an agent command is typed and
 /// never sent, as for agent presets. Project tasks need trust first.
 pub(crate) fn plan(task: &TaskDef, trust: Option<bool>, agent_words: &[String]) -> RunPlan {
-    if task.source == TaskSource::Project {
+    if task.source != TaskSource::User {
         match trust {
             None => return RunPlan::NeedsTrust,
             Some(false) => return RunPlan::NotTrusted,

@@ -1,0 +1,24 @@
+[package]
+name = "terminator-plugins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Data-only plugins: manifest, loader, checks and local install. No code, no network."
+
+[dependencies]
+terminator-core.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml_edit = { version = "0.25", features = ["serde"] }
+semver = "1"
+sha2 = "0.11"
+# Local .zip install only; deflate decompression, nothing else.
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

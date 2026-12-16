@@ -135,6 +135,8 @@ pub(crate) enum PaletteItem {
     ApplyLayout(String),
     /// "New terminal with <agent>": types the command without Enter.
     AgentLaunch(crate::agent_launch::AgentLauncher),
+    /// A contribution of an enabled plugin, titled `plugin-id: name`.
+    Plugin(crate::plugins::PluginItem),
 }
 
 /// Shortcut actions the palette always lists, with a bare title and no
@@ -180,6 +182,7 @@ enum Kind {
     Vnc,
     Action,
     Editor,
+    Plugin,
 }
 
 impl Kind {
@@ -196,6 +199,7 @@ impl Kind {
             Self::Vnc => ("VNC", 6, FILTER_ACTIONS),
             Self::Action => ("Action", 6, FILTER_ACTIONS),
             Self::Editor => ("Editor", 6, FILTER_ACTIONS),
+            Self::Plugin => ("Plugin", 6, FILTER_ACTIONS),
         }
     }
 }
@@ -226,6 +230,7 @@ impl PaletteItem {
             Self::ApplyLayout(..) => Kind::Layout,
             Self::VncProfile(..) => Kind::Vnc,
             Self::Editor(..) => Kind::Editor,
+            Self::Plugin(..) => Kind::Plugin,
             _ => Kind::Action,
         }
     }
@@ -261,6 +266,7 @@ impl PaletteItem {
             Self::RestoreWorkspace(_) => "Restore workspace".into(),
             Self::ApplyLayout(name) => name.clone(),
             Self::AgentLaunch(launcher) => launcher.title(),
+            Self::Plugin(item) => item.title(),
         }
     }
 
@@ -333,6 +339,7 @@ impl PaletteItem {
             Self::Action(action) if !pinned_action(*action) => app.shortcut_label(*action),
             Self::Editor(command) => editor_chord(*command),
             Self::AgentLaunch(launcher) => launcher.command.clone(),
+            Self::Plugin(item) => item.kind.word().into(),
             Self::VncProfile(id, _) => app
                 .state
                 .vnc_profiles

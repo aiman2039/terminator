@@ -10,6 +10,7 @@ mod fonts;
 mod hooks;
 mod languages;
 mod notifications;
+mod plugins;
 mod ssh;
 mod terminal;
 mod theme;
@@ -104,6 +105,7 @@ impl App {
             SettingsSection::Keymap => self.keymap_settings(ui),
             SettingsSection::Notifications => self.notification_settings(ui),
             SettingsSection::History => self.history_settings(ui),
+            SettingsSection::Plugins => self.plugin_settings(ui),
             SettingsSection::Agents | SettingsSection::AgentHooks => {
                 self.agent_settings(ui);
                 ui.add_space(12.0);

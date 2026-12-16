@@ -288,6 +288,8 @@ pub struct App {
     pub(crate) tool_probes: crate::workspace_ui::ToolProbes,
     /// Settings → Appearance theme file import.
     pub(crate) theme_import: crate::settings_ui::ThemeImport,
+    /// Installed data-only plugins and the Settings → Plugins jobs.
+    pub(crate) plugins: crate::plugins::PluginsState,
     pub(crate) detail: Option<String>,
     pub(crate) close_session: Option<String>,
     pub(crate) popups: popup::Popups,

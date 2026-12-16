@@ -17,12 +17,14 @@ pub(crate) enum SettingsSection {
     AgentHooks,
     Remote,
     History,
+    /// Data-only plugins: install, enable and remove.
+    Plugins,
     Updates,
 }
 
 impl SettingsSection {
     /// The sections in nav order. [`Self::AgentHooks`] is only an alias.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Appearance,
         Self::Terminal,
         Self::Editor,
@@ -34,6 +36,7 @@ impl SettingsSection {
         Self::Agents,
         Self::Remote,
         Self::History,
+        Self::Plugins,
         Self::Updates,
     ];
 
@@ -58,6 +61,7 @@ impl SettingsSection {
             Self::Agents | Self::AgentHooks => "Agents",
             Self::Remote => "Remote",
             Self::History => "History",
+            Self::Plugins => "Plugins",
             Self::Updates => "Updates",
         }
     }
@@ -89,6 +93,7 @@ impl SettingsSection {
             Self::Agents | Self::AgentHooks => "AgentGeneric",
             Self::Remote => "Globe",
             Self::History => "History",
+            Self::Plugins => "Plug",
             Self::Updates => "Download",
         }
     }
@@ -104,7 +109,7 @@ impl SettingsSection {
                  korean reset color hex interface window surface hover border text main button \
                  primary background foreground git added modified deleted agent status running \
                  waiting failed width pane divider interface size zoom scale text ui larger \
-                 smaller"
+                 smaller plugin"
             }
             Self::Terminal => {
                 "shell override zsh bash fish sh font size type terminal type-ahead typeahead \
@@ -155,6 +160,10 @@ impl SettingsSection {
             Self::History => {
                 "history days age retain mib per session total disk scrollback local snapshots \
                  files revert size limit budget"
+            }
+            Self::Plugins => {
+                "plugins plugin install zip folder enable disable remove themes tasks flows \
+                 launch layouts commands extension"
             }
             Self::Updates => {
                 "updates check automatic sparkle install installation repair session service"
