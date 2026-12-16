@@ -36,6 +36,7 @@ impl RequestClass {
                 | Request::SetInitCommand { .. }
                 | Request::Settings(_)
                 | Request::WorktreeAdd { .. }
+                | Request::SshWorktreeAdd(_)
                 | Request::WorktreeRemove { .. }
                 | Request::VncProfileSave { .. }
                 | Request::VncProfileRemove { .. }

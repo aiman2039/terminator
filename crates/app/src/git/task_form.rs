@@ -113,7 +113,10 @@ pub(super) fn agent_row(
 pub(super) fn summary_line(ui: &mut egui::Ui, draft: &mut WorktreeDraft, source: &str) {
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        let folder = draft.dest.file_name().unwrap_or_default().to_string_lossy();
+        let folder = match draft.remote.host {
+            Some(_) => terminator_core::remote::worktree::leaf(&draft.remote.sibling).into(),
+            None => draft.dest.file_name().unwrap_or_default().to_string_lossy(),
+        };
         ui.add(egui::Label::new(task_summary(draft, source, &folder)).truncate());
         let (icon, tip) = if draft.advanced {
             ("ChevronDown", "Hide the branch, start, folder and extras")
@@ -225,7 +228,8 @@ impl App {
         }
         // The setup command belongs to the source project (GUI-only; it
         // never comes from a file in the repository).
-        if let Some(source) = self.state.projects.iter().find(|p| p.id == draft.source) {
+        let source = draft.remote.host.as_deref().unwrap_or(&draft.source);
+        if let Some(source) = self.state.projects.iter().find(|p| p.id == source) {
             let path = source.path.clone();
             if start.setup_command.is_empty() {
                 self.preferences.task_setup_commands.remove(&path);

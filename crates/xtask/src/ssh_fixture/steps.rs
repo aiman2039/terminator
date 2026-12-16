@@ -49,6 +49,8 @@ pub(super) fn steps(fixture: &mut Fixture) -> Result<serde_json::Value> {
     report.insert("b_trusted_fingerprint".into(), fingerprint.into());
     let (id, control, opened) = reused_master(fixture, &main)?;
     report.insert("c_new_connections_for_20_calls".into(), opened.into());
+    let branch = ssh_worktree(fixture, &id)?;
+    report.insert("h_ssh_worktree".into(), branch.into());
     let pw_id = forward(fixture)?;
     report.insert("d_forward_fetch".into(), true.into());
     let local_hash = transfers(fixture, &id)?;
@@ -119,6 +121,54 @@ fn wait_prompt(fixture: &Fixture, ssh: &SshOptions) -> Result<SignInPrompt> {
         ensure!(Instant::now() < end, "No sign-in prompt within 30 s");
         thread::sleep(Duration::from_millis(100));
     }
+}
+
+// (h) `ssh-worktree-v1`: a branch that looks like an option is refused
+// before SSH; a valid one adds a sibling worktree on the host, saves it as
+// an SSH project and reads it back with `WorktreeSummary`. The new entry is
+// removed again so step (f) still sees its master exit.
+fn ssh_worktree(fixture: &Fixture, source: &str) -> Result<String> {
+    use terminator_core::remote::worktree::AddRequest;
+    let h = fixture.h();
+    let suffix: String = terminator_core::id().chars().take(8).collect();
+    let suffix = suffix.as_str();
+    let request = |branch: &str| AddRequest {
+        host: source.into(),
+        root: ROOT.into(),
+        branch: branch.into(),
+        start: "HEAD".into(),
+        sibling: format!("/workspace/terminator-xtask-{suffix}"),
+        shell_command: None,
+    };
+    ensure!(
+        rpc(h, Request::SshWorktreeAdd(request("-f"))).is_err(),
+        "A branch starting with '-' was accepted"
+    );
+    let branch = format!("terminator/xtask-{suffix}");
+    let Response::SshWorktree(added) = rpc(h, Request::SshWorktreeAdd(request(&branch)))? else {
+        bail!("SshWorktreeAdd did not reply SshWorktree");
+    };
+    let Reply::WorktreeSummary(summary) = operation(h, &added.project, Operation::WorktreeSummary)?
+    else {
+        bail!("WorktreeSummary did not reply a summary");
+    };
+    ensure!(
+        summary.branch.as_deref() == Some(branch.as_str()) && summary.head == added.commit,
+        "Unexpected summary {summary:?} for {added:?}"
+    );
+    let listed = fixture.exec(
+        MAIN,
+        &format!("runuser -u developer -- git -C {ROOT} worktree list --porcelain"),
+    )?;
+    ensure!(listed.contains(&branch), "Host Git does not list {branch}");
+    rpc(
+        h,
+        Request::RemoveRemoteProject {
+            project: added.project,
+        },
+    )?;
+    println!("h) SshWorktreeAdd made {branch} at {}", added.commit);
+    Ok(branch)
 }
 
 // (b) Scan + trust → probe succeeds. Returns the trusted fingerprint.

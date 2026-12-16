@@ -21,6 +21,7 @@ impl Request {
             | Self::StopForward { .. }
             | Self::ForwardStatus
             | Self::WorktreeAdd { .. }
+            | Self::SshWorktreeAdd(_)
             | Self::WorktreeRemove { .. } => 40,
             // Connect runs the host's first SSH sign-in.
             Self::RemoteAppsConnect { .. } => 40,
@@ -62,6 +63,7 @@ impl Request {
             Self::WorktreeList { .. } => "WorktreeList",
             Self::WorktreeAdd { .. } => "WorktreeAdd",
             Self::WorktreeRemove { .. } => "WorktreeRemove",
+            Self::SshWorktreeAdd(_) => "SshWorktreeAdd",
             Self::Screen { .. } => "Screen",
             Self::TerminalNotify { .. } => "TerminalNotify",
             Self::QuotaNotify { .. } => "QuotaNotify",

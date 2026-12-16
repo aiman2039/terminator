@@ -16,6 +16,7 @@ mod task_form;
 mod task_form_tests;
 pub(super) mod task_issue;
 mod task_page;
+pub(super) mod task_remote;
 #[cfg(test)]
 mod task_tests;
 pub(super) mod worktree_cleanup;

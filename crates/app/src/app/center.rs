@@ -68,6 +68,7 @@ impl App {
         if browse {
             self.request_pick(PickKind::Browse(BrowseTarget::WorktreeDest));
         }
+        self.take_remote_probe(&mut clone);
         if submit {
             self.submit_worktree(&mut clone);
         }

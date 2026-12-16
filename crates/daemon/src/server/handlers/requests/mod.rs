@@ -6,6 +6,7 @@ mod prepare;
 mod projects;
 mod remote;
 mod sessions;
+mod ssh_worktree;
 mod vnc;
 mod worktrees;
 
@@ -62,6 +63,12 @@ impl Shared {
                 },
                 &mut coordination,
             )?,
+            Request::SshWorktreeAdd(add) => {
+                let reply = self.on_ssh_worktree_add(&add, &mut coordination)?;
+                self.commit_change(prepared.shared_write)?;
+                drop(coordination);
+                return Ok(reply);
+            }
             request => self.dispatch(request)?,
         };
         let _coordination = coordination;

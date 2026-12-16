@@ -175,6 +175,7 @@ fn advertise(state: &mut State, catalog: bool) -> Result<()> {
         terminator_core::remote::MOSH_CAPABILITY.into(),
         terminator_core::remote::agent::CAPABILITY.into(),
         terminator_core::remote::COMMANDS_CAPABILITY.into(),
+        terminator_core::remote::worktree::CAPABILITY.into(),
         terminator_core::remote_apps::CAPABILITY.into(),
         vnc::FEATURES_CAPABILITY.into(),
         vnc::LABELS_CAPABILITY.into(),

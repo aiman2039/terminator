@@ -253,6 +253,9 @@ impl Services {
         cancel: CancellationToken,
         updates: &mut Vec<Update>,
     ) -> Result<()> {
+        if let Some(request) = draft.remote.request(&draft) {
+            return self.create_ssh_worktree(&draft, request, updates).await;
+        }
         let mut draft = draft;
         // A pull request task starts at its head, fetched now (on Create)
         // into FETCH_HEAD only: no branch or ref changes.

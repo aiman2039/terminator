@@ -305,6 +305,9 @@ impl App {
         operation: Operation,
         result: Result<Reply, Failure>,
     ) {
+        if self.apply_remote_summary(&project, &operation, &result) {
+            return;
+        }
         let Some(ssh) = self
             .state
             .remote_projects
