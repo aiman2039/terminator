@@ -911,6 +911,22 @@ a click types the command without Enter; the tooltip says "Cannot confirm the
 agent stopped. Press Enter to run." When presence verifies a live agent, the
 chip is hidden. Nothing resumes automatically.
 
+**Transcript** (pane menu of an agent terminal) opens a read-only, chat-style
+window of that terminal's Claude Code or Codex conversation: typed prompts,
+agent text as markdown, tool calls as one line that opens on a click (input and
+result), and Codex patches as diffs. Thinking shows only with Show thinking. The
+file is the CLI's own (`~/.claude/projects/<folder>/<id>.jsonl` or
+`$CODEX_HOME/sessions/…/rollout-…-<id>.jsonl`), found only by the conversation
+id that the agent's hook reported for this terminal, never by the newest file.
+Without that id the window says so and shows nothing. A replaceable background
+read on the GUI services takes the last 2 MiB first, then only new bytes about
+once a second while the window shows; a shorter file starts over. Limits: 500
+turns, 64 KiB per message, 20 KiB per tool input or result, lines over 1 MiB
+skipped. The window sticks to the newest turn; Jump to latest shows after you
+scroll up. Copy copies one message. Reply… opens the prompt composer, which
+sends only on its own click. The window is GUI memory only (no layout change),
+never writes to a terminal and never changes agent state.
+
 Agent usage chips (`agent-usage-v1`) on an agent's pane caption and inbox card
 show the model and the permission mode that the agent itself put in its hook
 input: `model` (Claude Code on SessionStart; Codex on every event) and

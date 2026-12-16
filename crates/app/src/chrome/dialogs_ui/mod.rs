@@ -63,6 +63,7 @@ impl App {
         self.task_dialog(ctx);
         self.flow_dialog(ctx);
         self.agent_sessions_dialog(ctx);
+        self.transcript_dialog(ctx);
         self.launch_dialog(ctx);
     }
 

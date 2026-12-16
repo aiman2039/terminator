@@ -1,0 +1,17 @@
+{"type":"summary","summary":"Redacted title","leafUuid":"u0"}
+{"type":"user","uuid":"u1","cwd":"/w","message":{"role":"user","content":"Fix the bug in parser.rs ✓ ünïcode 日本"}}
+{"type":"user","uuid":"u2","isMeta":true,"message":{"role":"user","content":"Caveat: injected"}}
+{"type":"assistant","uuid":"u3","message":{"id":"m1","role":"assistant","content":[{"type":"thinking","thinking":"Let me look.","signature":"x"}]}}
+{"type":"assistant","uuid":"u4","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"I will **read** the file."}]}}
+{"type":"assistant","uuid":"u5","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"cargo test","description":"Run tests"}}]}}
+{"type":"user","uuid":"u6","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}}
+{"type":"user", broken
+{"type":"file-history-snapshot","messageId":"m1","snapshot":{}}
+{"type":"user","uuid":"u7","message":{"role":"user","content":"<command-name>/clear</command-name>"}}
+{"type":"assistant","uuid":"u8","isSidechain":true,"message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"sub-agent text"}]}}
+{"type":"assistant","uuid":"u9","message":{"id":"m3","role":"assistant","content":[{"type":"tool_use","id":"toolu_2","name":"Read","input":{"file_path":"/w/a.rs"}}]}}
+{"type":"user","uuid":"u10","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_2","is_error":true,"content":[{"type":"text","text":"line1"},{"type":"text","text":"line2"}]}]}}
+{"type":"user","uuid":"u11","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_unknown","content":"dropped"}]}}
+{"type":"system","uuid":"u12","subtype":"compact_boundary","content":"Conversation compacted"}
+{"type":"system","uuid":"u13","subtype":"stop_hook_summary","hookCount":1}
+{"type":"assistant","uuid":"u14","message":{"id":"m4","role":"assistant","content":[{"type":"text","text":"Done."}]}}

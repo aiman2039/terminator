@@ -1,0 +1,16 @@
+{"timestamp":"t","type":"session_meta","payload":{"id":"01a0-test","cwd":"/w"}}
+{"timestamp":"t","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"<permissions instructions>"}]}}
+{"timestamp":"t","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>redacted</environment_context>"}]}}
+{"timestamp":"t","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /w\nredacted"}]}}
+{"timestamp":"t","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Add a test"}]}}
+{"timestamp":"t","type":"event_msg","payload":{"type":"user_message","message":"Add a test"}}
+{"timestamp":"t","type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"Thinking about tests"}],"encrypted_content":"redacted"}}
+{"timestamp":"t","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"bash\",\"-lc\",\"ls\"]}","call_id":"c1"}}
+{"timestamp":"t","type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"{\"output\":\"a.rs\\n\",\"metadata\":{\"exit_code\":0}}"}}
+{"timestamp":"t","type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"run()\nmore","call_id":"c2"}}
+{"timestamp":"t","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c2","output":[{"type":"input_text","text":"Script completed"}]}}
+{"timestamp":"t","type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","input":"*** Begin Patch\n*** Update File: src/a.rs\n@@\n-old\n+new\n*** Add File: b.rs\n+hi\n*** End Patch","call_id":"c3"}}
+{"timestamp":"t","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"All **done** — 完了"}]}}
+{"timestamp":"t","type":"compacted","payload":{"message":""}}
+{"timestamp":"t","type":"world_state","payload":{}}
+not json at all

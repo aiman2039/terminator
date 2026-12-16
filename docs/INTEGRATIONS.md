@@ -28,6 +28,16 @@ CLIs on PATH before it installs hooks, and lists them in New agent session. No
 installed CLI of these four was run to confirm the process names or that the
 hook `session_id` is the ID `--resume` takes.
 
+Transcript: the GUI reads the conversation file of Claude Code
+(`~/.claude/projects/<folder>/<id>.jsonl`: `user`, `assistant`, `system`
+records; `text`, `thinking`, `tool_use`, `tool_result` blocks; meta and
+sidechain records skipped) and Codex (`rollout-…-<id>.jsonl`: `response_item`
+`message`, `reasoning`, `function_call`, `custom_tool_call`, `local_shell_call`,
+their outputs, and `apply_patch` as diffs; `event_msg` repeats are skipped).
+`<id>` is only the hook's `provider_session_id`, a plain id of ASCII letters,
+digits, `-` and `_`. Unknown or malformed records are ignored. The file is read
+only, never a lifecycle, presence or input source.
+
 Agent usage (`agent-usage-v1`): the normalizer keeps `model` and
 `permission_mode` from the hook input when the agent sends them (Claude Code:
 `model` on SessionStart and `permission_mode`; Codex: `model` and

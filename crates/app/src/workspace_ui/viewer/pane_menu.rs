@@ -225,6 +225,7 @@ impl Viewer<'_> {
             ui.close();
         }
         self.app.composer_menu_item(ui, sid);
+        self.app.transcript_menu_item(ui, sid);
         self.app.last_turn_menu_item(ui, sid);
         self.broadcast_item(ui);
     }
