@@ -64,6 +64,7 @@ impl App {
         self.flow_dialog(ctx);
         self.agent_sessions_dialog(ctx);
         self.launch_dialog(ctx);
+        self.plugins_frame(ctx);
     }
 
     fn restart_confirm_dialog(&mut self, ctx: &egui::Context) {

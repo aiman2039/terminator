@@ -572,6 +572,50 @@ command is sent unless `enter = false`, an agent command never is. **Save
 layout as launch file** writes the project's tabs (folders and splits, no
 commands); an existing file needs **Replace it**.
 
+### Data-only plugins
+
+A plugin is a folder with `plugin.toml` in `plugins/` next to `config.toml`
+(`$config/plugins/<id>/`). It adds themes, tasks, flows and launch layouts in
+the formats of your own files. It runs no code of its own, and Terminator
+never downloads, updates or looks up a plugin.
+
+```toml
+id = "nord-pack"          # ASCII letters, digits, '-' or '_'; the folder name
+name = "Nord pack"
+version = "1.2.0"         # semver
+terminator_api = "1"
+description = "Optional"
+
+[contributes]
+themes = ["themes/nord.toml", "themes/nord.conf"]  # appearance keys, or Ghostty/kitty/iTerm2
+tasks = "tasks.toml"                               # the .terminator/tasks.toml format
+flows = ["flows/review.toml"]                      # the .terminator/flows format
+layouts = ["layouts/dev.toml"]                     # the .terminator/layout.toml format
+```
+
+Parsing is strict: an unknown key, a bad ID or version, a newer API, a path
+that leaves the plugin folder, or a link is an error, and that plugin shows
+as disabled with its error. Contribution names are the file names.
+
+- **Install** only on an explicit action: Settings → Plugins → **Install
+  folder…** or **Install .zip…**, or `terminator-hook plugin install PATH`.
+  A `.zip` with an absolute path, `..`, a link, more than 512 entries, a file
+  over 2 MiB or more than 16 MiB in all is refused. An installed plugin is
+  never replaced: remove it first (`terminator-hook plugin remove ID`,
+  `terminator-hook plugin list`). The MCP server has no plugin tool.
+- **Enable…** shows every command, prompt and rule the plugin's tasks, flows
+  and layouts hold; **Enable** then saves the plugin's fingerprint in
+  `ui-preferences.json` (`enabled_plugins`). A plugin whose files change is
+  off again until you enable it again.
+- Enabled contributions show as `plugin-id: name` in Settings → Appearance
+  (Plugin theme, fills the draft; Apply saves), Run task…, Run flow…
+  (no Edit), Open launch layout and Find Action (category Plugin). They never
+  replace a built-in row.
+- They run only on an explicit Run or Open, like your own files. A project
+  that you marked not trusted refuses them. The flow runner (`flow run
+  --plugin ID`) reads the flow from the plugin only while it is enabled with
+  the same content.
+
 ## Native previews and explicit controls
 
 Markdown editor tabs place the filename, flat **Edit / Preview / Split** tabs and

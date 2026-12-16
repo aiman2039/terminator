@@ -14,6 +14,7 @@ impl App {
         ui.weak("Preview colors and borders. Apply saves your changes.");
         ui.add_space(8.0);
         self.theme_preset_row(ui);
+        self.plugin_theme_row(ui);
         self.follow_os_row(ui);
         self.theme_import_row(ui);
         self.accent_row(ui);

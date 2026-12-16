@@ -96,6 +96,9 @@ enum Command {
         /// also overrides the 120-second wait for a hook or flow report.
         #[arg(long, value_name = "MINUTES", value_parser = clap::value_parser!(u64).range(1..=1440))]
         step_timeout: Option<u64>,
+        /// Run flow NAME of this enabled plugin, not of the project.
+        #[arg(long, value_name = "ID")]
+        plugin: Option<String>,
     },
     /// Change the most agents that run at one time in a run (1 to 16).
     /// Running steps continue.
@@ -233,9 +236,11 @@ pub fn run(args: &[String]) -> Result<()> {
             end_on_failure,
             max_parallel,
             step_timeout,
+            plugin,
         } => {
             let paths = workspace(cli.data_dir, cli.runtime_dir)?;
             let start = Start {
+                plugin,
                 project,
                 name,
                 run: run_id,
@@ -414,6 +419,7 @@ struct Start {
     parallel: u32,
     /// The longest working time of one step.
     step_limit: Option<std::time::Duration>,
+    plugin: Option<String>,
 }
 
 /// The flow `name` of `project` with the run's input values in its texts,
@@ -424,7 +430,14 @@ fn flow_with_inputs(
     name: &str,
     set: &[String],
 ) -> Result<(flow::Flow, std::collections::BTreeMap<String, String>)> {
-    let flow = files::load(&project.path, name)?;
+    with_inputs(files::load(&project.path, name)?, set)
+}
+
+/// `flow` with the run's input values in its texts, and those values.
+fn with_inputs(
+    flow: flow::Flow,
+    set: &[String],
+) -> Result<(flow::Flow, std::collections::BTreeMap<String, String>)> {
     let sets = set
         .iter()
         .map(|text| flow::inputs::parse_set(text))
@@ -440,7 +453,12 @@ fn run_flow(paths: Paths, start: Start) -> Result<()> {
     if ui_preferences::trust_answer(&paths.data, &project.path) == Some(false) {
         bail!("This project is not trusted; its flows stay off");
     }
-    let (flow, values) = flow_with_inputs(&project, name, &start.set)?;
+    let (flow, values) = match &start.plugin {
+        Some(id) => with_inputs(crate::plugin::enabled_flow(&paths, id, name)?, &start.set)?,
+        None => flow_with_inputs(&project, name, &start.set)?,
+    };
+    let file = (start.plugin.as_deref()).map(|id| terminator_plugins::flow_file(id, name));
+    let name = file.as_deref().unwrap_or(name);
     let assignments = machines::parse(start.machines.as_deref())?;
     // Before the folder exists: a signal from now on ends the run with a
     // state file, never an empty folder.

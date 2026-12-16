@@ -254,6 +254,32 @@ fn run_flow_starts_nothing_for_a_project_marked_not_trusted() {
 }
 
 #[test]
+fn plugin_flow_runs_through_the_runner_with_its_plugin_and_trust_rules() {
+    let project = project_with_flows();
+    let (mut app, _received, _data) = app_with_project(project.path());
+    let mut loaded = load_flows("p".into(), project.path().into());
+    let file = terminator_plugins::flow_file("pack", "review");
+    loaded.files.push(FlowFile {
+        file: file.clone(),
+        flow: Ok(("pack: Review".into(), 1)),
+        inputs: Vec::new(),
+        plugin: Some(("pack".into(), "review".into())),
+    });
+    assert!(app.run_flow(&loaded, &file));
+    let launch = app.flows.launched.last().expect("a runner");
+    assert!(
+        launch.args.contains(&"--plugin=pack".to_owned()),
+        "{launch:?}"
+    );
+    assert_eq!(launch.args.last().map(String::as_str), Some("review"));
+    assert!(launch.run.starts_with("pack--review-"), "{launch:?}");
+
+    app.answer_task_trust(project.path(), false);
+    assert!(!app.run_flow(&loaded, &file));
+    assert_eq!(app.flows.launched.len(), 1, "not trusted: no runner");
+}
+
+#[test]
 fn flows_tool_window_shows_after_a_run_and_from_the_menu_action() {
     let project = project_with_flows();
     let (mut app, _received, _data) = app_with_project(project.path());

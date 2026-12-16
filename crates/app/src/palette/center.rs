@@ -400,6 +400,7 @@ impl App {
             PaletteItem::RestoreWorkspace(project) => {
                 self.restore_workspace(&project);
             }
+            PaletteItem::Plugin(item) => self.run_plugin_item(&item),
             PaletteItem::ApplyLayout(name) => {
                 if let Some(preset) = self.preferences.apply_layout(&name) {
                     self.pending_left_width =

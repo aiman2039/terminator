@@ -38,6 +38,8 @@ pub(crate) struct LaunchState {
     /// A save that found an existing file: Replace writes it anyway.
     replace: Option<(PathBuf, String)>,
     pub(crate) run: Option<LaunchRun>,
+    /// The plugin layout shown (`plugin-id: name`); none for the project file.
+    source: Option<String>,
 }
 
 impl App {
@@ -68,6 +70,24 @@ impl App {
         }
         self.launch.loading = Some(receiver);
         self.launch.loaded = None;
+        self.launch.source = None;
+        self.launch.open = true;
+    }
+
+    /// Show an enabled plugin's launch layout for the selected project.
+    /// Nothing opens before the Open click.
+    pub(crate) fn open_plugin_launch_layout(&mut self, label: &str, text: &str) {
+        let Some(project) = self.selected_project() else {
+            self.info = Some("Select a local project, then open a launch layout.".into());
+            return;
+        };
+        self.launch.loaded = Some(Loaded {
+            project: project.id.clone(),
+            root: project.path.clone(),
+            file: model::parse(text).map_err(|error| format!("{label}: {error}")),
+        });
+        self.launch.loading = None;
+        self.launch.source = Some(label.to_owned());
         self.launch.open = true;
     }
 
@@ -121,6 +141,8 @@ impl App {
         let mut answer = None;
         let mut start = false;
         let mut replace = None;
+        let plugin_layouts = self.plugin_layouts();
+        let mut plugin_pick = None;
         self.popups
             .window(ctx, "Open launch layout")
             .open(&mut open)
@@ -128,6 +150,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_min_width(380.0);
                 replace = self.launch.replace.as_ref().and_then(|_| replace_bar(ui));
+                plugin_pick = plugin_layout_row(ui, &plugin_layouts, self.launch.source.as_deref());
                 let Some(loaded) = &self.launch.loaded else {
                     if self.launch.loading.is_some() {
                         ui.weak("Reading the launch file…");
@@ -145,6 +168,11 @@ impl App {
             open = false;
         }
         self.launch.open = open;
+        match plugin_pick {
+            Some(LayoutPick::Plugin(label, text)) => self.open_plugin_launch_layout(&label, &text),
+            Some(LayoutPick::Project) => self.open_launch_layout(),
+            None => {}
+        }
     }
 
     fn apply_launch_answers(&mut self, answer: Option<bool>, start: bool, replace: Option<bool>) {
@@ -220,6 +248,44 @@ fn launch_body(ui: &mut egui::Ui, loaded: &Loaded, trust: Option<bool>) -> (Opti
         .on_disabled_hover_text("Trust the project first")
         .clicked();
     (answer, open)
+}
+
+/// A click in the layout source row.
+enum LayoutPick {
+    Project,
+    /// An enabled plugin layout: label and file text.
+    Plugin(String, String),
+}
+
+/// The project file and each enabled plugin layout (`plugin-id: name`),
+/// shown one at a time. Returns the clicked source.
+fn plugin_layout_row(
+    ui: &mut egui::Ui,
+    layouts: &[(String, String)],
+    shown: Option<&str>,
+) -> Option<LayoutPick> {
+    if layouts.is_empty() {
+        return None;
+    }
+    let mut pick = None;
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .selectable_label(shown.is_none(), "Project file")
+            .clicked()
+        {
+            pick = Some(LayoutPick::Project);
+        }
+        for (label, text) in layouts {
+            if ui
+                .selectable_label(shown == Some(label.as_str()), label)
+                .clicked()
+            {
+                pick = Some(LayoutPick::Plugin(label.clone(), text.clone()));
+            }
+        }
+    });
+    ui.separator();
+    pick
 }
 
 /// Replace or keep an existing launch file after Save.

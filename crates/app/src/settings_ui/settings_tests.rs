@@ -98,6 +98,7 @@ mod tests {
                 "Agents",
                 "Remote",
                 "History",
+                "Plugins",
                 "Updates",
             ]
         );

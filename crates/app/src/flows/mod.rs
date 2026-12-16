@@ -51,6 +51,8 @@ pub(crate) struct FlowFile {
     pub(crate) flow: Result<(String, usize), String>,
     /// The flow's run inputs (none for a refused file): Run asks for them.
     pub(crate) inputs: Vec<(String, Input)>,
+    /// An enabled plugin's flow: plugin ID and flow name. It has no Edit.
+    pub(crate) plugin: Option<(String, String)>,
 }
 
 /// The flow files of one project.
@@ -188,6 +190,12 @@ impl FlowsState {
         self.visible.insert(path.into());
     }
 
+    /// Tests: the Run inputs form shows.
+    #[cfg(test)]
+    pub(crate) fn inputs_form_open(&self) -> bool {
+        self.inputs_form.is_some()
+    }
+
     /// Tests: show `runs` and drop the read in flight, so that no read of
     /// the run folders replaces them in the next frames.
     #[cfg(test)]
@@ -215,6 +223,7 @@ pub(crate) fn load_flows(project: String, root: PathBuf) -> LoadedFlows {
                     .map_err(|error| error.to_string()),
                 inputs,
                 file,
+                plugin: None,
             }
         })
         .collect();
@@ -234,11 +243,14 @@ impl App {
             return;
         };
         let (id, root) = (project.id.clone(), project.path.clone());
+        let plugin_files = self.plugin_flow_files();
         let (sender, receiver) = channel();
         let spawned = std::thread::Builder::new()
             .name("flow-files".into())
             .spawn(move || {
-                let _ = sender.send(load_flows(id, root));
+                let mut loaded = load_flows(id, root);
+                loaded.files.extend(plugin_files);
+                let _ = sender.send(loaded);
             });
         if spawned.is_err() {
             self.info = Some("Could not read the flow files.".into());
@@ -379,7 +391,15 @@ impl App {
             terminator_core::id()
         );
         let folders = (self.paths.data.as_path(), self.paths.runtime.as_path());
-        let mut args = launch::runner_args(folders, (&loaded.project, file, &run), values);
+        // A plugin flow: the runner reads it from the enabled plugin.
+        let plugin = (loaded.files.iter())
+            .find(|candidate| candidate.file == file)
+            .and_then(|candidate| candidate.plugin.clone());
+        let flow_name = plugin.as_ref().map_or(file, |(_, name)| name.as_str());
+        let mut args = launch::runner_args(folders, (&loaded.project, flow_name, &run), values);
+        if let Some((id, _)) = &plugin {
+            args.insert(2, format!("--plugin={id}"));
+        }
         if let Some(json) = machines {
             args.insert(2, format!("--machines={json}"));
         }

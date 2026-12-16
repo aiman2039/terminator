@@ -274,6 +274,7 @@ impl App {
             onboarding: crate::onboarding::Onboarding::default(),
             tool_probes: crate::workspace_ui::ToolProbes::default(),
             theme_import: crate::settings_ui::ThemeImport::default(),
+            plugins: crate::plugins::PluginsState::default(),
             detail: None,
             close_session: None,
             popups: popup::Popups::default(),

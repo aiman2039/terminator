@@ -40,6 +40,9 @@ pub(crate) enum BrowseTarget {
     Lsp(&'static str),
     /// A terminal theme file for Settings → Appearance import.
     ThemeFile,
+    /// A plugin folder or `.zip` file for Settings → Plugins install.
+    PluginFolder,
+    PluginZip,
 }
 
 impl App {

@@ -331,7 +331,10 @@ fn flow_rows(
                 match &file.flow {
                     Ok((name, steps)) => {
                         ui.strong(name);
-                        let about = format!("{}.toml · {steps} steps", file.file);
+                        let about = match &file.plugin {
+                            Some((id, _)) => format!("Plugin {id} · {steps} steps"),
+                            None => format!("{}.toml · {steps} steps", file.file),
+                        };
                         ui.label(egui::RichText::new(about).small().weak());
                     }
                     Err(error) => {
@@ -353,9 +356,12 @@ fn flow_rows(
                         clicked = Some(Pick::Run(index));
                     }
                 });
-                let edit = appearance::secondary_button(ui, "Edit")
-                    .on_hover_text("Open the flow in the flow editor");
-                if edit.clicked() {
+                // A plugin flow is read-only here: no Edit.
+                if file.plugin.is_none()
+                    && appearance::secondary_button(ui, "Edit")
+                        .on_hover_text("Open the flow in the flow editor")
+                        .clicked()
+                {
                     clicked = Some(Pick::Edit(index));
                 }
             });

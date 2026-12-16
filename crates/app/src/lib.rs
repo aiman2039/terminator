@@ -85,6 +85,7 @@ mod flows;
 mod gui_services;
 mod onboarding;
 mod perforce;
+mod plugins;
 mod scrollback_find;
 mod tasks;
 pub use app::app_state::App;

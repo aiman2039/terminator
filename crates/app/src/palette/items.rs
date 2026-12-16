@@ -191,6 +191,8 @@ impl App {
         for name in self.preferences.named_layouts.keys() {
             items.push(PaletteItem::ApplyLayout(name.clone()));
         }
+        // Their own rows, after every built-in one: never in place of one.
+        items.extend(self.plugin_items().into_iter().map(PaletteItem::Plugin));
         if self
             .state
             .capabilities
