@@ -4,8 +4,11 @@ impl App {
     pub(super) fn hook_settings(&mut self, ui: &mut egui::Ui) {
         settings_controls::sub_heading(ui, "Hooks");
         ui.weak("Agents are launched manually. Install hooks so Terminator can show waiting and done states.");
+        if let Some(message) = &self.hook_feedback {
+            ui.label(message);
+        }
         egui::Grid::new("hook-settings")
-            .num_columns(5)
+            .num_columns(6)
             .show(ui, |ui| {
                 for kind in terminator_integrations::AGENTS {
                     self.hook_row(ui, kind);
@@ -36,7 +39,11 @@ impl App {
         ui.label(kind);
         match binary {
             Some(path) => {
-                settings_controls::status_badge(ui, &format!("Detected · {}", path.display()), true)
+                ui.scope(|ui| {
+                    settings_controls::status_badge(ui, "Detected", true);
+                })
+                .response
+                .on_hover_text(path.display().to_string());
             }
             None => settings_controls::status_badge(ui, "Not on PATH", false),
         }
@@ -48,6 +55,12 @@ impl App {
             Job::Install(kind.to_string(), remove)
         })
         .on_hover_text(path.display().to_string());
+        if ui.button("Test notification")
+            .on_hover_text("Send a sample Waiting input event with saved settings. This does not run the agent or its hooks.")
+            .clicked()
+        {
+            self.send_hello_test(&[kind]);
+        }
         ui.end_row();
     }
 
@@ -79,7 +92,15 @@ impl App {
             ),
         ] {
             if clicked {
-                let _ = self.jobs.send(job(remove));
+                let action = job(remove);
+                if let Job::Install(kind, _) = &action {
+                    let verb = if remove { "Remove" } else { label };
+                    self.hook_feedback = Some(format!("{verb} {kind} hooks…"));
+                }
+                if self.jobs.send(action).is_err() {
+                    self.hook_feedback = Some("Could not start the hook update.".into());
+                    continue;
+                }
                 let _ = self.jobs.send(Job::HookStatus);
             }
         }
@@ -96,7 +117,7 @@ impl App {
             #[cfg(feature = "test-support")]
             diagnostics::record(ui.ctx(), "hook-send-hello", hello.rect);
             if hello.clicked() {
-                self.send_hello_test();
+                self.send_hello_test(&terminator_integrations::AGENTS);
             }
             let copy = ui.button("Copy hello command");
             #[cfg(feature = "test-support")]
@@ -112,7 +133,7 @@ impl App {
         });
     }
 
-    fn send_hello_test(&mut self) {
+    fn send_hello_test(&mut self, agents: &[&str]) {
         let live = |id: &str| {
             self.state
                 .sessions
@@ -131,6 +152,7 @@ impl App {
                     .map(|s| s.id.clone())
             });
         let Some(sid) = sid else {
+            self.hook_feedback = Some("Open a terminal first, then test the notification.".into());
             self.error
                 .set("Open a terminal first, then send the hello test.");
             return;
@@ -142,13 +164,14 @@ impl App {
             .find(|s| s.id == sid)
             .map(|s| s.label.clone())
             .unwrap_or_default();
-        for event in notify_test::hello_events(&sid) {
+        for event in notify_test::hello_events(&sid, agents) {
             self.send(Request::Hook(event));
         }
-        let mut note = format!(
-            "Sent hello from {} agents to '{label}'. Check the Agents inbox.",
-            terminator_integrations::AGENTS.len()
-        );
+        let source = match agents {
+            [kind] => kind.to_string(),
+            _ => format!("{} agents", agents.len()),
+        };
+        let mut note = format!("Sent hello from {source} to '{label}'. Check the Agents inbox.");
         if !self
             .state
             .settings
@@ -163,6 +186,7 @@ impl App {
         {
             note.push_str(" ntfy is off in saved settings, so phones stay silent.");
         }
+        self.hook_feedback = Some(note.clone());
         self.info = Some(note);
     }
 }

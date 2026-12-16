@@ -1,5 +1,12 @@
 # Validation evidence — 2026-09-08
 
+## Agent hook controls — 2026-12-16
+
+All 16 selected app tests and 36 integration crate tests passed. The new
+tests check one sample event per selected agent and the order of hook
+updates and status checks. The installer tests use temporary files.
+Native button clicks, desktop delivery and live agent hooks were not tested.
+
 ## Run flow review and run tab — 2026-12-13
 
 - The review uses the saved flow and the supplied inputs. The tests check

@@ -157,7 +157,10 @@ impl JobRouting {
                 format!("blame:{}", path.display()),
                 Policy::ReplaceableRead,
             ),
-            Job::HookStatus => ("catalog", "hooks".into(), Policy::ReplaceableRead),
+            // A status check queued after Repair must see the completed write.
+            Job::HookStatus | Job::Install(..) | Job::StatusLine(_) => {
+                ("catalog", "hooks".into(), Policy::OrderedMutation)
+            }
             Job::TestNtfy { .. } => ("platform", "ntfy-test".into(), Policy::ReplaceableRead),
             Job::Preferences(_) => ("catalog", "preferences".into(), Policy::OrderedMutation),
             Job::SaveAppearance(..) => ("catalog", "appearance".into(), Policy::OrderedMutation),

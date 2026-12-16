@@ -64,6 +64,11 @@ fn remote(job: &Job) -> Option<Reply> {
 
 fn local(job: &Job) -> Option<Reply> {
     match job {
+        Job::Install(kind, _) => reply(kind.clone(), |kind, error| {
+            vec![Update::HookFeedback(format!(
+                "{kind} hooks failed. {error}"
+            ))]
+        }),
         Job::SaveLayout(project, _, text) => reply((project.clone(), text.clone()), |(p, t), e| {
             vec![Update::LayoutSaved(p, t, Err(e))]
         }),

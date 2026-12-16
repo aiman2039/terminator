@@ -165,6 +165,7 @@ impl App {
                 },
             ),
             Update::TestPickerClosed => self.picker.close(),
+            Update::HookFeedback(message) => self.hook_feedback = Some(message),
             Update::HookStatus(status, statusline) => {
                 self.hook_status = status;
                 self.statusline_installed = Some(statusline);

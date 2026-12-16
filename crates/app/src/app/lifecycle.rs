@@ -266,6 +266,7 @@ impl App {
             theme_conflict: false,
             fonts: crate::appearance::fonts::FontState::default(),
             hook_status: HashMap::new(),
+            hook_feedback: None,
             statusline_installed: None,
             installed_agents: Vec::new(),
             tasks: crate::tasks::TaskState::default(),

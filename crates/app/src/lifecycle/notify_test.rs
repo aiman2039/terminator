@@ -97,11 +97,11 @@ pub fn send(endpoint: &str, channel: &str, machine: &str) -> anyhow::Result<()> 
     Ok(())
 }
 
-/// One `WaitingInput` hello per built-in agent for `session`. Fresh ids every
+/// One `WaitingInput` hello per selected agent for `session`. Fresh ids every
 /// call so repeats are never deduplicated.
 #[must_use]
-pub fn hello_events(session: &str) -> Vec<HookEvent> {
-    terminator_integrations::AGENTS
+pub fn hello_events(session: &str, agents: &[&str]) -> Vec<HookEvent> {
+    agents
         .iter()
         .map(|kind| HookEvent {
             protocol_version: PROTOCOL_VERSION,
@@ -229,7 +229,7 @@ mod tests {
 
     #[test]
     fn hello_events_cover_every_agent_without_dedup() {
-        let events = hello_events("session");
+        let events = hello_events("session", &terminator_integrations::AGENTS);
         assert_eq!(events.len(), terminator_integrations::AGENTS.len());
         let mut ids = std::collections::HashSet::new();
         for event in &events {
@@ -245,9 +245,19 @@ mod tests {
         let kinds: Vec<_> = events.iter().map(|e| e.agent_kind.as_str()).collect();
         assert_eq!(kinds, terminator_integrations::AGENTS);
         // A second batch never reuses ids, so repeats still notify.
-        let again = hello_events("session");
+        let again = hello_events("session", &terminator_integrations::AGENTS);
         for event in &again {
             assert!(ids.insert(event.event_id.clone()));
+        }
+    }
+
+    #[test]
+    fn single_agent_test_sends_only_the_selected_notification() {
+        for kind in terminator_integrations::AGENTS {
+            let events = hello_events("session", &[kind]);
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].agent_kind, kind);
+            assert_eq!(events[0].state, AgentState::WaitingInput);
         }
     }
 
@@ -273,7 +283,7 @@ mod tests {
             truncated: false,
             cwd_confirmed: false,
         });
-        for event in hello_events("session") {
+        for event in hello_events("session", &terminator_integrations::AGENTS) {
             assert!(state.apply_hook(event).unwrap().is_some());
         }
         assert_eq!(

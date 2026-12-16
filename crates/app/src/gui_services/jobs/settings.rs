@@ -165,21 +165,30 @@ impl Services {
                 let home = std::env::var_os("HOME").context("No home directory")?;
                 let helper =
                     terminator_core::sibling_exe(&std::env::current_exe()?, "terminator-hook");
+                let home = Path::new(&home);
+                let configured = terminator_integrations::installed(home, &kind);
                 let path =
                     terminator_integrations::install_at(terminator_integrations::InstallAtInput {
-                        home: Path::new(&home),
+                        home,
                         kind: &kind,
                         helper: &helper,
                         remove,
                         paths: &paths,
                     })?;
-                Ok(format!(
-                    "{} hooks: {}",
-                    if remove { "Removed" } else { "Installed" },
+                anyhow::ensure!(
+                    terminator_integrations::installed(home, &kind) != remove,
+                    "Could not verify the hook settings in {}",
                     path.display()
-                ))
+                );
+                let action = match (remove, configured) {
+                    (true, _) => "Removed",
+                    (false, true) => "Reinstalled",
+                    (false, false) => "Installed",
+                };
+                Ok(format!("{action} {kind} hooks. {}", path.display()))
             })
             .await?;
+        updates.push(Update::HookFeedback(message.clone()));
         updates.push(Update::Info(message));
         Ok(())
     }

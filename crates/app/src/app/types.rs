@@ -416,6 +416,7 @@ pub(crate) enum Update {
     Activation(String),
     Appearance(Box<AppearanceFile>),
     HookStatus(HashMap<String, bool>, bool),
+    HookFeedback(String),
     /// Catalog agents found on PATH, probed off the GUI thread.
     InstalledAgents(Vec<crate::agent_launch::InstalledAgent>),
     EditorsClosed(editor_close::Target, Vec<String>, Result<(), String>),

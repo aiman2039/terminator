@@ -273,6 +273,7 @@ pub struct App {
     /// System terminal and CJK font choices.
     pub(crate) fonts: crate::appearance::fonts::FontState,
     pub(crate) hook_status: HashMap<String, bool>,
+    pub(crate) hook_feedback: Option<String>,
     /// The Claude Code status-line usage source is installed.
     pub(crate) statusline_installed: Option<bool>,
     /// Catalog agents on PATH, for the agent launchers.

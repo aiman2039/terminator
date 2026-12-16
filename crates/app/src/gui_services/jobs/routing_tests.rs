@@ -7,7 +7,20 @@ use crate::workspace_ops::Op;
 use crate::{Job, Tab, Update};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use terminator_core::async_service::{CancellationToken, Failure};
+use terminator_core::async_service::{CancellationToken, Failure, Policy};
+
+#[test]
+fn hook_status_queues_behind_repair_and_remove() {
+    for job in [
+        Job::Install("codex".into(), false),
+        Job::Install("codex".into(), true),
+        Job::StatusLine(false),
+        Job::HookStatus,
+    ] {
+        assert_eq!(key(&job), key(&Job::HookStatus));
+        assert_eq!(JobRouting::context(&job).policy, Policy::OrderedMutation);
+    }
+}
 
 fn key(job: &Job) -> (&'static str, String) {
     let context = JobRouting::context(job);

@@ -170,6 +170,11 @@ channel; it needs no Apply and no live terminal. If the test arrives but real
 alerts do not, check the toggle, Apply, and the selected In app events. Copy
 test command gives the equivalent `curl` for any terminal.
 
+In Settings → Agent hooks, select **Test notification** beside an agent to
+send one sample event. This tests notification delivery without running the
+agent or its hooks. **Repair** reinstalls the hooks and checks for the
+Terminator marker in the configuration. The result appears above the list.
+
 Settings → Agent hooks → Send hello from all agents emits one `waiting_input`
 hello per built-in agent to the active (or first live) terminal through the
 normal hook path, so it exercises the Agents inbox, desktop, and ntfy together.
