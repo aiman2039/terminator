@@ -1,0 +1,108 @@
+# XcodeGen spec. Run `xcodegen` in this folder; do not commit the generated project.
+# Fill in the values listed in README.md before a device build.
+name: TerminatorRemote
+
+options:
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    # Placeholders: see README.md.
+    APP_BUNDLE_ID: com.example.terminator.remote
+    DEVELOPMENT_TEAM: ""
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    SUPPORTS_MACCATALYST: NO
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+
+targets:
+  TerminatorRemote:
+    type: application
+    platform: iOS
+    sources:
+      - TerminatorRemote
+      - Shared
+    dependencies:
+      - target: NotificationService
+      # Built by `cargo xtask ios-core`; run it before building.
+      - framework: Frameworks/RelayCore.xcframework
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
+        PRODUCT_NAME: TerminatorRemote
+    info:
+      path: TerminatorRemote/Info.plist
+      properties:
+        CFBundleDisplayName: Terminator Remote
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes:
+          - CFBundleURLName: $(APP_BUNDLE_ID)
+            CFBundleURLSchemes: [terminator]
+        NSCameraUsageDescription: The camera scans the pairing QR code on your computer.
+        NSFaceIDUsageDescription: Face ID protects the key that connects this iPhone to your computer.
+        TRKeychainGroup: $(AppIdentifierPrefix)$(APP_BUNDLE_ID).shared
+        UILaunchScreen: {}
+        UIRequiredDeviceCapabilities: [arm64]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    entitlements:
+      path: TerminatorRemote/TerminatorRemote.entitlements
+      properties:
+        aps-environment: development
+        # The first group is the default: the pairing stays private to the app.
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(APP_BUNDLE_ID)
+          - $(AppIdentifierPrefix)$(APP_BUNDLE_ID).shared
+
+  NotificationService:
+    type: app-extension
+    platform: iOS
+    sources:
+      - NotificationService
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).notifications
+        PRODUCT_NAME: NotificationService
+    info:
+      path: NotificationService/Info.plist
+      properties:
+        CFBundleDisplayName: Terminator Remote Notifications
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        TRKeychainGroup: $(AppIdentifierPrefix)$(APP_BUNDLE_ID).shared
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    entitlements:
+      path: NotificationService/NotificationService.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(APP_BUNDLE_ID).shared
+
+  TerminatorRemoteTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests
+    dependencies:
+      - target: TerminatorRemote
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).tests
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  TerminatorRemote:
+    build:
+      targets:
+        TerminatorRemote: all
+    test:
+      targets:
+        - TerminatorRemoteTests

@@ -1,0 +1,44 @@
+import Foundation
+import UserNotifications
+
+/// Replaces the generic "New notice" alert with the decrypted one.
+/// Any failure (no secrets, bad payload, replayed `seq`) keeps the generic text.
+final class NotificationService: UNNotificationServiceExtension {
+    private var contentHandler: ((UNNotificationContent) -> Void)?
+    private var generic: UNNotificationContent?
+
+    override func didReceive(
+        _ request: UNNotificationRequest,
+        withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
+    ) {
+        self.contentHandler = contentHandler
+        generic = request.content
+        contentHandler(Self.decrypted(request.content) ?? request.content)
+        self.contentHandler = nil
+    }
+
+    override func serviceExtensionTimeWillExpire() {
+        if let contentHandler, let generic { contentHandler(generic) }
+        contentHandler = nil
+    }
+
+    static func decrypted(_ content: UNNotificationContent, store: PushSecretsStore = PushSecretsStore()) -> UNNotificationContent? {
+        guard let encoded = content.userInfo["c"] as? String,
+              let payload = Base64URL.decode(encoded),
+              var secrets = store.load(),
+              let opened = try? PushCrypto.open(
+                  payload: payload,
+                  pushKey: secrets.pushKey,
+                  roomId: secrets.roomId,
+                  deviceId: secrets.deviceId
+              ),
+              secrets.replay.accept(opened.seq),
+              (try? store.save(secrets)) != nil,
+              let out = content.mutableCopy() as? UNMutableNotificationContent
+        else { return nil }
+        out.title = opened.alert.title
+        out.body = opened.alert.body
+        if let notice = opened.alert.notice { out.userInfo["notice"] = notice }
+        return out
+    }
+}

@@ -35,3 +35,16 @@ output/
 # cargo xtask ios-core output
 /ios/RelayCore.xcframework/
 /ios/RelayCoreGenerated/
+
+# iOS app: XcodeGen output, Xcode state and the Rust xcframework.
+/ios/*.xcodeproj/
+/ios/*.xcworkspace/
+/ios/TerminatorRemote/Info.plist
+/ios/TerminatorRemote/TerminatorRemote.entitlements
+/ios/NotificationService/Info.plist
+/ios/NotificationService/NotificationService.entitlements
+/ios/Frameworks/
+/ios/build/
+/ios/DerivedData/
+xcuserdata/
+*.xcuserstate
