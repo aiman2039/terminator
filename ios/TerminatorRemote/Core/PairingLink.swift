@@ -39,8 +39,14 @@ struct PairingLink: Equatable {
         guard roomId.count == 22, Base64URL.decode(roomId)?.count == 16 else { throw Failure.invalid("room") }
         guard let secret = Base64URL.decode(try value("s")), secret.count == 32 else { throw Failure.invalid("s") }
         guard let fp = Base64URL.decode(try value("fp")), fp.count == 32 else { throw Failure.invalid("fp") }
+        guard Self.roomMatches(roomId, fingerprint: fp) else { throw Failure.invalid("room") }
         self.secret = secret
         daemonFingerprint = fp
+    }
+
+    /// `room_id` is the first 16 bytes of `SHA-256(daemon_pub)`, which is the fingerprint.
+    static func roomMatches(_ roomId: String, fingerprint: Data) -> Bool {
+        fingerprint.count == 32 && Base64URL.encode(fingerprint.prefix(16)) == roomId
     }
 
     /// `wss://RELAY/v1/rooms/ROOM_ID/ws`.

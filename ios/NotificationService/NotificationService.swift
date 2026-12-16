@@ -37,7 +37,8 @@ final class NotificationService: UNNotificationServiceExtension {
               let out = content.mutableCopy() as? UNMutableNotificationContent
         else { return nil }
         out.title = opened.alert.title
-        out.body = opened.alert.body
+        // No body without the notice-text opt-in: keep the generic "New notice".
+        if let body = opened.alert.body { out.body = body }
         if let notice = opened.alert.notice { out.userInfo["notice"] = notice }
         return out
     }

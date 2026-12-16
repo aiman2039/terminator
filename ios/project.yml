@@ -27,10 +27,15 @@ targets:
     sources:
       - TerminatorRemote
       - Shared
+      # UniFFI Swift bindings from `cargo xtask ios-core`. The C header and module map
+      # (`include/`) come with the xcframework, so they are not sources here.
+      - path: RelayCoreGenerated
+        excludes:
+          - "include/**"
     dependencies:
       - target: NotificationService
-      # Built by `cargo xtask ios-core`; run it before building.
-      - framework: Frameworks/RelayCore.xcframework
+      # Static library built by `cargo xtask ios-core`; run it before building.
+      - framework: RelayCore.xcframework
         embed: false
     settings:
       base:
@@ -91,6 +96,9 @@ targets:
     platform: iOS
     sources:
       - Tests
+      # Shared vectors made by the Rust core; VectorTests reads them from the bundle.
+      - path: ../crates/relay-proto/testdata/vectors.json
+        buildPhase: resources
     dependencies:
       - target: TerminatorRemote
     settings:

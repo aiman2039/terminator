@@ -2,29 +2,26 @@ import Foundation
 
 // The only file that touches the UniFFI bindings of `crates/relay-proto`.
 //
-// Expected Rust API (feature `uniffi`), Swift names after UniFFI generation:
+// `cargo xtask ios-core` writes `ios/RelayCoreGenerated/terminator_relay_proto.swift`
+// (compiled into the app target) and `ios/RelayCore.xcframework`, whose headers give
+// the C module `terminator_relay_protoFFI`. Generated API used here:
 //
-//   callback interface NoiseSigner { fn public_key() -> Vec<u8>; fn sign(message: Vec<u8>) -> Result<Vec<u8>, NoiseError> }
-//   record NoisePairing { secret: Vec<u8>, device_name: String }
-//   record NoiseHandshake { message3: Vec<u8>, handshake_hash: Vec<u8> }
-//   object NoiseSession {
-//       constructor new(room_id: String, daemon_fingerprint: Vec<u8>) -> Result<NoiseSession, NoiseError>
-//       fn start() -> Result<Vec<u8>, NoiseError>
-//       fn finish(message2: Vec<u8>, signer: NoiseSigner, pairing: Option<NoisePairing>) -> Result<NoiseHandshake, NoiseError>
-//       fn seal(plaintext: Vec<u8>) -> Result<Vec<u8>, NoiseError>
-//       fn open(ciphertext: Vec<u8>) -> Result<Vec<u8>, NoiseError>
-//   }
+//   protocol NoiseSigner { func publicKey() -> Data; func sign(message: Data) throws -> Data }
+//   class NoiseSession(roomId:daemonFingerprint:) with start(), finish(message2:signer:pairing:),
+//       seal(plaintext:), open(ciphertext:)
+//   struct NoisePairing(secret:deviceName:), struct NoiseHandshake(message3:handshakeHash:)
+//   enum NoiseError { Signer(reason:), WrongDaemon, BadSignature, Decrypt, TooLarge,
+//       State(reason:), Protocol(reason:) }
 //
-// Without `RelayCore.xcframework` the app builds and every connection fails with
+// Without the core, the app builds and every connection fails with
 // `RelayEngineError.coreNotLinked`.
 
-#if canImport(RelayCore)
-import RelayCore
+#if canImport(terminator_relay_protoFFI)
+import terminator_relay_protoFFI
 
 final class RelayCoreAdapter: RelayEngine {
     func makeSession(roomId: String, daemonFingerprint: Data) throws -> RelaySession {
-        // TODO(uniffi): match the generated constructor name.
-        UniffiSession(try NoiseSession(roomId: roomId, daemonFingerprint: daemonFingerprint))
+        UniffiSession(NoiseSession(roomId: roomId, daemonFingerprint: daemonFingerprint))
     }
 }
 
@@ -36,31 +33,65 @@ private final class UniffiSession: RelaySession {
     }
 
     func start() throws -> Data {
-        try inner.start()
+        try mapped { try inner.start() }
     }
 
     func finish(message2: Data, signer: DeviceSigner, pairing: PairingProof?) throws -> HandshakeResult {
-        // TODO(uniffi): match the generated record and callback names.
+        let bridge = SignerBridge(signer)
         let proof = pairing.map { NoisePairing(secret: $0.secret, deviceName: $0.deviceName) }
-        let out = try inner.finish(message2: message2, signer: SignerBridge(signer), pairing: proof)
-        return HandshakeResult(message3: out.message3, handshakeHash: out.handshakeHash)
+        do {
+            let out = try inner.finish(message2: message2, signer: bridge, pairing: proof)
+            return HandshakeResult(message3: out.message3, handshakeHash: out.handshakeHash)
+        } catch NoiseError.Signer {
+            // Give the caller the Swift error (for example Face ID cancelled).
+            throw bridge.failure ?? RelayEngineError.protocolFailure("signer")
+        } catch let error as NoiseError {
+            throw Self.map(error)
+        }
     }
 
     func seal(_ plaintext: Data) throws -> Data {
-        try inner.seal(plaintext: plaintext)
+        try mapped { try inner.seal(plaintext: plaintext) }
     }
 
     func open(_ ciphertext: Data) throws -> Data {
-        try inner.open(ciphertext: ciphertext)
+        try mapped { try inner.open(ciphertext: ciphertext) }
+    }
+
+    private func mapped<T>(_ body: () throws -> T) throws -> T {
+        do {
+            return try body()
+        } catch let error as NoiseError {
+            throw Self.map(error)
+        }
+    }
+
+    static func map(_ error: NoiseError) -> RelayEngineError {
+        switch error {
+        case .WrongDaemon: return .wrongDaemon
+        case .BadSignature: return .protocolFailure("bad signature")
+        case .Decrypt: return .protocolFailure("decrypt failed")
+        case .TooLarge: return .protocolFailure("message too large")
+        case let .Signer(reason): return .protocolFailure("signer: \(reason)")
+        case let .State(reason): return .protocolFailure("state: \(reason)")
+        case let .Protocol(reason): return .protocolFailure(reason)
+        }
     }
 }
 
-/// Lets Rust call back into the Secure Enclave key.
-private final class SignerBridge: NoiseSigner {
+/// Lets Rust call back into the Secure Enclave key. Rust calls it synchronously
+/// inside `finish`; the lock only guards `failure`.
+private final class SignerBridge: NoiseSigner, @unchecked Sendable {
     private let signer: DeviceSigner
+    private let lock = NSLock()
+    private var stored: Error?
 
     init(_ signer: DeviceSigner) {
         self.signer = signer
+    }
+
+    var failure: Error? {
+        lock.withLock { stored }
     }
 
     func publicKey() -> Data {
@@ -68,9 +99,12 @@ private final class SignerBridge: NoiseSigner {
     }
 
     func sign(message: Data) throws -> Data {
-        // TODO(uniffi): map Swift errors to the generated `NoiseError` case if the
-        // binding requires it.
-        try signer.sign(message)
+        do {
+            return try signer.sign(message)
+        } catch {
+            lock.withLock { stored = error }
+            throw NoiseError.Signer(reason: String(describing: error))
+        }
     }
 }
 

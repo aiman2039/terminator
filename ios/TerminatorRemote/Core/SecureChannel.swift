@@ -6,6 +6,19 @@ enum ChannelError: Error, Equatable {
     case unexpectedFrame
     /// The computer went offline; the Noise session is gone.
     case peerOffline
+    /// The relay closed the socket with 4001: the computer removed this iPhone.
+    case revoked
+    /// The relay closed the socket with 4000: a newer socket of this iPhone took over.
+    case replaced
+
+    /// Relay close codes (`relay/src/room.ts`). `URLSessionWebSocketTask` has no case
+    /// for private codes, so the reason text is checked too.
+    static func closed(code: Int, reason: Data?) -> ChannelError? {
+        let text = reason.map { String(decoding: $0, as: UTF8.self) }
+        if code == 4001 || text == "revoked" { return .revoked }
+        if code == 4000 || text == "replaced" { return .replaced }
+        return nil
+    }
 }
 
 enum HelloRole {

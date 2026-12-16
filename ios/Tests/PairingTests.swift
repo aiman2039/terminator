@@ -4,7 +4,9 @@ import Testing
 
 private let room = "AAAAAAAAAAAAAAAAAAAAAA"
 private let secret = Base64URL.encode(Data(repeating: 1, count: 32))
-private let fp = Base64URL.encode(Data(repeating: 2, count: 32))
+/// The room id is the first 16 bytes of the fingerprint (`room` is 16 zero bytes).
+private let fpBytes = Data(repeating: 0, count: 16) + Data(repeating: 2, count: 16)
+private let fp = Base64URL.encode(fpBytes)
 
 private func link(relay: String = "wss://relay.example.com", room: String = room, s: String = secret) -> String {
     "terminator://pair?r=\(relay)&room=\(room)&s=\(s)&fp=\(fp)"
@@ -16,7 +18,7 @@ struct PairingLinkTests {
         #expect(parsed.relayURL.absoluteString == "wss://relay.example.com")
         #expect(parsed.roomId == room)
         #expect(parsed.secret == Data(repeating: 1, count: 32))
-        #expect(parsed.daemonFingerprint == Data(repeating: 2, count: 32))
+        #expect(parsed.daemonFingerprint == fpBytes)
         #expect(parsed.socketURL.absoluteString == "wss://relay.example.com/v1/rooms/\(room)/ws")
     }
 
@@ -34,6 +36,8 @@ struct PairingLinkTests {
         #expect(throws: PairingLink.Failure.notPairingLink) { try PairingLink(parsing: "https://example.com/pair") }
         #expect(throws: PairingLink.Failure.invalid("room")) { try PairingLink(parsing: link(room: "short")) }
         #expect(throws: PairingLink.Failure.invalid("s")) { try PairingLink(parsing: link(s: "AQID")) }
+        // A room that is not the start of the fingerprint.
+        #expect(throws: PairingLink.Failure.invalid("room")) { try PairingLink(parsing: link(room: "AQAAAAAAAAAAAAAAAAAAAA")) }
         #expect(throws: PairingLink.Failure.missing("fp")) {
             try PairingLink(parsing: "terminator://pair?r=wss://a.b&room=\(room)&s=\(secret)")
         }

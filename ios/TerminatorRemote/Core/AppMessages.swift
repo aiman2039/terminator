@@ -38,7 +38,8 @@ struct Notice: Decodable, Identifiable, Hashable {
         agent = try c.decodeIfPresent(String.self, forKey: .agent) ?? "agent"
         project = try c.decodeIfPresent(String.self, forKey: .project) ?? ""
         state = try c.decodeIfPresent(String.self, forKey: .state) ?? ""
-        createdMs = try c.decodeIfPresent(Int64.self, forKey: .createdMs)
+        // The daemon sends 0 when it has no time.
+        createdMs = try c.decodeIfPresent(Int64.self, forKey: .createdMs).flatMap { $0 > 0 ? $0 : nil }
         text = try c.decodeIfPresent(String.self, forKey: .text).flatMap { $0.isEmpty ? nil : $0 }
     }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-// The boundary to the Rust protocol core (`crates/relay-proto`, module `RelayCore`).
+// The boundary to the Rust protocol core (`crates/relay-proto`, `RelayCore.xcframework`).
 // Only `RelayCoreAdapter.swift` knows the UniFFI types. Transport (WebSocket, relay
 // hello, frames) stays in Swift; the Noise session and its checks stay in Rust.
 
@@ -46,6 +46,11 @@ protocol RelaySession: AnyObject {
 enum RelayEngineError: Error, Equatable {
     /// `RelayCore.xcframework` is not linked into this build.
     case coreNotLinked
+    /// The daemon key does not match the pinned fingerprint or the room id.
+    /// Never retried: it can be an attack.
+    case wrongDaemon
+    /// Any other failure of the Noise session (bad frame, bad signature, decrypt).
+    case protocolFailure(String)
 }
 
 /// Everything the app asks of the protocol core. The default methods are Swift
