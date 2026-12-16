@@ -1,5 +1,5 @@
-//! Small value types of the app (split from `types.rs` for the file size limit).
-use super::super::*;
+//! Small value types of the app (split from `types/mod.rs` for the file size limit).
+use crate::*;
 use eframe::egui::{self};
 use std::{path::PathBuf, time::Instant};
 

@@ -1,6 +1,6 @@
 use super::super::*;
 pub(crate) use super::drop_zone::PaneDropZone;
-pub(crate) use super::view_types::HoverPopup;
+mod view;
 use anyhow::Result;
 use eframe::egui::{self};
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 use terminator_core::*;
+pub(crate) use view::HoverPopup;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub(crate) enum Tab {
@@ -97,7 +98,7 @@ pub(crate) enum Tab {
     },
 }
 
-pub(crate) use super::view_types::{FileActivation, PaneSource, RenameSurface, SpawnDiff};
+pub(crate) use view::{FileActivation, PaneSource, RenameSurface, SpawnDiff};
 
 #[derive(Clone)]
 pub(crate) enum After {

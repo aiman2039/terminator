@@ -50,7 +50,6 @@ pub(crate) mod tests;
 pub(crate) use tests::support::{drain_updates, fixture, painted_text};
 pub(crate) mod types;
 mod updates;
-mod view_types;
 #[cfg(test)]
 pub(crate) use updates::service_failure_update;
 pub(crate) use updates::{PostCreate, PostCreateQueue};
