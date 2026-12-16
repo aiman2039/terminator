@@ -1,0 +1,48 @@
+import { b64urlDecode } from "./b64";
+
+export const MAX_FRAME = 64 * 1024;
+export const NONCE_LEN = 32;
+export const PEER_LEN = 16;
+export const KIND_DATA = 1;
+export const KIND_PEER_STATE = 2;
+
+export const SOCKETS_PER_IP_PER_MIN = 20;
+export const FRAMES_PER_WINDOW = 60;
+export const FRAME_WINDOW_MS = 10_000;
+export const ROOMS_PER_IP_PER_DAY = 10;
+export const PAIRING_TRIES = 5;
+export const PAIRING_MAX_MS = 10 * 60_000;
+/** Allowed clock skew between daemon and relay on `expires_ms`. */
+export const PAIRING_SKEW_MS = 60_000;
+export const ROOM_TTL_MS = 30 * 86_400_000;
+export const MAX_PUSH_PAYLOAD = 3 * 1024;
+export const MAX_DEVICES = 64;
+
+/** The `peer` value that stands for the daemon in frames sent to devices. */
+export const DAEMON_PEER = new Uint8Array(PEER_LEN);
+
+export type ErrorCode =
+  | "bad_sig"
+  | "unknown_device"
+  | "no_room"
+  | "pairing_closed"
+  | "rate_limited"
+  | "too_large"
+  | "bad_frame"
+  | "push_failed";
+
+const ROUTE = /^\/v1\/rooms\/([^/]+)\/ws$/;
+
+/** Room id from the URL path, or null when the path or id is wrong. */
+export function roomFromPath(pathname: string): string | null {
+  const m = ROUTE.exec(pathname);
+  if (!m) return null;
+  return isRoomId(m[1]) ? m[1] : null;
+}
+
+/** 22 chars of canonical base64url that decode to exactly 16 bytes. */
+export function isRoomId(s: string): boolean {
+  if (s.length !== 22) return false;
+  const b = b64urlDecode(s);
+  return b !== null && b.length === 16;
+}
