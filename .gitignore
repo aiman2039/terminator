@@ -29,3 +29,16 @@ vendor/egui_term/target/
 # Playwright CLI output (may contain credentials)
 .playwright-cli/
 output/
+
+# iOS app: XcodeGen output, Xcode state and the Rust xcframework.
+/ios/*.xcodeproj/
+/ios/*.xcworkspace/
+/ios/TerminatorRemote/Info.plist
+/ios/TerminatorRemote/TerminatorRemote.entitlements
+/ios/NotificationService/Info.plist
+/ios/NotificationService/NotificationService.entitlements
+/ios/Frameworks/
+/ios/build/
+/ios/DerivedData/
+xcuserdata/
+*.xcuserstate
