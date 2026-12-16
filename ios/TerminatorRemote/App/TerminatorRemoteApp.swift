@@ -3,7 +3,7 @@ import SwiftUI
 @main
 struct TerminatorRemoteApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var client = RemoteClient.shared
+    @StateObject private var client = HostsModel.shared
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
@@ -18,8 +18,8 @@ struct TerminatorRemoteApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
-            case .active: client.connect()
-            case .background: client.disconnect()
+            case .active: client.connectAll()
+            case .background: client.disconnectAll()
             default: break
             }
         }

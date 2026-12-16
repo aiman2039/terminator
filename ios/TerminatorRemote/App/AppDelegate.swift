@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
-        Task { @MainActor in RemoteClient.shared.setPushToken(hex) }
+        Task { @MainActor in HostsModel.shared.setPushToken(hex) }
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
@@ -27,11 +27,11 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        await RemoteClient.shared.refresh()
+        await HostsModel.shared.refreshAll()
         return [.banner, .sound]
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        await RemoteClient.shared.refresh()
+        await HostsModel.shared.refreshAll()
     }
 }

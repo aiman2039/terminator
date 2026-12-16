@@ -2,7 +2,7 @@ import SwiftUI
 
 /// One line of text, typed on the computer without Enter.
 struct ReplySheet: View {
-    @EnvironmentObject private var client: RemoteClient
+    @EnvironmentObject private var client: HostClient
     @Environment(\.dismiss) private var dismiss
     let notice: Notice
     @State private var text = ""
@@ -59,7 +59,7 @@ struct ReplySheet: View {
                 try await client.reply(notice, text: text)
                 dismiss()
             } catch {
-                self.error = RemoteClient.describe(error)
+                self.error = RemoteError.describe(error)
             }
             sending = false
         }

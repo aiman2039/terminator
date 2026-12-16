@@ -42,7 +42,15 @@ key id, team id and topic (= bundle id) are Worker secrets of the relay.
   WebSocket, Noise boundary, connection loop).
 - `TerminatorRemote/Core/RelaySession.swift`: the boundary to the Rust core.
   `RelayCoreAdapter.swift` is the only file that uses the UniFFI bindings.
-- `TerminatorRemote/UI/`, `TerminatorRemote/App/`: SwiftUI and UIKit.
+- `TerminatorRemote/Core/HostStore.swift`, `HostClient.swift`, `HostsModel.swift`: one
+  pairing, Secure Enclave key, push key and connection per computer (keychain
+  `pairing.<roomId>`, push `push.<roomId>`; an old single pairing moves on first start).
+  The notification extension picks the computer by the push body's `r`.
+- `TerminatorRemote/Core/TermWire.swift`, `TerminalStream.swift`, `ChatStore.swift`,
+  `TerminalModel.swift`: terminal and chat streams (`remote-terminal-v1`). Each open
+  signs a fresh Face ID signature over `h` and a growing `open_ctr`.
+- `TerminatorRemote/UI/`, `TerminatorRemote/App/`: SwiftUI and UIKit. `TerminalHost.swift`
+  wraps SwiftTerm (Swift package, see `project.yml`).
 - `NotificationService/`: decrypts the `c` field of a push; anything wrong shows the
   generic "New notice".
 - `Tests/`: Swift Testing unit tests for the UI-free logic.

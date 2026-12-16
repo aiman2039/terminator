@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// Shown when the pairing stopped for good (key change or removal).
-/// The app does not connect again; Forget pairing is the only way out.
+/// Shown when the pairing with one computer stopped for good (key change or
+/// removal). The app does not connect to it again; Forget pairing is the only way out.
 struct BlockedView: View {
-    @EnvironmentObject private var client: RemoteClient
+    @EnvironmentObject private var hosts: HostsModel
+    let host: HostClient
     let block: PairingBlock
     @State private var confirmForget = false
 
@@ -18,7 +19,7 @@ struct BlockedView: View {
             Text(block.message)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
-            Text("This iPhone does not connect to that computer any more.")
+            Text("This iPhone does not connect to \(host.name) any more.")
                 .font(.footnote)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
@@ -29,8 +30,8 @@ struct BlockedView: View {
         .padding(32)
         .confirmationDialog("Forget this computer?", isPresented: $confirmForget, titleVisibility: .visible) {
             Button("Forget pairing", role: .destructive) {
-                if PushRegistration.enabled { PushRegistration.disable() }
-                client.forget()
+                if hosts.hosts.count == 1, PushRegistration.enabled { PushRegistration.disable() }
+                hosts.forget(host)
             }
         }
     }

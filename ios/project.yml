@@ -20,6 +20,12 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
 
+packages:
+  # Terminal widget for the live terminal screen (MIT).
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    from: 1.2.0
+
 targets:
   TerminatorRemote:
     type: application
@@ -34,6 +40,7 @@ targets:
           - "include/**"
     dependencies:
       - target: NotificationService
+      - package: SwiftTerm
       # Static library built by `cargo xtask ios-core`; run it before building.
       - framework: RelayCore.xcframework
         embed: false

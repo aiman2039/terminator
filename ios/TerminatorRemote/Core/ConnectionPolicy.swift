@@ -44,12 +44,12 @@ enum ConnectDecision: Equatable {
         case DeviceKeyError.authentication:
             return .locked
         case RelayEngineError.coreNotLinked, DeviceKeyError.noSecureEnclave:
-            return .stop(RemoteClient.describe(error))
+            return .stop(RemoteError.describe(error))
         case ChannelError.replaced:
             // Another connection of this iPhone took over; do not fight it.
-            return .stop(RemoteClient.describe(error))
+            return .stop(RemoteError.describe(error))
         default:
-            return .retry(RemoteClient.describe(error))
+            return .retry(RemoteError.describe(error))
         }
     }
 }

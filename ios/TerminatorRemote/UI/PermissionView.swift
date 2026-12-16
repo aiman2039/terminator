@@ -4,7 +4,7 @@ import SwiftUI
 /// The computer sends one key (never Enter) and only while the prompt is
 /// provably still the one shown here; else "This request is closed".
 struct PermissionView: View {
-    @EnvironmentObject private var client: RemoteClient
+    @EnvironmentObject private var client: HostClient
     @Environment(\.dismiss) private var dismiss
     let notice: Notice
     @State private var sending = false
@@ -72,8 +72,7 @@ struct PermissionView: View {
     }
 
     private var computerName: String {
-        guard let pairing = client.pairing else { return "—" }
-        return "Paired computer (\(pairing.roomId.prefix(6)))"
+        client.name
     }
 
     private var buttons: some View {

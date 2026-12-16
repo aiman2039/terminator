@@ -36,7 +36,7 @@ enum PermissionOutcome: Equatable {
         if case let RPCError.refused(code) = error, code == "stale" || code == "not_found" {
             return .closed
         }
-        return .failed(RemoteClient.describe(error))
+        return .failed(RemoteError.describe(error))
     }
 }
 

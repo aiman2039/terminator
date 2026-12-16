@@ -37,6 +37,18 @@ final class DeviceKey: DeviceSigner {
         DeviceKey(try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob, authenticationContext: context))
     }
 
+    /// A key behind a new Face ID approval, never the connect approval. Each
+    /// terminal or chat open uses one (`remote-terminal-v1`).
+    static func freshKey(blob: Data, reason: String) async throws -> DeviceKey {
+        let context = LAContext()
+        do {
+            try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+        } catch {
+            throw DeviceKeyError.authentication
+        }
+        return try load(blob: blob, context: context)
+    }
+
     var publicKey: Data {
         key.publicKey.compressedRepresentation
     }

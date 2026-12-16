@@ -1,42 +1,51 @@
 import SwiftUI
 
-/// The Agents inbox of the paired computer.
+/// The Agents inbox of every paired computer, tagged by computer.
 struct NoticesView: View {
-    @EnvironmentObject private var client: RemoteClient
-    @State private var replying: Notice?
+    @EnvironmentObject private var hosts: HostsModel
+    @State private var replying: InboxItem?
     @State private var showSettings = false
     @State private var actionError: String?
 
     var body: some View {
         NavigationStack {
             List {
-                StatusRow(status: client.status, reconnect: { client.connect() })
-                ForEach(client.notices) { notice in
-                    NavigationLink(value: notice) {
-                        NoticeRow(notice: notice, answerable: client.canAnswer(notice))
-                    }
-                    .swipeActions(edge: .trailing) {
-                        Button("Dismiss", role: .destructive) { act { try await client.dismiss(notice) } }
-                        Button("Snooze 15 min") { act { try await client.snooze(notice) } }
-                            .tint(.orange)
-                    }
-                    .swipeActions(edge: .leading) {
-                        Button("Reply") { replying = notice }
-                            .tint(.blue)
+                ForEach(hosts.hosts) { host in
+                    HostStatusRow(host: host)
+                }
+                ForEach(hosts.inbox) { item in
+                    if let host = hosts.host(item.host) {
+                        NavigationLink(value: item) {
+                            NoticeRow(notice: item.notice, answerable: host.canAnswer(item.notice), computer: computerTag(host))
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button("Dismiss", role: .destructive) { act { try await host.dismiss(item.notice) } }
+                            Button("Snooze 15 min") { act { try await host.snooze(item.notice) } }
+                                .tint(.orange)
+                        }
+                        .swipeActions(edge: .leading) {
+                            Button("Reply") { replying = item }
+                                .tint(.blue)
+                        }
                     }
                 }
-                if client.notices.isEmpty, client.status == .online {
+                if hosts.inbox.isEmpty, hosts.hosts.contains(where: { $0.status == .online }) {
                     Text("No notices.").foregroundStyle(.secondary)
                 }
             }
-            .refreshable { await client.refresh() }
-            .navigationTitle("Notices")
-            .navigationDestination(for: Notice.self) { notice in
-                // Rows with an open permission prompt open the permission screen.
-                if client.canAnswer(notice) {
-                    PermissionView(notice: notice)
-                } else {
-                    PeekView(notice: notice)
+            .refreshable { await hosts.refreshAll() }
+            .navigationTitle("Inbox")
+            .navigationDestination(for: InboxItem.self) { item in
+                if let host = hosts.host(item.host) {
+                    // Rows with an open permission prompt open the permission screen.
+                    Group {
+                        if host.canAnswer(item.notice) {
+                            PermissionView(notice: item.notice)
+                        } else {
+                            PeekView(notice: item.notice)
+                        }
+                    }
+                    .environmentObject(host)
                 }
             }
             .toolbar {
@@ -45,8 +54,10 @@ struct NoticesView: View {
                         .accessibilityLabel("Settings")
                 }
             }
-            .sheet(item: $replying) { notice in
-                ReplySheet(notice: notice)
+            .sheet(item: $replying) { item in
+                if let host = hosts.host(item.host) {
+                    ReplySheet(notice: item.notice).environmentObject(host)
+                }
             }
             .sheet(isPresented: $showSettings) {
                 SettingsView()
@@ -59,15 +70,39 @@ struct NoticesView: View {
         }
     }
 
+    /// The computer name, only when more than one is paired.
+    private func computerTag(_ host: HostClient) -> String? {
+        hosts.hosts.count > 1 ? host.name : nil
+    }
+
     private func act(_ work: @escaping () async throws -> Void) {
         Task {
-            do { try await work() } catch { actionError = RemoteClient.describe(error) }
+            do { try await work() } catch { actionError = RemoteError.describe(error) }
         }
     }
 }
 
-private struct StatusRow: View {
+/// Status of one computer; a blocked computer opens its explanation.
+private struct HostStatusRow: View {
+    @ObservedObject var host: HostClient
+
+    var body: some View {
+        if let block = host.pairing.blocked {
+            NavigationLink {
+                BlockedView(host: host, block: block)
+            } label: {
+                Label("\(host.name): \(block.title)", systemImage: "exclamationmark.octagon")
+                    .foregroundStyle(.red)
+            }
+        } else {
+            StatusRow(status: host.status, name: host.name, reconnect: { host.connect() })
+        }
+    }
+}
+
+struct StatusRow: View {
     let status: LinkStatus
+    var name: String = ""
     let reconnect: () -> Void
 
     var body: some View {
@@ -75,13 +110,13 @@ private struct StatusRow: View {
         case .online:
             EmptyView()
         case .idle, .connecting:
-            Label("Connecting…", systemImage: "antenna.radiowaves.left.and.right")
+            Label("\(name) Connecting…", systemImage: "antenna.radiowaves.left.and.right")
                 .foregroundStyle(.secondary)
         case .waitingForComputer:
-            Label("Waiting for the computer to come online", systemImage: "desktopcomputer")
+            Label("Waiting for \(name.isEmpty ? "the computer" : name) to come online", systemImage: "desktopcomputer")
                 .foregroundStyle(.secondary)
         case let .offline(message):
-            Label(message, systemImage: "exclamationmark.triangle")
+            Label(name.isEmpty ? message : "\(name): \(message)", systemImage: "exclamationmark.triangle")
                 .foregroundStyle(.orange)
         case .locked:
             Button {
@@ -96,6 +131,8 @@ private struct StatusRow: View {
 struct NoticeRow: View {
     let notice: Notice
     var answerable = false
+    /// The computer, when more than one is paired.
+    var computer: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -115,6 +152,10 @@ struct NoticeRow: View {
                 }
             }
             HStack {
+                if let computer {
+                    Text(computer).lineLimit(1)
+                    Text("·")
+                }
                 Text(notice.project).lineLimit(1)
                 Text("·")
                 Text(notice.state)

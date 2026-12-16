@@ -126,4 +126,25 @@ struct VectorTests {
         )
         #expect(try JSONSerialization.jsonObject(with: Data(ours.utf8)) as? [String: String] == theirs)
     }
+
+    @Test func terminalOpenAuthAndFramesMatchTheRustCore() throws {
+        let room = Vectors.key("daemon", "id")
+        let message = OpenAuthMessage.bytes(
+            roomId: room, handshakeHash: Vectors.bytes("handshake_hash"),
+            kind: "term", session: "s-1", mode: "control", openCtr: 1
+        )
+        #expect(hex(message) == Vectors.text("term_open_hex"))
+        let key = try P256.Signing.PublicKey(compressedRepresentation: Base64URL.decode(Vectors.key("device", "pub")) ?? Data())
+        let signature = try P256.Signing.ECDSASignature(rawRepresentation: Vectors.bytes("term_open_sig"))
+        #expect(key.isValidSignature(signature, for: message))
+        let frame = TermOutputFrame(stream: 3, off: 10, flags: 1, bytes: Data("hi".utf8))
+        #expect(hex(frame.encode()) == Vectors.text("term_output_hex"))
+        #expect(try TermOutputFrame.decode(frame.encode()) == frame)
+        let input = try TermInputFrame.encode(stream: 3, seq: 2, bytes: Data("ls\r".utf8))
+        #expect(hex(input) == Vectors.text("term_input_hex"))
+    }
+
+    private func hex(_ data: Data) -> String {
+        data.map { String(format: "%02x", $0) }.joined()
+    }
 }

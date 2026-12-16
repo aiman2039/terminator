@@ -11,6 +11,8 @@ struct Notice: Decodable, Identifiable, Hashable {
     let text: String?
     /// The one open permission prompt, when the computer lets this iPhone answer it.
     let permission: PermissionPrompt?
+    /// The terminal session, only while terminal access is on (`remote-terminal-v1`).
+    let session: String?
 
     var created: Date? {
         createdMs.map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) }
@@ -18,7 +20,7 @@ struct Notice: Decodable, Identifiable, Hashable {
 
     init(
         id: String, agent: String, project: String, state: String, createdMs: Int64?, text: String?,
-        permission: PermissionPrompt? = nil
+        permission: PermissionPrompt? = nil, session: String? = nil
     ) {
         self.id = id
         self.agent = agent
@@ -27,10 +29,11 @@ struct Notice: Decodable, Identifiable, Hashable {
         self.createdMs = createdMs
         self.text = text
         self.permission = permission
+        self.session = session
     }
 
     private enum Keys: String, CodingKey {
-        case id, agent, project, state, text, permission
+        case id, agent, project, state, text, permission, session
         case createdMs = "created_ms"
     }
 
@@ -48,6 +51,7 @@ struct Notice: Decodable, Identifiable, Hashable {
         createdMs = try c.decodeIfPresent(Int64.self, forKey: .createdMs).flatMap { $0 > 0 ? $0 : nil }
         text = try c.decodeIfPresent(String.self, forKey: .text).flatMap { $0.isEmpty ? nil : $0 }
         permission = try? c.decodeIfPresent(PermissionPrompt.self, forKey: .permission)
+        session = try? c.decodeIfPresent(String.self, forKey: .session)
     }
 }
 

@@ -1,5 +1,23 @@
 # Validation evidence — 2026-09-08
 
+## iPhone app: terminal, chat and many computers — 2026-12-16
+
+- Swift Core (SwiftPM package over `ios/TerminatorRemote/Core`,
+  `ios/Shared` and `ios/Tests`, macOS Command Line Tools, Swift Testing):
+  76 tests in 18 suites pass. They cover the open signature and `0x01` /
+  `0x02` frames against the Rust vectors, offsets, acks every 64 KiB or
+  250 ms, resume overlap and gap resync, pause, key coalescing with a
+  growing `seq`, key bar bytes, resize only in control without a desktop,
+  chat turns replaced by index, submit only while the agent waits or is
+  done, one pairing and push secret set per computer (room), migration of
+  the old single pairing, and push routing by `r`.
+- Relay (`relay/`, vitest): 45 tests pass, with the new per-role frame
+  and byte budgets and the `r` field in APNs bodies.
+- Not verified: an Xcode or device build (no iOS SDK here), so
+  `TerminalHost.swift` (SwiftTerm) and `App/` are not compiled; the SwiftUI
+  views were only type-checked on macOS against small shims. No live relay,
+  APNs or Face ID run.
+
 ## iPhone terminal access, full control (`remote-terminal-v1`) — 2026-12-16
 
 - Daemon (fake relay + fixture daemon, `relay::tests::control`): a second

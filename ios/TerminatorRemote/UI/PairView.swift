@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Scan or paste the QR link from Settings → Notifications → Phone on the computer.
 struct PairView: View {
-    @EnvironmentObject private var client: RemoteClient
+    @EnvironmentObject private var client: HostsModel
+    @Environment(\.dismiss) private var dismiss
     @State private var scanning = false
     @State private var pasted = ""
     @State private var deviceName = "iPhone"
@@ -21,6 +22,8 @@ struct PairView: View {
             .sheet(isPresented: $scanning) { scannerSheet }
             .onAppear(perform: takeOpenedLink)
             .onChange(of: client.openedLink) { _, _ in takeOpenedLink() }
+            // Shown as a sheet for another computer: close when it is paired.
+            .onChange(of: client.hosts.count) { old, new in if new > old, old > 0 { dismiss() } }
         }
     }
 

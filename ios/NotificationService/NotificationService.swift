@@ -22,10 +22,12 @@ final class NotificationService: UNNotificationServiceExtension {
         contentHandler = nil
     }
 
+    /// The APNs body `r` (room id) picks the computer's push key and `seq` record.
     static func decrypted(_ content: UNNotificationContent, store: PushSecretsStore = PushSecretsStore()) -> UNNotificationContent? {
         guard let encoded = content.userInfo["c"] as? String,
               let payload = Base64URL.decode(encoded),
-              var secrets = store.load(),
+              let room = PushRouting.roomId(userInfo: content.userInfo, known: store.rooms()),
+              var secrets = store.load(roomId: room),
               let opened = try? PushCrypto.open(
                   payload: payload,
                   pushKey: secrets.pushKey,
@@ -40,6 +42,7 @@ final class NotificationService: UNNotificationServiceExtension {
         // No body without the notice-text opt-in: keep the generic "New notice".
         if let body = opened.alert.body { out.body = body }
         if let notice = opened.alert.notice { out.userInfo["notice"] = notice }
+        out.userInfo["r"] = room
         return out
     }
 }

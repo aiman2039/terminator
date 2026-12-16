@@ -1,18 +1,21 @@
 import SwiftUI
 
 struct RootView: View {
-    @EnvironmentObject private var client: RemoteClient
+    @EnvironmentObject private var client: HostsModel
 
     var body: some View {
         Group {
-            if client.pairing == nil {
+            if client.hosts.isEmpty {
                 PairView()
-            } else if let block = client.pairing?.blocked {
-                BlockedView(block: block)
             } else {
-                NoticesView()
+                TabView {
+                    NoticesView()
+                        .tabItem { Label("Inbox", systemImage: "tray") }
+                    TerminalsView()
+                        .tabItem { Label("Terminals", systemImage: "terminal") }
+                }
             }
         }
-        .animation(.default, value: client.pairing == nil)
+        .animation(.default, value: client.hosts.isEmpty)
     }
 }

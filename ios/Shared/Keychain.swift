@@ -54,28 +54,93 @@ struct PushSecrets: Codable, Equatable {
     var replay = ReplayWindow()
 }
 
-/// Push secrets in the keychain group shared by the app and the extension.
+/// Read, write and delete of small secrets by account (the keychain, or memory in tests).
+protocol SecretStore {
+    func read(_ account: String) -> Data?
+    func write(_ data: Data, account: String) throws
+    func delete(_ account: String)
+}
+
+extension KeychainStore: SecretStore {}
+
+/// Push secrets in the keychain group shared by the app and the extension,
+/// one item per computer (`push.<roomId>`).
 struct PushSecretsStore {
     /// Info.plist key that holds `$(AppIdentifierPrefix)<bundle id>.shared`.
     static let groupInfoKey = "TRKeychainGroup"
-    private static let account = "push"
+    /// The one item of an app version that knew only one computer.
+    static let legacyAccount = "push"
+    static let indexAccount = "push.rooms"
 
-    private let keychain: KeychainStore
+    private let keychain: SecretStore
 
     init(bundle: Bundle = .main) {
         let group = bundle.object(forInfoDictionaryKey: Self.groupInfoKey) as? String
         keychain = KeychainStore(service: "terminator-remote.push", accessGroup: group)
     }
 
-    func load() -> PushSecrets? {
-        keychain.read(Self.account).flatMap { try? JSONDecoder().decode(PushSecrets.self, from: $0) }
+    init(store: SecretStore) {
+        keychain = store
+    }
+
+    static func account(_ roomId: String) -> String {
+        "push." + roomId
+    }
+
+    /// The secrets of the computer with this room id. An old single item is
+    /// used only when its room id is the same.
+    func load(roomId: String) -> PushSecrets? {
+        if let data = keychain.read(Self.account(roomId)) {
+            return try? JSONDecoder().decode(PushSecrets.self, from: data)
+        }
+        return legacy().flatMap { $0.roomId == roomId ? $0 : nil }
+    }
+
+    /// The old single item, if there is one.
+    func legacy() -> PushSecrets? {
+        keychain.read(Self.legacyAccount).flatMap { try? JSONDecoder().decode(PushSecrets.self, from: $0) }
+    }
+
+    /// Room ids with push secrets (the extension reads this list).
+    func rooms() -> [String] {
+        var rooms = storedRooms()
+        if let old = legacy(), !rooms.contains(old.roomId) { rooms.append(old.roomId) }
+        return rooms
+    }
+
+    private func storedRooms() -> [String] {
+        keychain.read(Self.indexAccount).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
     }
 
     func save(_ secrets: PushSecrets) throws {
-        try keychain.write(JSONEncoder().encode(secrets), account: Self.account)
+        try keychain.write(JSONEncoder().encode(secrets), account: Self.account(secrets.roomId))
+        var rooms = storedRooms()
+        if !rooms.contains(secrets.roomId) {
+            rooms.append(secrets.roomId)
+            try keychain.write(JSONEncoder().encode(rooms), account: Self.indexAccount)
+        }
     }
 
-    func delete() {
-        keychain.delete(Self.account)
+    func delete(roomId: String) {
+        keychain.delete(Self.account(roomId))
+        if legacy()?.roomId == roomId { keychain.delete(Self.legacyAccount) }
+        let rooms = storedRooms().filter { $0 != roomId }
+        try? keychain.write(JSONEncoder().encode(rooms), account: Self.indexAccount)
+    }
+
+    /// Moves the old single item to its per-room item.
+    func migrateLegacy() {
+        guard let old = legacy() else { return }
+        if keychain.read(Self.account(old.roomId)) == nil { try? save(old) }
+        keychain.delete(Self.legacyAccount)
+    }
+}
+
+/// Picks the computer of one push: the APNs body `r` (room id). A push
+/// without `r` (an older relay) uses the only computer, if there is one.
+enum PushRouting {
+    static func roomId(userInfo: [AnyHashable: Any], known: [String]) -> String? {
+        if let room = userInfo["r"] as? String { return known.contains(room) ? room : nil }
+        return known.count == 1 ? known.first : nil
     }
 }

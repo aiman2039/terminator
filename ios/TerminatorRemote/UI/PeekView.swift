@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Read-only screen snapshot of the notice's terminal. Nothing is sent to the terminal.
 struct PeekView: View {
-    @EnvironmentObject private var client: RemoteClient
+    @EnvironmentObject private var client: HostClient
     @Environment(\.dismiss) private var dismiss
     let notice: Notice
     @State private var screen: String?
@@ -44,7 +44,7 @@ struct PeekView: View {
             screen = try await client.peek(notice)
             error = nil
         } catch {
-            self.error = RemoteClient.describe(error)
+            self.error = RemoteError.describe(error)
         }
     }
 
@@ -54,7 +54,7 @@ struct PeekView: View {
                 try await work()
                 dismiss()
             } catch {
-                self.error = RemoteClient.describe(error)
+                self.error = RemoteError.describe(error)
             }
         }
     }

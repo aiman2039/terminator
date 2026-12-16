@@ -23,6 +23,6 @@ enum PushRegistration {
     static func disable() {
         UserDefaults.standard.set(false, forKey: key)
         UIApplication.shared.unregisterForRemoteNotifications()
-        RemoteClient.shared.setPushToken("")
+        HostsModel.shared.setPushToken("")
     }
 }

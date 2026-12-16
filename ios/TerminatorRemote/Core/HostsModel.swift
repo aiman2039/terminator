@@ -1,0 +1,183 @@
+import Combine
+import Foundation
+
+enum PairingProgress: Equatable {
+    case connecting
+    case confirm(code: String)
+    case failed(String)
+}
+
+/// One notice and the computer it came from (the unified inbox).
+struct InboxItem: Identifiable, Hashable {
+    let host: String
+    let notice: Notice
+
+    var id: String { host + "/" + notice.id }
+}
+
+extension Pairing: Identifiable {
+    var id: String { roomId }
+
+    /// A short name for switchers and inbox rows.
+    var computerName: String {
+        "Computer \(roomId.prefix(6))"
+    }
+}
+
+/// All paired computers, the pairing flow and the unified inbox.
+@MainActor
+final class HostsModel: ObservableObject {
+    static let shared = HostsModel()
+
+    @Published private(set) var hosts: [HostClient] = []
+    @Published private(set) var pairingProgress: PairingProgress?
+    /// A pairing link opened from outside (QR camera app, `terminator://` URL).
+    @Published var openedLink: PairingLink?
+    /// The computer the Terminals tab shows.
+    @Published var selected: String?
+
+    private let engine: RelayEngine
+    private let store: HostStore
+    private var pairTask: Task<Void, Never>?
+    private var watchers: [AnyCancellable] = []
+    private var pushToken: String?
+
+    init(engine: RelayEngine = RelayCoreAdapter(), store: HostStore = HostStore()) {
+        self.engine = engine
+        self.store = store
+        for pairing in store.loadAll() { add(pairing) }
+        selected = hosts.first?.id
+    }
+
+    func host(_ id: String?) -> HostClient? {
+        hosts.first { $0.id == id }
+    }
+
+    /// Notices of every computer, newest first.
+    var inbox: [InboxItem] {
+        hosts.flatMap { host in host.notices.map { InboxItem(host: host.id, notice: $0) } }
+            .sorted { ($0.notice.createdMs ?? 0) > ($1.notice.createdMs ?? 0) }
+    }
+
+    func connectAll() {
+        hosts.forEach { $0.connect() }
+    }
+
+    func disconnectAll() {
+        hosts.forEach { $0.disconnect() }
+    }
+
+    func refreshAll() async {
+        for host in hosts { await host.refresh() }
+    }
+
+    /// Hex APNs token for every computer, or "" to stop pushes.
+    func setPushToken(_ token: String) {
+        pushToken = token
+        hosts.forEach { $0.setPushToken(token) }
+    }
+
+    func forget(_ host: HostClient) {
+        host.forget()
+        hosts.removeAll { $0.id == host.id }
+        rewatch()
+        if selected == host.id { selected = hosts.first?.id }
+    }
+
+    private func add(_ pairing: Pairing) {
+        hosts.removeAll { $0.id == pairing.roomId }
+        let client = HostClient(pairing: pairing, engine: engine, store: store)
+        if let pushToken { client.setPushToken(pushToken) }
+        hosts.append(client)
+        rewatch()
+    }
+
+    /// A change in any computer redraws the inbox.
+    private func rewatch() {
+        watchers = hosts.map { host in
+            host.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        }
+    }
+
+    // MARK: Pairing
+
+    func startPairing(_ link: PairingLink, deviceName: String) {
+        pairTask?.cancel()
+        pairingProgress = .connecting
+        pairTask = Task { await pair(link, deviceName: deviceName) }
+    }
+
+    func cancelPairing() {
+        pairTask?.cancel()
+        pairTask = nil
+        pairingProgress = nil
+    }
+
+    private func pair(_ link: PairingLink, deviceName: String) async {
+        let name = deviceName.isEmpty ? "iPhone" : deviceName
+        var channel: SecureChannel?
+        do {
+            // One Secure Enclave key per computer.
+            let created = try DeviceKey.create()
+            let unlock = DeviceUnlock()
+            let key = try await unlock.key(blob: created.blob, reason: "Pair with your computer")
+            let opened = SecureChannel(
+                socketURL: link.socketURL,
+                roomId: link.roomId,
+                session: try engine.makeSession(roomId: link.roomId, daemonFingerprint: link.daemonFingerprint)
+            )
+            channel = opened
+            let proof = PairingProof(secret: link.secret, deviceName: name)
+            let hash = try await opened.open(role: .pairing(token: link.pairingToken), signer: key, pairing: proof) {}
+            pairingProgress = .confirm(code: engine.sas(roomId: link.roomId, handshakeHash: hash))
+            let pushKey = try await Self.waitForApproval(opened)
+            let saved = Pairing(
+                relayURL: link.relayURL,
+                roomId: link.roomId,
+                daemonFingerprint: link.daemonFingerprint,
+                deviceId: key.deviceId,
+                deviceName: name,
+                keyBlob: created.blob,
+                pairedAt: Date()
+            )
+            host(saved.roomId)?.forget()
+            try store.save(saved, pushKey: pushKey)
+            opened.close()
+            unlock.lock()
+            add(saved)
+            selected = saved.roomId
+            pairingProgress = nil
+            host(saved.roomId)?.connect()
+        } catch is CancellationError {
+            channel?.close()
+        } catch RelayEngineError.wrongDaemon {
+            channel?.close()
+            pairingProgress = .failed("The computer's key does not match the QR code. This can be an attack. Nothing was paired.")
+        } catch {
+            channel?.close()
+            pairingProgress = .failed(RemoteError.describe(error))
+        }
+    }
+
+    /// Waits for `{"op":"paired","push_key":…}` (Approve on the computer).
+    private static func waitForApproval(_ channel: SecureChannel) async throws -> Data {
+        try await withTaskCancellationHandler {
+            while true {
+                let message = try IncomingMessage.decode(try await channel.receive())
+                switch message.op {
+                case "paired":
+                    guard let key = message.pushKey.flatMap(Base64URL.decode), key.count == 32 else {
+                        throw PairingFailure.badApproval
+                    }
+                    return key
+                case "pairing_rejected":
+                    throw PairingFailure.rejected
+                default:
+                    continue
+                }
+            }
+        } onCancel: {
+            channel.close()
+        }
+    }
+}

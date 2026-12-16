@@ -1,22 +1,33 @@
 import SwiftUI
 
 struct SettingsView: View {
-    @EnvironmentObject private var client: RemoteClient
+    @EnvironmentObject private var hosts: HostsModel
     @Environment(\.dismiss) private var dismiss
     @State private var pushOn = PushRegistration.enabled
-    @State private var confirmForget = false
+    @State private var forgetting: HostClient?
+    @State private var pairing = false
 
     var body: some View {
         NavigationStack {
             Form {
-                if let pairing = client.pairing {
-                    Section("Paired computer") {
+                ForEach(hosts.hosts) { host in
+                    Section(host.name) {
+                        let pairing = host.pairing
                         LabeledContent("Relay", value: pairing.relayURL.host() ?? pairing.relayURL.absoluteString)
                         LabeledContent("Room", value: pairing.roomId)
                         LabeledContent("Key", value: Self.fingerprint(pairing.daemonFingerprint))
                         LabeledContent("This iPhone", value: pairing.deviceName)
                         LabeledContent("Paired", value: pairing.pairedAt.formatted(date: .abbreviated, time: .shortened))
+                        if let scope = host.hostsInfo?.scope {
+                            LabeledContent("Access", value: Self.scopeText(scope))
+                        }
+                        Button("Forget pairing", role: .destructive) { forgetting = host }
                     }
+                }
+                Section {
+                    Button("Pair another computer") { pairing = true }
+                } footer: {
+                    Text("Each computer has its own key on this iPhone.")
                 }
                 Section {
                     Toggle("Notifications", isOn: $pushOn)
@@ -26,14 +37,9 @@ struct SettingsView: View {
                 }
                 Section {
                     Label("Face ID protects the key of this iPhone", systemImage: "faceid")
-                    Text("The app asks for Face ID once each time it opens. If you change Face ID, pair again.")
+                    Text("The app asks for Face ID once each time it opens, and again for each terminal or chat you open. If you change Face ID, pair again.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                }
-                Section {
-                    Button("Forget pairing", role: .destructive) { confirmForget = true }
-                } footer: {
-                    Text("Also remove this iPhone on the computer.")
                 }
             }
             .navigationTitle("Settings")
@@ -43,14 +49,25 @@ struct SettingsView: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .confirmationDialog("Forget this computer?", isPresented: $confirmForget, titleVisibility: .visible) {
-                Button("Forget pairing", role: .destructive) {
-                    if pushOn { PushRegistration.disable() }
-                    client.forget()
-                    dismiss()
-                }
+            .sheet(isPresented: $pairing) { PairView() }
+            .confirmationDialog(
+                "Forget this computer?",
+                isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("Forget pairing", role: .destructive) { forget() }
+            } message: {
+                Text("Also remove this iPhone on the computer.")
             }
         }
+    }
+
+    private func forget() {
+        guard let host = forgetting else { return }
+        if hosts.hosts.count == 1, pushOn { PushRegistration.disable() }
+        hosts.forget(host)
+        forgetting = nil
+        if hosts.hosts.isEmpty { dismiss() }
     }
 
     private func setPush(_ on: Bool) {
@@ -58,6 +75,14 @@ struct SettingsView: View {
             Task { if !(await PushRegistration.enable()) { pushOn = false } }
         } else {
             PushRegistration.disable()
+        }
+    }
+
+    static func scopeText(_ scope: String) -> String {
+        switch scope {
+        case "view": return "View terminals"
+        case "control": return "Full control"
+        default: return "Notices only"
         }
     }
 
