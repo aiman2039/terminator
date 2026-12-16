@@ -217,10 +217,11 @@ impl JobRouting {
     fn remote_route(job: &Job) -> Option<Route> {
         let route = match job {
             Job::RemoteRead { project, operation } => {
-                let kind = if matches!(operation, terminator_core::remote::Operation::List { .. }) {
-                    "files"
-                } else {
-                    "git"
+                use terminator_core::remote::Operation;
+                let kind = match operation {
+                    Operation::List { .. } => "files",
+                    Operation::WorktreeSummary => "summary",
+                    _ => "git",
                 };
                 (
                     "remote-read",

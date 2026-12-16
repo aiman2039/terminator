@@ -40,7 +40,7 @@ fn removal_list_ui(ui: &mut egui::Ui, listed: &[(String, String)]) {
 }
 
 /// `3h ago`, `2d ago`, or `just now`.
-fn age(then: u64, now: u64) -> String {
+pub(super) fn age(then: u64, now: u64) -> String {
     let age = now.saturating_sub(then);
     match age {
         0..60 => "just now".into(),
@@ -111,7 +111,12 @@ impl App {
             self.worktree_draft_form(ui);
         }
         let rows = self.worktree_rows();
-        if rows.is_empty() && self.worktree_draft.is_none() {
+        let remote = self
+            .state
+            .remote_projects
+            .iter()
+            .any(|p| self.preferences.task_bases.contains_key(&p.identity_path()));
+        if rows.is_empty() && !remote && self.worktree_draft.is_none() {
             ui.weak("No worktrees yet.");
         }
         // The rows scroll inside the card; the footer stays under them.
@@ -125,6 +130,7 @@ impl App {
                     self.cleanup_row(ui, row);
                     ui.separator();
                 }
+                self.remote_rows_ui(ui);
             });
         ui.add_space(8.0);
         let selected: Vec<String> = self.git_extras.cleanup.selected.iter().cloned().collect();

@@ -39,18 +39,20 @@ pub(crate) fn can_create(draft: &WorktreeDraft) -> bool {
 }
 
 /// Returns `(create, cancel)` clicks. Right to left in the footer: the
-/// primary Create task is the rightmost button.
-fn form_buttons(ui: &mut egui::Ui, draft: &WorktreeDraft) -> (bool, bool) {
+/// primary Create task is the rightmost button. `blocked` says why a host
+/// task cannot be created yet.
+fn form_buttons(ui: &mut egui::Ui, draft: &WorktreeDraft, blocked: Option<&str>) -> (bool, bool) {
     let label = if draft.submitting {
         "Creating…"
     } else {
         "Create task"
     };
     let create = ui
-        .add_enabled_ui(can_create(draft), |ui| {
+        .add_enabled_ui(can_create(draft) && blocked.is_none(), |ui| {
             appearance::primary_button(ui, label)
         })
-        .inner;
+        .inner
+        .on_disabled_hover_text(blocked.unwrap_or_default());
     #[cfg(feature = "test-support")]
     diagnostics::record(ui.ctx(), "worktree-create", create.rect);
     let create = create.clicked();
@@ -94,6 +96,8 @@ pub(crate) struct WorktreeDraft {
     pub focus_name: bool,
     /// Optional issue or pull request the task starts from.
     pub issue: super::task_issue::IssueDraft,
+    /// Where: a saved SSH host instead of this computer.
+    pub remote: super::task_remote::RemoteDraft,
 }
 
 /// A new draft ID; never 0, the ID of a default draft.
@@ -217,7 +221,19 @@ impl App {
             advanced: false,
             focus_name: true,
             issue: Default::default(),
+            remote: Default::default(),
         };
+        // An SSH project: New task on that host; its Git check runs there.
+        if let Some(host) = self.remote_host(&draft.source).cloned() {
+            if !self.has_ssh_worktrees() {
+                self.info = Some("The running session service cannot make worktrees on SSH hosts. Update it after finishing live sessions.".into());
+                return;
+            }
+            let mut draft = draft;
+            draft.remote.pick(Some(&host), &draft.branch);
+            self.apply_worktree_probe(draft, true);
+            return;
+        }
         // `git rev-parse` runs on a worker; the form opens when it answers.
         let _ = self
             .jobs
@@ -278,6 +294,7 @@ impl App {
         if std::mem::take(&mut draft.issue.requested) {
             self.fetch_task_issue(&mut draft);
         }
+        self.take_remote_probe(&mut draft);
         if submit {
             self.submit_worktree(&mut draft);
         }
@@ -305,9 +322,19 @@ impl App {
             .projects
             .iter()
             .find(|project| project.id == draft.source);
-        let source_name = source.map_or_else(|| "Project".into(), |project| project.name.clone());
         let source_path = source.map(|project| project.path.clone());
         super::task_form::task_name(ui, draft, source_path.as_deref());
+        self.where_row(ui, draft);
+        let host = draft
+            .remote
+            .host
+            .as_deref()
+            .and_then(|id| self.remote_host(id));
+        let source_name = match (host, source) {
+            (Some(host), _) => format!("{} on {}", host.name, host.ssh.host),
+            (None, Some(project)) => project.name.clone(),
+            (None, None) => "Project".into(),
+        };
         let fetching = self.issue_fetching(draft.id);
         super::task_issue::issue_row(ui, draft, fetching);
         if draft.open_terminal {
@@ -318,7 +345,9 @@ impl App {
             self.advanced_rows(ui, draft, browse);
         }
         ui.add_space(8.0);
-        let (create, close) = appearance::footer_row(ui, |ui| form_buttons(ui, draft));
+        let blocked = self.remote_blocker(draft);
+        let (create, close) =
+            appearance::footer_row(ui, |ui| form_buttons(ui, draft, blocked.as_deref()));
         *submit |= create;
         *cancel |= close;
     }
@@ -340,16 +369,18 @@ impl App {
                 ui.add(appearance::singleline(&mut draft.branch).desired_width(260.0));
             },
         });
-        settings_controls::settings_row(settings_controls::SettingsRowInput {
-            ui,
-            label: "Destination",
-            description: "Folder must not already exist.",
-            add_control: |ui| {
-                if destination(ui, draft) {
-                    *browse = true;
-                }
-            },
-        });
+        if draft.remote.host.is_none() {
+            settings_controls::settings_row(settings_controls::SettingsRowInput {
+                ui,
+                label: "Destination",
+                description: "Folder must not already exist.",
+                add_control: |ui| {
+                    if destination(ui, draft) {
+                        *browse = true;
+                    }
+                },
+            });
+        }
         ui.checkbox(
             &mut draft.open_terminal,
             "Create a terminal in the new project",

@@ -6,6 +6,7 @@
 mod apply;
 mod page;
 mod probe;
+mod remote;
 #[cfg(test)]
 mod tests;
 
@@ -39,6 +40,8 @@ pub(crate) struct Cleanup {
     pub(crate) ask: Option<Ask>,
     /// The Apply to source in flight.
     applying: Option<Done<String>>,
+    /// Summaries of SSH task worktrees and New task hosts.
+    remote: remote::RemoteSummaries,
 }
 
 impl Cleanup {

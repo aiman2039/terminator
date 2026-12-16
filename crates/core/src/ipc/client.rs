@@ -143,6 +143,7 @@ pub(crate) fn redirect_allowed(request: &Request) -> bool {
             | Request::SetInitCommand { .. }
             | Request::Settings(_)
             | Request::WorktreeAdd { .. }
+            | Request::SshWorktreeAdd(_)
             | Request::WorktreeRemove { .. }
             | Request::VncProfileSave { .. }
             | Request::VncProfileRemove { .. }

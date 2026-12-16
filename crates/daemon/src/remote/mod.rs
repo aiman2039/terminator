@@ -9,6 +9,7 @@ mod sign_in;
 pub(crate) mod terminal;
 pub(crate) mod transfer;
 mod transfers;
+pub(crate) mod worktree;
 use crate::server::{Shared, relock};
 use anyhow::{Context, Result, ensure};
 pub(crate) use forwards::Forwards;
@@ -55,6 +56,11 @@ pub(super) struct ExecuteInput<'a> {
 }
 
 pub(super) fn execute(input: ExecuteInput<'_>) -> Result<Vec<u8>> {
+    // Per host, else Settings → SSH; a first connection can include sign-in.
+    let timeout = input.project.command_timeout();
+    execute_within(input, timeout)
+}
+pub(super) fn execute_within(input: ExecuteInput<'_>, timeout: Duration) -> Result<Vec<u8>> {
     let ExecuteInput {
         project,
         control,
@@ -67,9 +73,7 @@ pub(super) fn execute(input: ExecuteInput<'_>) -> Result<Vec<u8>> {
     let output = run_command(
         command,
         CommandOptions {
-            // Per host, else Settings → SSH; a first connection can
-            // include sign-in.
-            timeout: project.command_timeout(),
+            timeout,
             stdout_limit: limit,
             stderr_limit: STDERR_LIMIT,
             accepted_exit_codes: None,
@@ -285,6 +289,7 @@ impl Shared {
         let control = control.as_deref();
         match operation {
             Operation::GitStatus => git::status(&project, control),
+            Operation::WorktreeSummary => worktree::summary(&project, control),
             Operation::GitDiff { path, staged } => git::diff(git::DiffInput {
                 project: &project,
                 control,

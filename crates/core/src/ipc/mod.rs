@@ -136,6 +136,8 @@ pub enum Request {
     WorktreeRemove {
         project: String,
     },
+    /// Replies `Response::SshWorktree`. Requires `ssh-worktree-v1`.
+    SshWorktreeAdd(crate::remote::worktree::AddRequest),
     Screen {
         session: String,
     },
@@ -430,6 +432,7 @@ pub enum Response {
         last: bool,
     },
     Worktrees(Vec<worktrees::GitWorktree>),
+    SshWorktree(crate::remote::worktree::Added),
     CommandBlocks(Vec<crate::command_blocks::CommandBlock>),
     VncCreated(vnc::VncSession),
     VncTransferStatus(vnc::VncTransferStatus),

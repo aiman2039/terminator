@@ -299,4 +299,40 @@ impl Services {
         updates.push(Update::RemoteAsset(project, target, after));
         Ok(())
     }
+
+    /// New task on an SSH host: one `SshWorktreeAdd`, then the snapshot
+    /// with the new host entry. The task base is the commit the daemon
+    /// reported, keyed by the entry's identity path.
+    pub(in crate::gui_services) async fn create_ssh_worktree(
+        &self,
+        draft: &crate::worktree_ui::WorktreeDraft,
+        request: terminator_core::remote::worktree::AddRequest,
+        updates: &mut Vec<Update>,
+    ) -> Result<()> {
+        let client = self.client();
+        let Response::SshWorktree(added) = client.rpc(Request::SshWorktreeAdd(request)).await?
+        else {
+            anyhow::bail!("Unexpected worktree creation response");
+        };
+        let Response::State(state) = client.rpc(Request::Snapshot).await? else {
+            anyhow::bail!("Expected worktree snapshot");
+        };
+        let identity = state
+            .remote_projects
+            .iter()
+            .find(|p| p.id == added.project)
+            .map(terminator_core::remote::RemoteProject::identity_path);
+        let identity =
+            anyhow::Context::context(identity, "Created worktree missing from inventory")?;
+        let mut start = draft.task_start();
+        start.base = Some((
+            identity,
+            crate::worktree_stats::TaskBase {
+                name: draft.start.trim().to_owned(),
+                commit: added.commit,
+            },
+        ));
+        updates.push(Update::WorktreeCreated(state, added.project, start));
+        Ok(())
+    }
 }

@@ -9,6 +9,8 @@ if [ ! -f /var/lib/ssh-host-keys/ssh_host_ed25519_key ]; then
     ssh-keygen -q -t ed25519 -N '' -f /var/lib/ssh-host-keys/ssh_host_ed25519_key
 fi
 chown developer:developer /workspace/project
+# New task on an SSH host adds sibling worktrees beside the project.
+chown developer:developer /workspace
 if [ ! -d /workspace/project/.git ]; then
     runuser -u developer -- sh -c '
         set -eu

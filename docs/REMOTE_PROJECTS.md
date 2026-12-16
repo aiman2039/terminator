@@ -46,6 +46,54 @@ menu) that differ in Mosh, the Mosh server command or the Terminal command.
 Two saved hosts with all of these equal are refused. Older daemons keep one
 entry per host and path and select the existing one.
 
+## New task on an SSH host
+
+With a session service that advertises `ssh-worktree-v1`, New task has a
+**Where** row: Local (when the selected project is local) or a saved SSH host.
+New task on a selected SSH project picks that host. Older services show no
+Where row and make local tasks only.
+
+Picking a host runs one read-only SSH call (`WorktreeSummary`: branch, last
+commit, dirty state and whether `tmux` is on the PATH). Create stays off
+until it finds a Git checkout. The new folder defaults to a sibling of the
+host's folder named after the branch (`/srv/app` →
+`/srv/terminator-fix-login`); Advanced shows it as Host folder.
+
+Create sends `SshWorktreeAdd`. The daemon checks that the folder is a new
+sibling of the saved root and that the branch and start revision are plain
+names (no leading `-`, no spaces, no `@{`), then runs one OpenSSH call
+through the shared master, capped at 20 seconds:
+
+```sh
+cd -- ROOT
+test ! -e SIBLING
+git check-ref-format --branch BRANCH
+git rev-parse --verify --quiet --end-of-options START^{commit}
+git worktree add --quiet --no-track -b BRANCH -- SIBLING COMMIT
+```
+
+Every value is shell-quoted and follows `--`, `--branch`, `-b` or
+`--end-of-options`; hooks are off (`core.hooksPath=/dev/null`). The SSH
+call runs without the cross-generation lock, like a local worktree add. On
+success the daemon saves the folder as a new SSH host entry (the source's
+connection, group, timeout, Mosh and Terminal command; no layout or
+forwards) and selects it. The GUI saves the start commit as the task base
+(`task_bases`, keyed by the entry's identity path), opens a terminal there
+(Mosh when the host uses it) and types the agent command without Enter.
+`.worktreeinclude` copies, pull request heads and Apply to source are local
+only.
+
+When the host has no Terminal command, the form says that the agent stops
+when the connection drops. A box (enabled only when the host has `tmux`)
+sets the new entry's Terminal command to `tmux new -A -s <task>`; ticking
+it is the explicit choice. Nothing is written to or installed on the host.
+
+The Worktrees page lists SSH entries that have a task base, read-only:
+branch, last commit and dirty state from `WorktreeSummary`, read off the
+GUI thread every 30 seconds while the page shows. Apply to source and
+Remove are local only; remove a remote worktree with `git worktree remove`
+in a terminal on the host, then remove the host entry.
+
 ## Remote agents
 
 Use **SSH Hosts → Set up remote agents** with a session service that
@@ -356,6 +404,9 @@ checks, over the daemon's IPC:
    container), and a repeated download never replaces the local file.
 6. After removing the project (its master exits) and `rekey`, the probe fails
    with `ChangedHostKey` and `TrustHostKey` is refused.
+7. `SshWorktreeAdd` refuses a branch `-f`, then adds a sibling worktree in
+   `/workspace`; `WorktreeSummary` on the new entry reports its branch and
+   start commit, and host Git lists it (run after step 3).
 
 Masters, the daemon, the containers, their volumes and temporary keys are
 removed on success and failure.

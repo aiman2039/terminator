@@ -22,6 +22,41 @@ fn worktree_requests_outlast_their_git_timeout() {
 }
 
 #[test]
+fn ssh_worktree_add_round_trips_and_outlasts_its_ssh_cap() {
+    let add = crate::remote::worktree::AddRequest {
+        host: "h".into(),
+        root: "/w/app".into(),
+        branch: "terminator/fix".into(),
+        start: "HEAD".into(),
+        sibling: "/w/terminator-fix".into(),
+        shell_command: Some("tmux new -A -s fix".into()),
+    };
+    let wire = serde_json::to_vec(&Request::SshWorktreeAdd(add.clone())).unwrap();
+    let Request::SshWorktreeAdd(back) = serde_json::from_slice(&wire).unwrap() else {
+        panic!("not an SshWorktreeAdd");
+    };
+    assert_eq!(back, add);
+    let request = Request::SshWorktreeAdd(add);
+    assert!(request.response_deadline() > crate::remote::worktree::ADD_TIMEOUT);
+    assert_eq!(request.name(), "SshWorktreeAdd");
+    let added = crate::remote::worktree::Added {
+        project: "p".into(),
+        commit: "c".into(),
+    };
+    let wire = serde_json::to_vec(&Response::SshWorktree(added.clone())).unwrap();
+    let Response::SshWorktree(back) = serde_json::from_slice(&wire).unwrap() else {
+        panic!("not an SshWorktree reply");
+    };
+    assert_eq!(back, added);
+    let summary = crate::remote::Operation::WorktreeSummary;
+    let wire = serde_json::to_string(&summary).unwrap();
+    assert_eq!(
+        serde_json::from_str::<crate::remote::Operation>(&wire).unwrap(),
+        summary
+    );
+}
+
+#[test]
 fn keychain_requests_wait_for_a_permission_prompt() {
     // A macOS keychain prompt needs the user; 3 s reported a save that
     // then succeeded as an uncertain mutation.

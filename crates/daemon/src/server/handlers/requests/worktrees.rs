@@ -76,7 +76,7 @@ impl Shared {
 
     /// Take the coordination lock again after the Git run. Other requests
     /// hold it only briefly, so wait through a few of their 2 s attempts.
-    fn prepare_after_git(self: &Arc<Self>) -> Result<super::prepare::PreparedRequest> {
+    pub(super) fn prepare_after_git(self: &Arc<Self>) -> Result<super::prepare::PreparedRequest> {
         for _ in 1..LOCK_ATTEMPTS {
             if let Ok(prepared) = self.prepare_shared_write() {
                 return Ok(prepared);
