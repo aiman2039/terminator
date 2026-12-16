@@ -18,6 +18,7 @@ impl Hub {
         for id in ids {
             self.tick_one(env, id);
         }
+        self.tick_created();
         self.publish(env);
     }
 

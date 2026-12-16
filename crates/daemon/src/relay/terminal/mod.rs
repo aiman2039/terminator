@@ -5,6 +5,8 @@
 //! signature bound to the Noise session and a growing counter. Output
 //! comes from a bounded tap that never blocks the PTY reader. The hub runs
 //! on the relay worker thread only; IPC only queues work for it.
+mod actions;
+mod control;
 mod flow;
 mod host;
 mod open;
@@ -62,6 +64,11 @@ pub(crate) struct Hub {
     out: Vec<([u8; 16], Vec<u8>)>,
     published: Vec<Attachment>,
     chats: Reader,
+    /// One writer thread per session with a controlling stream or a chat send.
+    writers: HashMap<String, control::Writer>,
+    /// Pasted bytes per device: time and size.
+    pastes: HashMap<String, VecDeque<(u64, usize)>>,
+    created: actions::Created,
 }
 
 impl Drop for Hub {
@@ -97,9 +104,6 @@ impl Hub {
     pub(crate) fn chats(&self) -> &Reader {
         &self.chats
     }
-
-    /// Typed keys need Full control; until that phase they are dropped.
-    pub(crate) fn input(&mut self, _env: &Env<'_>, _caller: Caller<'_>, _plain: &[u8]) {}
 
     /// Answers a terminal or chat operation; `None` for any other op.
     pub(crate) fn handle(
@@ -185,6 +189,17 @@ impl Hub {
                     self.end(env, stream, end_reason::CLOSED);
                 })
             }
+            PhoneOp::TermPaste { stream, text } => self.paste(env, caller, (stream, &text)),
+            PhoneOp::TermResize { stream, rows, cols } => {
+                self.resize(env, caller, (stream, rows, cols))
+            }
+            PhoneOp::TermCreate { project } => self.create(env, caller, (id, &project)),
+            PhoneOp::ChatSend {
+                chat,
+                text,
+                submit,
+                state,
+            } => self.chat_send(env, caller, (chat, &text, submit, &state)),
             _ => Err(error_code::UNSUPPORTED),
         };
         match result {
@@ -252,6 +267,7 @@ impl Hub {
             Body::Chat(_) => "chat_close",
         };
         self.audit(env, &stream.device, (event, &stream.session, reason));
+        self.drop_writer(&stream.session);
     }
 
     /// Desktop Stop: ends the streams of one device, or of all.

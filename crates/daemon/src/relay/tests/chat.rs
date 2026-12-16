@@ -10,10 +10,10 @@ use terminator_relay_proto::chat::Role;
 use terminator_relay_proto::term::{Mode, error_code as term_code};
 
 const CODEX: &str = include_str!("../../../../core/tests/fixtures/transcript/codex.jsonl");
-const ID: &str = "0199abcd-1234-7000-8000-00000000chat";
+pub(super) const ID: &str = "0199abcd-1234-7000-8000-00000000chat";
 
 /// Points the chat reader at a fixture Codex folder with one rollout.
-fn codex_fixture(r: &Rig) -> tempfile::TempDir {
+pub(super) fn codex_fixture(r: &Rig) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let day = dir.path().join("2026/12/16");
     std::fs::create_dir_all(&day).unwrap();
@@ -29,7 +29,7 @@ fn codex_fixture(r: &Rig) -> tempfile::TempDir {
     dir
 }
 
-fn open_chat(r: &mut Rig) -> Vec<super::terminal::Msg> {
+pub(super) fn open_chat(r: &mut Rig) -> Vec<super::terminal::Msg> {
     let (auth, open_ctr) = r.auth("chat", "s1", Mode::View);
     r.ask(PhoneOp::ChatOpen {
         session: "s1".into(),

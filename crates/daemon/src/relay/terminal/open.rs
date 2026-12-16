@@ -343,14 +343,4 @@ impl Hub {
         self.resync(env, stream);
         Ok(())
     }
-
-    /// Phase B claims control; until then a control open is refused.
-    fn claim_control(
-        &mut self,
-        _env: &Env<'_>,
-        _session: &str,
-        _take: bool,
-    ) -> Result<(), &'static str> {
-        Err(error_code::UNSUPPORTED)
-    }
 }

@@ -1,5 +1,24 @@
 # Validation evidence — 2026-09-08
 
+## iPhone terminal access, full control (`remote-terminal-v1`) — 2026-12-16
+
+- Daemon (fake relay + fixture daemon, `relay::tests::control`): a second
+  control open gets `busy`, `take` makes the first stream a viewer
+  (`term_mode`) and its keys are dropped; keys go once and in `seq` order
+  and at most 50 frames a second; a View stream types nothing and gets
+  `forbidden` for paste and create; a paste loses the end marker and
+  trailing line ends, is bracketed only after the program asks (`?2004h`),
+  and never ends with Enter; resize is `size_owned` while a desktop pane is
+  attached and the PTY keeps 24x80; without one the phone resizes and gets
+  `term_size` with owner `phone`; `term_create` needs a local project; a
+  chat send without submit types one line without Enter, with submit adds
+  one CR; a stale state types nothing and submit is refused while running;
+  the audit log has `paste` and `chat_send` but no typed text. All 47
+  `relay::` tests pass.
+- GUI: PHONE pane chip shares the broadcast chip painter (scale tokens).
+- Not verified: a real `term_create` shell from the phone, a live relay,
+  the iPhone app on a device, the PHONE chip on screen.
+
 ## iPhone terminal access, view phase (`remote-terminal-v1`) — 2026-12-16
 
 - Protocol (`relay-proto`, unit): an open signature verifies only for the

@@ -210,6 +210,12 @@ once after a phone key. `relay-audit.log` (0600, 1 MiB, two files) records opens
 takes, creates, scope changes, stops, revokes and refusals, and the byte count of a chat
 send, never typed or chat text.
 
+Typed keys, pastes and chat sends go to a per-session writer thread (256 queued writes),
+never from the relay worker. A chat send is written only if the agent state is still the
+one the phone saw when the write runs. The desktop shows "iPhone attached (N)" in the
+header with Stop, and a PHONE chip on each pane an iPhone shows. The desktop keyboard
+always works.
+
 ## Pairing
 
 1. Desktop: Pair iPhone. Daemon makes secret `S` (32 bytes), `token = HMAC-SHA256(S,"token")`,

@@ -39,6 +39,10 @@ pub(super) struct Term {
     /// The phone set the size (no desktop was attached).
     pub phone_sized: bool,
     pub last_key: Option<Instant>,
+    /// Newest typed-key `seq`.
+    pub seq: Option<u32>,
+    /// Typed-key frame times (ms) in the last second.
+    pub inputs: VecDeque<u64>,
 }
 
 impl Term {
@@ -54,6 +58,8 @@ impl Term {
             size: None,
             phone_sized: false,
             last_key: None,
+            seq: None,
+            inputs: VecDeque::new(),
         }
     }
 

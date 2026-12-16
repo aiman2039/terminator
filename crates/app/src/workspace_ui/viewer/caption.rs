@@ -234,10 +234,14 @@ impl Viewer<'_> {
         let right = self
             .app
             .paint_program_status(ui, sid, (bar.bar.rect, bar.controls_left));
-        let chips_left = appearance::paint_usage_chips(ui, bar.bar.rect, right, &usage);
+        let mut chips_left = appearance::paint_usage_chips(ui, bar.bar.rect, right, &usage);
         if self.app.broadcasting_to(sid) {
             let accent = appearance::color(&self.app.theme.status_waiting);
-            appearance::paint_broadcast_chip(ui, bar.bar.rect, chips_left, accent);
+            chips_left = appearance::paint_broadcast_chip(ui, bar.bar.rect, chips_left, accent);
+        }
+        if let Some(hover) = self.app.phone_hover(sid) {
+            let accent = appearance::color(&self.app.theme.status_waiting);
+            appearance::paint_phone_chip(ui, (bar.bar.rect, chips_left, accent), &hover);
         }
         bar
     }

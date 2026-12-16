@@ -24,6 +24,23 @@ impl App {
             self.info = Some("iPhone streams stopped.".into());
         }
     }
+
+    /// The PHONE chip tip of a pane an iPhone shows; `None` when none does.
+    pub(crate) fn phone_hover(&self, session: &str) -> Option<String> {
+        let names: Vec<String> = self
+            .state
+            .phone_attachments
+            .iter()
+            .filter(|a| a.session == session)
+            .map(|a| format!("{} ({})", a.name, a.mode))
+            .collect();
+        (!names.is_empty()).then(|| {
+            format!(
+                "Shown on iPhone: {}. Stop it from the iPhone attached menu in the header.",
+                names.join(", ")
+            )
+        })
+    }
 }
 
 /// A Stop click in the menu.
