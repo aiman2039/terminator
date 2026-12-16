@@ -8544,6 +8544,7 @@ dependencies = [
  "cargo-husky",
  "chardetng",
  "cpal 0.17.3",
+ "cssparser",
  "csv",
  "dispatch2",
  "dunce",

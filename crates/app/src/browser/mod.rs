@@ -8,6 +8,7 @@ pub(crate) mod host;
 #[path = "host_off.rs"]
 pub(crate) mod host;
 pub(crate) mod nav;
+pub(crate) mod pick;
 #[cfg(feature = "webview")]
 pub(crate) mod view;
 use anyhow::{Context, Result};

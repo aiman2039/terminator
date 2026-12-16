@@ -26,6 +26,12 @@ impl App {
         if shortcuts::terminal_has_focus(ctx) || (self.text_input_focused(ctx) && !find_focused) {
             return;
         }
+        if self.browser_picking(&key)
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.cancel_browser_pick(&key);
+            return;
+        }
         let command = egui::Modifiers::COMMAND;
         let pressed = |key: egui::Key| ctx.input_mut(|input| input.consume_key(command, key));
         let change = if pressed(egui::Key::Equals) || pressed(egui::Key::Plus) {

@@ -20,6 +20,7 @@ struct BrowserBar {
     find: bool,
     zoom: Option<ZoomChange>,
     devtools: bool,
+    pick: bool,
 }
 
 struct ToolbarInput<'a> {
@@ -31,6 +32,8 @@ struct ToolbarInput<'a> {
     /// Page zoom and whether the inspector is on, for the menu.
     zoom: f64,
     devtools: bool,
+    /// Design mode is on: the Pick element button shows selected.
+    picking: bool,
 }
 
 impl App {
@@ -76,11 +79,13 @@ impl App {
             nav: &nav,
             zoom: self.browser_host.zoom(&key),
             devtools: self.preferences.browser.devtools,
+            picking: self.browser_picking(&key),
         });
         Self::progress_line(ui, nav.loading);
         let address = self.apply_browser_bar(&key, target, (draft, bar));
         address_error(ui, &key, address);
         self.browser_find_bar(ui, &key);
+        self.browser_pick_bar(ui, &key, &href);
         if let Some(url) = nav.blocked_download {
             self.download_notice(ui, &key, url);
         }
@@ -114,6 +119,7 @@ impl App {
             nav,
             zoom,
             devtools,
+            picking,
         } = input;
         let mut bar = BrowserBar::default();
         let size = egui::vec2(ui.available_width(), BAR_HEIGHT);
@@ -138,6 +144,13 @@ impl App {
                 } else {
                     bar.reload = appearance::sidebar_action(ui, "RefreshCw", "Reload").clicked();
                 }
+                bar.pick = appearance::selectable_icon(appearance::SelectableIconInput {
+                    ui,
+                    icon: Action::PickElement.icon(),
+                    tip: "Pick element (design mode)",
+                    selected: picking,
+                })
+                .clicked();
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     Self::browser_menu(ui, target, &mut bar, devtools);
                     if (zoom - 1.0).abs() > 0.001
@@ -272,6 +285,9 @@ impl App {
         }
         if bar.devtools {
             self.browser_host.open_devtools(key);
+        }
+        if bar.pick {
+            self.toggle_browser_pick(key);
         }
         if let Some(Ok(next)) = &address
             && next != target

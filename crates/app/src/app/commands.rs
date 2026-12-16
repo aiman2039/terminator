@@ -79,6 +79,7 @@ impl App {
             }
             Action::ZoomPane => self.pane_ops.zoomed.is_some() || self.zoom_target().is_some(),
             Action::ReopenBrowserTab => !self.browser_extras.closed.is_empty(),
+            Action::PickElement => self.active_browser_key().is_some(),
             action if SESSION_ACTIONS.contains(&action) => self.active_session.is_some(),
             action if crate::workspace_ui::TERMINAL_ACTIONS.contains(&action) => {
                 self.terminal_action_applies()
@@ -235,6 +236,11 @@ impl App {
             Action::AskAgent => self.open_ask_agent(),
             Action::NewBrowser => self.open_new_browser_tab(None),
             Action::ReopenBrowserTab => self.reopen_browser_tab(),
+            Action::PickElement => {
+                if let Some(key) = self.active_browser_key() {
+                    self.toggle_browser_pick(&key);
+                }
+            }
             Action::NewVnc => self.open_new_vnc_tab(None),
             Action::NewAgentSession => self.open_agent_picker(),
             Action::NewDrawing => self.open_new_drawing(None),

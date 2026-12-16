@@ -246,6 +246,8 @@ const UNBOUND_BY_DEFAULT: &[Action] = &[
     Action::QuickTerminal,
     Action::OpenLaunchLayout,
     Action::SaveLaunchLayout,
+    // Browser design mode: toolbar button and Find Action.
+    Action::PickElement,
 ];
 
 /// Task actions have no default keys either (bind them in Keymap).

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Browser tabs: **Pick element** (design mode). Click the toolbar button (or Find Action → Browser: Pick element), then click an element in the page. A bar shows its selector, with Copy and Paste to agent: a Markdown block with the outerHTML (values and password inputs removed, at most 16 KiB) and its computed styles, labelled as page content from the tab's URL. Paste to agent never presses Enter. Esc or Cancel stops picking.
+
 - A flow step's `prompt` is now the last argument of its command, so the agent starts with the prompt immediately. Before, the prompt was typed only after the agent's first hook report. The command must take the prompt as its last argument (Claude Code and Codex do).
 - Run flow… starts the flow runner as a background process with no terminal tab. It continues when Terminator closes. The Flows tool window and the Agent track show the run, and Cancel there stops it. A runner that cannot start (for example a flow file that is refused) shows its error.
 - A Claude Code flow step with a `prompt` runs as a background process of the flow runner, with no terminal tab (`claude -p --output-format json "…"`): it does the prompt and ends, and the end of that process ends the step, so the step needs no agent hooks. The Agent track shows the agent's own tokens and cost, opens its answer, and copies its session ID (`claude --resume ID` opens the conversation). The end or Cancel of a run stops these processes. It cannot ask for a permission there, so give the permissions in the step's command (for example `claude --permission-mode acceptEdits`) or in the Claude Code settings. A step without a `prompt` stays interactive.

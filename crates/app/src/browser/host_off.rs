@@ -57,6 +57,18 @@ impl BrowserHost {
 
     pub fn run_script(&self, _key: &str, _script: &str) {}
 
+    pub fn start_pick(&self, _key: &str, _token: &str) -> bool {
+        false
+    }
+
+    pub fn cancel_pick(&self, _key: &str, _token: &str) {}
+
+    pub fn poll_pick(&self, _key: &str, _token: &str) {}
+
+    pub fn take_pick(&self, _key: &str) -> Option<String> {
+        None
+    }
+
     pub fn set_devtools(&mut self, _enabled: bool) {}
 
     pub fn open_devtools(&self, _key: &str) {}
