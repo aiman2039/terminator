@@ -136,8 +136,12 @@ impl std::fmt::Debug for LocalSigner {
 impl LocalSigner {
     /// A new random key from the OS random source.
     pub fn generate() -> Self {
-        Self {
-            key: SigningKey::random(&mut rand_core::OsRng),
+        // A random 32-byte scalar is valid except with negligible chance
+        // (zero or above the curve order); draw again in that case.
+        loop {
+            if let Ok(signer) = Self::from_secret_bytes(&random_bytes::<32>()) {
+                return signer;
+            }
         }
     }
 
@@ -157,7 +161,7 @@ impl LocalSigner {
     pub fn public_key_bytes(&self) -> Vec<u8> {
         self.key
             .verifying_key()
-            .to_encoded_point(true)
+            .to_sec1_point(true)
             .as_bytes()
             .to_vec()
     }
@@ -166,7 +170,7 @@ impl LocalSigner {
     pub fn public_key_uncompressed(&self) -> Vec<u8> {
         self.key
             .verifying_key()
-            .to_encoded_point(false)
+            .to_sec1_point(false)
             .as_bytes()
             .to_vec()
     }
