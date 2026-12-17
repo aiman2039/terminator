@@ -25,7 +25,7 @@ base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "getrandom"] }
 sha2 = "0.10"
 hmac = "0.12"
 chacha20poly1305 = "0.10"
