@@ -13,6 +13,8 @@ dismiss, snooze, and encrypted push alerts.
    build output and are not committed.
 3. `cd ios && xcodegen`
 4. Open `ios/TerminatorRemote.xcodeproj` in Xcode, pick your iPhone, Run.
+   SwiftTerm 1.21.0 has a build tool plugin; Xcode asks once to trust it.
+   Command-line `xcodebuild` needs `-skipPackagePluginValidation`.
 
 Face ID, the Secure Enclave and push need a real iPhone; the simulator cannot pair.
 

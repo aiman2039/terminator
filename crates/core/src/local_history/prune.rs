@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 /// What [`Store::prune`] keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-    /// Days kept; `0` applies no age cutoff (the other limits still apply).
+    /// Days kept; `0` keeps everything (recording is off).
     pub max_age_days: u32,
     /// Total size of the snapshots kept, in bytes. Oldest entries go first.
     pub total_bytes: u64,
@@ -37,19 +37,14 @@ impl Store {
     /// Drops entries and labels older than `max_age_days`, then all but the
     /// newest `file_entries` of each file, then the oldest entries of all
     /// files until the snapshots they keep fit in `total_bytes`, then the
-    /// blobs no entry uses. `0` days applies no age cutoff.
+    /// blobs no entry uses. `0` days keeps everything (recording is off).
     pub fn prune(&self, now_ms: u64, limits: Limits) -> Result<Pruned> {
         let mut pruned = Pruned::default();
-        if !self.root.exists() {
+        if limits.max_age_days == 0 || !self.root.exists() {
             return Ok(pruned);
         }
         let _lock = self.lock()?;
-        // 0 days: no age cutoff; the entry cap and size budget still apply.
-        let cutoff = if limits.max_age_days == 0 {
-            0
-        } else {
-            now_ms.saturating_sub(DAY_MS.saturating_mul(u64::from(limits.max_age_days)))
-        };
+        let cutoff = now_ms.saturating_sub(DAY_MS.saturating_mul(u64::from(limits.max_age_days)));
         let mut timelines = Vec::new();
         for index in list_dir(&self.root.join("files"))? {
             let entries: Vec<Entry> = read_lines(&index)?;

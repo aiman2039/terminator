@@ -24,7 +24,9 @@ packages:
   # Terminal widget for the live terminal screen (MIT).
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
-    from: 1.2.0
+    # 1.21.0 has a build tool plugin; xcodebuild needs
+    # -skipPackagePluginValidation (see .github/workflows/ios.yml) to accept it.
+    exactVersion: 1.21.0
 
 targets:
   TerminatorRemote:
