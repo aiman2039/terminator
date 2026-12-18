@@ -209,6 +209,12 @@ impl Store {
         Ok(seq)
     }
 
+    /// A new, higher list version for a new relay connection. The relay
+    /// accepts only a strictly higher version than the one it holds.
+    pub(super) fn bump_version(&mut self) -> Result<()> {
+        self.change(|_| {})
+    }
+
     /// A device list change: a new, higher version.
     fn change(&mut self, edit: impl FnOnce(&mut Vec<StoredDevice>)) -> Result<()> {
         edit(&mut self.data.devices);

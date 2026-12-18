@@ -281,6 +281,7 @@ pub(crate) fn start_shared(input: StartInput) -> Started {
         terminal_operations: Mutex::new(()),
         shutdown: AtomicBool::new(false),
         persist_pending: AtomicBool::new(false),
+        relay_owner: AtomicBool::new(true),
         history,
         alerts,
         ntfy,

@@ -109,8 +109,10 @@ runs:
         # The dev xtask build used to run alone before the release build.
         # Build both at once (xtask in its own target dir, so neither waits
         # on the other's lock), then `xtask package` finds the release build
-        # fresh. Keep these flags equal to `cargo build` in xtask package.
+        # fresh. Keep these flags equal to `cargo build` in xtask package,
+        # including the dictation feature, or package rebuilds the app.
         cargo build --locked --release --timings \
+          --features terminator/dictation \
           -p terminator -p terminator-daemon -p terminator-hook &
         release=$!
         cargo build --locked --package xtask --target-dir target/xtask
@@ -196,7 +198,7 @@ runs:
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
         name: cargo-timings-${{ inputs.target }}
-        path: target/cargo-timings/*.html
+        path: ${{ env.CARGO_TARGET_DIR || 'target' }}/cargo-timings/*.html
         if-no-files-found: ignore
         retention-days: 7
         overwrite: true

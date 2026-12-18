@@ -9,8 +9,8 @@
 # Connect API key; no Xcode account is needed. The release workflow's
 # ios-testflight job does this (vars.IOS_TESTFLIGHT = true).
 #
-#   scripts/release-ios.sh                    # archive, export and upload
-#   scripts/release-ios.sh --build 2          # new TestFlight build number
+#   scripts/release-ios.sh                    # auto build number, upload
+#   scripts/release-ios.sh --build 2          # explicit TestFlight build number
 #   scripts/release-ios.sh --export-only      # make ios/build/export/*.ipa only
 #
 # Output: ios/build/TerminatorRemote.xcarchive, ios/build/export/TerminatorRemote.ipa
@@ -57,15 +57,17 @@ setting() {
 TEAM_ID="$(setting DEVELOPMENT_TEAM)"
 VERSION="$(setting MARKETING_VERSION)"
 if [ -z "$BUILD_NUMBER" ]; then
-    BUILD_NUMBER="$(setting CURRENT_PROJECT_VERSION)"
+    # Timestamp build number: always higher than earlier uploads, no stored
+    # counter to fall out of sync between machines.
+    BUILD_NUMBER="$(date -u +%Y%m%d%H%M%S)"
 fi
 if [ -z "$TEAM_ID" ]; then
     echo "Set DEVELOPMENT_TEAM in ios/project.yml first." >&2
     exit 1
 fi
-if [ -z "$BUILD_NUMBER" ]; then
-    echo "Set CURRENT_PROJECT_VERSION in ios/project.yml or pass --build N." >&2
-    exit 1
+if ! [[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
+    echo "Build number must be digits only: $BUILD_NUMBER" >&2
+    exit 2
 fi
 
 AUTH=()

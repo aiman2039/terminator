@@ -308,6 +308,15 @@ impl Engine {
         if !self.ready {
             return;
         }
+        if self.sent_version.is_none()
+            && let Err(error) = relock(&ctx.service.store).bump_version()
+        {
+            ctx.service.set_connection(
+                Connection::Connected,
+                Some(format!("Cannot save device list version: {error:#}")),
+            );
+            return;
+        }
         let list = relock(&ctx.service.store).list();
         if self.sent_version == Some(list.version) {
             return;

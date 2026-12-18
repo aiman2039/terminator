@@ -47,8 +47,17 @@ pub(super) fn run(weak: &Weak<Shared>) {
         if shared.shutdown.load(Ordering::Acquire) {
             break;
         }
-        let options = relock(&shared.state).settings.remote_relay.clone();
+        // Only the active generation holds the relay room. A draining
+        // generation keeps its sessions but must not replace the active
+        // daemon's socket (close 4000) or serve the same identity.
         let service = &shared.remote_relay;
+        if !shared.relay_owner.load(Ordering::Acquire) {
+            turn_off(service, &mut engine, &mut link);
+            drop(shared);
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
+        }
+        let options = relock(&shared.state).settings.remote_relay.clone();
         if !options.enabled || options.problem().is_some() {
             turn_off(service, &mut engine, &mut link);
             drop(shared);

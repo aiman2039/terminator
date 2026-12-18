@@ -70,6 +70,9 @@ impl GenerationWorker {
             return Ok(());
         };
         let survey = self.survey(shared, root)?;
+        shared
+            .relay_owner
+            .store(survey.active_owner, Ordering::Release);
         if survey.active_owner {
             self.maintain_catalog(shared, root, &survey);
         }

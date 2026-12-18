@@ -293,13 +293,20 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
+      # Windows: build on a ReFS Dev Drive. Defender scans it less and kache
+      # can restore hits with zero-copy reflinks when target and cache share it.
+      - uses: samypr100/setup-dev-drive@cf663fdf88945e3faaa980ec525b5bc2350fbf9d # v3
+        with:
+          drive-size: 40GB
+          env-mapping: |
+            CARGO_TARGET_DIR,{{ DEV_DRIVE }}/target
       - uses: ./.github/actions/release-build
         with:
           runner-label: windows-2025
           target: x86_64-pc-windows-msvc
           rust-version: ${{ env.RUST_VERSION }}
           tag: ${{ needs.prepare.outputs.tag }}
-          cache-dir: ${{ runner.temp }}/kache
+          cache-dir: ${{ env.DEV_DRIVE }}/kache
           s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
           s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
