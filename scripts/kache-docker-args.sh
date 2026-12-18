@@ -12,9 +12,11 @@ config="$1"
 cache_dir="$2"
 bin="$(command -v kache)"
 engine="$(command -v kache-engine)"
-case "$bin $engine $config $cache_dir" in
-    *' '*) echo 'kache docker args: paths must not contain spaces' >&2; exit 1 ;;
-esac
+for path in "$bin" "$engine" "$config" "$cache_dir"; do
+    case "$path" in
+        *' '*) echo 'kache docker args: paths must not contain spaces' >&2; exit 1 ;;
+    esac
+done
 mkdir -p "$cache_dir" "$(dirname "$config")"
 toml_string() {
     printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
