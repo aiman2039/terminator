@@ -42,10 +42,32 @@ fn main() -> ExitCode {
         display,
         wayland_display,
     };
-    match bridge::run(&options) {
+    match bridge::run(&options, workspace_version()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => report(&error.to_string()),
     }
+}
+
+/// The release version from the workspace manifest, embedded only in this binary.
+#[cfg(all(target_os = "linux", feature = "bridge"))]
+fn workspace_version() -> &'static str {
+    const MANIFEST: &str = include_str!("../../../Cargo.toml");
+    let mut in_workspace_package = false;
+    for line in MANIFEST.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_workspace_package = line == "[workspace.package]";
+        } else if in_workspace_package
+            && let Some(value) = line
+                .strip_prefix("version")
+                .and_then(|rest| rest.trim_start().strip_prefix('='))
+                .and_then(|rest| rest.trim().strip_prefix('"'))
+                .and_then(|rest| rest.split_once('"'))
+        {
+            return value.0;
+        }
+    }
+    "unknown"
 }
 
 #[cfg(not(all(target_os = "linux", feature = "bridge")))]

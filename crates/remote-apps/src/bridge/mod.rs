@@ -182,7 +182,7 @@ impl Writer {
 
 /// Runs until the client closes stdin (Ok) or a fatal error. Errors are also
 /// sent to the client as [`HostMessage::Error`] when stdout still works.
-pub fn run(options: &Options) -> Result<(), BridgeError> {
+pub fn run(options: &Options, version: &str) -> Result<(), BridgeError> {
     let (tx, rx) = mpsc::channel();
     let mut writer = Writer::spawn(tx.clone());
     let target = resolve(options);
@@ -192,12 +192,12 @@ pub fn run(options: &Options) -> Result<(), BridgeError> {
     };
     writer.send(vec![Framed::new(HostMessage::Hello {
         protocol: PROTOCOL_VERSION,
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: version.to_owned(),
         display,
         wayland_display,
         capabilities: Vec::new(),
     })]);
-    let result = target.and_then(|target| serve(target, &mut writer, tx, &rx));
+    let result = target.and_then(|target| serve(target, &mut writer, tx, &rx, version));
     if let Err(error) = &result {
         writer.send(vec![Framed::new(HostMessage::Error {
             kind: error.kind(),
@@ -214,6 +214,7 @@ fn serve(
     writer: &mut Writer,
     tx: mpsc::Sender<Incoming>,
     rx: &mpsc::Receiver<Incoming>,
+    version: &str,
 ) -> Result<(), BridgeError> {
     spawn_stdin(tx.clone());
     let serializer = connect_wprsd(&target.socket, tx)?;
@@ -223,7 +224,10 @@ fn serve(
 
     let send = |event: Event| wprs.send(SendType::Object(event));
     let trace = std::env::var_os("TERMINATOR_BRIDGE_TRACE").is_some();
-    let mut peers = Peers::default();
+    let mut peers = Peers {
+        version: version.to_owned(),
+        ..Peers::default()
+    };
     // `Ready` is due when wprsd says its replay is done, or at this time
     // (a wprsd without `ReplayDone`). `None` once sent.
     let mut ready_by = Instant::now().checked_add(REPLAY_LIMIT);
@@ -312,6 +316,7 @@ struct Peers {
     state: state::State,
     input: input::Input,
     clipboard: clipboard::Clipboard,
+    version: String,
 }
 
 impl Peers {
@@ -338,11 +343,7 @@ impl Peers {
             && protocol != PROTOCOL_VERSION
         {
             return Err(BridgeError::VersionMismatch(
-                protocol::version_mismatch_message(
-                    PROTOCOL_VERSION,
-                    env!("CARGO_PKG_VERSION"),
-                    protocol,
-                ),
+                protocol::version_mismatch_message(PROTOCOL_VERSION, &self.version, protocol),
             ));
         }
         let mut events = self.clipboard.on_client(&message, payload);

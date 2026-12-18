@@ -440,7 +440,7 @@ after building the workspace binaries; it requires Neovim.
 ## Responsive services validation
 
 ```sh
-cargo xtask async-boundary
+sh scripts/async-boundary.sh
 cargo test -p terminator-core --features async-client --locked async_ -- --test-threads=1
 cargo test -p terminator --all-features --locked stalled_radio_git_and_neovim -- --test-threads=1
 cargo xtask gui responsiveness --seconds 15

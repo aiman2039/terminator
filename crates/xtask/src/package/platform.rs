@@ -54,6 +54,7 @@ fn write_info_plist(app: &Path) -> Result<()> {
         build_number.parse::<u64>().is_ok_and(|n| n > 0),
         "Build number must be a positive integer"
     );
+    let app_version = crate::release::version::current(&root())?;
     for (key, value) in [
         ("CFBundleIdentifier", "dev.terminator.app"),
         ("CFBundleName", "Terminator"),
@@ -62,7 +63,7 @@ fn write_info_plist(app: &Path) -> Result<()> {
         ("CFBundleIconFile", "Terminator.icns"),
         ("CFBundlePackageType", "APPL"),
         ("CFBundleVersion", build_number.as_str()),
-        ("CFBundleShortVersionString", env!("CARGO_PKG_VERSION")),
+        ("CFBundleShortVersionString", app_version.as_str()),
         ("LSMinimumSystemVersion", "12.0"),
         (
             "NSDesktopFolderUsageDescription",
@@ -133,7 +134,7 @@ pub(super) fn linux(app: &Path, staging: &Path, destination: &Path, portable: bo
         return Ok(());
     }
     let meta = super::distro::Meta {
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: crate::release::version::current(&root())?,
         arch: std::env::consts::ARCH.to_owned(),
     };
     for package in super::distro::packages(app, destination, &meta)? {

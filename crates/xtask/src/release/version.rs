@@ -33,6 +33,15 @@ fn field_mut<'a>(document: &'a mut DocumentMut, path: &[&str]) -> Result<&'a mut
             .with_context(|| format!("Missing TOML field: {}", path.join(".")))
     })
 }
+/// The release version in the root workspace manifest.
+pub fn current(root: &Path) -> Result<String> {
+    let manifest = document(&root.join("Cargo.toml"))?;
+    Ok(field(&manifest, &["workspace", "package", "version"])?
+        .as_str()
+        .context("Missing workspace version")?
+        .to_owned())
+}
+
 pub fn bump(root: &Path) -> Result<String> {
     let (next, manifest, lock) = prepare(root)?;
     fs::write(root.join("Cargo.toml"), manifest)?;
