@@ -5,8 +5,9 @@ main = "src/index.ts"
 compatibility_date = "2026-12-01"
 workers_dev = true
 
-# Replace with your own domain before deploy, for example:
-# routes = [{ pattern = "relay.example.com", custom_domain = true }]
+routes = [
+  { pattern = "terminator-relay.cyberdyne-systems.si", custom_domain = true }
+]
 
 [vars]
 # "1" sends pushes to api.sandbox.push.apple.com (development builds of the app).
