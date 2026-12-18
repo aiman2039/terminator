@@ -1,5 +1,5 @@
 //! The shared type and radius scale, and a source guard in the spirit of
-//! `cargo xtask async-boundary`: a literal font size or corner radius in
+//! `sh scripts/async-boundary.sh`: a literal font size or corner radius in
 //! `crates/app/src` outside `appearance/scale.rs` fails this suite.
 use super::scale::*;
 use super::{apply, install, menu_style};

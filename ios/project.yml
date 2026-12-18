@@ -10,8 +10,8 @@ options:
 settings:
   base:
     # Placeholders: see README.md.
-    APP_BUNDLE_ID: com.example.terminator.remote
-    DEVELOPMENT_TEAM: ""
+    APP_BUNDLE_ID: com.cyberdyne.terminator
+    DEVELOPMENT_TEAM: "9ZX3LU246A"
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1"
     SUPPORTS_MACCATALYST: NO
@@ -24,7 +24,9 @@ packages:
   # Terminal widget for the live terminal screen (MIT).
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
-    from: 1.2.0
+    # 1.21.0 has a build tool plugin; xcodebuild needs
+    # -skipPackagePluginValidation (see .github/workflows/ios.yml) to accept it.
+    exactVersion: 1.21.0
 
 targets:
   TerminatorRemote:
@@ -48,6 +50,10 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
         PRODUCT_NAME: TerminatorRemote
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # iPhone only: XcodeGen defaults every iOS target to "1,2", which needs all
+        # orientations for iPad multitasking at App Store Connect validation.
+        TARGETED_DEVICE_FAMILY: "1"
     info:
       path: TerminatorRemote/Info.plist
       properties:
@@ -59,6 +65,7 @@ targets:
             CFBundleURLSchemes: [terminator]
         NSCameraUsageDescription: The camera scans the pairing QR code on your computer.
         NSFaceIDUsageDescription: Face ID protects the key that connects this iPhone to your computer.
+        ITSAppUsesNonExemptEncryption: false
         TRKeychainGroup: $(AppIdentifierPrefix)$(APP_BUNDLE_ID).shared
         UILaunchScreen: {}
         UIRequiredDeviceCapabilities: [arm64]
@@ -66,7 +73,7 @@ targets:
     entitlements:
       path: TerminatorRemote/TerminatorRemote.entitlements
       properties:
-        aps-environment: development
+        aps-environment: production
         # The first group is the default: the pairing stays private to the app.
         keychain-access-groups:
           - $(AppIdentifierPrefix)$(APP_BUNDLE_ID)
@@ -82,6 +89,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).notifications
         PRODUCT_NAME: NotificationService
+        TARGETED_DEVICE_FAMILY: "1"
     info:
       path: NotificationService/Info.plist
       properties:
@@ -111,6 +119,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).tests
+        TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
 
 schemes:

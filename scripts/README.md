@@ -1,3 +1,11 @@
+## iOS app
+
+`scripts/build-ios.sh` builds the iPhone app for the iOS Simulator without signing (no Apple account needed): it runs `cargo xtask ios-core --debug`, `xcodegen`, and the simulator `xcodebuild build`. Add `--test` to run the Swift unit tests on an available iPhone simulator.
+
+`scripts/release-ios.sh` archives the app and uploads it to TestFlight. Locally it uses the Apple ID in Xcode → Settings → Accounts (team in `ios/project.yml`). In CI set `ASC_KEY_FILE`, `ASC_KEY_ID`, and `ASC_ISSUER_ID` to an App Store Connect API key instead. `--build N` sets the TestFlight build number (`CURRENT_PROJECT_VERSION`), and `--export-only` writes `ios/build/export/TerminatorRemote.ipa` without uploading.
+
+The Release workflow job `ios-testflight` runs the script after checks for stable tags when `vars.IOS_TESTFLIGHT` is `true`. Set the secrets `APP_STORE_CONNECT_KEY_P8` (the `.p8` file content), `APP_STORE_CONNECT_KEY_ID`, and `APP_STORE_CONNECT_ISSUER_ID`. The build number is the workflow run number.
+
 # Rust development tasks
 
 ## Local release checks
@@ -432,7 +440,7 @@ after building the workspace binaries; it requires Neovim.
 ## Responsive services validation
 
 ```sh
-cargo xtask async-boundary
+sh scripts/async-boundary.sh
 cargo test -p terminator-core --features async-client --locked async_ -- --test-threads=1
 cargo test -p terminator --all-features --locked stalled_radio_git_and_neovim -- --test-threads=1
 cargo xtask gui responsiveness --seconds 15

@@ -193,6 +193,7 @@ fn install_sparkle(h: &mut Harness, app: &Path, framework: std::ffi::OsString) -
     copy.arg(framework)
         .arg(contents.join("Frameworks/Sparkle.framework"));
     output(copy)?;
+    let app_version = crate::release::version::current(&crate::harness::root())?;
     let mut info = plist::Dictionary::new();
     for (key, value) in [
         ("CFBundleIdentifier", "dev.terminator.update-fixture"),
@@ -200,7 +201,7 @@ fn install_sparkle(h: &mut Harness, app: &Path, framework: std::ffi::OsString) -
         ("CFBundleExecutable", "terminator"),
         ("CFBundlePackageType", "APPL"),
         ("CFBundleVersion", "1"),
-        ("CFBundleShortVersionString", env!("CARGO_PKG_VERSION")),
+        ("CFBundleShortVersionString", app_version.as_str()),
         ("SUFeedURL", "https://127.0.0.1:9/appcast.xml"),
         (
             "SUPublicEDKey",

@@ -13,23 +13,30 @@ dismiss, snooze, and encrypted push alerts.
    build output and are not committed.
 3. `cd ios && xcodegen`
 4. Open `ios/TerminatorRemote.xcodeproj` in Xcode, pick your iPhone, Run.
+   SwiftTerm 1.21.0 has a build tool plugin; Xcode asks once to trust it.
+   Command-line `xcodebuild` needs `-skipPackagePluginValidation`.
 
 Face ID, the Secure Enclave and push need a real iPhone; the simulator cannot pair.
+
+Or use the repository scripts: `scripts/build-ios.sh` builds for the simulator (unsigned, no account), and `scripts/release-ios.sh` archives and uploads to TestFlight (`--build N` sets the build number, `--export-only` writes the `.ipa`). The Release workflow's `ios-testflight` job does the upload for stable tags when `vars.IOS_TESTFLIGHT` is `true`; see `scripts/README.md`.
+
+TestFlight needs the App Store Connect app record, a Production APNs key in the relay (`APNS_SANDBOX = "0"`), `aps-environment: production`, and an Apple ID in Xcode or an App Store Connect API key in CI.
 
 ## Values to fill in
 
 | Value | Where | Placeholder |
 |---|---|---|
-| Bundle id | `project.yml` → `settings.base.APP_BUNDLE_ID` | `com.example.terminator.remote` |
-| Team id | `project.yml` → `settings.base.DEVELOPMENT_TEAM` | empty |
-| Push environment | `project.yml` → `aps-environment` (`development` or `production`) | `development` |
+| Bundle id | `project.yml` → `settings.base.APP_BUNDLE_ID` | `com.cyberdyne.terminator` |
+| Team id | `project.yml` → `settings.base.DEVELOPMENT_TEAM` | `9ZX3LU246A` |
+| Push environment | `project.yml` → `aps-environment` (`development` or `production`) | `production` (TestFlight); use `development` with `APNS_SANDBOX = "1"` in `relay/wrangler.toml` for an Xcode device build |
 
 Derived from the bundle id (no edit needed, but register them in the Apple Developer portal):
 
 - Extension bundle id: `<bundle id>.notifications`
 - Keychain groups: `<team id>.<bundle id>` (app only) and `<team id>.<bundle id>.shared`
   (app and extension; holds the push key)
-- Capabilities on the app id: Push Notifications, Keychain Sharing.
+- Capabilities on the app id: Push Notifications. Keychain Sharing is not a portal toggle;
+  Xcode automatic signing applies the `keychain-access-groups` entitlement.
 
 The relay URL is not in the app: it comes from the pairing QR code. The APNs key (`.p8`),
 key id, team id and topic (= bundle id) are Worker secrets of the relay.

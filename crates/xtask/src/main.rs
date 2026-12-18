@@ -12,7 +12,6 @@
     clippy::print_stderr,
     reason = "xtask is a developer CLI; its output is the task report"
 )]
-mod async_boundary;
 mod browser_fixture;
 mod harness;
 mod idle_fixture;
@@ -66,8 +65,6 @@ enum Task {
     },
     /// Bump the workspace minor version without resolving dependencies.
     BumpVersion,
-    /// Reject disallowed blocking adapters in GUI and async-client sources.
-    AsyncBoundary,
     /// Compose local launch assets from validated native captures.
     LaunchAssets,
     /// Verify idle shells close without confirmation using isolated real shells.
@@ -264,7 +261,6 @@ fn dispatch(task: Task) -> Result<()> {
             bash: &bash,
         }),
         Task::BumpVersion => release::version::bump(&harness::root()).map(|_| ()),
-        Task::AsyncBoundary => async_boundary::run(),
         Task::LaunchAssets => launch::run(),
         Task::IdleClose => idle_fixture::run(),
         Task::BrowserCheck => browser_fixture::run(),

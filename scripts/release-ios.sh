@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# Archive the iPhone app (ios/) and upload it to TestFlight.
+#
+# Local use: add your Apple ID in Xcode → Settings → Accounts (team in
+# ios/project.yml → DEVELOPMENT_TEAM). Export compliance and the App Store
+# Connect app record must already be set up.
+#
+# CI use: set ASC_KEY_FILE, ASC_KEY_ID and ASC_ISSUER_ID to an App Store
+# Connect API key; no Xcode account is needed. The release workflow's
+# ios-testflight job does this (vars.IOS_TESTFLIGHT = true).
+#
+#   scripts/release-ios.sh                    # archive, export and upload
+#   scripts/release-ios.sh --build 2          # new TestFlight build number
+#   scripts/release-ios.sh --export-only      # make ios/build/export/*.ipa only
+#
+# Output: ios/build/TerminatorRemote.xcarchive, ios/build/export/TerminatorRemote.ipa
+set -euo pipefail
+cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
+
+BUILD_NUMBER=""
+UPLOAD=1
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --build)
+            shift
+            [ $# -gt 0 ] || { echo "--build needs a number" >&2; exit 2; }
+            BUILD_NUMBER="$1"
+            ;;
+        --build=*) BUILD_NUMBER="${1#--build=}" ;;
+        --export-only) UPLOAD=0 ;;
+        -h|--help)
+            sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+            exit 0
+            ;;
+        *)
+            echo "usage: $0 [--build N] [--export-only]" >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
+
+command -v xcodebuild >/dev/null || {
+    echo "Xcode is required (xcodebuild not found)." >&2
+    exit 1
+}
+command -v xcodegen >/dev/null || {
+    echo "XcodeGen is required: brew install xcodegen" >&2
+    exit 1
+}
+
+# Values from the XcodeGen spec (quotes optional).
+setting() {
+    sed -n "s/^[[:space:]]*$1:[[:space:]]*\"\{0,1\}\([^\"#]*\)\"\{0,1\}.*$/\1/p" ios/project.yml \
+        | head -1 | sed 's/[[:space:]]*$//'
+}
+TEAM_ID="$(setting DEVELOPMENT_TEAM)"
+VERSION="$(setting MARKETING_VERSION)"
+if [ -z "$BUILD_NUMBER" ]; then
+    BUILD_NUMBER="$(setting CURRENT_PROJECT_VERSION)"
+fi
+if [ -z "$TEAM_ID" ]; then
+    echo "Set DEVELOPMENT_TEAM in ios/project.yml first." >&2
+    exit 1
+fi
+if [ -z "$BUILD_NUMBER" ]; then
+    echo "Set CURRENT_PROJECT_VERSION in ios/project.yml or pass --build N." >&2
+    exit 1
+fi
+
+AUTH=()
+if [ -n "${ASC_KEY_FILE:-}${ASC_KEY_ID:-}${ASC_ISSUER_ID:-}" ]; then
+    : "${ASC_KEY_FILE:?set ASC_KEY_FILE, ASC_KEY_ID and ASC_ISSUER_ID together}"
+    : "${ASC_KEY_ID:?set ASC_KEY_FILE, ASC_KEY_ID and ASC_ISSUER_ID together}"
+    : "${ASC_ISSUER_ID:?set ASC_KEY_FILE, ASC_KEY_ID and ASC_ISSUER_ID together}"
+    [ -f "$ASC_KEY_FILE" ] || { echo "ASC_KEY_FILE not found: $ASC_KEY_FILE" >&2; exit 1; }
+    AUTH=(
+        -authenticationKeyPath "$ASC_KEY_FILE"
+        -authenticationKeyID "$ASC_KEY_ID"
+        -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+    )
+fi
+
+# Release RelayCore.xcframework and Swift bindings.
+cargo xtask ios-core
+
+DERIVED="${IOS_DERIVED_DATA:-$PWD/ios/DerivedData}"
+OUT="$PWD/ios/build"
+ARCHIVE="$OUT/TerminatorRemote.xcarchive"
+EXPORT="$OUT/export"
+OPTIONS="$OUT/ExportOptions.plist"
+rm -rf "$ARCHIVE" "$EXPORT"
+mkdir -p "$DERIVED" "$OUT"
+(cd ios && xcodegen generate)
+
+echo "Archiving Terminator Remote ${VERSION} (build ${BUILD_NUMBER}), team ${TEAM_ID}..."
+(cd ios && xcodebuild archive \
+    -project TerminatorRemote.xcodeproj \
+    -scheme TerminatorRemote \
+    -configuration Release \
+    -destination 'generic/platform=iOS' \
+    -archivePath "$ARCHIVE" \
+    -derivedDataPath "$DERIVED" \
+    -allowProvisioningUpdates \
+    -skipPackagePluginValidation \
+    ARCHS=arm64 \
+    CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+    ${AUTH[@]+"${AUTH[@]}"})
+
+if [ "$UPLOAD" = 1 ]; then
+    DESTINATION=upload
+else
+    DESTINATION=export
+fi
+cat > "$OPTIONS" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>destination</key>
+	<string>$DESTINATION</string>
+	<key>manageAppVersionAndBuildNumber</key>
+	<false/>
+	<key>method</key>
+	<string>app-store-connect</string>
+	<key>signingStyle</key>
+	<string>automatic</string>
+	<key>teamID</key>
+	<string>$TEAM_ID</string>
+	<key>uploadSymbols</key>
+	<true/>
+</dict>
+</plist>
+PLIST
+
+echo "Exporting ($DESTINATION)…"
+(cd ios && xcodebuild -exportArchive \
+    -archivePath "$ARCHIVE" \
+    -exportOptionsPlist "$OPTIONS" \
+    -exportPath "$EXPORT" \
+    -allowProvisioningUpdates \
+    ${AUTH[@]+"${AUTH[@]}"})
+
+if [ "$UPLOAD" = 1 ]; then
+    echo "Uploaded build $BUILD_NUMBER ($VERSION). It shows in App Store Connect → TestFlight after processing."
+else
+    echo "App Store Connect build: $EXPORT/TerminatorRemote.ipa"
+fi

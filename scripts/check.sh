@@ -28,7 +28,7 @@ windows_toolchain() {
         "$@"
 }
 case "${1:-all}" in
-    async-boundary) cargo xtask async-boundary ;;
+    async-boundary) sh scripts/async-boundary.sh ;;
     # No --all: it also checks path dependencies, including vendored upstream code.
     fmt) cargo fmt --check ;;
     lint) cargo check --workspace --all-targets --all-features --locked ;;

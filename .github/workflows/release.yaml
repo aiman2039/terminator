@@ -510,6 +510,51 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  ios-testflight:
+    # Opt-in TestFlight upload for stable releases. Set vars.IOS_TESTFLIGHT to
+    # true and these repository secrets: APP_STORE_CONNECT_KEY_P8 (the .p8
+    # file content), APP_STORE_CONNECT_KEY_ID and APP_STORE_CONNECT_ISSUER_ID.
+    # The build number is the workflow run number.
+    needs: [prepare, checks, security]
+    if: vars.IOS_TESTFLIGHT == 'true' && needs.prepare.outputs.tag != '' && !contains(needs.prepare.outputs.tag, '-')
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.97.1'
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ios
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Write the App Store Connect key
+        env:
+          ASC_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ASC_KEY_P8" ]; then
+            echo "::error::Missing APP_STORE_CONNECT_KEY_P8 secret"
+            exit 1
+          fi
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          chmod 600 "$RUNNER_TEMP/AuthKey.p8"
+          echo "ASC_KEY_FILE=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+      - name: Archive and upload to TestFlight
+        run: scripts/release-ios.sh --build "$TERMINATOR_BUILD_NUMBER"
+
   upload-draft:
     # Build in parallel with validation, but never upload unvalidated assets.
     needs: [prepare, checks, security, build-linux, build-linux-portable, build-windows, assemble-macos]

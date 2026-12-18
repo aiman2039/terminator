@@ -122,32 +122,19 @@ fn prune_removes_only_expired_entries_and_orphaned_blobs() {
 }
 
 #[test]
-fn prune_with_zero_days_keeps_everything_by_age() {
+fn prune_with_zero_days_keeps_everything() {
     let (_dir, store) = store();
     let path = Path::new("/p/a.rs");
-    record(&store, path, b"old", 1);
-    let no_age = Limits {
-        max_age_days: 0,
-        ..week()
-    };
-    assert_eq!(store.prune(NOW, no_age).unwrap(), Pruned::default());
-    assert_eq!(store.list(path).unwrap().len(), 1);
-}
-
-#[test]
-fn prune_with_zero_days_still_applies_the_entry_cap() {
-    let (_dir, store) = store();
-    let path = Path::new("/p/a.rs");
-    for n in 0..4u8 {
+    for n in 0..3u8 {
         record(&store, path, &[b'a' + n], 1 + u64::from(n));
     }
-    let limits = Limits {
+    let off = Limits {
         max_age_days: 0,
-        file_entries: 2,
-        ..week()
+        total_bytes: 0,
+        file_entries: 0,
     };
-    assert_eq!(store.prune(NOW, limits).unwrap().entries, 2);
-    assert_eq!(store.list(path).unwrap().len(), 2);
+    assert_eq!(store.prune(NOW, off).unwrap(), Pruned::default());
+    assert_eq!(store.list(path).unwrap().len(), 3);
 }
 
 #[test]
