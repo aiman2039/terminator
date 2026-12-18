@@ -122,6 +122,11 @@ impl Shared {
     }
 
     pub(super) fn on_focus(&self, session: &str) -> Outcome {
+        if session.is_empty() {
+            *relock(&self.focused_session) = None;
+            return Outcome::Reply(Response::Ok);
+        }
+        *relock(&self.focused_session) = Some((session.to_owned(), std::time::Instant::now()));
         relock(&self.state).focus(session);
         Outcome::Changed
     }
@@ -211,6 +216,7 @@ impl Shared {
         s.sessions.retain(|r| r.id != session);
         s.agents.retain(|a| a.session_id != session);
         s.notifications.retain(|n| n.session_id != session);
+        s.alert_traces.remove(&session);
         s.terminal_notices.retain(|n| n.session_id != session);
         s.revision = s.revision.saturating_add(1);
         drop(s);

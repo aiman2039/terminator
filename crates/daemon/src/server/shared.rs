@@ -81,6 +81,8 @@ pub(crate) struct Shared {
     pub(crate) paths: Paths,
     pub(crate) auth: String,
     pub(crate) focused: Mutex<(bool, Instant)>,
+    /// Last session the GUI reported as focused, with its report time.
+    pub(crate) focused_session: Mutex<Option<(String, Instant)>>,
     pub(crate) worktree_operations: Mutex<()>,
     pub(crate) terminal_operations: Mutex<()>,
     pub(crate) shutdown: AtomicBool,

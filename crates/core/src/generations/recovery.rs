@@ -10,6 +10,7 @@ pub fn clear_owned(state: &mut State) {
     state.vnc_sessions.clear();
     state.agents.clear();
     state.notifications.clear();
+    state.alert_traces.clear();
     state.terminal_notices.clear();
     state.presence.clear();
     state.terminal_titles.clear();
@@ -246,6 +247,7 @@ pub fn snapshot(paths: &Paths) -> Result<State> {
         aggregate.vnc_sessions.extend(state.vnc_sessions);
         aggregate.agents.extend(state.agents);
         aggregate.notifications.extend(state.notifications);
+        aggregate.alert_traces.extend(state.alert_traces);
         aggregate.terminal_notices.extend(state.terminal_notices);
         aggregate.terminal_titles.extend(state.terminal_titles);
         aggregate.program_status.extend(state.program_status);

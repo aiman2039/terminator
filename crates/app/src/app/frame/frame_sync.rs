@@ -91,11 +91,8 @@ impl App {
                 .insert(session.project_id.clone(), session.id.clone());
         }
         if self.active_session != self.last_focus {
-            if let Some(session) = &self.active_session {
-                self.send(Request::Focus {
-                    session: session.clone(),
-                });
-            }
+            let session = self.active_session.clone().unwrap_or_default();
+            self.send(Request::Focus { session });
             self.last_focus = self.active_session.clone();
         }
     }

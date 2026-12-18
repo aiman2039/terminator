@@ -262,7 +262,8 @@ pub(crate) fn start_shared(input: StartInput) -> Started {
     let (local_history, local_history_rx) =
         mpsc::sync_channel::<crate::workers::LocalHistoryJob>(4096);
     // The credential store entry follows the shared data directory.
-    let ntfy = ntfy::start(catalog_paths.as_ref().unwrap_or(&paths).data.clone());
+    let ntfy_data = catalog_paths.as_ref().unwrap_or(&paths).data.clone();
+    let (ntfy, ntfy_rx) = ntfy::channel();
     let remote_reply =
         crate::remote_reply::Service::new(&catalog_paths.as_ref().unwrap_or(&paths).data);
     let remote_relay = crate::relay::Service::new(&catalog_paths.as_ref().unwrap_or(&paths).data);
@@ -277,6 +278,7 @@ pub(crate) fn start_shared(input: StartInput) -> Started {
         paths,
         auth,
         focused: Mutex::new((false, Instant::now())),
+        focused_session: Mutex::new(None),
         worktree_operations: Mutex::new(()),
         terminal_operations: Mutex::new(()),
         shutdown: AtomicBool::new(false),
@@ -292,6 +294,7 @@ pub(crate) fn start_shared(input: StartInput) -> Started {
         remote_reply,
         remote_relay,
     });
+    ntfy::spawn(ntfy_data, ntfy_rx, Arc::downgrade(&shared));
     // Hook events spooled while no daemon answered.
     shared.drain_hook_spool();
     Started {

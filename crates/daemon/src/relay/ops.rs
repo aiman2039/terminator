@@ -161,9 +161,15 @@ fn truncate(mut text: String, max: usize) -> String {
 /// Only the newest open WaitingPermission notice of a run answers for it.
 fn prompt_run(state: &State, notice: &str) -> Option<(String, String, String)> {
     let n = state.notifications.iter().find(|n| n.id == notice)?;
+    let now = terminator_core::now();
+    if n.snoozed_until > now || n.uncertain {
+        return None;
+    }
     let open = |m: &&terminator_core::Notification| {
         !m.dismissed
             && !m.resolved
+            && !m.uncertain
+            && m.snoozed_until <= now
             && m.state == AgentState::WaitingPermission
             && m.session_id == n.session_id
             && m.invocation_id == n.invocation_id

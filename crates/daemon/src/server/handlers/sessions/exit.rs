@@ -101,6 +101,7 @@ impl Shared {
             s.sessions.retain(|r| r.id != sid);
             s.agents.retain(|a| a.session_id != sid);
             s.notifications.retain(|n| n.session_id != sid);
+            s.alert_traces.remove(sid);
             s.terminal_notices.retain(|n| n.session_id != sid);
             s.revision = s.revision.saturating_add(1);
         }

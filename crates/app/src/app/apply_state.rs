@@ -319,6 +319,14 @@ impl App {
                 .cloned(),
         );
         state
+            .alert_traces
+            .retain(|session, _| !sessions.contains(session));
+        for (session, traces) in &self.state.alert_traces {
+            if sessions.contains(session) {
+                state.alert_traces.insert(session.clone(), traces.clone());
+            }
+        }
+        state
             .terminal_notices
             .retain(|notice| !sessions.contains(&notice.session_id));
         state.terminal_notices.extend(

@@ -15,7 +15,7 @@ pub(crate) fn usage_chips(state: &State, session: &str) -> Vec<String> {
     let Some(usage) = state
         .agents
         .iter()
-        .filter(|agent| agent.session_id == session)
+        .filter(|agent| agent.session_id == session && agent.parent_invocation_id.is_none())
         .max_by_key(|agent| agent.updated)
         .and_then(|agent| state.agent_usage.get(&agent.invocation_id))
     else {
@@ -57,6 +57,8 @@ mod tests {
             updated,
             resume: None,
             process: None,
+            parent_invocation_id: None,
+            name: None,
         }
     }
 

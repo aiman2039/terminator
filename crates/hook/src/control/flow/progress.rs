@@ -129,6 +129,8 @@ mod tests {
             updated: 100,
             resume: None,
             process: None,
+            parent_invocation_id: None,
+            name: None,
         }));
         state
     }
