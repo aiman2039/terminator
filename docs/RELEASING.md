@@ -26,7 +26,9 @@ Neovim is not bundled; install Neovim 0.10+ for CodeDiff reviews.
 Separate macOS, Linux, and Windows jobs use `.github/actions/release-build` and run
 the four native builds concurrently with CI checks after tag preparation. macOS
 assembly depends only on the Apple Silicon job; final draft upload requires all
-native builds and CI checks to succeed. That
+native builds and the blocking CI checks to succeed. Windows checks run in a
+separate reusable workflow and do not delay draft upload or publication. Each OS
+splits Clippy (with formatting) and tests into parallel jobs. That
 macOS job also uploads its development `xtask` binary in a tar archive to retain
 executable permissions. Assembly and DMG creation run that exact same-revision
 tool, with no additional Cargo/toolchain setup or assembly compiler cache.
@@ -37,8 +39,8 @@ Native builds retain their existing runner/architecture-specific Rust cache keys
 for registry and compiler reuse. The release helper dispatches on `master` with
 the exact tag as an input so successive releases share the default-branch cache
 scope. The workflow rejects that input if the tag differs from the selected
-workflow commit. Only checks and native package jobs save Rust caches on master;
-fixture jobs restore the checks cache without racing to save a smaller copy.
+workflow commit. Only Clippy and native package jobs save Rust caches on master;
+test and fixture jobs restore them without racing to save a smaller copy.
 The legacy `target/package` directory is removed
 after restore in the disposable runner checkout. All new package, inspection and
 slice outputs live under `RUNNER_TEMP`, outside the compiler cache. Existing

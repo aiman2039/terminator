@@ -23,22 +23,18 @@ env:
   AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
 jobs:
-  checks:
-    name: Checks (${{ matrix.os }})
+  clippy:
+    name: Clippy (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04, windows-2025]
+        os: [macos-15, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    # Keep Windows checks visible while allowing the release to proceed.
-    continue-on-error: ${{ matrix.os == 'windows-2025' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      # Windows parallel step setup contends on the runner's event.json.
-      # Keep these steps sequential, including composite-action substeps.
       - name: Prepare apt cache directory
         if: runner.os == 'Linux'
         run: |
@@ -62,50 +58,13 @@ jobs:
             libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev \
             libgl1-mesa-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
             libasound2-dev libwebkit2gtk-4.1-dev
-      # Editor and upgrade fixtures spawn Neovim; the image has none.
-      # Pinned download like the native-gui job, not a floating winget install.
-      # Windows runners can lack the unzip executable used by setup-vim.
-      - name: Install Neovim
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $zip = Join-Path $env:RUNNER_TEMP 'nvim-win64.zip'
-          Invoke-WebRequest -Uri 'https://github.com/neovim/neovim/releases/download/v0.11.6/nvim-win64.zip' -OutFile $zip -MaximumRetryCount 2
-          Expand-Archive -LiteralPath $zip -DestinationPath $env:RUNNER_TEMP
-          $bin = Join-Path $env:RUNNER_TEMP 'nvim-win64\bin'
-          & (Join-Path $bin 'nvim.exe') --version
-          $bin >> $env:GITHUB_PATH
-      # Windows: build on a ReFS Dev Drive. Defender scans it less, so
-      # compile and link writes are faster. Only the target dir moves.
-      - uses: samypr100/setup-dev-drive@v3
-        if: runner.os == 'Windows'
-        with:
-          drive-size: 40GB
-          env-mapping: |
-            CARGO_TARGET_DIR,{{ DEV_DRIVE }}/target
-      # Windows: less debug info (smaller objects and PDBs), the bundled
-      # rust-lld linker, and one Clippy pass (scripts/check.sh).
-      - name: Windows build speed settings
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          {
-            echo "CARGO_PROFILE_DEV_DEBUG=line-tables-only"
-            echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe"
-            echo "TERMINATOR_CLIPPY_ONE_PASS=1"
-          } >> "$GITHUB_ENV"
-      # Linux runs the tests under cargo-llvm-cov (scripts/check.sh coverage),
-      # so one test build gives both the results and the coverage.
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.97.1'
-          components: ${{ runner.os == 'Linux' && 'rustfmt, clippy, llvm-tools-preview' || 'rustfmt, clippy' }}
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: ${{ runner.os == 'Linux' && 'cargo-nextest@0.9.140,cargo-llvm-cov' || 'cargo-nextest@0.9.140' }}
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          # Only this job saves the shared dev cache. Faster fixture jobs
+          # Only this job saves the shared dev cache. Tests and fixture jobs
           # restore it but must not save an incomplete cache first.
           shared-key: dev-${{ matrix.os }}
           cache-bin: false
@@ -124,11 +83,65 @@ jobs:
           path: .
           fail-on-warn: true
       # No separate compiler-check or build step: clippy type-checks every
-      # target with --all-targets --all-features, and the test runner
-      # rebuilds what it needs, so either step only repeats work.
+      # target with --all-targets --all-features.
       - name: Clippy
         if: ${{ !cancelled() }}
         run: sh scripts/check.sh clippy
+
+  tests:
+    name: Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Prepare apt cache directory
+        if: runner.os == 'Linux'
+        run: |
+          sudo mkdir -p /var/cache/apt/archives
+          sudo chown -R "$(id -u):$(id -g)" /var/cache/apt/archives
+      - name: Restore apt package cache
+        if: runner.os == 'Linux'
+        uses: actions/cache@v5
+        with:
+          # Glob skips the root-owned partial/ dir, which tar cannot read.
+          path: /var/cache/apt/archives/*.deb
+          key: apt-checks-${{ matrix.os }}-${{ hashFiles('.github/workflows/ci.yaml') }}
+          restore-keys: |
+            apt-checks-${{ matrix.os }}-
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libssl-dev libfontconfig1-dev \
+            libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev \
+            libgl1-mesa-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            libasound2-dev libwebkit2gtk-4.1-dev
+      # Linux runs the tests under cargo-llvm-cov (scripts/check.sh coverage),
+      # so one test build gives both the results and the coverage.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.97.1'
+          components: ${{ runner.os == 'Linux' && 'rustfmt, clippy, llvm-tools-preview' || 'rustfmt, clippy' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: ${{ runner.os == 'Linux' && 'cargo-nextest@0.9.140,cargo-llvm-cov' || 'cargo-nextest@0.9.140' }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # The Clippy job saves the shared dev cache; this job only restores.
+          shared-key: dev-${{ matrix.os }}
+          cache-bin: false
+          # sccache holds compiled crates; this cache keeps the registry only.
+          cache-targets: false
+          cache-on-failure: true
+          save-if: false
+      - uses: ./.github/actions/sccache
       # Runs after an earlier failed step too, so the test build still
       # fills sccache and the test results stay visible.
       - name: Tests
@@ -136,27 +149,6 @@ jobs:
         env:
           TERMINATOR_DATA_DIR: ${{ runner.temp }}/terminator-ci-state
         run: sh scripts/check.sh test
-      # TEMPORARY (#330): run the known watcher hang separately with a time limit.
-      - name: Tests (without known watcher hang)
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        shell: bash
-        env:
-          TERMINATOR_DATA_DIR: ${{ runner.temp }}/terminator-ci-state
-        run: >-
-          sh scripts/check.sh test
-          -E 'not test(=daemon_link::refresh::recovery_tests::deleted_and_recreated_root_refreshes_and_keeps_watching)'
-      # TEMPORARY (#330): the watcher hang alone, bounded and visible but not
-      # blocking. Default nextest profile, so the ci junit.xml stays intact.
-      - name: Known watcher hang (does not block)
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        continue-on-error: true
-        timeout-minutes: 10
-        shell: bash
-        env:
-          TERMINATOR_DATA_DIR: ${{ runner.temp }}/terminator-ci-watcher-state
-        run: >-
-          cargo nextest run --workspace --all-features --locked
-          -E 'test(=daemon_link::refresh::recovery_tests::deleted_and_recreated_root_refreshes_and_keeps_watching)'
       - name: Tests with coverage
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         # An explicit bash adds pipefail, so a failure is not hidden by tee.
@@ -187,7 +179,7 @@ jobs:
     strategy:
       fail-fast: false
       # Real-PTY integration stays Unix until the xtask fixtures learn ConPTY.
-      # Windows runtime coverage comes from the checks job above.
+      # Windows runtime coverage comes from windows-checks.yaml.
       matrix:
         os: [macos-15, ubuntu-24.04]
     runs-on: ${{ matrix.os }}

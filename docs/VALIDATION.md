@@ -1,5 +1,20 @@
 # Validation evidence — 2026-09-08
 
+## Release checks split and non-blocking Windows checks — 2026-12-18
+
+- `.github/workflows/ci.yaml` splits `checks` into parallel `clippy` and
+  `tests` jobs per OS (macOS and Linux). Windows checks moved to
+  `.github/workflows/windows-checks.yaml` (also split into `clippy` and
+  `tests`), called by `release.yaml` with `needs: prepare` only;
+  `upload-draft`, `publish`, and `homebrew` do not wait for it.
+- Only the Clippy job per OS saves the shared `dev-<os>` Cargo cache; test
+  and fixture jobs restore it with `save-if: false`.
+- Local validation: Ruby YAML parse confirmed job sets and the release `needs`
+  graph; `actionlint` passed for `windows-checks.yaml` and `git diff --check`
+  passed. `actionlint` still reports the pre-existing `parallel` steps in
+  `ci.yaml` and `release.yaml`. No hosted run was triggered from this
+  checkout.
+
 ## iPhone relay end to end without an iPhone (`cargo xtask phone-e2e`) — 2026-12-16
 
 - Setup: `npm ci` in `relay/`, `cargo build --workspace --bins`, then

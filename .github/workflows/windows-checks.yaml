@@ -1,0 +1,157 @@
+name: Windows checks
+
+on:
+  # Release is the only trigger; no PR, push, or branch runs.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_HUSKY_DONT_INSTALL_HOOKS: 'true'
+  # sccache on Cloudflare R2 (.github/actions/sccache). Empty without the
+  # secrets; builds then run without sccache.
+  SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
+  SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+
+jobs:
+  clippy:
+    name: Clippy (windows-2025)
+    runs-on: windows-2025
+    # Keep Windows checks visible while allowing the release to proceed.
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      # Windows parallel step setup contends on the runner's event.json.
+      # Keep these steps sequential, including composite-action substeps.
+      # Windows: build on a ReFS Dev Drive. Defender scans it less, so
+      # compile and link writes are faster. Only the target dir moves.
+      - uses: samypr100/setup-dev-drive@v3
+        with:
+          drive-size: 40GB
+          env-mapping: |
+            CARGO_TARGET_DIR,{{ DEV_DRIVE }}/target
+      # Windows: less debug info (smaller objects and PDBs), the bundled
+      # rust-lld linker, and one Clippy pass (scripts/check.sh).
+      - name: Windows build speed settings
+        shell: bash
+        run: |
+          {
+            echo "CARGO_PROFILE_DEV_DEBUG=line-tables-only"
+            echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe"
+            echo "TERMINATOR_CLIPPY_ONE_PASS=1"
+          } >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.97.1'
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Only this job saves the shared dev cache. Tests and fixture jobs
+          # restore it but must not save an incomplete cache first.
+          shared-key: dev-windows-2025
+          cache-bin: false
+          # sccache holds compiled crates; this cache keeps the registry only.
+          cache-targets: false
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - uses: ./.github/actions/sccache
+      - name: Formatting
+        run: sh scripts/check.sh fmt
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        run: sh scripts/check.sh clippy
+
+  tests:
+    name: Tests (windows-2025)
+    runs-on: windows-2025
+    # Keep Windows checks visible while allowing the release to proceed.
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      # Editor and upgrade fixtures spawn Neovim; the image has none.
+      # Pinned download like the native-gui job, not a floating winget install.
+      # Windows runners can lack the unzip executable used by setup-vim.
+      - name: Install Neovim
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'nvim-win64.zip'
+          Invoke-WebRequest -Uri 'https://github.com/neovim/neovim/releases/download/v0.11.6/nvim-win64.zip' -OutFile $zip -MaximumRetryCount 2
+          Expand-Archive -LiteralPath $zip -DestinationPath $env:RUNNER_TEMP
+          $bin = Join-Path $env:RUNNER_TEMP 'nvim-win64\bin'
+          & (Join-Path $bin 'nvim.exe') --version
+          $bin >> $env:GITHUB_PATH
+      - uses: samypr100/setup-dev-drive@v3
+        with:
+          drive-size: 40GB
+          env-mapping: |
+            CARGO_TARGET_DIR,{{ DEV_DRIVE }}/target
+      # Windows: less debug info (smaller objects and PDBs) and the bundled
+      # rust-lld linker.
+      - name: Windows build speed settings
+        shell: bash
+        run: |
+          {
+            echo "CARGO_PROFILE_DEV_DEBUG=line-tables-only"
+            echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe"
+          } >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.97.1'
+          components: rustfmt, clippy
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.140
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # The Clippy job saves the shared dev cache; this job only restores.
+          shared-key: dev-windows-2025
+          cache-bin: false
+          # sccache holds compiled crates; this cache keeps the registry only.
+          cache-targets: false
+          cache-on-failure: true
+          save-if: false
+      - uses: ./.github/actions/sccache
+      # TEMPORARY (#330): run the known watcher hang separately with a time limit.
+      - name: Tests (without known watcher hang)
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          TERMINATOR_DATA_DIR: ${{ runner.temp }}/terminator-ci-state
+        run: >-
+          sh scripts/check.sh test
+          -E 'not test(=daemon_link::refresh::recovery_tests::deleted_and_recreated_root_refreshes_and_keeps_watching)'
+      # TEMPORARY (#330): the watcher hang alone, bounded and visible but not
+      # blocking. Default nextest profile, so the ci junit.xml stays intact.
+      - name: Known watcher hang (does not block)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        env:
+          TERMINATOR_DATA_DIR: ${{ runner.temp }}/terminator-ci-watcher-state
+        run: >-
+          cargo nextest run --workspace --all-features --locked
+          -E 'test(=daemon_link::refresh::recovery_tests::deleted_and_recreated_root_refreshes_and_keeps_watching)'
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tests-windows-2025
+          path: ${{ env.CARGO_TARGET_DIR || 'target' }}/nextest/ci/junit.xml
+          if-no-files-found: warn
+          retention-days: 14

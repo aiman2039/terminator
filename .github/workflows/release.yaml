@@ -99,6 +99,15 @@ jobs:
     # R2 credentials for sccache.
     secrets: inherit
 
+  # Windows checks are visible but do not gate draft upload or publication.
+  windows-checks:
+    needs: prepare
+    uses: ./.github/workflows/windows-checks.yaml
+    permissions:
+      contents: read
+    # R2 credentials for sccache.
+    secrets: inherit
+
   security:
     needs: prepare
     uses: ./.github/workflows/security.yaml
