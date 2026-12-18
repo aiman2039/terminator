@@ -85,7 +85,14 @@ private struct ProjectListView: View {
                         if info.projects.isEmpty {
                             emptyCard("No projects on this computer.")
                         } else if visibleProjects(info).isEmpty {
-                            emptyCard("No projects match “\(trimmedQuery)”.")
+                            emptyCard(trimmedQuery.isEmpty ? "No projects with an available folder." : "No projects match “\(trimmedQuery)”.")
+                        }
+                        let missing = info.projects.filter(\.missing).count
+                        if missing > 0 {
+                            Text("\(missing) project folder\(missing == 1 ? "" : "s") not found on the computer. Use Locate Folder or Remove Project in Terminator on the computer.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
                         }
                     } else if error == nil {
                         HStack(spacing: 8) {
@@ -154,7 +161,8 @@ private struct ProjectListView: View {
     }
 
     private func projectCount(_ info: HostsInfo) -> String {
-        let total = info.projects.count
+        let usable = info.projects.filter { !$0.missing }
+        let total = usable.count
         let shown = visibleProjects(info).count
         if trimmedQuery.isEmpty {
             return "\(total) project\(total == 1 ? "" : "s")"
@@ -163,9 +171,10 @@ private struct ProjectListView: View {
     }
 
     private func visibleProjects(_ info: HostsInfo) -> [ProjectInfo] {
+        let usable = info.projects.filter { !$0.missing }
         let filtered = trimmedQuery.isEmpty
-            ? info.projects
-            : info.projects.filter { $0.name.localizedCaseInsensitiveContains(trimmedQuery) }
+            ? usable
+            : usable.filter { $0.name.localizedCaseInsensitiveContains(trimmedQuery) }
         return filtered.enumerated()
             .sorted { left, right in
                 let leftPinned = pinned.contains(left.element.id)

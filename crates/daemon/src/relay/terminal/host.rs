@@ -101,30 +101,37 @@ pub(super) fn hosts_info(
     scope: &str,
     controllers: &[(String, String)],
 ) -> HostsInfo {
-    let (projects, mut sessions) = {
+    let (mut projects, local_paths, mut sessions) = {
         let state = relock(&shared.state);
-        let projects = state
+        let projects: Vec<ProjectInfo> = state
             .projects
             .iter()
             .map(|p| ProjectInfo {
                 id: p.id.clone(),
                 name: p.name.clone(),
                 remote: false,
+                missing: false,
             })
             .chain(state.remote_projects.iter().map(|p| ProjectInfo {
                 id: p.id.clone(),
                 name: p.name.clone(),
                 remote: true,
+                missing: false,
             }))
             .collect();
+        let local_paths: Vec<std::path::PathBuf> =
+            state.projects.iter().map(|p| p.path.clone()).collect();
         let sessions: Vec<SessionInfo> = state
             .sessions
             .iter()
             .filter(|s| s.lifecycle == Lifecycle::Running && !s.review)
             .map(|s| session_info(&state, s))
             .collect();
-        (projects, sessions)
+        (projects, local_paths, sessions)
     };
+    for (info, path) in projects.iter_mut().zip(local_paths) {
+        info.missing = !path.is_dir();
+    }
     for info in &mut sessions {
         match live_runtime(shared, &info.id) {
             Some(runtime) => {
@@ -173,12 +180,13 @@ fn session_info(state: &State, s: &terminator_core::Session) -> SessionInfo {
     }
 }
 
-/// Who holds the size of a session the phone sees.
+/// Who holds the size of a session the phone sees. A phone that reflowed
+/// the terminal owns the size even while a desktop pane is attached.
 pub(super) fn owner(size: Size, phone_sized: bool) -> &'static str {
-    if size.desktop {
-        size_owner::DESKTOP
-    } else if phone_sized {
+    if phone_sized {
         size_owner::PHONE
+    } else if size.desktop {
+        size_owner::DESKTOP
     } else {
         size_owner::NONE
     }

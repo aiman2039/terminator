@@ -12,6 +12,7 @@ struct TerminalScreen: View {
     @State private var pasteText: String?
     @State private var error: String?
     @State private var phoneSize: (rows: Int, cols: Int)?
+    @State private var textScale = TerminalTextScale.load()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,7 +20,14 @@ struct TerminalScreen: View {
             if !model.state.controls {
                 accessBanner
             }
-            TerminalHost(model: model, bar: bar, viewport: viewport, phoneSize: $phoneSize)
+            TerminalHost(
+                model: model,
+                bar: bar,
+                viewport: viewport,
+                phoneSize: $phoneSize,
+                textScale: textScale,
+                onScaleChange: setTextScale
+            )
             if model.state.controls {
                 KeyBar(bar: bar) { key in send(key) }
             }
@@ -102,18 +110,38 @@ struct TerminalScreen: View {
         Menu {
             Button { askPaste() } label: { Label("Paste", systemImage: "doc.on.clipboard") }
                 .disabled(!model.state.controls)
-            Button { viewport.fitWidth() } label: { Label("Fit width", systemImage: "arrow.left.and.right") }
-            Button { viewport.readable() } label: { Label("Readable size", systemImage: "textformat.size") }
-            Divider()
-            Button { fit() } label: { Label("Resize to phone", systemImage: "arrow.up.left.and.arrow.down.right") }
-                .disabled(!model.state.canResize)
-            if model.state.controls && model.state.sizeOwner == "desktop" && model.state.ended == nil {
-                Text("A desktop window holds this terminal's size.")
+            if model.reflow {
+                Menu {
+                    ForEach(TerminalTextScale.presets, id: \.self) { value in
+                        Button {
+                            setTextScale(value)
+                        } label: {
+                            Text(TerminalTextScale.label(value) + (value == textScale ? "  ✓" : ""))
+                        }
+                    }
+                } label: {
+                    Label("Text size (\(TerminalTextScale.label(textScale)))", systemImage: "textformat.size")
+                }
+                Text("Pinch in the terminal to change text size.")
+            } else {
+                Button { viewport.fitWidth() } label: { Label("Fit width", systemImage: "arrow.left.and.right") }
+                Button { viewport.readable() } label: { Label("Readable size", systemImage: "textformat.size") }
+                Divider()
+                Button { fit() } label: { Label("Resize to phone", systemImage: "arrow.up.left.and.arrow.down.right") }
+                    .disabled(!model.state.canResize)
+                if model.state.controls && model.state.sizeOwner == "desktop" && model.state.ended == nil {
+                    Text("A desktop window holds this terminal's size.")
+                }
             }
         } label: {
             Image(systemName: "ellipsis.circle")
         }
         .accessibilityLabel("Terminal actions")
+    }
+
+    private func setTextScale(_ value: Double) {
+        textScale = value
+        TerminalTextScale.save(value)
     }
 
     private func send(_ key: BarKey) {

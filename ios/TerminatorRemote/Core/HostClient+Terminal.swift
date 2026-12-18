@@ -7,17 +7,28 @@ extension HostClient {
         capabilities.contains(TermCapability.terminal)
     }
 
+    /// The computer restores the desktop size when the phone leaves.
+    var terminalReflow: Bool {
+        capabilities.contains(TermCapability.reflow)
+    }
+
     func loadHosts() async throws {
         hostsInfo = try await termCall(.hostsInfo).hosts
     }
 
     /// Face ID, then `term_open`. `take` takes control from another iPhone.
     func openTerminal(_ session: SessionInfo, control: Bool, take: Bool = false) async throws -> TerminalModel {
-        let mode = control && !session.viewOnly ? "control" : "view"
+        let controls = control && !session.viewOnly
+        let mode = controls ? "control" : "view"
         let (auth, ctr) = try await signOpen(kind: "term", session: session.id, mode: mode)
         let reply = try await termCall(.termOpen(session: session.id, mode: mode, take: take, auth: auth, openCtr: ctr))
         guard let opened = reply.opened else { throw RPCError.refused("invalid") }
-        let model = TerminalModel(host: self, session: session, opened: opened)
+        let model = TerminalModel(
+            host: self,
+            session: session,
+            opened: opened,
+            reflow: controls && terminalReflow
+        )
         terminals[opened.stream] = model
         return model
     }

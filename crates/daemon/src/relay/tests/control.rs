@@ -114,7 +114,7 @@ fn paste_strips_end_marker_and_never_adds_enter() {
 }
 
 #[test]
-fn phone_attach_never_resizes_desktop_attached_pty() {
+fn phone_reflows_desktop_attached_pty_and_pause_restores_it() {
     let mut r = rig(Scope::Control, true);
     let runtime = r.f.shared.runtime("s1").unwrap();
     let (desktop, _rx) = std::sync::mpsc::sync_channel(4);
@@ -127,7 +127,15 @@ fn phone_attach_never_resizes_desktop_attached_pty() {
         rows: 40,
         cols: 50,
     });
-    assert_eq!(error(&resize).as_deref(), Some(term_code::SIZE_OWNED));
+    assert!(response(&resize).ok);
+    assert_eq!(relock(&runtime).parser.screen().size(), (40, 50));
+    let msgs = r.tick(0);
+    assert!(events(&msgs).iter().any(|e| matches!(e,
+        DaemonEvent::TermSize { rows: 40, cols: 50, size_owner, .. } if size_owner == "phone")));
+    let pause = r.ask(PhoneOp::TermPause {
+        stream: open.stream,
+    });
+    assert!(response(&pause).ok);
     assert_eq!(relock(&runtime).parser.screen().size(), (24, 80));
 }
 

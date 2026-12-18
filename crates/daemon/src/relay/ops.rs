@@ -64,6 +64,7 @@ pub(super) fn capabilities(terminal: bool) -> Vec<String> {
     let mut out = vec![PERMISSION_REPLY.to_owned()];
     if terminal {
         out.push(terminator_relay_proto::term::CAPABILITY.to_owned());
+        out.push(terminator_relay_proto::term::REFLOW_CAPABILITY.to_owned());
     }
     out
 }

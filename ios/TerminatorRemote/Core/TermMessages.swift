@@ -5,13 +5,16 @@ struct ProjectInfo: Decodable, Hashable, Identifiable {
     let id: String
     let name: String
     let remote: Bool
+    /// A local project whose folder is missing on the computer.
+    let missing: Bool
 
-    private enum Keys: String, CodingKey { case id, name, remote }
+    private enum Keys: String, CodingKey { case id, name, remote, missing }
 
-    init(id: String, name: String, remote: Bool = false) {
+    init(id: String, name: String, remote: Bool = false, missing: Bool = false) {
         self.id = id
         self.name = name
         self.remote = remote
+        self.missing = missing
     }
 
     init(from decoder: Decoder) throws {
@@ -19,6 +22,7 @@ struct ProjectInfo: Decodable, Hashable, Identifiable {
         id = try c.decode(String.self, forKey: .id)
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? id
         remote = try c.decodeIfPresent(Bool.self, forKey: .remote) ?? false
+        missing = try c.decodeIfPresent(Bool.self, forKey: .missing) ?? false
     }
 }
 

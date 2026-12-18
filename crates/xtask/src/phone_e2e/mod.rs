@@ -140,7 +140,11 @@ fn notices(phone: &mut Phone) -> Result<()> {
     let listed = phone.ask(PhoneOp::List)?;
     ensure!(listed.ok, "list failed: {listed:?}");
     let caps = listed.capabilities.unwrap_or_default();
-    for cap in ["permission-reply-v1", "remote-terminal-v1"] {
+    for cap in [
+        "permission-reply-v1",
+        "remote-terminal-v1",
+        "remote-terminal-reflow-v1",
+    ] {
         ensure!(caps.iter().any(|c| c == cap), "list lacks {cap}: {caps:?}");
     }
     step("notices list with capabilities");

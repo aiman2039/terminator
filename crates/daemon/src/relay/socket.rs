@@ -12,9 +12,9 @@ use terminator_relay_proto::pairing::room_ws_url;
 use tungstenite::{Message, WebSocket, protocol::WebSocketConfig};
 
 use super::engine::{Ctx, Engine, Out};
+use super::now_ms;
 use super::ops::SharedHost;
 use super::stream::{self, Stream};
-use super::{Service, now_ms};
 use crate::server::{Shared, relock};
 
 /// Socket read timeout: how often the worker looks at commands and notices.
@@ -123,14 +123,13 @@ fn relay_allowed(
     engine: &mut Option<Engine>,
     link: &mut Option<Link>,
 ) -> bool {
-    let service = &shared.remote_relay;
     let owned = shared.relay_owner.load(Ordering::Acquire);
     let allowed = owned && (link.is_some() || catalog_owner(shared)) && {
         let options = relock(&shared.state).settings.remote_relay.clone();
         options.enabled && options.problem().is_none()
     };
     if !allowed {
-        turn_off(service, engine, link);
+        turn_off(shared, engine, link);
     }
     allowed
 }
@@ -146,12 +145,13 @@ pub(crate) fn catalog_owner(shared: &Shared) -> bool {
         .is_ok_and(|active| active.as_deref() == Some(generation.as_str()))
 }
 
-fn turn_off(service: &Service, engine: &mut Option<Engine>, link: &mut Option<Link>) {
+fn turn_off(shared: &Arc<Shared>, engine: &mut Option<Engine>, link: &mut Option<Link>) {
+    let service = &shared.remote_relay;
     if engine.is_some() {
         // Only this generation lost its socket; another active generation's
         // streams must stay live.
         let mut hub = relock(&service.hub);
-        hub.all_gone(now_ms());
+        hub.all_gone(shared, now_ms());
     }
     if let Some(mut old) = link.take() {
         let _ = old.socket.close(None);

@@ -159,7 +159,7 @@ Allow and deny send only the fixed keys above.
 Off by default. Two opt-ins, both checked by the daemon on every operation (never by the
 relay): Settings → iPhone "Allow terminal access" (`Options::terminal`) on that computer,
 and the device scope in `relay-devices.json` (`notices` by default, `view`, `control`).
-The daemon lists `remote-terminal-v1` in `capabilities` only while the switch is on.
+The daemon lists `remote-terminal-v1` and `remote-terminal-reflow-v1` in `capabilities` only while the switch is on.
 Without the switch or with a too low scope the answer is `forbidden`.
 
 Binary transport messages: a plaintext that starts with `{` is JSON. `0x01` is terminal
@@ -170,7 +170,7 @@ output (daemon → phone): `0x01 || stream u32 || off u64 || flags u8 || bytes` 
 
 Phone → daemon (JSON, `id` as above):
 
-- `hosts_info` (View): `{"hosts":{"projects":[{id,name,remote}],"sessions":[{id,project,
+- `hosts_info` (View): `{"hosts":{"projects":[{id,name,remote,missing}],"sessions":[{id,project,
   label,kind:"shell"|"editor"|"agent",agent?,agent_state?,live,rows,cols,
   desktop_attached,chat,controller?}],"scope":"view"}}`. No VNC.
 - `term_open {session, mode:"view"|"control", take?, auth, open_ctr}` →
@@ -187,8 +187,12 @@ Phone → daemon (JSON, `id` as above):
 - `term_ack {stream, off}` at least every 64 KiB or 250 ms; the daemon sends at most
   256 KiB ahead of the last ack. `term_pause` / `term_unpause` (a hidden screen; unpause
   resyncs) and `term_close`.
-- `term_resize {stream, rows, cols}` (Full control): refused with `size_owned` while a
-  desktop pane is attached. A desktop attach later wins; the phone gets `term_size`.
+- `term_resize {stream, rows, cols}` (Full control, `remote-terminal-reflow-v1`): reflows
+  the PTY to the phone even while a desktop pane is attached. The daemon saves the
+  desktop size once, reports `size_owner: "phone"`, and restores the desktop size when
+  the stream pauses, ends, the phone disconnects or the relay socket closes. The phone
+  gets `term_size` on each change. Older daemons without the capability refuse while a
+  desktop pane is attached with `size_owned`.
 - `term_paste {stream, text}` (Full control, at most 64 KiB): control characters other
   than line ends and tab and the end-of-paste marker are removed, bracketed when the
   program asked for it, never an added Enter. The app asks before a multi-line paste.

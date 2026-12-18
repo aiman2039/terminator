@@ -16,29 +16,36 @@ final class TerminalViewport: ObservableObject {
     }
 }
 
-/// SwiftTerm's `TerminalView` in a panning/zooming scroll view. The terminal
-/// keeps the computer's cols × rows at a readable 13 pt font. It starts at
-/// readable size with panning, and pinch zooms. `Fit width` is an explicit
-/// menu action. Keys go to the model only in Full control.
+/// SwiftTerm's `TerminalView` in a panning/zooming scroll view. With reflow
+/// the terminal text scale drives the font size and the phone resizes the
+/// PTY to fit the screen (pinch snaps to the saved presets). Older daemons
+/// fall back to the computer's cols × rows with Fit width and Readable size.
 struct TerminalHost: UIViewRepresentable {
     @ObservedObject var model: TerminalModel
     @ObservedObject var bar: KeyBarState
     @ObservedObject var viewport: TerminalViewport
-    /// The cols × rows that fit the phone screen at the readable font (for Resize to phone).
+    /// The cols × rows that fit the phone screen at the current font.
     @Binding var phoneSize: (rows: Int, cols: Int)?
+    let textScale: Double
+    let onScaleChange: (Double) -> Void
 
-    static let fontSize: CGFloat = 13
     static let background = UIColor(red: 0.043, green: 0.063, blue: 0.09, alpha: 1)
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(model: model, bar: bar, viewport: viewport)
+        Coordinator(
+            model: model,
+            bar: bar,
+            viewport: viewport,
+            textScale: textScale,
+            onScaleChange: onScaleChange
+        )
     }
 
     func makeUIView(context: Context) -> UIScrollView {
         let scroll = UIScrollView()
         scroll.minimumZoomScale = 0.2
         scroll.maximumZoomScale = 4
-        scroll.bouncesZoom = true
+        scroll.bouncesZoom = !model.reflow
         scroll.showsHorizontalScrollIndicator = false
         scroll.showsVerticalScrollIndicator = true
         scroll.indicatorStyle = .white
@@ -48,6 +55,14 @@ struct TerminalHost: UIViewRepresentable {
         terminal.terminalDelegate = context.coordinator
         terminal.inputAccessoryView = nil
         scroll.addSubview(terminal)
+        if model.reflow {
+            scroll.pinchGestureRecognizer?.isEnabled = false
+            let pinch = UIPinchGestureRecognizer(
+                target: context.coordinator,
+                action: #selector(Coordinator.handlePinch(_:))
+            )
+            scroll.addGestureRecognizer(pinch)
+        }
         context.coordinator.scroll = scroll
         context.coordinator.viewport.fitWidthAction = { [weak coordinator = context.coordinator] in
             coordinator?.fitWidth()
@@ -61,12 +76,16 @@ struct TerminalHost: UIViewRepresentable {
 
     func updateUIView(_ scroll: UIScrollView, context: Context) {
         let coordinator = context.coordinator
+        coordinator.setTextScale(textScale)
         coordinator.terminal.allowsInput = model.state.controls
         coordinator.layout(rows: model.state.rows, cols: model.state.cols, bounds: scroll.bounds.size)
         coordinator.syncFocus()
         let fit = coordinator.fittingSize(in: scroll.bounds.size)
         if phoneSize?.rows != fit.rows || phoneSize?.cols != fit.cols {
             DispatchQueue.main.async { phoneSize = fit }
+        }
+        if model.reflow {
+            model.requestResize(rows: fit.rows, cols: fit.cols)
         }
     }
 
@@ -108,19 +127,62 @@ struct TerminalHost: UIViewRepresentable {
         weak var scroll: UIScrollView?
         private var shown: (rows: Int, cols: Int) = (0, 0)
         private var lastBounds = CGSize.zero
+        private var scale: Double
+        private let onScaleChange: (Double) -> Void
+        private var pinchStart: Double?
 
-        init(model: TerminalModel, bar: KeyBarState, viewport: TerminalViewport) {
+        init(
+            model: TerminalModel,
+            bar: KeyBarState,
+            viewport: TerminalViewport,
+            textScale: Double,
+            onScaleChange: @escaping (Double) -> Void
+        ) {
             self.model = model
             self.bar = bar
             self.viewport = viewport
+            scale = textScale
+            self.onScaleChange = onScaleChange
             terminal = ControlledTerminalView(
                 frame: .zero,
-                font: UIFont.monospacedSystemFont(ofSize: TerminalHost.fontSize, weight: .regular)
+                font: Self.font(textScale)
             )
             super.init()
             terminal.nativeBackgroundColor = TerminalHost.background
             terminal.nativeForegroundColor = UIColor(red: 0.86, green: 0.91, blue: 0.96, alpha: 1)
             terminal.isScrollEnabled = false
+        }
+
+        private static func font(_ scale: Double) -> UIFont {
+            UIFont.monospacedSystemFont(
+                ofSize: CGFloat(TerminalTextScale.baseFont * scale),
+                weight: .regular
+            )
+        }
+
+        func setTextScale(_ value: Double) {
+            guard value != scale else { return }
+            scale = value
+            terminal.font = Self.font(value)
+            terminal.setNeedsDisplay()
+        }
+
+        @objc func handlePinch(_ gesture: UIPinchGestureRecognizer) {
+            guard model.reflow else { return }
+            switch gesture.state {
+            case .began:
+                pinchStart = scale
+            case .ended, .cancelled:
+                guard let start = pinchStart else { return }
+                pinchStart = nil
+                let target = TerminalTextScale.snapped(start * Double(gesture.scale))
+                if target != scale {
+                    scale = target
+                    onScaleChange(target)
+                }
+            default:
+                break
+            }
         }
 
         private var cell: CGSize {
@@ -158,13 +220,13 @@ struct TerminalHost: UIViewRepresentable {
         }
 
         func readableSize() {
-            guard let scroll else { return }
+            guard !model.reflow, let scroll else { return }
             applyZoom(1)
             scroll.contentOffset = CGPoint(x: 0, y: max(0, terminal.frame.height - scroll.bounds.height))
         }
 
         func fitWidth() {
-            guard let scroll else { return }
+            guard !model.reflow, let scroll else { return }
             let scale = max(scroll.minimumZoomScale, fitScale)
             applyZoom(scale)
             scroll.contentOffset = CGPoint(x: 0, y: max(0, terminal.frame.height * scale - scroll.bounds.height))
@@ -217,7 +279,7 @@ struct TerminalHost: UIViewRepresentable {
         }
 
         func viewForZooming(in scrollView: UIScrollView) -> UIView? {
-            terminal
+            model.reflow ? nil : terminal
         }
 
         // MARK: TerminalViewDelegate

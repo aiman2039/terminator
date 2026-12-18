@@ -114,7 +114,7 @@ pub fn run(d: &mut Daemon, phone: &mut Phone) -> Result<()> {
     Ok(())
 }
 
-/// A phone may resize only while no desktop pane is attached.
+/// A phone also reflows a session while a desktop pane is attached.
 fn resize(d: &Daemon, phone: &mut Phone, sid: &str, stream: u32) -> Result<()> {
     let ask = |phone: &mut Phone| {
         phone.ask(PhoneOp::TermResize {
@@ -127,19 +127,12 @@ fn resize(d: &Daemon, phone: &mut Phone, sid: &str, stream: u32) -> Result<()> {
     ensure!(free.ok, "resize without a desktop pane refused: {free:?}");
     let session = json!({"id": sid});
     let attach = d.h.attach(&session)?;
-    // The daemon notes the attach on its next tick.
-    let until = deadline(Duration::from_secs(5));
-    loop {
-        let reply = ask(phone)?;
-        if reply.error.as_deref() == Some("size_owned") {
-            break;
-        }
-        if Instant::now() >= until {
-            bail!("resize was not refused while a desktop pane is attached: {reply:?}");
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
+    let attached = ask(phone)?;
     drop(attach);
-    step("term_resize refused (size_owned) while a desktop attach exists");
+    ensure!(
+        attached.ok,
+        "resize with a desktop pane refused: {attached:?}"
+    );
+    step("term_resize reflows also while a desktop attach exists");
     Ok(())
 }

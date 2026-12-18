@@ -64,12 +64,12 @@ pub(crate) fn handle(shared: &Arc<Shared>, call: GatewayCall) -> anyhow::Result<
         }
         GatewayOp::PeerGone { peer } => {
             let mut hub = relock(&service.hub);
-            hub.peer_gone(peer, ctx.env.now_ms);
+            hub.peer_gone(ctx.env.shared, peer, ctx.env.now_ms);
             ctx.record(&mut hub, &mut reply);
         }
         GatewayOp::AllGone => {
             let mut hub = relock(&service.hub);
-            hub.all_gone(ctx.env.now_ms);
+            hub.all_gone(ctx.env.shared, ctx.env.now_ms);
             ctx.record(&mut hub, &mut reply);
         }
         GatewayOp::HasStream { stream } => {

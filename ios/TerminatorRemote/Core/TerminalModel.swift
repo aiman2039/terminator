@@ -6,6 +6,7 @@ import Foundation
 final class TerminalModel: ObservableObject, Identifiable {
     @Published private(set) var state: TerminalStream
     let session: SessionInfo
+    let reflow: Bool
     nonisolated let id: UInt32
 
     /// The terminal view: reset and feed. Output before the view is kept.
@@ -18,10 +19,14 @@ final class TerminalModel: ObservableObject, Identifiable {
     private var keys = KeyBuffer()
     private var keyTask: Task<Void, Never>?
     private var ackTask: Task<Void, Never>?
+    private var desiredSize: (rows: Int, cols: Int)?
+    private var lastSize: (rows: Int, cols: Int)?
+    private var resizeTask: Task<Void, Never>?
 
-    init(host: HostClient, session: SessionInfo, opened: Opened) {
+    init(host: HostClient, session: SessionInfo, opened: Opened, reflow: Bool = false) {
         self.host = host
         self.session = session
+        self.reflow = reflow
         id = opened.stream
         state = TerminalStream(opened: opened)
     }
@@ -45,7 +50,12 @@ final class TerminalModel: ObservableObject, Identifiable {
     func apply(_ event: TermMessage) {
         switch event.op {
         case "term_size":
-            state.size(rows: event.rows ?? state.rows, cols: event.cols ?? state.cols, owner: event.sizeOwner ?? state.sizeOwner)
+            let rows = event.rows ?? state.rows
+            let cols = event.cols ?? state.cols
+            state.size(rows: rows, cols: cols, owner: event.sizeOwner ?? state.sizeOwner)
+            if desiredSize?.rows == rows && desiredSize?.cols == cols {
+                desiredSize = nil
+            }
         case "term_mode":
             state.mode = event.mode ?? "view"
         case "term_end":
@@ -90,8 +100,41 @@ final class TerminalModel: ObservableObject, Identifiable {
 
     /// Fit to phone: only when no desktop holds the size.
     func resize(rows: Int, cols: Int) async throws {
-        guard state.canResize else { throw RPCError.refused("size_owned") }
+        guard reflow || state.canResize else { throw RPCError.refused("size_owned") }
         _ = try await host?.termCall(.resize(stream: id, rows: rows, cols: cols))
+    }
+
+    /// Reflows the PTY to the phone after a layout or text-size change.
+    /// Rapid changes (keyboard, rotation) coalesce into one resize.
+    func requestResize(rows: Int, cols: Int) {
+        guard reflow, state.controls, state.ended == nil else { return }
+        guard rows >= 4, cols >= 10 else { return }
+        lastSize = (rows, cols)
+        guard state.rows != rows || state.cols != cols else {
+            desiredSize = nil
+            return
+        }
+        guard desiredSize?.rows != rows || desiredSize?.cols != cols else { return }
+        desiredSize = (rows, cols)
+        resizeTask?.cancel()
+        resizeTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            await self?.sendDesiredSize()
+        }
+    }
+
+    private func sendDesiredSize() async {
+        guard let size = desiredSize, reflow, state.controls, state.ended == nil else { return }
+        if state.rows == size.rows && state.cols == size.cols {
+            desiredSize = nil
+            return
+        }
+        do {
+            try await resize(rows: size.rows, cols: size.cols)
+        } catch {
+            desiredSize = nil
+        }
     }
 
     func setVisible(_ visible: Bool) {
@@ -99,6 +142,15 @@ final class TerminalModel: ObservableObject, Identifiable {
         if visible {
             state.unpause()
             host?.post(.unpause(stream: id))
+            if reflow, let size = lastSize {
+                desiredSize = (size.rows, size.cols)
+                resizeTask?.cancel()
+                resizeTask = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(180))
+                    guard !Task.isCancelled else { return }
+                    await self?.sendDesiredSize()
+                }
+            }
         } else {
             state.pause()
             host?.post(.pause(stream: id))

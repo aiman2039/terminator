@@ -44,6 +44,26 @@ impl App {
             self.send(Request::SelectProject { project });
         }
     }
+    /// Restores a hidden sidebar project. A missing folder with no live
+    /// terminal comes back as a warning row and says why it cannot open.
+    pub(crate) fn restore_hidden_project(&mut self, project: String) {
+        let Some(path) = self
+            .state
+            .projects
+            .iter()
+            .find(|p| p.id == project)
+            .map(|p| p.path.clone())
+        else {
+            return;
+        };
+        self.preferences.hidden_projects.remove(&project);
+        self.touch_project_activity(&project);
+        if self.project_available(&project) {
+            self.select_project(project);
+        } else {
+            self.info = Some(super::missing_folder::missing_folder_text(&path));
+        }
+    }
     pub(crate) fn touch_project_activity(&mut self, project: &str) {
         self.preferences
             .project_activity

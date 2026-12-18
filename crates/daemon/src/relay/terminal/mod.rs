@@ -68,6 +68,8 @@ pub(crate) struct Hub {
     writers: HashMap<String, control::Writer>,
     /// Pasted bytes per device: time and size.
     pastes: HashMap<String, VecDeque<(u64, usize)>>,
+    /// Desktop size of each session a phone temporarily reflowed.
+    saved_sizes: HashMap<String, (u16, u16)>,
     created: actions::Created,
     /// Stream id requested by the active gateway for the next open.
     preferred: Option<u32>,
@@ -206,11 +208,7 @@ impl Hub {
                 last_off,
             } => return self.resume(env, caller, (id, stream, &resume, last_off)),
             PhoneOp::TermAck { stream, off } => self.with_term(caller, stream, |t| t.ack(off)),
-            PhoneOp::TermPause { stream } => self.with_term(caller, stream, |t| {
-                t.tap = None;
-                t.pending.clear();
-                t.pending_since = None;
-            }),
+            PhoneOp::TermPause { stream } => self.pause(env, caller, stream),
             PhoneOp::TermUnpause { stream } => self.unpause(env, caller, stream),
             PhoneOp::TermClose { stream } | PhoneOp::ChatClose { chat: stream } => {
                 self.owned(caller, stream).map(|()| {
@@ -276,6 +274,7 @@ impl Hub {
         let Some(stream) = self.streams.remove(&id) else {
             return;
         };
+        let restore = matches!(&stream.body, Body::Term(t) if t.phone_sized);
         self.chats.close(id);
         if let Some(peer) = stream.peer {
             let event = match stream.body {
@@ -296,6 +295,9 @@ impl Hub {
         };
         self.audit(env, &stream.device, (event, &stream.session, reason));
         self.drop_writer(&stream.session);
+        if restore {
+            self.restore_desktop(env.shared, &stream.session);
+        }
     }
 
     /// Desktop Stop: ends the streams of one device, or of all.
@@ -313,21 +315,28 @@ impl Hub {
     }
 
     /// The phone's Noise session ended: its streams wait for `resume`.
-    pub(crate) fn peer_gone(&mut self, peer: [u8; 16], now_ms: u64) {
+    pub(crate) fn peer_gone(&mut self, shared: &Arc<Shared>, peer: [u8; 16], now_ms: u64) {
         self.ctrs.remove(&peer);
+        let mut restore = Vec::new();
         for stream in self.streams.values_mut() {
             if stream.peer == Some(peer) {
                 stream.peer = None;
                 stream.parked_ms = Some(now_ms);
+                if matches!(&stream.body, Body::Term(t) if t.phone_sized) {
+                    restore.push(stream.session.clone());
+                }
             }
+        }
+        for session in restore {
+            self.restore_desktop(shared, &session);
         }
     }
 
     /// The relay socket closed: every session ended.
-    pub(crate) fn all_gone(&mut self, now_ms: u64) {
+    pub(crate) fn all_gone(&mut self, shared: &Arc<Shared>, now_ms: u64) {
         let peers: Vec<[u8; 16]> = self.streams.values().filter_map(|s| s.peer).collect();
         for peer in peers {
-            self.peer_gone(peer, now_ms);
+            self.peer_gone(shared, peer, now_ms);
         }
         self.ctrs.clear();
         self.out.clear();

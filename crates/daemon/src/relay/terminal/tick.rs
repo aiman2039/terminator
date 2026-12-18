@@ -62,7 +62,7 @@ impl Hub {
             return self.end(env, id, end_reason::EXITED);
         };
         let size = host::size_of(&runtime);
-        let owner = host::owner(size, term.phone_sized && !size.desktop);
+        let owner = host::owner(size, term.phone_sized);
         let now_size = (size.rows, size.cols, owner);
         let size_event = (term.size != Some(now_size)).then(|| {
             term.size = Some(now_size);
