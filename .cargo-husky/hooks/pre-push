@@ -6,5 +6,5 @@ if [ -n "${TERMINATOR_RELEASE_VALIDATED_TREE:-}" ] && \
     [ "$(git rev-parse 'HEAD^{tree}')" = "$TERMINATOR_RELEASE_VALIDATED_TREE" ]; then
     exit 0
 fi
-# Full set (build, both clippy passes, audit, deny) against the working tree.
+# Full set (both clippy passes, audit, deny) against the working tree.
 exec sh scripts/check.sh

@@ -155,10 +155,10 @@ from scratch.
 
 ## Quality checks
 
-Run `sh scripts/check.sh` for the async-boundary check, formatting, build,
-Clippy with warnings denied, `cargo audit`, and `cargo deny` (bans, licenses,
-sources). Clippy includes compiler checks, so the full sequence skips the
-separate `lint` pass. Run `sh scripts/check.sh test` for workspace tests. Individual checks
+Run `sh scripts/check.sh` for the async-boundary check, formatting, Clippy
+with warnings denied, `cargo audit`, and `cargo deny` (bans, licenses,
+sources). Clippy type-checks every target, so the full sequence skips the
+separate `lint` and `build` passes. Run `sh scripts/check.sh test` for workspace tests. Individual checks
 accept `fmt`, `lint`, `build`, `clippy`, `sarah`, `audit`, or `deny`. `sarah`
 enforces the file, function and folder limits in `sarah.toml` (install with
 `cargo install --git https://github.com/aiman2039/sarah --locked`); CI runs it on Linux. `windows-check`
@@ -175,7 +175,7 @@ development dependency is first built (for example,
 `cargo test -p terminator --no-run --locked`). The pre-commit hook runs
 `sh scripts/check.sh quick` (async-boundary, fmt, one clippy pass; no network)
 against the working tree; stage any fixes before committing. The pre-push hook
-runs the full `sh scripts/check.sh` (build, both clippy passes, audit, deny).
+runs the full `sh scripts/check.sh` (both clippy passes, audit, deny).
 Existing non-cargo-husky hooks are preserved. CI skips hook installation and runs
 all checks plus tests on native macOS, Linux, and Windows through the reusable
 CI workflow called by Release. Native `focus-editor-close` and `file-close`

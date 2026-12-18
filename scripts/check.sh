@@ -88,8 +88,8 @@ case "${1:-all}" in
         TERMINATOR_CLIPPY_ONE_PASS=1 sh "$0" clippy
         ;;
     all)
-        # Clippy includes compilation checks; keep `lint` as a standalone command.
-        for check in async-boundary fmt build clippy audit deny; do
+        # Clippy type-checks every target; keep `lint` and `build` as standalone commands.
+        for check in async-boundary fmt clippy audit deny; do
             sh "$0" "$check"
         done
         ;;
