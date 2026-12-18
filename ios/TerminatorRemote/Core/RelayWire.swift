@@ -84,7 +84,8 @@ enum DataFrame: Equatable {
         let body = Data(bytes[(1 + peerLength)...])
         switch bytes[0] {
         case 1:
-            guard peer == daemonPeer else { throw Failure.badFrame }
+            // From the daemon, `peer` is the target device or pairing session,
+            // not the daemon's own id (`docs/PHONE_RELAY.md`).
             return .data(peer: peer, body: body)
         case 2:
             guard body.count == 1, body[0] <= 1 else { throw Failure.badFrame }

@@ -29,6 +29,10 @@ inputs:
     description: R2 secret access key for kache
     required: false
     default: ''
+  cache-dir:
+    description: Local kache store path for the kache setup step
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -77,6 +81,7 @@ runs:
     - uses: ./.github/actions/kache
       with:
         manifest-key: release-${{ inputs.target }}
+        cache-dir: ${{ inputs.cache-dir }}
         s3-bucket: ${{ inputs.s3-bucket }}
         s3-endpoint: ${{ inputs.s3-endpoint }}
         s3-access-key-id: ${{ inputs.s3-access-key-id }}

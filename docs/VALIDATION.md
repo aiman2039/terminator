@@ -13,9 +13,8 @@
   enabled; Actions restricted to selected actions; SHA pinning is enforced by the pinned workflows and the repository setting was left off because the live release run used old unpinned refs;
   rulesets protect `master` (deletion, non-fast-forward, PR/code-owner review)
   and `v*` tags (deletion, non-fast-forward) with a repository-admin bypass;
-  `production-release` has required reviewers `aiman2039` with self-review
-  allowed and admins may bypass, and deployment policies for `master` and
-  `v*` tags. R2/Apple/Homebrew secret values were not moved because the API
+  `production-release` has no manual reviewers and deployment policies for
+  `master` and `v*` tags. R2/Apple/Homebrew secret values were not moved because the API
   cannot read existing secret values.
 - Local validation: Ruby YAML parse passed for all workflows and actions;
   `actionlint` passed for `windows-checks.yaml`, `security.yaml`,

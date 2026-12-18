@@ -12,6 +12,10 @@ inputs:
     description: Configure the R2 remote and start the daemon; false for container-only jobs
     required: false
     default: 'true'
+  cache-dir:
+    description: Local kache store path; use a path on the target/Dev Drive volume
+    required: false
+    default: ''
   s3-bucket:
     description: R2 bucket name
     required: false
@@ -45,6 +49,7 @@ runs:
         # the native MSVC toolchain there. Linux and macOS use the existing
         # compiler through the cc/CMake launchers.
         cache-c-cpp: ${{ runner.os != 'Windows' }}
+        cache-dir: ${{ inputs.cache-dir }}
         pr-comment: false
         job-summary: false
     - name: Configure kache remote

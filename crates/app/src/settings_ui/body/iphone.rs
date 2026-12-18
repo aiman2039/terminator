@@ -187,9 +187,16 @@ fn pairing_controls(
             if let Some(url) = url {
                 super::phone::qr(ui, url.expose());
             }
-            if ui.button("Cancel").clicked() {
-                action = Some(Control::Cancel);
-            }
+            ui.horizontal(|ui| {
+                if let Some(url) = url
+                    && ui.button("Copy link").clicked()
+                {
+                    ui.ctx().copy_text(url.expose().to_owned());
+                }
+                if ui.button("Cancel").clicked() {
+                    action = Some(Control::Cancel);
+                }
+            });
         }
         Pairing::Confirm { name, sas, .. } => {
             ui.label(egui::RichText::new(format!("Approve iPhone {name}? Code {sas}")).strong());

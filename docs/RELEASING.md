@@ -82,10 +82,10 @@ the Actions manual-run UI.
 The workflow runs only through this manual trigger. Branch pushes, tag pushes,
 and publishing a GitHub release do not start it. It accepts only the default
 branch or a release tag ref; other selected refs skip the release jobs. The
-`publish` and `ios-testflight` jobs use the `production-release` environment,
-and the repository's `master` branch and `v*` tags have rulesets. A repository
-admin can bypass the rulesets, approve the environment deployment, and push,
-merge, or release without a second reviewer.
+`publish` and `ios-testflight` jobs use the `production-release` environment
+without manual deployment reviewers; the repository's `master` branch and `v*`
+tags have rulesets. A repository admin can bypass the rulesets and push, merge,
+or release without a second reviewer.
 
 All builds use the resolved commit SHA. Version mismatches fail before building.
 A version that is already published also fails in `prepare`, before any build.

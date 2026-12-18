@@ -64,11 +64,16 @@ fn private_dir(path: &Path) -> io::Result<()> {
     builder.create(path)
 }
 
+#[cfg(unix)]
 fn private_options() -> OpenOptions {
     let mut options = OpenOptions::new();
-    #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options
+}
+
+#[cfg(not(unix))]
+fn private_options() -> OpenOptions {
+    OpenOptions::new()
 }
 
 /// Holds the spool lock; other hook helpers and the daemon wait.

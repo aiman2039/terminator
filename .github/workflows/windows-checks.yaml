@@ -75,6 +75,7 @@ jobs:
       - uses: ./.github/actions/kache
         with:
           manifest-key: windows-clippy
+          cache-dir: ${{ env.DEV_DRIVE }}/kache
           s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
           s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -150,6 +151,7 @@ jobs:
       - uses: ./.github/actions/kache
         with:
           manifest-key: windows-tests
+          cache-dir: ${{ env.DEV_DRIVE }}/kache
           s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
           s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}

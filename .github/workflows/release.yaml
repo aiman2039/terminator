@@ -299,6 +299,7 @@ jobs:
           target: x86_64-pc-windows-msvc
           rust-version: ${{ env.RUST_VERSION }}
           tag: ${{ needs.prepare.outputs.tag }}
+          cache-dir: ${{ runner.temp }}/kache
           s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
           s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}

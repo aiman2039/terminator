@@ -36,7 +36,7 @@ struct PairView: View {
     private var startSection: some View {
         Group {
             Section {
-                Text("On the computer, open Settings → Notifications → Phone and click Pair iPhone.")
+                Text("On the computer, open Settings → Notifications → iPhone app and click Pair iPhone.")
                 Button("Scan QR code") { scanning = true }
                     .disabled(!QRScannerView.isAvailable)
                 if !QRScannerView.isAvailable {

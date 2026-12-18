@@ -37,8 +37,12 @@ struct DataFrameTests {
         #expect(try DataFrame.decode(Data([2]) + Data(repeating: 0, count: 16) + Data([0])) == .peerState(online: false))
     }
 
-    @Test func refusesFramesFromAnotherPeerThanTheDaemon() {
-        #expect(throws: DataFrame.Failure.badFrame) { try DataFrame.decode(Data([1]) + Data(repeating: 1, count: 16) + Data([7])) }
+    @Test func acceptsDaemonDataAddressedToThisDevice() throws {
+        let target = Data(repeating: 1, count: 16)
+        #expect(try DataFrame.decode(Data([1]) + target + Data([7])) == .data(peer: target, body: Data([7])))
+    }
+
+    @Test func refusesPeerStateForAnotherPeerThanTheDaemon() {
         #expect(throws: DataFrame.Failure.badFrame) { try DataFrame.decode(Data([2]) + Data(repeating: 1, count: 16) + Data([1])) }
     }
 
