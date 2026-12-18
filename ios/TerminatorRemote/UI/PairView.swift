@@ -76,9 +76,9 @@ struct PairView: View {
                     Text("\(code.prefix(3)) \(code.suffix(3))")
                         .font(.system(size: 44, weight: .semibold, design: .monospaced))
                         .accessibilityLabel(code.map(String.init).joined(separator: " "))
-                    Text("Approve on your computer")
+                    Text("Enter this code on your computer")
                         .font(.headline)
-                    Text("Make sure the computer shows the same code.")
+                    Text("Type it in Terminator to approve this iPhone.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

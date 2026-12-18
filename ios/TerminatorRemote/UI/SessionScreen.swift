@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// One session full screen: its terminal, or its agent chat. Each open asks
 /// for Face ID (a fresh signature bound to this connection).
@@ -8,6 +9,8 @@ struct SessionScreen: View {
         case terminal = "Terminal"
         var id: String { rawValue }
     }
+
+    private static let terminalBackground = Color(red: 0.043, green: 0.063, blue: 0.09)
 
     @ObservedObject var host: HostClient
     let opened: OpenedScreen
@@ -24,24 +27,60 @@ struct SessionScreen: View {
         _pane = State(initialValue: opened.session.chat ? .chat : .terminal)
     }
 
+    private var terminalPane: Bool { pane == .terminal }
+
     var body: some View {
         NavigationStack {
-            content
-                .navigationTitle(opened.session.label)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") { close() }
+            VStack(spacing: 0) {
+                if opened.session.chat {
+                    Picker("View", selection: $pane) {
+                        ForEach(Pane.allCases) { Text($0.rawValue).tag($0) }
                     }
-                    if opened.session.chat {
-                        ToolbarItem(placement: .principal) {
-                            Picker("View", selection: $pane) {
-                                ForEach(Pane.allCases) { Text($0.rawValue).tag($0) }
-                            }
-                            .pickerStyle(.segmented)
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(terminalPane ? Self.terminalBackground : Color(uiColor: .systemGroupedBackground))
+                    .colorScheme(terminalPane ? .dark : .light)
+                }
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background(terminalPane ? Self.terminalBackground : Color(uiColor: .systemGroupedBackground))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { close() } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 17, weight: .semibold))
+                    }
+                    .accessibilityLabel("Close")
+                }
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 1) {
+                        Text(opened.session.label)
+                            .font(.headline)
+                            .lineLimit(1)
+                        if !opened.session.project.isEmpty {
+                            Text(opened.session.project)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
                     }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    StatusPill(
+                        text: fullControl ? "Full control" : "View only",
+                        color: fullControl ? .green : .gray
+                    )
+                }
+            }
+            .toolbarBackground(
+                terminalPane ? Self.terminalBackground : Color(uiColor: .systemBackground),
+                for: .navigationBar
+            )
+            .toolbarColorScheme(terminalPane ? .dark : .light, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
         }
         .task(id: pane) { await ensureOpen(take: false) }
     }
@@ -49,25 +88,43 @@ struct SessionScreen: View {
     @ViewBuilder private var content: some View {
         if let error {
             VStack(spacing: 12) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.title2)
+                    .foregroundStyle(.orange)
                 Text(error).multilineTextAlignment(.center)
-                if error == TermErrorText.text("busy") {
+                if error == TermErrorText.text("busy") && fullControl {
                     Button("Take control") { Task { await ensureOpen(take: true) } }
                         .buttonStyle(.borderedProminent)
                 }
                 Button("Try again") { Task { await ensureOpen(take: false) } }
+                    .buttonStyle(.bordered)
             }
             .padding()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(uiColor: .systemGroupedBackground))
         } else if pane == .chat, let chat {
             ChatView(model: chat, host: host, canSend: canControl)
         } else if pane == .terminal, let terminal {
-            TerminalScreen(model: terminal, takeControl: { Task { await reopenControl() } })
+            TerminalScreen(
+                model: terminal,
+                canTakeControl: fullControl,
+                takeControl: { Task { await reopenControl() } }
+            )
         } else {
             ProgressView("Waiting for Face ID…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(uiColor: .systemGroupedBackground))
         }
     }
 
+    /// The computer allows this iPhone to control (scope is Full control).
     private var canControl: Bool {
         opened.control && host.hostsInfo?.canControl == true
+    }
+
+    /// This session can send input: control allowed and not a view-only editor.
+    private var fullControl: Bool {
+        canControl && !opened.session.viewOnly
     }
 
     private func ensureOpen(take: Bool) async {

@@ -17,6 +17,8 @@ pub(crate) struct RelayPairing {
     url: Option<Secret>,
     status: Option<Status>,
     asked: Option<Instant>,
+    /// The 6-digit code the user typed from the iPhone during pairing.
+    pub(crate) approve_code: String,
 }
 
 impl RelayPairing {
@@ -26,6 +28,9 @@ impl RelayPairing {
         }
         if !matches!(reply.status.pairing, Pairing::Waiting { .. }) {
             self.url = None;
+        }
+        if !matches!(reply.status.pairing, Pairing::Confirm { .. }) {
+            self.approve_code.clear();
         }
         self.status = Some(reply.status);
     }
@@ -117,15 +122,25 @@ impl App {
             .unwrap_or_default();
         let url = self.phone_pairing.relay.url.clone();
         let enabled = self.state.settings.remote_relay.enabled;
+        let mut code = self.phone_pairing.relay.approve_code.clone();
         let mut action = None;
         settings_row(SettingsRowInput {
             ui,
             label: "Pair iPhone",
-            description: "Scan the code with the Terminator iPhone app. Approve only when both show the same code.",
+            description: "Scan the code with the Terminator iPhone app. Enter the code the iPhone shows to approve.",
             add_control: |ui| {
-                action = pairing_controls(ui, &pairing, url.as_ref(), enabled);
+                action = pairing_controls(
+                    ui,
+                    &pairing,
+                    PairingControls {
+                        url: url.as_ref(),
+                        enabled,
+                        code: &mut code,
+                    },
+                );
             },
         });
+        self.phone_pairing.relay.approve_code = code;
         if let Some(control) = action {
             self.relay_control(control);
         }
@@ -171,13 +186,19 @@ impl App {
     }
 }
 
+struct PairingControls<'a> {
+    url: Option<&'a Secret>,
+    enabled: bool,
+    code: &'a mut String,
+}
+
 /// The pairing state and its buttons; returns the clicked request.
 fn pairing_controls(
     ui: &mut egui::Ui,
     pairing: &Pairing,
-    url: Option<&Secret>,
-    enabled: bool,
+    state: PairingControls<'_>,
 ) -> Option<Control> {
+    let PairingControls { url, enabled, code } = state;
     let mut action = None;
     let left = |expires: u64| expires.saturating_sub(now());
     match pairing {
@@ -199,9 +220,29 @@ fn pairing_controls(
             });
         }
         Pairing::Confirm { name, sas, .. } => {
-            ui.label(egui::RichText::new(format!("Approve iPhone {name}? Code {sas}")).strong());
+            ui.label(egui::RichText::new(format!("Approve iPhone {name}?")).strong());
+            ui.label("Enter the 6-digit code shown on the iPhone.");
+            let response = ui.add(
+                appearance::singleline(code)
+                    .hint_text("123456")
+                    .desired_width(100.0),
+            );
+            if response.changed() {
+                code.retain(|c| c.is_ascii_digit());
+                code.truncate(6);
+            }
+            let matches = code == sas;
+            if !code.is_empty() && !matches {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    "The code does not match the iPhone.",
+                );
+            }
             ui.horizontal(|ui| {
-                if ui.button("Approve").clicked() {
+                if ui
+                    .add_enabled(matches, egui::Button::new("Approve"))
+                    .clicked()
+                {
                     action = Some(Control::Approve { code: sas.clone() });
                 }
                 if ui.button("Cancel").clicked() {

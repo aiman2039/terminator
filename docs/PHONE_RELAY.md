@@ -237,10 +237,11 @@ always works.
    Noise handshake, checks the daemon `pub` against `fp`.
 3. Phone message 3 payload adds `"name":DEVICE_NAME,"mac":HMAC(S, ctx("pair",room_id,h))`.
    The `mac` binds the session to the QR secret: a relay in the middle cannot pass it.
-4. Both show `sas = (u32 from SHA-256(ctx("sas",room_id,h))[0..4]) mod 1_000_000`, 6 digits.
-5. Desktop shows "Approve iPhone NAME? Code 123456". Only an explicit Approve adds the
-   device: daemon sends a new signed device list, closes the pairing slot, sends the push
-   key to the phone. Cancel or 10 minutes closes the slot.
+4. Phone shows `sas = (u32 from SHA-256(ctx("sas",room_id,h))[0..4]) mod 1_000_000`, 6 digits.
+5. Desktop shows "Approve iPhone NAME?" with a code field. The user types the code shown on
+   the phone; only a matching code and an explicit Approve adds the device: daemon sends a
+   new signed device list, closes the pairing slot, sends the push key to the phone. Cancel
+   or 10 minutes closes the slot.
 
 Revoke on the desktop sends a new device list without that device.
 

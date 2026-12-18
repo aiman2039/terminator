@@ -1,7 +1,8 @@
 import SwiftUI
+import UIKit
 
-/// The Terminals tab: a computer switcher, then that computer's sessions.
-struct TerminalsView: View {
+/// The Projects tab: a computer switcher, then that computer's projects.
+struct ProjectsView: View {
     @EnvironmentObject private var hosts: HostsModel
 
     var body: some View {
@@ -11,19 +12,7 @@ struct TerminalsView: View {
                     if let block = host.pairing.blocked {
                         BlockedView(host: host, block: block)
                     } else {
-                        SessionsView(host: host).id(host.id)
-                    }
-                }
-            }
-            .toolbar {
-                if hosts.hosts.count > 1 {
-                    ToolbarItem(placement: .principal) {
-                        Picker("Computer", selection: $hosts.selected) {
-                            ForEach(hosts.hosts) { host in
-                                Text(host.name).tag(Optional(host.id))
-                            }
-                        }
-                        .pickerStyle(.menu)
+                        ProjectListView(host: host).id(host.id)
                     }
                 }
             }
@@ -31,54 +20,110 @@ struct TerminalsView: View {
     }
 }
 
-/// Projects and sessions of one computer (`hosts_info`).
-struct SessionsView: View {
+/// Projects of one computer, from `hosts_info`.
+private struct ProjectListView: View {
     @ObservedObject var host: HostClient
+    @EnvironmentObject private var hosts: HostsModel
     @State private var error: String?
-    @State private var creating = false
-    @State private var opened: OpenedScreen?
+    @State private var showSettings = false
 
     var body: some View {
-        List {
-            StatusRow(status: host.status, name: host.name, reconnect: { host.connect() })
-            if host.relayOutdated {
-                Label(RemoteError.updateRelayText, systemImage: "arrow.up.circle")
-                    .foregroundStyle(.orange)
-            }
-            if !host.terminalAccess {
-                Text("Terminal access is off. Turn on Settings → iPhone → Allow terminal access on the computer, and give this iPhone View or Full control.")
-                    .foregroundStyle(.secondary)
-            } else if let info = host.hostsInfo {
-                ForEach(info.projects) { project in
-                    Section(project.name) {
-                        ForEach(info.sessions.filter { $0.project == project.id && $0.live }) { session in
-                            Button { open(session, control: info.canControl) } label: { SessionRow(session: session) }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                StatusRow(status: host.status, name: host.name, reconnect: { host.connect() })
+                if host.relayOutdated {
+                    Label(RemoteError.updateRelayText, systemImage: "arrow.up.circle")
+                        .foregroundStyle(.orange)
+                        .font(.footnote)
+                }
+                if !host.terminalAccess {
+                    accessOffCard
+                } else if let info = host.hostsInfo {
+                    if host.status == .online {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(host.status == .online ? Color.green : Color.orange)
+                                .frame(width: 8, height: 8)
+                            Text(host.name)
+                            Text("·")
+                            Text(host.status == .online ? "Online" : "Connecting")
+                            Spacer()
+                            Text("\(info.projects.count) project\(info.projects.count == 1 ? "" : "s")")
                         }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
                     }
+                    ForEach(info.projects) { project in
+                        NavigationLink {
+                            ProjectScreen(host: host, project: project)
+                        } label: {
+                            ProjectCard(project: project, sessions: info.sessions.filter { $0.project == project.id && $0.live })
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if info.projects.isEmpty {
+                        emptyCard("No projects on this computer.")
+                    }
+                } else if error == nil {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("Loading projects…").foregroundStyle(.secondary)
+                    }
+                    .font(.footnote)
+                    .padding(.horizontal, 4)
+                }
+                if let error {
+                    Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal, 4)
                 }
             }
-            if let error {
-                Text(error).foregroundStyle(.red)
-            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
         }
-        .navigationTitle(host.name)
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle("Projects")
         .refreshable { await load() }
         .task(id: host.status) { if host.status == .online { await load() } }
+        .task(id: host.terminalAccess) { if host.status == .online { await load() } }
         .toolbar {
-            if host.hostsInfo?.canControl == true {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { creating = true } label: { Image(systemName: "plus") }
-                        .accessibilityLabel("New terminal")
+            if hosts.hosts.count > 1 {
+                ToolbarItem(placement: .principal) {
+                    Picker("Computer", selection: $hosts.selected) {
+                        ForEach(hosts.hosts) { host in
+                            Text(host.name).tag(Optional(host.id))
+                        }
+                    }
+                    .pickerStyle(.menu)
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                    .accessibilityLabel("Settings")
+            }
         }
-        .sheet(isPresented: $creating) {
-            NewTerminalSheet(host: host)
+        .sheet(isPresented: $showSettings) { SettingsView() }
+    }
+
+    private var accessOffCard: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label("Terminal access is off", systemImage: "lock")
+                .font(.subheadline.weight(.semibold))
+            Text("Turn on Settings → Notifications → iPhone app → Allow terminal access on the computer, and give this iPhone View or Full control.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
-        .fullScreenCover(item: $opened) { screen in
-            SessionScreen(host: host, opened: screen)
-        }
-        .onChange(of: host.createdSession) { _, created in openCreated(created) }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func emptyCard(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func load() async {
@@ -90,15 +135,310 @@ struct SessionsView: View {
             self.error = RemoteError.describe(error)
         }
     }
+}
 
-    private func open(_ session: SessionInfo, control: Bool) {
-        opened = OpenedScreen(session: session, control: control)
+/// One project card on the Projects tab.
+private struct ProjectCard: View {
+    let project: ProjectInfo
+    let sessions: [SessionInfo]
+
+    private var waiting: Int {
+        sessions.filter { session in
+            guard let state = session.agentState else { return false }
+            return state.contains("waiting")
+        }.count
     }
 
-    private func openCreated(_ id: String?) {
-        guard let id, let session = host.hostsInfo?.sessions.first(where: { $0.id == id }) else { return }
+    private var active: Int { max(0, sessions.count - waiting) }
+
+    var body: some View {
+        HStack(spacing: 11) {
+            ProjectIcon(name: project.name)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(project.name)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(sessions.isEmpty ? "No open terminals" : "\(sessions.count) open terminal\(sessions.count == 1 ? "" : "s")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if !sessions.isEmpty {
+                    HStack(spacing: 6) {
+                        if waiting > 0 {
+                            StatusPill(text: "\(waiting) waiting", color: .orange)
+                        }
+                        if active > 0 {
+                            StatusPill(text: "\(active) running", color: .green)
+                        }
+                    }
+                }
+            }
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(12)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 15))
+        .overlay(
+            RoundedRectangle(cornerRadius: 15)
+                .strokeBorder(Color.primary.opacity(0.06))
+        )
+    }
+}
+
+/// A stable colored square with the project's first letter.
+private struct ProjectIcon: View {
+    let name: String
+
+    private static let colors: [Color] = [
+        Color(red: 0.06, green: 0.09, blue: 0.16),
+        Color(red: 0.15, green: 0.39, blue: 0.92),
+        Color(red: 0.49, green: 0.23, blue: 0.93),
+        Color(red: 0.05, green: 0.46, blue: 0.43),
+        Color(red: 0.86, green: 0.30, blue: 0.30),
+        Color(red: 0.75, green: 0.45, blue: 0.08),
+    ]
+
+    private var color: Color {
+        let sum = name.unicodeScalars.reduce(0) { $0 + Int($1.value) }
+        return Self.colors[abs(sum) % Self.colors.count]
+    }
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 10)
+            .fill(color)
+            .frame(width: 36, height: 36)
+            .overlay(
+                Text(String(name.first ?? "?").uppercased())
+                    .font(.system(size: 15, weight: .heavy))
+                    .foregroundStyle(.white)
+            )
+    }
+}
+
+/// All open terminals of one project, plus the New Terminal action.
+private struct ProjectScreen: View {
+    @ObservedObject var host: HostClient
+    let project: ProjectInfo
+    @State private var opened: OpenedScreen?
+    @State private var creating = false
+    @State private var createError: String?
+    @State private var loadError: String?
+
+    private var info: HostsInfo? { host.hostsInfo }
+    private var canControl: Bool { info?.canControl == true }
+    private var sessions: [SessionInfo] {
+        info?.sessions.filter { $0.project == project.id && $0.live } ?? []
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                if !host.terminalAccess {
+                    infoCard("Terminal access is off. Turn it on in Terminator on the computer.", icon: "lock")
+                } else {
+                    if canControl {
+                        Button { create() } label: {
+                            HStack(spacing: 7) {
+                                if creating {
+                                    ProgressView().tint(.white)
+                                } else {
+                                    Image(systemName: "plus.circle.fill")
+                                }
+                                Text(creating ? "Creating…" : "New Terminal")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 13))
+                            .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(creating)
+                        Text("Creates a new shell in \(project.name) and opens it")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    } else {
+                        infoCard("View only. Turn on Full control for this iPhone on the computer to create terminals.", icon: "eye")
+                    }
+                    if let createError {
+                        Text(createError).font(.footnote).foregroundStyle(.red)
+                    }
+                    HStack {
+                        Text("OPEN TERMINALS")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                            .tracking(0.7)
+                        Spacer()
+                        if !sessions.isEmpty {
+                            Text("\(sessions.count)").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                    .padding(.top, 8)
+
+                    if sessions.isEmpty {
+                        if let loadError {
+                            infoCard(loadError, icon: "exclamationmark.triangle")
+                        } else {
+                            infoCard("No open terminals in this project.", icon: "terminal")
+                        }
+                    } else {
+                        ForEach(sessions) { session in
+                            Button { open(session) } label: {
+                                SessionCard(session: session)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle(project.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await load() }
+        .task { await load() }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                StatusPill(text: canControl ? "Full control" : "View only", color: canControl ? .green : .gray)
+            }
+        }
+        .fullScreenCover(item: $opened) { screen in
+            SessionScreen(host: host, opened: screen)
+        }
+        .onChange(of: host.createdSession) { _, _ in openCreated() }
+        .onChange(of: host.hostsInfo) { _, _ in openCreated() }
+    }
+
+    private func infoCard(_ text: String, icon: String) -> some View {
+        Label(text, systemImage: icon)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func load() async {
+        guard host.terminalAccess else { return }
+        do {
+            try await host.loadHosts()
+            loadError = nil
+        } catch {
+            loadError = RemoteError.describe(error)
+        }
+    }
+
+    private func open(_ session: SessionInfo) {
+        opened = OpenedScreen(session: session, control: canControl)
+    }
+
+    private func create() {
+        guard !creating else { return }
+        creating = true
+        createError = nil
+        Task {
+            do {
+                try await host.createTerminal(project: project.id)
+            } catch {
+                createError = RemoteError.describe(error)
+            }
+            creating = false
+        }
+    }
+
+    private func openCreated() {
+        guard let id = host.createdSession,
+              let session = host.hostsInfo?.sessions.first(where: { $0.id == id }) else { return }
         host.createdSession = nil
-        open(session, control: true)
+        open(session)
+    }
+}
+
+/// One session card in the project screen.
+private struct SessionCard: View {
+    let session: SessionInfo
+
+    private var kindIcon: String {
+        session.kind == "agent" ? "sparkles" : session.kind == "editor" ? "doc.text" : "terminal"
+    }
+
+    private var kindColor: Color {
+        session.kind == "agent" ? .orange : session.kind == "editor" ? .gray : .blue
+    }
+
+    private var kindLabel: String {
+        if session.kind == "agent" {
+            return AgentName.display(session.agent ?? "agent")
+        }
+        return session.kind == "editor" ? "Editor" : "Shell"
+    }
+
+    private var stateLabel: String? {
+        session.agentState?.replacingOccurrences(of: "_", with: " ")
+    }
+
+    private var waiting: Bool {
+        stateLabel?.contains("waiting") == true
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            RoundedRectangle(cornerRadius: 9)
+                .fill(kindColor.opacity(0.15))
+                .frame(width: 32, height: 32)
+                .overlay(
+                    Image(systemName: kindIcon)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(kindColor)
+                )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(session.label)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(kindLabel)
+                    if let stateLabel {
+                        Text("·")
+                        Text(stateLabel)
+                    }
+                    if session.desktopAttached {
+                        Text("·")
+                        Image(systemName: "desktopcomputer")
+                    }
+                    if let controller = session.controller {
+                        Text("·")
+                        Label(controller, systemImage: "iphone")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if session.viewOnly {
+                StatusPill(text: "View only", color: .gray)
+            } else if waiting {
+                StatusPill(text: "Needs input", color: .orange)
+            } else {
+                StatusPill(text: "live", color: .green)
+            }
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(11)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(Color.primary.opacity(0.06))
+        )
     }
 }
 
@@ -110,60 +450,17 @@ struct OpenedScreen: Identifiable {
     var id: String { session.id }
 }
 
-private struct SessionRow: View {
-    let session: SessionInfo
+/// A compact status pill used in lists and navigation bars.
+struct StatusPill: View {
+    let text: String
+    var color: Color = .green
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Image(systemName: session.kind == "agent" ? "sparkles" : session.kind == "editor" ? "doc.text" : "terminal")
-                Text(session.label).lineLimit(1)
-                Spacer()
-                if let controller = session.controller {
-                    Label(controller, systemImage: "iphone").font(.caption).labelStyle(.titleAndIcon)
-                }
-            }
-            HStack(spacing: 6) {
-                if let agent = session.agent { Text(AgentName.display(agent)) }
-                if let state = session.agentState { Text(state.replacingOccurrences(of: "_", with: " ")) }
-                Text("\(session.cols)×\(session.rows)")
-                if session.desktopAttached { Image(systemName: "desktopcomputer") }
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-    }
-}
-
-/// New terminal in a project (Full control). A local shell only.
-private struct NewTerminalSheet: View {
-    @ObservedObject var host: HostClient
-    @Environment(\.dismiss) private var dismiss
-    @State private var error: String?
-
-    var body: some View {
-        NavigationStack {
-            List {
-                ForEach(host.hostsInfo?.projects.filter { !$0.remote } ?? []) { project in
-                    Button(project.name) { create(project) }
-                }
-                if let error { Text(error).foregroundStyle(.red) }
-            }
-            .navigationTitle("New terminal")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            }
-        }
-    }
-
-    private func create(_ project: ProjectInfo) {
-        Task {
-            do {
-                try await host.createTerminal(project: project.id)
-                dismiss()
-            } catch {
-                self.error = RemoteError.describe(error)
-            }
-        }
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(color.opacity(0.16), in: Capsule())
     }
 }
