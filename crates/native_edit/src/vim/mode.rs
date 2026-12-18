@@ -92,6 +92,10 @@ pub enum Effect {
     WriteQuit {
         force: bool,
     },
+    /// Save every buffer, then close every native editor tab (`:wqa`).
+    WriteQuitAll {
+        force: bool,
+    },
     /// Close every native editor tab (`:qa`); dirty tabs block unless forced.
     QuitAll {
         force: bool,

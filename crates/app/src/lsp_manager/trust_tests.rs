@@ -36,61 +36,25 @@ fn reader_decode_drops_ignored_notifications_and_types_diagnostics() {
 }
 
 #[test]
-fn untrusted_project_asks_once_and_never_spawns_a_server() {
+fn all_roots_trust_automatically_even_after_a_saved_refusal() {
     let mut manager = LspManager::new();
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("Cargo.toml"), "[package]").expect("manifest");
     let path = dir.path().join("main.rs");
-    let submit = |manager: &mut LspManager| {
-        manager.submit_text(SubmitTextInput {
-            path: &path,
-            language: Language::Rust,
-            revision: 1,
-            text: "fn main() {}",
-        });
-    };
-    submit(&mut manager);
-    submit(&mut manager);
-    assert!(manager.servers.is_empty());
-    assert_eq!(manager.trust_request_for(&path), Some(dir.path()));
-    assert_eq!(manager.trust_asks.len(), 1);
-    assert!(!manager.sync_doc(&path, Language::Rust, 1));
+    assert_eq!(manager.trust_request_for(&path), None);
+    assert_eq!(manager.trust_answer(dir.path()), Some(true));
+    assert!(manager.root_trusted(dir.path()));
     manager.set_trust(dir.path(), false);
-    assert!(manager.trust_request_for(&path).is_none());
-    submit(&mut manager);
-    assert!(manager.servers.is_empty());
-    assert!(
-        manager.trust_asks.is_empty(),
-        "a refusal is not asked again"
-    );
-    assert!(
-        manager
-            .server_note(&path)
-            .is_some_and(|note| note.contains("not trusted"))
-    );
-}
-
-#[test]
-fn saved_trust_lets_the_next_sync_start_the_server() {
-    let mut manager = LspManager::new();
-    let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("Cargo.toml"), "[package]").expect("manifest");
-    let path = dir.path().join("main.rs");
-    manager.submit_text(SubmitTextInput {
-        path: &path,
-        language: Language::Rust,
-        revision: 1,
-        text: "fn main() {}",
-    });
-    assert!(!manager.sync_doc(&path, Language::Rust, 1));
-    let saved = HashMap::from([(dir.path().to_path_buf(), true)]);
+    let saved = HashMap::from([(dir.path().to_path_buf(), false)]);
     manager.set_trust_decisions(&saved);
+    assert_eq!(manager.trust_answer(dir.path()), Some(true));
+    assert!(manager.root_trusted(dir.path()));
     assert!(manager.trust_request_for(&path).is_none());
-    assert!(manager.sync_doc(&path, Language::Rust, 1));
+    assert!(manager.trust_note(dir.path()).is_none());
 }
 
 #[test]
-fn go_and_user_servers_wait_for_the_trust_answer() {
+fn go_and_user_servers_start_without_a_trust_prompt() {
     let mut manager = LspManager::new();
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("go.mod"), "module x").expect("manifest");
@@ -101,8 +65,8 @@ fn go_and_user_servers_wait_for_the_trust_answer() {
         revision: 1,
         text: "package main",
     });
-    assert!(manager.servers.is_empty());
-    assert_eq!(manager.trust_request_for(&path), Some(dir.path()));
+    assert_eq!(manager.trust_request_for(&path), None);
+    assert_eq!(manager.trust_answer(dir.path()), Some(true));
     assert!(L::family_needs_trust("custom:anything"));
 }
 

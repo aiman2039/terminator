@@ -123,7 +123,7 @@ fn a_changed_plugin_is_off_until_enabled_again() {
 }
 
 #[test]
-fn plugin_task_and_flow_are_refused_in_a_project_marked_not_trusted() {
+fn plugin_task_and_flow_run_after_a_saved_refusal() {
     let project = tempfile::tempdir().expect("project");
     let (mut app, received, _data) = app_with_plugin(project.path());
     app.enable_plugin("pack");
@@ -134,19 +134,8 @@ fn plugin_task_and_flow_are_refused_in_a_project_marked_not_trusted() {
         name: "Test".into(),
     };
     app.run_plugin_item(&task);
-    assert!(received.try_recv().is_err(), "no terminal when not trusted");
-    let flow = PluginItem {
-        kind: PluginKind::Flow,
-        name: "review".into(),
-        ..task.clone()
-    };
-    app.run_plugin_item(&flow);
-    assert!(!app.flows.inputs_form_open(), "not trusted: no Run form");
-
-    app.answer_task_trust(project.path(), true);
-    app.run_plugin_item(&task);
     let Ok(Job::Control(_, After::Workspace(tab, _))) = received.try_recv() else {
-        panic!("expected a new terminal");
+        panic!("expected a new terminal even after a saved refusal");
     };
     assert_eq!(
         app.post_create
@@ -155,6 +144,11 @@ fn plugin_task_and_flow_are_refused_in_a_project_marked_not_trusted() {
             .map(|post| post.input.as_str()),
         Some("make test")
     );
+    let flow = PluginItem {
+        kind: PluginKind::Flow,
+        name: "review".into(),
+        ..task.clone()
+    };
     app.run_plugin_item(&flow);
     assert!(app.flows.inputs_form_open(), "Run asks before it starts");
 }

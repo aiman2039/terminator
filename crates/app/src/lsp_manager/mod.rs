@@ -346,12 +346,6 @@ pub struct LspManager {
     /// Settings → Languages server executables by language id.
     /// Empty values fall back to the default candidates on `PATH`.
     overrides: std::collections::BTreeMap<String, String>,
-    /// Saved trust answers per project root (see `trust.rs`).
-    trust: HashMap<PathBuf, bool>,
-    /// Roots waiting for a trust answer, oldest first.
-    trust_asks: Vec<PathBuf>,
-    /// Test-only bypass of the trust gate (always false in the app).
-    trust_all: bool,
 }
 
 impl LspManager {
@@ -402,9 +396,6 @@ impl LspManager {
             pump_rx,
             services: None,
             overrides: std::collections::BTreeMap::new(),
-            trust: HashMap::new(),
-            trust_asks: Vec::new(),
-            trust_all: false,
         }
     }
 
@@ -413,6 +404,12 @@ impl LspManager {
     /// channels, so sync from the GUI thread needs no Tokio runtime.
     pub fn set_services(&mut self, services: Services) {
         self.services = Some(services);
+    }
+
+    /// Whether a live server process is running for `language` (family id).
+    #[must_use]
+    pub fn is_language_running(&self, language: &str) -> bool {
+        self.servers.keys().any(|key| key.language == language)
     }
 
     /// Route up to [`POLL_BUDGET`] pump events: diagnostics, answers, and

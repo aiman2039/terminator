@@ -229,7 +229,7 @@ fn regex_search_star_hash_and_question_mark() {
     // `n` keeps the backward direction of `?`.
     keys(&mut eng, &mut doc, "0n");
     assert_eq!(eng.cursor(), at(0, 5));
-    keys(&mut eng, &mut doc, "gg*");
+    keys(&mut eng, &mut doc, "gg0*");
     assert_eq!(eng.cursor(), at(0, 0));
     let (mut eng, mut doc) = engine("ab x ab abc\n");
     keys(&mut eng, &mut doc, "*");

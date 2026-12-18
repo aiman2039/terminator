@@ -135,6 +135,7 @@ enum Incoming {
 
 /// The thread that owns stdout, so a slow link never stops the reading.
 struct Writer {
+    events: mpsc::Sender<Incoming>,
     tx: mpsc::Sender<Vec<Framed<HostMessage>>>,
     thread: thread::JoinHandle<()>,
     /// A batch is on its way; frames wait until it is sent.
@@ -143,6 +144,7 @@ struct Writer {
 
 impl Writer {
     fn spawn(events: mpsc::Sender<Incoming>) -> Self {
+        let thread_events = events.clone();
         let (tx, rx) = mpsc::channel::<Vec<Framed<HostMessage>>>();
         let thread = thread::spawn(move || {
             let mut out = BufWriter::new(io::stdout());
@@ -154,13 +156,14 @@ impl Writer {
                     .map_err(|e| e.to_string());
                 let failed = result.is_err();
                 // The loop may be gone already (shutting down): keep writing.
-                let _ = events.send(Incoming::Written(result));
+                let _ = thread_events.send(Incoming::Written(result));
                 if failed {
                     return;
                 }
             }
         });
         Self {
+            events,
             tx,
             thread,
             busy: false,
@@ -184,7 +187,7 @@ impl Writer {
 /// sent to the client as [`HostMessage::Error`] when stdout still works.
 pub fn run(options: &Options, version: &str) -> Result<(), BridgeError> {
     let (tx, rx) = mpsc::channel();
-    let mut writer = Writer::spawn(tx.clone());
+    let mut writer = Writer::spawn(tx);
     let target = resolve(options);
     let (display, wayland_display) = match &target {
         Ok(t) => (t.display.clone(), t.wayland_display.clone()),
@@ -197,7 +200,7 @@ pub fn run(options: &Options, version: &str) -> Result<(), BridgeError> {
         wayland_display,
         capabilities: Vec::new(),
     })]);
-    let result = target.and_then(|target| serve(target, &mut writer, tx, &rx, version));
+    let result = target.and_then(|target| serve(target, &mut writer, &rx, version));
     if let Err(error) = &result {
         writer.send(vec![Framed::new(HostMessage::Error {
             kind: error.kind(),
@@ -212,12 +215,11 @@ pub fn run(options: &Options, version: &str) -> Result<(), BridgeError> {
 fn serve(
     target: Target,
     writer: &mut Writer,
-    tx: mpsc::Sender<Incoming>,
     rx: &mpsc::Receiver<Incoming>,
     version: &str,
 ) -> Result<(), BridgeError> {
-    spawn_stdin(tx.clone());
-    let serializer = connect_wprsd(&target.socket, tx)?;
+    spawn_stdin(writer.events.clone());
+    let serializer = connect_wprsd(&target.socket, writer.events.clone())?;
     let wprs = serializer.writer();
     wprs.send(SendType::Object(Event::WprsClientConnect));
     wprs.send(SendType::Object(input::output()));

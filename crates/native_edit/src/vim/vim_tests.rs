@@ -457,10 +457,9 @@ pub(super) mod tests {
         assert_eq!(ex("x!"), vec![Effect::WriteQuit { force: true }]);
         assert_eq!(ex("qa"), vec![Effect::QuitAll { force: false }]);
         assert_eq!(ex("qa!"), vec![Effect::QuitAll { force: true }]);
-        assert_eq!(
-            ex("wqa"),
-            vec![Effect::Message("E492: Not an editor command: wqa".into())]
-        );
+        assert_eq!(ex("wqa"), vec![Effect::WriteQuitAll { force: false }]);
+        assert_eq!(ex("wqa!"), vec![Effect::WriteQuitAll { force: true }]);
+        assert_eq!(ex("xa"), vec![Effect::WriteQuitAll { force: false }]);
         assert_eq!(ex("wa"), vec![Effect::SaveAll]);
         assert_eq!(ex("bn"), vec![Effect::CycleTab { forward: true }]);
         assert_eq!(ex("bp"), vec![Effect::CycleTab { forward: false }]);
@@ -492,6 +491,21 @@ pub(super) mod tests {
         assert_eq!(eng.cursor().line, 0);
         keys(&mut eng, &mut doc, "2G");
         assert_eq!(eng.cursor().line, 1);
+    }
+
+    #[test]
+    fn goto_line_keeps_the_column() {
+        let (mut eng, mut doc) = engine("abcd\nefgh\nijkl\n");
+        keys(&mut eng, &mut doc, "ll");
+        assert_eq!(eng.cursor(), Cursor { line: 0, col: 2 });
+        keys(&mut eng, &mut doc, "G");
+        assert_eq!(eng.cursor(), Cursor { line: 2, col: 2 });
+        keys(&mut eng, &mut doc, "gg");
+        assert_eq!(eng.cursor(), Cursor { line: 0, col: 2 });
+        keys(&mut eng, &mut doc, "3G");
+        assert_eq!(eng.cursor(), Cursor { line: 2, col: 2 });
+        keys(&mut eng, &mut doc, "2G");
+        assert_eq!(eng.cursor(), Cursor { line: 1, col: 2 });
     }
 
     #[test]

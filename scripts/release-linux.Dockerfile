@@ -14,6 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1-mesa-dev libgl1-mesa-dri libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
     libasound2-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 openbox \
     curl ca-certificates git openssh-client unzip file procps lsof zsh fish mold \
+    cmake libclang-dev \
     xdg-desktop-portal xdg-desktop-portal-gtk \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=rust-toolchain /usr/local/cargo/ /root/.cargo/

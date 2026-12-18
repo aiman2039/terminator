@@ -65,6 +65,21 @@ fn typed(physical: egui::Key, text: &str) -> Vec<egui::Event> {
 }
 
 #[test]
+fn paste_in_command_line_goes_into_the_prompt() {
+    let mut doc = Doc::new("abc\n");
+    let mut engine = VimEngine::new();
+    engine.begin_search();
+    frame(
+        &mut doc,
+        &mut engine,
+        vec![egui::Event::Paste("needle".into())],
+    );
+    assert_eq!(doc.text(), "abc\n");
+    assert_eq!(engine.mode(), Mode::Command);
+    assert_eq!(engine.command_line(), "/needle");
+}
+
+#[test]
 fn shifted_symbols_reach_vim_as_their_text() {
     let mut doc = Doc::new("a\n");
     let mut engine = VimEngine::new();

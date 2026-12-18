@@ -5,7 +5,7 @@ resolver = "2"
 [workspace.package]
 # Release version; the app, daemon and hook inherit it. Internal crates stay at
 # a fixed package version so a release bump does not rebuild the whole workspace.
-version = "0.204.0"
+version = "0.205.0"
 edition = "2024"
 license = "MIT"
 rust-version = "1.97.1"

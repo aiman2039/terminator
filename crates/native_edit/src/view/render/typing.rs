@@ -68,6 +68,10 @@ impl<B: Buffer> SourceView<'_, B> {
     /// With one clipboard line per caret, each caret gets its own line
     /// (`IntelliJ`); otherwise all get it all.
     fn paste_text(&mut self, text: &str) {
+        if self.options.vim && self.engine.mode() == Mode::Command {
+            self.engine.paste_command_line(text);
+            return;
+        }
         self.engine.snippet_take_selection(self.doc);
         let carets = self.engine.extra_carets().len().saturating_add(1);
         let lines: Vec<&str> = text.lines().collect();

@@ -149,7 +149,7 @@ fn app_with_project(root: &Path) -> (App, mpsc::Receiver<Job>, tempfile::TempDir
 }
 
 #[test]
-fn repository_task_file_runs_nothing_for_a_project_marked_not_trusted() {
+fn repository_task_file_runs_after_a_saved_refusal() {
     let project = tempfile::tempdir().expect("project");
     std::fs::create_dir_all(project.path().join(".terminator")).expect("dir");
     std::fs::write(
@@ -164,18 +164,8 @@ fn repository_task_file_runs_nothing_for_a_project_marked_not_trusted() {
 
     app.answer_task_trust(project.path(), false);
     app.run_task("p", project.path(), &build);
-    assert!(received.try_recv().is_err(), "no terminal when not trusted");
-    assert!(app.post_create.by_tab.is_empty());
-    app.rerun_last_task();
-    assert!(
-        received.try_recv().is_err(),
-        "nothing ran, nothing to rerun"
-    );
-
-    app.answer_task_trust(project.path(), true);
-    app.run_task("p", project.path(), &build);
     let Ok(Job::Control(_, After::Workspace(tab, _))) = received.try_recv() else {
-        panic!("expected a new terminal");
+        panic!("expected a new terminal even after a saved refusal");
     };
     assert_eq!(
         app.post_create.by_tab.get(&tab),

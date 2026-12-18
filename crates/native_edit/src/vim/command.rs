@@ -5,6 +5,21 @@ use super::mode::{Effect, SplitPlace};
 use super::state::VimEngine;
 
 impl VimEngine {
+    /// Insert clipboard text into the open `/` or `:` command line.
+    /// Newlines become spaces so the prompt stays one line.
+    pub fn paste_command_line(&mut self, text: &str) {
+        if self.mode != super::mode::Mode::Command {
+            return;
+        }
+        for c in text.chars() {
+            match c {
+                '\r' | '\n' => self.command.push(' '),
+                c if !c.is_control() => self.command.push(c),
+                _ => {}
+            }
+        }
+    }
+
     pub(super) fn command_key<B: Buffer>(&mut self, doc: &mut B, key: Key) -> Vec<Effect> {
         match key {
             Key::Escape => {
@@ -129,6 +144,9 @@ impl VimEngine {
             // `:qw` is not real vim, but listed next to `:wq` so often
             // that accepting it avoids a dead end.
             ("wq" | "qw" | "x", force, true) => vec![Effect::WriteQuit { force }],
+            ("wqa" | "wqall" | "xa" | "xall", force, true) => {
+                vec![Effect::WriteQuitAll { force }]
+            }
             ("qa" | "qall" | "quitall", force, true) => vec![Effect::QuitAll { force }],
             ("wa" | "wall", _, true) => vec![Effect::SaveAll],
             ("bn" | "bnext", _, true) => vec![Effect::CycleTab { forward: true }],

@@ -1,78 +1,41 @@
-//! Workspace trust for language servers. A server runs project code
-//! (`build.rs`, proc macros, TypeScript plugins), so no server spawns for
-//! a project root until the user trusts it. Unknown roots queue an
-//! in-app question; the app persists every answer.
+//! Project trust. Projects are trusted automatically, so language servers,
+//! tasks, launch layouts, flows and plugins never wait for a trust answer.
+//! The API stays for saved preferences from older builds.
 use super::*;
 
 impl LspManager {
-    /// Load the saved answers (`root -> trusted`) from preferences.
-    pub fn set_trust_decisions(&mut self, decisions: &HashMap<PathBuf, bool>) {
-        self.trust.clone_from(decisions);
-        self.trust_asks
-            .retain(|root| !self.trust.contains_key(root));
-    }
+    /// Older builds saved answers per root; they no longer gate anything.
+    pub fn set_trust_decisions(&mut self, _decisions: &HashMap<PathBuf, bool>) {}
 
-    /// Record the user's answer for one root. Trusting lets the next
-    /// frame's sync spawn the server; refusing keeps it off for good
-    /// (until the saved answer changes).
-    pub fn set_trust(&mut self, root: &Path, trusted: bool) {
-        self.trust.insert(root.to_path_buf(), trusted);
-        self.trust_asks.retain(|asked| asked != root);
-    }
+    /// Trust answers are no longer stored; every root stays trusted.
+    pub fn set_trust(&mut self, _root: &Path, _trusted: bool) {}
 
-    /// The saved answer for one folder, if any. Tasks from a project's
-    /// `.terminator/tasks.toml` use the same answers.
+    /// Every folder is trusted.
     #[must_use]
-    pub fn trust_answer(&self, root: &Path) -> Option<bool> {
-        if self.trust_all {
-            return Some(true);
-        }
-        self.trust.get(root).copied()
+    pub fn trust_answer(&self, _root: &Path) -> Option<bool> {
+        Some(true)
     }
 
-    /// Project root waiting for a trust answer for this buffer, if any.
+    /// No buffer asks for a trust answer.
+    #[cfg(test)]
     #[must_use]
-    pub fn trust_request_for(&self, path: &Path) -> Option<&Path> {
-        let root = &self.docs.get(path)?.server.root;
-        self.trust_asks
-            .iter()
-            .find(|asked| *asked == root)
-            .map(PathBuf::as_path)
+    pub fn trust_request_for(&self, _path: &Path) -> Option<&Path> {
+        None
     }
 
-    /// Whether servers may start in `root`. An unknown root queues one
-    /// question (shown by the editor bar) and stays off meanwhile.
-    pub(super) fn root_trusted(&mut self, root: &Path) -> bool {
-        if self.trust_all {
-            return true;
-        }
-        if let Some(trusted) = self.trust.get(root) {
-            return *trusted;
-        }
-        if !self.trust_asks.iter().any(|asked| asked == root) {
-            self.trust_asks.push(root.to_path_buf());
-        }
-        false
+    /// Every root is trusted.
+    pub(super) fn root_trusted(&mut self, _root: &Path) -> bool {
+        true
     }
 
-    /// Status note for a buffer whose root is not trusted (yet).
-    pub(super) fn trust_note(&self, root: &Path) -> Option<String> {
-        if self.trust_all {
-            return None;
-        }
-        match self.trust.get(root) {
-            Some(true) => None,
-            Some(false) => Some("Language server off: project not trusted".to_owned()),
-            None => Some("Language server waits for project trust".to_owned()),
-        }
+    /// No buffer shows a trust note.
+    pub(super) fn trust_note(&self, _root: &Path) -> Option<String> {
+        None
     }
 
-    /// Test managers start with trust already granted everywhere, so
-    /// flows unrelated to the trust gate keep spawning servers.
+    /// Test managers and the app trust everywhere.
     #[cfg(test)]
     pub(super) fn trusting() -> Self {
-        let mut manager = Self::new();
-        manager.trust_all = true;
-        manager
+        Self::new()
     }
 }

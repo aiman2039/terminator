@@ -73,7 +73,9 @@ impl App {
                 ui.strong(&server.name);
                 ui.label(server.extensions.join(", "));
                 ui.weak(format!("{} {}", server.command, shlex_join(&server.args)));
-                if self.settings_executable(server.command.trim()).is_none() {
+                if self.lsp.is_language_running(&server.key()) {
+                    ui.colored_label(appearance::color(&self.theme.status_running), "● Running");
+                } else if self.settings_executable(server.command.trim()).is_none() {
                     ui.colored_label(
                         appearance::color(&self.theme.status_failed),
                         "Language server not found",
