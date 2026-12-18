@@ -125,6 +125,7 @@ impl Request {
             Self::SetSessionParent { .. } => "SetSessionParent",
             Self::RemoteReply(_) => "RemoteReply",
             Self::RemoteRelay(_) => "RemoteRelay",
+            Self::RelayGateway(_) => "RelayGateway",
         }
     }
 }

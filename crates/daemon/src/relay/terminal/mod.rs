@@ -69,6 +69,8 @@ pub(crate) struct Hub {
     /// Pasted bytes per device: time and size.
     pastes: HashMap<String, VecDeque<(u64, usize)>>,
     created: actions::Created,
+    /// Stream id requested by the active gateway for the next open.
+    preferred: Option<u32>,
 }
 
 impl Drop for Hub {
@@ -83,6 +85,16 @@ impl Hub {
     /// Any stream or chat exists: the worker polls fast.
     pub(crate) fn active(&self) -> bool {
         !self.streams.is_empty()
+    }
+
+    /// The ids of all streams this generation owns.
+    pub(crate) fn stream_ids(&self) -> Vec<u32> {
+        self.streams.keys().copied().collect()
+    }
+
+    /// True when this generation owns `stream`.
+    pub(crate) fn has_stream(&self, stream: u32) -> bool {
+        self.streams.contains_key(&stream)
     }
 
     /// Plaintexts to encrypt for each peer, in order.
@@ -105,8 +117,24 @@ impl Hub {
         &self.chats
     }
 
+    /// Sets the stream id for the next open; `None` allocates locally.
+    pub(crate) fn set_preferred_stream(&mut self, preferred: Option<u32>) {
+        self.preferred = preferred.filter(|id| *id != 0);
+    }
+
     /// Answers a terminal or chat operation; `None` for any other op.
     pub(crate) fn handle(
+        &mut self,
+        env: &Env<'_>,
+        caller: Caller<'_>,
+        request: (u64, PhoneOp),
+    ) -> Option<Response> {
+        let response = self.dispatch_request(env, caller, request);
+        self.preferred = None;
+        response
+    }
+
+    fn dispatch_request(
         &mut self,
         env: &Env<'_>,
         caller: Caller<'_>,
@@ -301,6 +329,7 @@ impl Hub {
         for peer in peers {
             self.peer_gone(peer, now_ms);
         }
+        self.ctrs.clear();
         self.out.clear();
     }
 

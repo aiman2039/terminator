@@ -81,6 +81,18 @@ daemon 60 control frames (an older relay with 60 data frames per 10 s answers
 no hello for 30 days are deleted by a Durable Object alarm. WebSocket hibernation is
 required; heartbeat is `setWebSocketAutoResponse("ping","pong")`. No timers.
 
+
+## Daemon generations
+
+All generations share the daemon identity, device list and room. Only the
+catalog active generation holds the relay socket; a draining generation closes
+its socket and keeps its local endpoint. The active generation is the relay
+gateway for every live generation: it aggregates notices and `hosts_info`, and
+routes notice operations, terminal and chat streams and typed keys to the
+generation that owns the notice, session or stream. Stream ids are shared
+across generations. A phone keeps one computer and one pairing across updates
+and can use sessions owned by a draining generation until they end.
+
 ## Session (end to end, inside data frames)
 
 `Noise_NN_25519_ChaChaPoly_SHA256` with `snow`, prologue `ctx("noise",room_id,"")`.

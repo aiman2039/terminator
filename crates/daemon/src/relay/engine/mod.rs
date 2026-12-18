@@ -84,7 +84,7 @@ pub(super) struct Engine {
     notices: Option<Vec<NoticeItem>>,
     notices_at: u64,
     outbox: Vec<Out>,
-    hub: super::terminal::Hub,
+    busy: bool,
 }
 
 impl Engine {
@@ -98,7 +98,7 @@ impl Engine {
             notices: None,
             notices_at: 0,
             outbox: Vec::new(),
-            hub: super::terminal::Hub::default(),
+            busy: false,
         }
     }
 
@@ -141,9 +141,10 @@ impl Engine {
     }
 
     /// The socket closed: sessions end, a phone waiting for Approve too.
-    pub(super) fn disconnected(&mut self, service: &Service) {
+    pub(super) fn disconnected(&mut self, service: &Service, shared: &Arc<crate::server::Shared>) {
         self.peers.clear();
-        self.hub.all_gone(super::now_ms());
+        super::gateway::all_gone(shared, super::now_ms());
+        self.busy = false;
         self.ready = false;
         self.sent_version = None;
         self.outbox.clear();
@@ -195,19 +196,19 @@ impl Engine {
         match frame.kind {
             FrameKind::PeerState => {
                 if frame.peer_online() == Some(false) {
-                    self.peer_gone(frame.peer, ctx.service);
+                    self.peer_gone(frame.peer, ctx);
                 }
             }
             FrameKind::Data => self.on_data(frame.peer, &frame.body, ctx),
         }
     }
 
-    fn peer_gone(&mut self, peer: [u8; 16], service: &Service) {
+    fn peer_gone(&mut self, peer: [u8; 16], ctx: &Ctx<'_>) {
         self.peers.remove(&peer);
-        self.hub.peer_gone(peer, super::now_ms());
+        super::gateway::peer_gone(ctx.host.shared(), peer, super::now_ms());
         let pairing_peer = self.pairing.as_ref().and_then(|run| run.peer);
         if pairing_peer == Some(peer) {
-            self.fail_pairing(service, "The iPhone went offline");
+            self.fail_pairing(ctx.service, "The iPhone went offline");
             self.close_slot();
         }
     }
@@ -364,14 +365,9 @@ impl Engine {
         self.tick_terminal(ctx);
     }
 
-    #[cfg(test)]
-    pub(super) fn hub(&self) -> &super::terminal::Hub {
-        &self.hub
-    }
-
     /// Streams are open: the worker polls fast.
     pub(super) fn busy(&self) -> bool {
-        self.hub.active()
+        self.busy
     }
 }
 

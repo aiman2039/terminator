@@ -5,9 +5,11 @@
 //! desktop. Off by default, and so is notice text.
 use serde::{Deserialize, Serialize};
 
+pub mod gateway;
 pub mod prompt;
 pub mod terminal;
 pub use crate::ssh::sign_in::Secret;
+pub use gateway::{GatewayCall, GatewayCaller, GatewayOp, GatewayOut, GatewayReply};
 pub use prompt::PromptSignal;
 pub use terminal::{Attachment, AuditEntry, Scope};
 

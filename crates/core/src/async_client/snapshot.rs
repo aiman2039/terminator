@@ -281,6 +281,11 @@ fn merge_inventory(aggregate: &mut State, (owner, state, error): Inventory) {
             .iter()
             .map(|(id, status)| (id.clone(), status.clone())),
     );
+    if running {
+        aggregate
+            .phone_attachments
+            .extend(state.phone_attachments.iter().cloned());
+    }
     if present {
         aggregate.presence.extend(state.presence.iter().cloned());
     }

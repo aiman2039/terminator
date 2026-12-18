@@ -9495,7 +9495,7 @@ dependencies = [
 
 [[package]]
 name = "terminator"
-version = "0.211.0"
+version = "0.212.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -9597,6 +9597,7 @@ dependencies = [
  "shell-words",
  "sysinfo",
  "tempfile",
+ "terminator-relay-proto",
  "terminator-remote-apps",
  "terminator-sys",
  "thiserror 2.0.21",
@@ -9611,7 +9612,7 @@ dependencies = [
 
 [[package]]
 name = "terminator-daemon"
-version = "0.211.0"
+version = "0.212.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -9671,7 +9672,7 @@ dependencies = [
 
 [[package]]
 name = "terminator-hook"
-version = "0.211.0"
+version = "0.212.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",

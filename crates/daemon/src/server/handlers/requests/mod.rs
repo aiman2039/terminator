@@ -331,6 +331,9 @@ impl Shared {
                     self.remote_relay.control(control, &options)?,
                 ))))
             }
+            Request::RelayGateway(call) => Ok(Outcome::Reply(Response::RelayGateway(Box::new(
+                crate::relay::bridge::handle(self, *call)?,
+            )))),
             _ => bail!("Request requires an attached stream"),
         }
     }

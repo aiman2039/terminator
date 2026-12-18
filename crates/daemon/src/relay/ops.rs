@@ -187,10 +187,10 @@ fn prompt_run(state: &State, notice: &str) -> Option<(String, String, String)> {
     ))
 }
 
-/// The daemon as the relay client's host.
-pub(super) struct SharedHost(pub Arc<Shared>);
+/// One generation's own state and sessions, used by its relay bridge.
+pub(super) struct LocalHost(pub Arc<Shared>);
 
-impl SharedHost {
+impl LocalHost {
     fn last_input(&self, session: &str) -> Option<u64> {
         let runtime = self.0.runtime(session).ok()?;
         let last = relock(&runtime).last_input;
@@ -224,7 +224,7 @@ impl SharedHost {
     }
 }
 
-impl Host for SharedHost {
+impl Host for LocalHost {
     fn shared(&self) -> &Arc<Shared> {
         &self.0
     }
@@ -330,5 +330,109 @@ impl Host for SharedHost {
             .map_err(|_| PromptRefusal::Stale)?;
         self.record_answer(answer);
         Ok(())
+    }
+}
+
+/// The active relay generation as the host: notices and notice operations
+/// come from every live owner, and streams route to the session owner.
+pub(super) struct SharedHost(pub Arc<Shared>);
+
+fn refusal(response: &Response) -> Result<(), Refusal> {
+    if response.ok {
+        return Ok(());
+    }
+    match response.error.as_deref() {
+        Some(terminator_relay_proto::app::error_code::NOT_FOUND) => Err(Refusal::NotFound),
+        _ => Err(Refusal::Stale),
+    }
+}
+
+fn prompt_refusal(response: &Response) -> Result<(), PromptRefusal> {
+    if response.ok {
+        return Ok(());
+    }
+    match response.error.as_deref() {
+        Some(terminator_relay_proto::app::error_code::UNSUPPORTED_AGENT) => {
+            Err(PromptRefusal::UnsupportedAgent)
+        }
+        Some(terminator_relay_proto::app::error_code::NOT_FOUND) => Err(PromptRefusal::NotFound),
+        _ => Err(PromptRefusal::Stale),
+    }
+}
+
+impl Host for SharedHost {
+    fn shared(&self) -> &Arc<Shared> {
+        &self.0
+    }
+
+    fn notices(&self, include_text: bool) -> Vec<NoticeItem> {
+        super::gateway::all_notices(&self.0, include_text)
+    }
+
+    fn peek(&self, notice: &str) -> Result<String, Refusal> {
+        let response = super::gateway::notice_op(
+            &self.0,
+            notice,
+            PhoneOp::Peek {
+                notice: notice.to_owned(),
+            },
+            "",
+        )?;
+        if response.ok {
+            Ok(response.screen.unwrap_or_default())
+        } else {
+            Err(Refusal::NotFound)
+        }
+    }
+
+    fn reply(&self, notice: &str, seen: AgentState, text: &str) -> Result<(), Refusal> {
+        let response = super::gateway::notice_op(
+            &self.0,
+            notice,
+            PhoneOp::Reply {
+                notice: notice.to_owned(),
+                state: state_name(seen),
+                text: text.to_owned(),
+            },
+            "",
+        )?;
+        refusal(&response)
+    }
+
+    fn notice_action(&self, notice: &str, action: &str) -> Result<(), Refusal> {
+        let op = if action.starts_with("snooze-for:") {
+            let minutes = action
+                .strip_prefix("snooze-for:")
+                .and_then(|s| s.parse::<u32>().ok())
+                .map(|seconds| seconds.saturating_div(60))
+                .unwrap_or_default();
+            PhoneOp::Snooze {
+                notice: notice.to_owned(),
+                minutes,
+            }
+        } else {
+            PhoneOp::Dismiss {
+                notice: notice.to_owned(),
+            }
+        };
+        let response = super::gateway::notice_op(&self.0, notice, op, "")?;
+        refusal(&response)
+    }
+
+    fn permission(&self, answer: &Answer<'_>) -> Result<(), PromptRefusal> {
+        let op = if answer.allow {
+            PhoneOp::Allow {
+                notice: answer.notice.to_owned(),
+                event_seq: answer.event_seq,
+            }
+        } else {
+            PhoneOp::Deny {
+                notice: answer.notice.to_owned(),
+                event_seq: answer.event_seq,
+            }
+        };
+        let response = super::gateway::notice_op(&self.0, answer.notice, op, answer.device)
+            .map_err(|_| PromptRefusal::Stale)?;
+        prompt_refusal(&response)
     }
 }

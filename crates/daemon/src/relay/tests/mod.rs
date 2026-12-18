@@ -1,6 +1,7 @@
 mod chat;
 mod control;
 mod fake;
+mod gateway;
 mod permission;
 mod terminal;
 

@@ -68,8 +68,7 @@ impl Hub {
         (session, name): (&str, String),
         body: Body,
     ) -> (u32, String) {
-        self.next_id = self.next_id.wrapping_add(1).max(1);
-        let id = self.next_id;
+        let id = self.allocate_stream_id();
         let resume = keys::b64(&keys::random_bytes::<16>());
         self.streams.insert(
             id,
@@ -85,6 +84,20 @@ impl Hub {
             },
         );
         (id, resume)
+    }
+
+    fn allocate_stream_id(&mut self) -> u32 {
+        if let Some(id) = self.preferred.take()
+            && !self.streams.contains_key(&id)
+        {
+            return id;
+        }
+        loop {
+            self.next_id = self.next_id.wrapping_add(1).max(1);
+            if !self.streams.contains_key(&self.next_id) {
+                return self.next_id;
+            }
+        }
     }
 
     fn device_name(env: &Env<'_>, device: &str) -> String {

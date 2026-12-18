@@ -47,23 +47,13 @@ pub(super) fn run(weak: &Weak<Shared>) {
         if shared.shutdown.load(Ordering::Acquire) {
             break;
         }
-        // Only the active generation holds the relay room. A draining
-        // generation keeps its sessions but must not replace the active
-        // daemon's socket (close 4000) or serve the same identity.
         let service = &shared.remote_relay;
-        if !shared.relay_owner.load(Ordering::Acquire) {
-            turn_off(service, &mut engine, &mut link);
+        if !relay_allowed(&shared, &mut engine, &mut link) {
             drop(shared);
             std::thread::sleep(Duration::from_secs(1));
             continue;
         }
         let options = relock(&shared.state).settings.remote_relay.clone();
-        if !options.enabled || options.problem().is_some() {
-            turn_off(service, &mut engine, &mut link);
-            drop(shared);
-            std::thread::sleep(Duration::from_secs(1));
-            continue;
-        }
         if engine.is_none() {
             match service.identity() {
                 Ok(identity) => engine = Some(Engine::new(identity)),
@@ -80,7 +70,7 @@ pub(super) fn run(weak: &Weak<Shared>) {
         };
         if link.as_ref().is_some_and(|l| l.url != options.relay_url) {
             link = None;
-            engine.disconnected(service);
+            engine.disconnected(service, &shared);
         }
         if link.is_none() && Instant::now() >= retry_at {
             service.set_connection(Connection::Connecting, None);
@@ -114,7 +104,7 @@ pub(super) fn run(weak: &Weak<Shared>) {
             Ok(()) => {}
             Err(error) => {
                 link = None;
-                engine.disconnected(service);
+                engine.disconnected(service, &shared);
                 service.set_connection(Connection::Connecting, Some(format!("{error:#}")));
                 retry_at = Instant::now()
                     .checked_add(backoff)
@@ -125,7 +115,44 @@ pub(super) fn run(weak: &Weak<Shared>) {
     }
 }
 
+/// Only the active generation holds the relay room. A draining generation
+/// keeps its sessions but must not replace the active daemon's socket
+/// (close 4000) or serve the same identity.
+fn relay_allowed(
+    shared: &Arc<Shared>,
+    engine: &mut Option<Engine>,
+    link: &mut Option<Link>,
+) -> bool {
+    let service = &shared.remote_relay;
+    let owned = shared.relay_owner.load(Ordering::Acquire);
+    let allowed = owned && (link.is_some() || catalog_owner(shared)) && {
+        let options = relock(&shared.state).settings.remote_relay.clone();
+        options.enabled && options.problem().is_none()
+    };
+    if !allowed {
+        turn_off(service, engine, link);
+    }
+    allowed
+}
+
+/// Direct proof of active ownership, used before a connect or reconnect.
+pub(crate) fn catalog_owner(shared: &Shared) -> bool {
+    let Some(root) = &shared.catalog_paths else {
+        return true;
+    };
+    let generation = relock(&shared.state).generation.clone();
+    terminator_core::generations::Catalog::open(root)
+        .and_then(|catalog| catalog.active())
+        .is_ok_and(|active| active.as_deref() == Some(generation.as_str()))
+}
+
 fn turn_off(service: &Service, engine: &mut Option<Engine>, link: &mut Option<Link>) {
+    if engine.is_some() {
+        // Only this generation lost its socket; another active generation's
+        // streams must stay live.
+        let mut hub = relock(&service.hub);
+        hub.all_gone(now_ms());
+    }
     if let Some(mut old) = link.take() {
         let _ = old.socket.close(None);
         let _ = old.socket.flush();
