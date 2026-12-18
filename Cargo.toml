@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/*"]
-exclude = [".claude", "vendor/egui_term", "vendor/egui_dock", "vendor/egui-winit", "vendor/vt100", "vendor/egui_commonmark", "vendor/vnc-rs", "vendor/wprs", "vendor/egui-snarl", "vendor/egui-scale"]
+exclude = ["vendor/askama_derive", ".claude", "vendor/egui_term", "vendor/egui_dock", "vendor/egui-winit", "vendor/vt100", "vendor/egui_commonmark", "vendor/vnc-rs", "vendor/wprs", "vendor/egui-snarl", "vendor/egui-scale"]
 resolver = "2"
 [workspace.package]
 version = "0.203.0"
@@ -38,6 +38,7 @@ lto = false
 codegen-units = 16
 
 [patch.crates-io]
+askama_derive = { path = "vendor/askama_derive" }
 vnc-rs = { path = "vendor/vnc-rs" }
 egui_commonmark = { path = "vendor/egui_commonmark" }
 egui_dock = { path = "vendor/egui_dock" }

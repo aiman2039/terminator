@@ -136,12 +136,8 @@ impl std::fmt::Debug for LocalSigner {
 impl LocalSigner {
     /// A new random key from the OS random source.
     pub fn generate() -> Self {
-        // A random 32-byte scalar is valid except with negligible chance
-        // (zero or above the curve order); draw again in that case.
-        loop {
-            if let Ok(signer) = Self::from_secret_bytes(&random_bytes::<32>()) {
-                return signer;
-            }
+        Self {
+            key: <SigningKey as p256::elliptic_curve::Generate>::generate(),
         }
     }
 
