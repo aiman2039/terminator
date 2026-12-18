@@ -89,6 +89,14 @@ describe("daemon hello", () => {
     expect(reply.t).toBe("ok");
     expect((await first.closed).code).toBe(4000);
   });
+
+  it("a new daemon socket makes connected devices reconnect", async () => {
+    const { daemon, p } = await roomWithDevice();
+    const { reply } = await hello("daemon", daemon.id, daemon);
+    expect(reply.t).toBe("ok");
+    expect(await p.binary()).toEqual(peerState(ZERO_PEER, false));
+    expect(await p.binary()).toEqual(peerState(ZERO_PEER, true));
+  });
 });
 
 describe("device hello", () => {

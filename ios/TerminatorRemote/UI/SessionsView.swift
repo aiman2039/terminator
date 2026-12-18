@@ -24,65 +24,89 @@ struct ProjectsView: View {
 private struct ProjectListView: View {
     @ObservedObject var host: HostClient
     @EnvironmentObject private var hosts: HostsModel
+    @State private var query = ""
+    @State private var pinned: Set<String> = []
     @State private var error: String?
     @State private var showSettings = false
 
+    private var pins: ProjectPins { ProjectPins(host: host.id) }
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                StatusRow(status: host.status, name: host.name, reconnect: { host.connect() })
-                if host.relayOutdated {
-                    Label(RemoteError.updateRelayText, systemImage: "arrow.up.circle")
-                        .foregroundStyle(.orange)
-                        .font(.footnote)
-                }
-                if !host.terminalAccess {
-                    accessOffCard
-                } else if let info = host.hostsInfo {
-                    if host.status == .online {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(host.status == .online ? Color.green : Color.orange)
-                                .frame(width: 8, height: 8)
-                            Text(host.name)
-                            Text("·")
-                            Text(host.status == .online ? "Online" : "Connecting")
-                            Spacer()
-                            Text("\(info.projects.count) project\(info.projects.count == 1 ? "" : "s")")
+        VStack(spacing: 0) {
+            if host.terminalAccess && host.hostsInfo != nil {
+                filterBar
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    StatusRow(status: host.status, name: host.name, reconnect: { host.connect() })
+                    if host.relayOutdated {
+                        Label(RemoteError.updateRelayText, systemImage: "arrow.up.circle")
+                            .foregroundStyle(.orange)
+                            .font(.footnote)
+                    }
+                    if !host.terminalAccess {
+                        accessOffCard
+                    } else if let info = host.hostsInfo {
+                        if host.status == .online {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(host.status == .online ? Color.green : Color.orange)
+                                    .frame(width: 8, height: 8)
+                                Text(host.name)
+                                Text("·")
+                                Text(host.status == .online ? "Online" : "Connecting")
+                                Spacer()
+                                Text(projectCount(info))
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
                         }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        ForEach(visibleProjects(info)) { project in
+                            HStack(spacing: 6) {
+                                NavigationLink {
+                                    ProjectScreen(host: host, project: project)
+                                } label: {
+                                    ProjectCard(project: project, sessions: info.sessions.filter { $0.project == project.id && $0.live })
+                                }
+                                .buttonStyle(.plain)
+                                .frame(maxWidth: .infinity)
+                                Button { togglePin(project) } label: {
+                                    Image(systemName: pinned.contains(project.id) ? "pin.fill" : "pin")
+                                        .font(.subheadline)
+                                        .foregroundStyle(pinned.contains(project.id) ? Color.accentColor : Color.secondary)
+                                        .frame(width: 32, height: 44)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(pinned.contains(project.id) ? "Unpin \(project.name)" : "Pin \(project.name)")
+                            }
+                        }
+                        if info.projects.isEmpty {
+                            emptyCard("No projects on this computer.")
+                        } else if visibleProjects(info).isEmpty {
+                            emptyCard("No projects match “\(trimmedQuery)”.")
+                        }
+                    } else if error == nil {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("Loading projects…").foregroundStyle(.secondary)
+                        }
+                        .font(.footnote)
                         .padding(.horizontal, 4)
                     }
-                    ForEach(info.projects) { project in
-                        NavigationLink {
-                            ProjectScreen(host: host, project: project)
-                        } label: {
-                            ProjectCard(project: project, sessions: info.sessions.filter { $0.project == project.id && $0.live })
-                        }
-                        .buttonStyle(.plain)
+                    if let error {
+                        Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal, 4)
                     }
-                    if info.projects.isEmpty {
-                        emptyCard("No projects on this computer.")
-                    }
-                } else if error == nil {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                        Text("Loading projects…").foregroundStyle(.secondary)
-                    }
-                    .font(.footnote)
-                    .padding(.horizontal, 4)
                 }
-                if let error {
-                    Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal, 4)
-                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .refreshable { await load() }
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("Projects")
-        .refreshable { await load() }
+        .task { pinned = pins.all() }
         .task(id: host.status) { if host.status == .online { await load() } }
         .task(id: host.terminalAccess) { if host.status == .online { await load() } }
         .toolbar {
@@ -102,6 +126,60 @@ private struct ProjectListView: View {
             }
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
+    }
+
+    private var filterBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("Filter projects", text: $query)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear filter")
+            }
+        }
+        .font(.subheadline)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 2)
+    }
+
+    private func projectCount(_ info: HostsInfo) -> String {
+        let total = info.projects.count
+        let shown = visibleProjects(info).count
+        if trimmedQuery.isEmpty {
+            return "\(total) project\(total == 1 ? "" : "s")"
+        }
+        return "\(shown) of \(total) project\(total == 1 ? "" : "s")"
+    }
+
+    private func visibleProjects(_ info: HostsInfo) -> [ProjectInfo] {
+        let filtered = trimmedQuery.isEmpty
+            ? info.projects
+            : info.projects.filter { $0.name.localizedCaseInsensitiveContains(trimmedQuery) }
+        return filtered.enumerated()
+            .sorted { left, right in
+                let leftPinned = pinned.contains(left.element.id)
+                let rightPinned = pinned.contains(right.element.id)
+                if leftPinned != rightPinned { return leftPinned }
+                return left.offset < right.offset
+            }
+            .map(\.element)
+    }
+
+    private func togglePin(_ project: ProjectInfo) {
+        withAnimation {
+            pinned = pins.toggle(project.id)
+        }
     }
 
     private var accessOffCard: some View {
@@ -263,8 +341,8 @@ private struct ProjectScreen: View {
                     } else {
                         infoCard("View only. Turn on Full control for this iPhone on the computer to create terminals.", icon: "eye")
                     }
-                    if let createError {
-                        Text(createError).font(.footnote).foregroundStyle(.red)
+                    if let message = createError ?? host.createdError {
+                        Text(message).font(.footnote).foregroundStyle(.red)
                     }
                     HStack {
                         Text("OPEN TERMINALS")
@@ -326,6 +404,7 @@ private struct ProjectScreen: View {
 
     private func load() async {
         guard host.terminalAccess else { return }
+        host.createdError = nil
         do {
             try await host.loadHosts()
             loadError = nil

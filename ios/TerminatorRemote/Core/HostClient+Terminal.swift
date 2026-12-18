@@ -35,6 +35,7 @@ extension HostClient {
     /// A new local shell; the computer answers later with `term_created`.
     func createTerminal(project: String) async throws {
         createdSession = nil
+        createdError = nil
         _ = try await termCall(.create(project: project))
     }
 
@@ -81,7 +82,12 @@ extension HostClient {
             model.apply(event)
             if event.op == "chat_end" { chats[chat] = nil }
         case "term_created":
-            if let session = event.session { createdSession = session }
+            if let session = event.session {
+                createdSession = session
+                createdError = nil
+            } else {
+                createdError = event.error ?? "The computer could not create a terminal."
+            }
             Task { try? await loadHosts() }
         default:
             break

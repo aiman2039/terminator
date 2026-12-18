@@ -26,6 +26,8 @@ final class HostClient: ObservableObject, Identifiable {
     @Published var relayOutdated = false
     /// A session made by `term_create`, to open next.
     @Published var createdSession: String?
+    /// Why `term_create` failed, as the computer reported it.
+    @Published var createdError: String?
 
     nonisolated let id: String
     private let engine: RelayEngine

@@ -72,7 +72,7 @@ actor RPCChannel {
             Task { await self.transmit(data, id: id) }
             Task {
                 try? await Task.sleep(for: Self.timeout)
-                self.finish(id, .failure(RPCError.timeout))
+                self.expire(id)
             }
         }
         if reply.0.ok == false { throw RPCError.refused(reply.0.error ?? "unknown") }
@@ -134,5 +134,13 @@ actor RPCChannel {
 
     private func finish(_ id: Int, _ result: Result<(IncomingMessage, Data), Error>) {
         pending.removeValue(forKey: id)?.resume(with: result)
+    }
+
+    /// A request that did not answer in time means the session is dead:
+    /// close it so the connect loop opens a new Noise session.
+    private func expire(_ id: Int) {
+        guard let waiting = pending.removeValue(forKey: id) else { return }
+        waiting.resume(throwing: RPCError.timeout)
+        shutdown()
     }
 }

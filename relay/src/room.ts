@@ -276,6 +276,9 @@ export class Room extends DurableObject<Env> {
     if (role === "daemon") {
       const clients = [...this.sockets("device"), ...this.sockets("pairing")];
       peerOnline = clients.length > 0;
+      // A new daemon socket has no Noise session with the connected phones.
+      // Tell them the daemon went offline so they start a new session.
+      for (const c of clients) this.trySend(c, peerStateFrame(DAEMON_PEER, false));
       for (const c of clients) this.trySend(c, peerStateFrame(DAEMON_PEER, true));
     } else {
       const daemon = this.daemonSocket();
