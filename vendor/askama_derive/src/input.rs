@@ -608,6 +608,7 @@ fn collect_askama_code_blocks(
     Ok(Source::Source(tmpl_source.into()))
 }
 
+#[expect(dead_code, reason = "Unused upstream helper in this patched build")]
 struct ResultIter<I, E>(Result<I, Option<E>>);
 
 impl<I: IntoIterator, E> From<Result<I, E>> for ResultIter<I::IntoIter, E> {
