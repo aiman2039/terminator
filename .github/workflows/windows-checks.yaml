@@ -3,6 +3,15 @@ name: Windows checks
 on:
   # Release is the only trigger; no PR, push, or branch runs.
   workflow_call:
+    secrets:
+      SCCACHE_BUCKET:
+        required: false
+      SCCACHE_ENDPOINT:
+        required: false
+      R2_ACCESS_KEY_ID:
+        required: false
+      R2_SECRET_ACCESS_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -15,12 +24,6 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: '0'
   CARGO_HUSKY_DONT_INSTALL_HOOKS: 'true'
-  # sccache on Cloudflare R2 (.github/actions/sccache). Empty without the
-  # secrets; builds then run without sccache.
-  SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
-  SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
-  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
 jobs:
   clippy:
@@ -29,15 +32,18 @@ jobs:
     # Keep Windows checks visible while allowing the release to proceed.
     continue-on-error: true
     timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       # Windows parallel step setup contends on the runner's event.json.
       # Keep these steps sequential, including composite-action substeps.
       # Windows: build on a ReFS Dev Drive. Defender scans it less, so
       # compile and link writes are faster. Only the target dir moves.
-      - uses: samypr100/setup-dev-drive@v3
+      - uses: samypr100/setup-dev-drive@cf663fdf88945e3faaa980ec525b5bc2350fbf9d # v3
         with:
           drive-size: 40GB
           env-mapping: |
@@ -52,26 +58,39 @@ jobs:
             echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe"
             echo "TERMINATOR_CLIPPY_ONE_PASS=1"
           } >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: '1.97.1'
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           # Only this job saves the shared dev cache. Tests and fixture jobs
           # restore it but must not save an incomplete cache first.
           shared-key: dev-windows-2025
           cache-bin: false
-          # sccache holds compiled crates; this cache keeps the registry only.
+          # kache holds compiled crates; this cache keeps the registry only.
           cache-targets: false
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/master' }}
-      - uses: ./.github/actions/sccache
+      - uses: ./.github/actions/kache
+        with:
+          manifest-key: windows-clippy
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Formatting
         run: sh scripts/check.sh fmt
       - name: Clippy
         if: ${{ !cancelled() }}
         run: sh scripts/check.sh clippy
+      - uses: ./.github/actions/kache-save
+        if: always()
+        with:
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
   tests:
     name: Tests (windows-2025)
@@ -79,8 +98,11 @@ jobs:
     # Keep Windows checks visible while allowing the release to proceed.
     continue-on-error: true
     timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       # Editor and upgrade fixtures spawn Neovim; the image has none.
@@ -95,7 +117,7 @@ jobs:
           $bin = Join-Path $env:RUNNER_TEMP 'nvim-win64\bin'
           & (Join-Path $bin 'nvim.exe') --version
           $bin >> $env:GITHUB_PATH
-      - uses: samypr100/setup-dev-drive@v3
+      - uses: samypr100/setup-dev-drive@cf663fdf88945e3faaa980ec525b5bc2350fbf9d # v3
         with:
           drive-size: 40GB
           env-mapping: |
@@ -109,23 +131,29 @@ jobs:
             echo "CARGO_PROFILE_DEV_DEBUG=line-tables-only"
             echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe"
           } >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: '1.97.1'
           components: rustfmt, clippy
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: cargo-nextest@0.9.140
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           # The Clippy job saves the shared dev cache; this job only restores.
           shared-key: dev-windows-2025
           cache-bin: false
-          # sccache holds compiled crates; this cache keeps the registry only.
+          # kache holds compiled crates; this cache keeps the registry only.
           cache-targets: false
           cache-on-failure: true
           save-if: false
-      - uses: ./.github/actions/sccache
+      - uses: ./.github/actions/kache
+        with:
+          manifest-key: windows-tests
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       # TEMPORARY (#330): run the known watcher hang separately with a time limit.
       - name: Tests (without known watcher hang)
         if: ${{ !cancelled() }}
@@ -149,9 +177,16 @@ jobs:
           -E 'test(=daemon_link::refresh::recovery_tests::deleted_and_recreated_root_refreshes_and_keeps_watching)'
       - name: Upload test report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: tests-windows-2025
           path: ${{ env.CARGO_TARGET_DIR || 'target' }}/nextest/ci/junit.xml
           if-no-files-found: warn
           retention-days: 14
+      - uses: ./.github/actions/kache-save
+        if: always()
+        with:
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}

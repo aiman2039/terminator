@@ -3,6 +3,15 @@ name: CI
 on:
   # Release is the only trigger; no PR, push, or branch runs.
   workflow_call:
+    secrets:
+      SCCACHE_BUCKET:
+        required: false
+      SCCACHE_ENDPOINT:
+        required: false
+      R2_ACCESS_KEY_ID:
+        required: false
+      R2_SECRET_ACCESS_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -15,12 +24,6 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: '0'
   CARGO_HUSKY_DONT_INSTALL_HOOKS: 'true'
-  # sccache on Cloudflare R2 (.github/actions/sccache). Empty without the
-  # secrets; builds then run without sccache.
-  SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
-  SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
-  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
 jobs:
   clippy:
@@ -32,7 +35,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - name: Prepare apt cache directory
@@ -42,7 +45,7 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" /var/cache/apt/archives
       - name: Restore apt package cache
         if: runner.os == 'Linux'
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           # Glob skips the root-owned partial/ dir, which tar cannot read.
           path: /var/cache/apt/archives/*.deb
@@ -58,27 +61,33 @@ jobs:
             libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev \
             libgl1-mesa-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
             libasound2-dev libwebkit2gtk-4.1-dev
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: '1.97.1'
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           # Only this job saves the shared dev cache. Tests and fixture jobs
           # restore it but must not save an incomplete cache first.
           shared-key: dev-${{ matrix.os }}
           cache-bin: false
-          # sccache holds compiled crates; this cache keeps the registry only.
+          # kache holds compiled crates; this cache keeps the registry only.
           cache-targets: false
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/master' }}
-      - uses: ./.github/actions/sccache
+      - uses: ./.github/actions/kache
+        with:
+          manifest-key: ci-clippy-${{ matrix.os }}
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Formatting
         run: sh scripts/check.sh fmt
       # Before Clippy: a limit failure shows in seconds, not after the build.
       - name: Size and structure limits (sarah.toml)
         if: runner.os == 'Linux'
-        uses: aiman2039/sarah@v0.1.7
+        uses: aiman2039/sarah@e91817b4835d83494e0e573abe5fe5c5b43d60c0 # v0.1.7
         with:
           path: .
           fail-on-warn: true
@@ -87,6 +96,13 @@ jobs:
       - name: Clippy
         if: ${{ !cancelled() }}
         run: sh scripts/check.sh clippy
+      - uses: ./.github/actions/kache-save
+        if: always()
+        with:
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
   tests:
     name: Tests (${{ matrix.os }})
@@ -97,7 +113,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - name: Prepare apt cache directory
@@ -107,7 +123,7 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" /var/cache/apt/archives
       - name: Restore apt package cache
         if: runner.os == 'Linux'
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           # Glob skips the root-owned partial/ dir, which tar cannot read.
           path: /var/cache/apt/archives/*.deb
@@ -125,25 +141,31 @@ jobs:
             libasound2-dev libwebkit2gtk-4.1-dev
       # Linux runs the tests under cargo-llvm-cov (scripts/check.sh coverage),
       # so one test build gives both the results and the coverage.
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: '1.97.1'
           components: ${{ runner.os == 'Linux' && 'rustfmt, clippy, llvm-tools-preview' || 'rustfmt, clippy' }}
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: ${{ runner.os == 'Linux' && 'cargo-nextest@0.9.140,cargo-llvm-cov' || 'cargo-nextest@0.9.140' }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           # The Clippy job saves the shared dev cache; this job only restores.
           shared-key: dev-${{ matrix.os }}
           cache-bin: false
-          # sccache holds compiled crates; this cache keeps the registry only.
+          # kache holds compiled crates; this cache keeps the registry only.
           cache-targets: false
           cache-on-failure: true
           save-if: false
-      - uses: ./.github/actions/sccache
+      - uses: ./.github/actions/kache
+        with:
+          manifest-key: ci-tests-${{ matrix.os }}
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       # Runs after an earlier failed step too, so the test build still
-      # fills sccache and the test results stay visible.
+      # fills kache and the test results stay visible.
       - name: Tests
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         env:
@@ -167,12 +189,19 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload test report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: tests-${{ matrix.os }}
           path: ${{ env.CARGO_TARGET_DIR || 'target' }}/nextest/ci/junit.xml
           if-no-files-found: warn
           retention-days: 14
+      - uses: ./.github/actions/kache-save
+        if: always()
+        with:
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
   e2e:
     name: E2E (${{ matrix.os }})
@@ -185,7 +214,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - name: Prepare apt cache directory
@@ -195,7 +224,7 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" /var/cache/apt/archives
       - name: Restore apt package cache
         if: runner.os == 'Linux'
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           # Glob skips the root-owned partial/ dir, which tar cannot read.
           path: /var/cache/apt/archives/*.deb
@@ -213,18 +242,24 @@ jobs:
                 libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev \
                 libgl1-mesa-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
                 libasound2-dev libwebkit2gtk-4.1-dev
-          - uses: dtolnay/rust-toolchain@stable
+          - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
             with:
               toolchain: '1.97.1'
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           # Shared with the checks and native-gui jobs (same dev profile).
           shared-key: dev-${{ matrix.os }}
           cache-bin: false
-          # sccache holds compiled crates; this cache keeps the registry only.
+          # kache holds compiled crates; this cache keeps the registry only.
           cache-targets: false
           save-if: false
-      - uses: ./.github/actions/sccache
+      - uses: ./.github/actions/kache
+        with:
+          manifest-key: ci-e2e-${{ matrix.os }}
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       # cargo test does not refresh target/debug binaries. xtask launches those.
       - name: Build E2E binaries together
         run: cargo build --locked -p terminator-daemon -p terminator-hook -p xtask --bins
@@ -237,6 +272,13 @@ jobs:
         env:
           TERMINATOR_DATA_DIR: ${{ runner.temp }}/terminator-ci-e2e-state
         run: sh scripts/run-built-xtask.sh idle-close
+      - uses: ./.github/actions/kache-save
+        if: always()
+        with:
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
   native-gui:
     name: Native GUI (${{ matrix.os }})
@@ -254,7 +296,7 @@ jobs:
       TERMINATOR_FIXTURE_RENDERER: glow
       LIBGL_ALWAYS_SOFTWARE: '1'
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - name: Prepare apt cache directory
@@ -264,7 +306,7 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" /var/cache/apt/archives
       - name: Restore apt package cache
         if: runner.os == 'Linux'
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           # Glob skips the root-owned partial/ dir, which tar cannot read.
           path: /var/cache/apt/archives/*.deb
@@ -280,30 +322,36 @@ jobs:
             libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev \
             libgl1-mesa-dev libgl1-mesa-dri libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
             libasound2-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 openbox
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: '1.97.1'
       # GitHub release downloads sometimes time out; retry once.
-      - uses: rhysd/action-setup-vim@v1
+      - uses: rhysd/action-setup-vim@6bdd3f21930f4d3603cae241f2addd0df566dad8 # v1
         id: nvim
         continue-on-error: true
         with:
           neovim: true
           version: v0.11.6
-      - uses: rhysd/action-setup-vim@v1
+      - uses: rhysd/action-setup-vim@6bdd3f21930f4d3603cae241f2addd0df566dad8 # v1
         if: steps.nvim.outcome == 'failure'
         with:
           neovim: true
           version: v0.11.6
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           # Shared with the checks and e2e jobs (same dev profile).
           shared-key: dev-${{ matrix.os }}
           cache-bin: false
-          # sccache holds compiled crates; this cache keeps the registry only.
+          # kache holds compiled crates; this cache keeps the registry only.
           cache-targets: false
           save-if: false
-      - uses: ./.github/actions/sccache
+      - uses: ./.github/actions/kache
+        with:
+          manifest-key: ci-native-gui-${{ matrix.os }}
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Build native fixture binaries
         id: native_build
         run: |
@@ -322,12 +370,19 @@ jobs:
         run: bash scripts/native-gui-ci.sh file-close
       - name: Upload native GUI logs and screenshots
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: native-gui-${{ matrix.os }}
           path: ${{ runner.temp }}/terminator-native-gui
           if-no-files-found: warn
           retention-days: 14
+      - uses: ./.github/actions/kache-save
+        if: always()
+        with:
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
   # The Linux release check (#145) in the release image. Checks, E2E and
   # Native GUI (ubuntu) already run Clippy, the tests, integration and
@@ -339,12 +394,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - name: Build Linux release image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: scripts
           file: scripts/release-linux.Dockerfile
@@ -352,26 +407,50 @@ jobs:
           tags: terminator-release-linux:ci
           cache-from: type=gha,scope=release-linux
           cache-to: type=gha,mode=max,scope=release-linux
-      - uses: ./.github/actions/sccache
+      - uses: ./.github/actions/kache
+        with:
+          manifest-key: ci-linux-release-check
+          remote: false
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Release checks (host Linux, same steps as the local Docker stage)
+        env:
+          KACHE_S3_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
+          KACHE_S3_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+          KACHE_S3_REGION: auto
+          KACHE_S3_PREFIX: terminator
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
           mkdir -p "$RUNNER_TEMP/linux-release-check"
-          sccache="$(sh scripts/sccache-docker-args.sh)"
+          kache="$(sh scripts/kache-docker-args.sh \
+            "$RUNNER_TEMP/linux-release-check-kache-config.toml" \
+            "$RUNNER_TEMP/linux-release-check-kache")"
           # shellcheck disable=SC2086 # docker arguments without spaces in paths.
-          docker run --rm --init $sccache \
+          docker run --rm --init $kache \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/src" \
             --mount "type=bind,src=$RUNNER_TEMP/linux-release-check,dst=/artifacts" \
             -e CARGO_TARGET_DIR=/build -e RUNNER_TEMP=/artifacts -e CARGO_TERM_COLOR \
             terminator-release-linux:ci \
             bash -euo pipefail -c 'git config --global --add safe.directory /src
               status=0; bash scripts/release-check.sh --only gui,package || status=$?
-              # The sccache server in the container stops with it; the host
-              # post-step shows an empty server, so print the real stats here.
-              if command -v sccache >/dev/null; then sccache --show-stats; fi
+              # The container daemon stops with it; save the manifest and drain
+              # uploads here, then print the real cache stats.
+              if command -v kache >/dev/null; then
+                if [ -n "${KACHE_MANIFEST_KEY:-}" ]; then
+                  kache save-manifest --manifest-key "$KACHE_MANIFEST_KEY" \
+                    --namespace "${KACHE_NAMESPACE:-$KACHE_MANIFEST_KEY}" || true
+                fi
+                kache sync --push || true
+                kache daemon stop || true
+                kache stats || true
+              fi
               exit "$status"'
       - name: Upload Linux release check logs
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: linux-release-check
           path: ${{ runner.temp }}/linux-release-check

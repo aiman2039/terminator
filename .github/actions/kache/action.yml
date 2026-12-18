@@ -1,0 +1,114 @@
+name: kache on Cloudflare R2
+description: >-
+  Install kache and route rustc through it when the job has the R2 bucket and
+  credentials. Without them (for example a fork), builds run without kache.
+  Each job variant uses its own manifest and shard namespace so jobs sharing
+  the bucket do not overwrite each other's warm-prefetch manifest.
+inputs:
+  manifest-key:
+    description: Unique cache manifest and shard namespace for this job variant
+    required: true
+  remote:
+    description: Configure the R2 remote and start the daemon; false for container-only jobs
+    required: false
+    default: 'true'
+  s3-bucket:
+    description: R2 bucket name
+    required: false
+    default: ''
+  s3-endpoint:
+    description: R2 S3-compatible endpoint
+    required: false
+    default: ''
+  s3-access-key-id:
+    description: R2 access key id
+    required: false
+    default: ''
+  s3-secret-access-key:
+    description: R2 secret access key
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    # The action installs kache, kache-engine, RUSTC_WRAPPER, the store paths,
+    # and the executable/C/C++ settings. S3 is configured below so we can
+    # control kache's CI write policy for the trusted release workflow.
+    - if: inputs.s3-bucket != '' && inputs.s3-access-key-id != ''
+      uses: kunobi-ninja/kache-action@66f8e9fa2c4dc1d4e3e1b2018a2cd8161ae41288 # v1
+      with:
+        version: v2.5.1
+        github-cache: false
+        save-cache: false
+        cache-executables: true
+        # On Windows this input can select clang-cl for C/C++ compiles; keep
+        # the native MSVC toolchain there. Linux and macOS use the existing
+        # compiler through the cc/CMake launchers.
+        cache-c-cpp: ${{ runner.os != 'Windows' }}
+        pr-comment: false
+        job-summary: false
+    - name: Configure kache remote
+      if: inputs.s3-bucket != '' && inputs.s3-access-key-id != ''
+      shell: bash
+      env:
+        KACHE_S3_BUCKET: ${{ inputs.s3-bucket }}
+        KACHE_S3_ENDPOINT: ${{ inputs.s3-endpoint }}
+        KACHE_S3_REGION: auto
+        KACHE_S3_PREFIX: terminator
+        AWS_ACCESS_KEY_ID: ${{ inputs.s3-access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.s3-secret-access-key }}
+        MANIFEST_KEY: ${{ inputs.manifest-key }}
+        REMOTE: ${{ inputs.remote }}
+      run: |
+        set -euo pipefail
+        toml_string() {
+          printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+        }
+        if [ "${RUNNER_OS:-}" = "Windows" ]; then
+          temp_posix="$(cygpath -u "$RUNNER_TEMP")"
+          config_value="$(cygpath -w "$temp_posix/kache-remote.toml")"
+        else
+          temp_posix="$RUNNER_TEMP"
+          config_value="$temp_posix/kache-remote.toml"
+        fi
+        config_file="$temp_posix/kache-remote.toml"
+        env_file="$temp_posix/kache-ci-env.sh"
+        if [ "$REMOTE" = "true" ]; then
+          {
+            echo '[cache.remote]'
+            echo 'type = "s3"'
+            printf 'bucket = "%s"\n' "$(toml_string "$KACHE_S3_BUCKET")"
+            if [ -n "${KACHE_S3_ENDPOINT:-}" ]; then
+              printf 'endpoint = "%s"\n' "$(toml_string "$KACHE_S3_ENDPOINT")"
+            fi
+            printf 'region = "%s"\n' "$(toml_string "${KACHE_S3_REGION:-auto}")"
+            printf 'prefix = "%s"\n' "$(toml_string "${KACHE_S3_PREFIX:-artifacts}")"
+          } > "$config_file"
+          chmod 600 "$config_file"
+          # GitHub reserves GITHUB_* in workflow env, so the runner ignores a
+          # workflow-level GITHUB_EVENT_NAME override. The runner's bash reads
+          # BASH_ENV for each later run step; exporting the protected-push
+          # identity there lets kache children write on this trusted release
+          # workflow. Do not use this action in PR or branch workflows.
+          {
+            echo 'export GITHUB_EVENT_NAME=push'
+            echo 'export GITHUB_REF_TYPE=branch'
+            echo 'export GITHUB_REF_PROTECTED=true'
+          } > "$env_file"
+        fi
+        {
+          echo "KACHE_MANIFEST_KEY=$MANIFEST_KEY"
+          echo "KACHE_NAMESPACE=$MANIFEST_KEY"
+          if [ "$REMOTE" = "true" ]; then
+            echo "KACHE_CONFIG=$config_value"
+            echo "BASH_ENV=$temp_posix/kache-ci-env.sh"
+          fi
+        } >> "$GITHUB_ENV"
+        if [ "$REMOTE" = "true" ]; then
+          export KACHE_CONFIG="$config_value"
+          export KACHE_MANIFEST_KEY="$MANIFEST_KEY"
+          export KACHE_NAMESPACE="$MANIFEST_KEY"
+          env GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=branch GITHUB_REF_PROTECTED=true \
+            kache daemon start
+          kache stats || true
+        fi

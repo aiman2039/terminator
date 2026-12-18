@@ -35,12 +35,27 @@ tool, with no additional Cargo/toolchain setup or assembly compiler cache.
 
 The packager builds only `terminator`, `terminator-daemon`, and `terminator-hook`
 and their dependencies. It does not compile a second optimized `xtask` binary.
-Native builds retain their existing runner/architecture-specific Rust cache keys
-for registry and compiler reuse. The release helper dispatches on `master` with
-the exact tag as an input so successive releases share the default-branch cache
+Native builds retain their existing runner/architecture-specific Swatinem
+registry cache keys. Compiled Rust and supported C/C++ outputs come from kache
+on Cloudflare R2 (`.github/actions/kache`), under the `terminator` prefix with a
+separate manifest and shard namespace per job variant. The existing
+`SCCACHE_BUCKET`, `SCCACHE_ENDPOINT`, and `R2_*` secret names are reused. R2
+credentials are passed only to the kache setup/save steps and container build
+steps, not to the whole job environment; reusable workflows declare and receive
+only the secrets they use. The release helper dispatches on `master` with the
+exact tag as an input so successive releases share the default-branch cache
 scope. The workflow rejects that input if the tag differs from the selected
-workflow commit. Only Clippy and native package jobs save Rust caches on master;
-test and fixture jobs restore them without racing to save a smaller copy.
+workflow commit. Because release runs are trusted manual dispatches, the kache
+composite action sets a job `BASH_ENV` that presents a protected-branch `push`
+identity to kache child processes, and its save step passes the same identity
+explicitly. GitHub reserves `GITHUB_*` workflow env, so a workflow-level env
+override is ignored; this `BASH_ENV`/explicit override is only for the
+release-gated workflows and must not be reused in PR or branch workflows. Only
+Clippy and native package jobs save the Swatinem registry cache on master; test
+and fixture jobs restore it without racing to save a smaller copy. The portable
+and Linux-release-check containers mount kache, `kache-engine`, and a generated
+remote config, then save the manifest, push, and drain the daemon inside the
+container.
 The legacy `target/package` directory is removed
 after restore in the disposable runner checkout. All new package, inspection and
 slice outputs live under `RUNNER_TEMP`, outside the compiler cache. Existing
@@ -65,7 +80,12 @@ the Actions manual-run UI.
   input. An existing tag must point to that exact commit.
 
 The workflow runs only through this manual trigger. Branch pushes, tag pushes,
-and publishing a GitHub release do not start it.
+and publishing a GitHub release do not start it. It accepts only the default
+branch or a release tag ref; other selected refs skip the release jobs. The
+`publish` and `ios-testflight` jobs use the `production-release` environment,
+and the repository's `master` branch and `v*` tags have rulesets. A repository
+admin can bypass the rulesets, approve the environment deployment, and push,
+merge, or release without a second reviewer.
 
 All builds use the resolved commit SHA. Version mismatches fail before building.
 A version that is already published also fails in `prepare`, before any build.

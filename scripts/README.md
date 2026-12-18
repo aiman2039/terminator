@@ -12,7 +12,7 @@ The Release workflow job `ios-testflight` runs the script after checks for stabl
 
 `cargo xtask release` validates the current checkout without a source copy.
 Host checks use the normal Cargo target directory and inherit compiler-cache
-settings, including sccache. It includes staged, unstaged, deleted, and untracked
+settings, including kache. It includes staged, unstaged, deleted, and untracked
 files that Git does not ignore. Check the files before running it: a successful
 release commits all of them. Keep source files unchanged until checks finish.
 

@@ -1,5 +1,51 @@
 # Validation evidence — 2026-09-08
 
+## Workflow security hardening and owner override — 2026-12-18
+
+- Added `.github/CODEOWNERS`; pinned all third-party actions to full commits;
+  pinned `socketsecurity==2.16.8`; removed `secrets: inherit` and declared
+  explicit secrets per reusable workflow; scoped R2 credentials to kache action
+  inputs and container build steps; escaped TOML strings in kache config
+  generation and rejected space-containing Docker paths; set
+  `persist-credentials: false` on the Homebrew tap checkout and pushed with an
+  askpass helper; restricted Release to the default branch and tags.
+- GitHub settings applied with `gh api`: secret scanning and push protection
+  enabled; Actions restricted to selected actions; SHA pinning is enforced by the pinned workflows and the repository setting was left off because the live release run used old unpinned refs;
+  rulesets protect `master` (deletion, non-fast-forward, PR/code-owner review)
+  and `v*` tags (deletion, non-fast-forward) with a repository-admin bypass;
+  `production-release` has required reviewers `aiman2039` with self-review
+  allowed and admins may bypass, and deployment policies for `master` and
+  `v*` tags. R2/Apple/Homebrew secret values were not moved because the API
+  cannot read existing secret values.
+- Local validation: Ruby YAML parse passed for all workflows and actions;
+  `actionlint` passed for `windows-checks.yaml`, `security.yaml`,
+  `scorecard.yaml`, and `ios.yml` and still reports the pre-existing
+  `parallel` steps in `ci.yaml`/`release.yaml`; `shellcheck` and `bash -n`
+  passed for scripts/actions. No hosted run was triggered.
+
+## Kache migration with trusted release write override — 2026-12-18
+
+- Replaced sccache with kache v2.5.1 via `.github/actions/kache` and
+  `.github/actions/kache-save`, keeping the existing `SCCACHE_BUCKET`,
+  `SCCACHE_ENDPOINT`, and `R2_*` secret names. Remote objects use the
+  `terminator` prefix and one manifest/shard namespace per job variant.
+- Kache's GitHub policy treats `workflow_dispatch` as read-only. GitHub's runner
+  ignores workflow/env overrides of reserved `GITHUB_*` variables, so the
+  composite action writes a job `BASH_ENV` and prefixes kache commands with
+  `GITHUB_EVENT_NAME=push`, `GITHUB_REF_TYPE=branch`, and
+  `GITHUB_REF_PROTECTED=true`. This applies only to the trusted release-gated
+  workflows.
+- Portable and Linux-release-check containers mount kache, `kache-engine`, and
+  a generated remote config via `scripts/kache-docker-args.sh`, then save the
+  manifest, push, and drain the container daemon.
+- Local validation: Ruby YAML parse passed for changed workflows/actions;
+  `bash -n` and `shellcheck` passed for action scripts and Docker helper
+  scripts; `scripts/kache-docker-args.sh` generated the expected config and
+  Docker arguments with fake binaries; `actionlint` passed for
+  `windows-checks.yaml` and still reports only the pre-existing `parallel`
+  steps in `ci.yaml`/`release.yaml`; `git diff --check` passed. No hosted run
+  was triggered.
+
 ## Release checks split and non-blocking Windows checks — 2026-12-18
 
 - `.github/workflows/ci.yaml` splits `checks` into parallel `clippy` and
