@@ -14,6 +14,7 @@ pub mod pairing;
 pub mod push;
 pub mod review;
 pub mod session;
+pub mod swarm;
 pub mod term;
 pub mod text;
 pub mod vectors;

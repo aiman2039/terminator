@@ -1,5 +1,19 @@
 # Validation evidence — 2026-09-08
 
+## Formal verification additions — 2026-12-19
+
+- Added `docs/formal/PermissionGate.tla` + `PermissionGate.cfg` (TLC: 19,645
+  distinct states, 0 errors) and proptest/bounded-model checks of the real
+  permission gate in `crates/daemon/src/relay/gate_properties.rs`.
+- Added proptest security properties for signed relay control frames and
+  pairing (`crates/relay-proto/tests/formal.rs`), zip entry paths
+  (`crates/plugins/src/zip_path_properties.rs`) and flow graph run order
+  (`crates/core/src/flow/graph_properties.rs`).
+- Local validation: targeted `cargo test` for all four new suites and
+  `cargo clippy -p terminator-relay-proto -p terminator-plugins -p
+  terminator-core -p terminator-daemon --all-targets --all-features --locked
+  -- -D warnings` passed.
+
 ## Final security hardening — 2026-12-19
 
 - Added `terminator_core::secret_file` (`O_NOFOLLOW`, descriptor `fstat`,

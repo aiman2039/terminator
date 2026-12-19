@@ -17,6 +17,7 @@ mod tick;
 mod writer;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::Path;
 use std::sync::Arc;
 use terminator_core::remote_relay::{Attachment, Scope};
 use terminator_relay_proto::app::{DaemonEvent, DaemonMessage, PhoneOp, Response, error_code};
@@ -52,6 +53,8 @@ const RESUMES_PER_STREAM: usize = 5;
 pub(super) const RESYNC_COOLDOWN_MS: u64 = 500;
 /// Resync snapshots (snapshot bytes) per device per minute.
 const RESYNCS_PER_MINUTE: usize = 20;
+const PROJECT_ADDS_PER_DEVICE_PER_MINUTE: usize = 5;
+const PROJECT_ADDS_PER_DAEMON_PER_MINUTE: usize = 10;
 const MINUTE_MS: u64 = 60_000;
 
 /// What one hub call may use.
@@ -99,6 +102,9 @@ pub(crate) struct Hub {
     saved_sizes: HashMap<String, (u16, u16)>,
     created: create::Created,
     creates: create::CreateState,
+    /// Project additions per device and per daemon, per minute.
+    project_adds: HashMap<String, VecDeque<u64>>,
+    project_adds_all: VecDeque<u64>,
     /// Stream id requested by the active gateway for the next open.
     preferred: Option<u32>,
     /// Desktop Stop epochs; queued writes of an older epoch are cancelled.
@@ -225,6 +231,7 @@ impl Hub {
             PhoneOp::TermResize { .. }
             | PhoneOp::TermPaste { .. }
             | PhoneOp::TermCreate { .. }
+            | PhoneOp::ProjectAdd { .. }
             | PhoneOp::ChatSend { .. } => Scope::Control,
             PhoneOp::HostsInfo
             | PhoneOp::TermOpen { .. }
@@ -308,6 +315,7 @@ impl Hub {
                 self.resize(env, caller, (stream, rows, cols))
             }
             PhoneOp::TermCreate { project } => self.create(env, caller, (id, &project)),
+            PhoneOp::ProjectAdd { path } => return self.project_add(env, caller, (id, &path)),
             PhoneOp::ChatSend {
                 chat,
                 text,
@@ -319,6 +327,63 @@ impl Hub {
         match result {
             Ok(()) => Response::ok(id),
             Err(code) => Response::error(id, code),
+        }
+    }
+
+    fn project_add(
+        &mut self,
+        env: &Env<'_>,
+        caller: Caller<'_>,
+        (id, raw): (u64, &str),
+    ) -> Response {
+        let allowed = under_window(
+            self.project_adds
+                .entry(caller.device.to_owned())
+                .or_default(),
+            env.now_ms,
+            PROJECT_ADDS_PER_DEVICE_PER_MINUTE,
+        ) && under_window(
+            &mut self.project_adds_all,
+            env.now_ms,
+            PROJECT_ADDS_PER_DAEMON_PER_MINUTE,
+        );
+        if !allowed {
+            return Response::error(id, term_code::LIMIT);
+        }
+        let path = Path::new(raw);
+        if !path.is_absolute() {
+            return Response::failed(id, error_code::FAILED, "Use an absolute folder path.");
+        }
+        match std::fs::metadata(path) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => {
+                return Response::failed(id, error_code::FAILED, "This path is not a folder.");
+            }
+            Err(_) => {
+                return Response::failed(
+                    id,
+                    error_code::FAILED,
+                    "Folder not found on the computer.",
+                );
+            }
+        }
+        let result = env.shared.handle(terminator_core::Request::AddProject {
+            path: path.to_path_buf(),
+        });
+        match result {
+            Ok(terminator_core::Response::Ok) => {
+                self.audit(env, caller.device, ("project_add", "", ""));
+                Response::ok(id)
+            }
+            Ok(terminator_core::Response::Error(message)) => {
+                Response::failed(id, error_code::FAILED, message)
+            }
+            Ok(_) => Response::failed(
+                id,
+                error_code::FAILED,
+                "The computer could not add the project.",
+            ),
+            Err(error) => Response::failed(id, error_code::FAILED, error.to_string()),
         }
     }
 

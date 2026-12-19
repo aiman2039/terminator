@@ -383,3 +383,7 @@ pub(crate) fn key_for(agent: &str, allow: bool) -> Option<&'static [u8]> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "gate_properties.rs"]
+mod properties;

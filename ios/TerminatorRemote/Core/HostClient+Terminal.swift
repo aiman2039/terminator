@@ -13,6 +13,11 @@ extension HostClient {
         capabilities.contains(TermCapability.reflow)
     }
 
+    /// The computer lets this iPhone add a local folder as a project now.
+    var canAddProject: Bool {
+        terminalAccess && capabilities.contains(TermCapability.projectAdd) && canControl
+    }
+
     /// Full control is allowed now: computer scope, managed policy and any
     /// local policy expiry must all allow it.
     var canControl: Bool {
@@ -183,6 +188,30 @@ extension HostClient {
         chats[opened.stream] = model
         post(.ack(stream: opened.stream, off: 0))
         return model
+    }
+
+    /// Adds an existing folder on the computer as a local project. Returns
+    /// the new project when the computer made one, else nil (an existing
+    /// project was selected again).
+    func addProject(path: String) async throws -> ProjectInfo? {
+        guard ManagedPolicy.load().allowsTerminal else {
+            throw PolicyError.refused("Terminal access is disabled by your organization.")
+        }
+        guard capabilities.contains(TermCapability.projectAdd) else {
+            throw PolicyError.refused("This computer does not support adding projects from the iPhone.")
+        }
+        guard canControl else {
+            throw PolicyError.refused("Full control is not allowed by policy now.")
+        }
+        if let pending = hostsLoadTask { _ = try? await pending.value }
+        let before = Set(hostsInfo?.projects.map(\.id) ?? [])
+        _ = try await termCall(.projectAdd(path: path))
+        guard let info = try await termCall(.hostsInfo).hosts else {
+            throw RPCError.refused("invalid")
+        }
+        hostsInfo = info
+        policyDidChange()
+        return info.projects.first { !before.contains($0.id) }
     }
 
     /// A new local shell; the computer answers later with `term_created`.

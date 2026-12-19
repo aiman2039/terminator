@@ -100,3 +100,32 @@ fn mcp_has_no_shutdown_window_or_browser_control() {
         assert!(error.to_string().contains("not available"), "{error:#}");
     }
 }
+
+#[test]
+fn mcp_swarm_tools_block_user_only_commands() {
+    let argv = crate::mcp::tool_argv(
+        "swarm_create",
+        json!({"board": "b1", "key": "t1", "text": "build feature", "needs": ["init"]})
+            .as_object()
+            .unwrap(),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(argv.first().map(String::as_str), Some("swarm"));
+    assert_eq!(argv.get(1).map(String::as_str), Some("create"));
+
+    for forbidden in [
+        &["start", "proj", "--goal", "x"][..],
+        &["stop", "b1"],
+        &["limit", "b1", "4"],
+        &["decide", "b1", "d1", "yes"],
+        &["remove", "b1"],
+    ] {
+        let args: Vec<String> = forbidden.iter().map(|s| (*s).to_owned()).collect();
+        let err = super::swarm::execute_args(&args).err().unwrap();
+        assert!(
+            err.to_string().contains("only available to the user"),
+            "{err:#}"
+        );
+    }
+}

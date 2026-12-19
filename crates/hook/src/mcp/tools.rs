@@ -8,15 +8,15 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value, json};
 
 /// One tool argument.
-struct Arg {
-    name: &'static str,
-    kind: Kind,
-    required: bool,
-    about: &'static str,
+pub(super) struct Arg {
+    pub(super) name: &'static str,
+    pub(super) kind: Kind,
+    pub(super) required: bool,
+    pub(super) about: &'static str,
 }
 
 #[derive(Clone, Copy)]
-enum Kind {
+pub(super) enum Kind {
     /// A positional value after `--`.
     Positional,
     /// `--flag=VALUE`.
@@ -33,15 +33,15 @@ enum Kind {
     OptionChoice(&'static str, &'static [&'static str]),
 }
 
-struct Tool {
-    name: &'static str,
+pub(super) struct Tool {
+    pub(super) name: &'static str,
     /// The ctl words before the arguments.
-    command: &'static [&'static str],
-    about: &'static str,
-    args: &'static [Arg],
+    pub(super) command: &'static [&'static str],
+    pub(super) about: &'static str,
+    pub(super) args: &'static [Arg],
 }
 
-const fn req(name: &'static str, kind: Kind, about: &'static str) -> Arg {
+pub(super) const fn req(name: &'static str, kind: Kind, about: &'static str) -> Arg {
     Arg {
         name,
         kind,
@@ -50,7 +50,7 @@ const fn req(name: &'static str, kind: Kind, about: &'static str) -> Arg {
     }
 }
 
-const fn opt(name: &'static str, kind: Kind, about: &'static str) -> Arg {
+pub(super) const fn opt(name: &'static str, kind: Kind, about: &'static str) -> Arg {
     Arg {
         name,
         kind,
@@ -335,6 +335,7 @@ fn arg_schema(arg: &Arg) -> Value {
 pub(super) fn list() -> Vec<Value> {
     TOOLS
         .iter()
+        .chain(super::swarm_tools::SWARM_TOOLS.iter())
         .map(|tool| {
             let properties: Map<String, Value> = tool
                 .args
@@ -415,7 +416,10 @@ fn one(arg: &Arg, value: &Value, flags: &mut Vec<String>, values: &mut Vec<Strin
 /// `--`, then the positional values, so no value can become an option.
 /// `None` for an unknown tool.
 pub(crate) fn argv(name: &str, arguments: &Map<String, Value>) -> Option<Result<Vec<String>>> {
-    let tool = TOOLS.iter().find(|tool| tool.name == name)?;
+    let tool = TOOLS
+        .iter()
+        .chain(super::swarm_tools::SWARM_TOOLS.iter())
+        .find(|tool| tool.name == name)?;
     Some(build(tool, arguments))
 }
 

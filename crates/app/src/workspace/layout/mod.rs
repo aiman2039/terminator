@@ -70,7 +70,7 @@ impl Workspace {
             let mut workspace: Self =
                 serde_json::from_value(value).context("Invalid project tabs")?;
             ensure!(
-                matches!(workspace.version, 2..=17),
+                matches!(workspace.version, 2..=18),
                 "Unsupported project tab layout version"
             );
             if contains_browser(&workspace) {

@@ -254,6 +254,7 @@ impl App {
             Action::RunTask => self.open_task_picker(),
             Action::RerunTask => self.rerun_last_task(),
             Action::RunFlow => self.open_flow_picker(),
+            Action::OpenSwarm => self.open_swarm_board(),
             Action::ShowWelcome => self.open_welcome(),
             Action::ShowWhatsNew => self.show_center(CenterPage::WhatsNew),
             Action::SwitcherNext => self.step_switcher(false),

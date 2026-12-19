@@ -283,6 +283,8 @@ pub struct App {
     pub(crate) tasks: crate::tasks::TaskState,
     /// The Run flow window and the Flows tool window.
     pub(crate) flows: crate::flows::FlowsState,
+    /// Agent Swarm Board workspace tab state.
+    pub(crate) swarm: crate::swarm::SwarmState,
     /// Welcome and What's New pages.
     pub(crate) onboarding: crate::onboarding::Onboarding,
     /// Start panel PATH probes (Neovim, Git).

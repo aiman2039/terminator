@@ -73,7 +73,8 @@ saves kache only on trusted `master` runs. The release workflow has no
 
 Every release job that references release secrets uses the `production-release`
 environment: `build-macos`, `build-linux`, `build-linux-portable`,
-`build-windows`, `assemble-macos`, `ios-testflight`, `publish`, and `homebrew`.
+`build-windows`, `assemble-macos`, `ios-testflight`, `publish`, `homebrew`, and
+`relay`.
 The reusable-workflow call jobs `checks`, `windows-checks`, and `security`
 cannot use `environment` in GitHub syntax, so every job in `ci.yaml`,
 `windows-checks.yaml`, and `security.yaml` that reads R2 or scanner secrets
@@ -139,6 +140,14 @@ Branch pushes, tag pushes, tag `workflow_dispatch` runs, and publishing a
 GitHub release do not start it. A dispatch on any other branch or tag skips
 every release job, including `prepare`.
 
+For one command from a clean, synced `master`, run `scripts/release-all.sh`.
+It bumps the workspace and iOS versions, commits, pushes, and dispatches the
+Release workflow. The workflow still runs all checks before publication.
+Stable releases also update the iPhone app through TestFlight when
+`IOS_TESTFLIGHT` is `true`, and deploy the relay when `RELAY_DEPLOY` is `true`.
+Set `production-release` environment secrets `CLOUDFLARE_API_TOKEN` (Workers
+Scripts edit) and `CLOUDFLARE_ACCOUNT_ID` for the relay job.
+
 All builds use the resolved commit SHA. Version mismatches fail before building.
 A version that is already published also fails in `prepare`, before any build.
 A draft release can still be retried from `master` with its tag input after
@@ -172,6 +181,7 @@ Move these secrets to `production-release`:
 - optional scanner secrets `SNYK_TOKEN`, `SOCKET_SECURITY_API_KEY`, `NVD_API_KEY`
 - optional TestFlight secrets `APP_STORE_CONNECT_KEY_P8`,
   `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`
+- optional relay secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`
 
 For each name, set the environment secret and then delete the repository copy:
 

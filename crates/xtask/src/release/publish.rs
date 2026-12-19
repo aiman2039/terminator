@@ -38,14 +38,14 @@ where
         .prefix("terminator-release-")
         .tempdir()?;
     let original = source_tree(root, temporary.path())?;
-    let (next, manifest, lock) = version::prepare(root)?;
-    let tag = format!("v{next}");
+    let prepared = version::prepare(root)?;
+    let tag = format!("v{}", prepared.next);
     if !options.check_only {
         refuse_existing_tag(root, &tag)?;
     }
     // Check-only uses the current version without touching source files.
     // Restore our version edit on failure, unless another writer changed it.
-    let mut version_edit = VersionEdit::new(root, manifest, lock)?;
+    let mut version_edit = VersionEdit::new(root, prepared)?;
     if !options.check_only {
         version_edit.apply()?;
     }
@@ -80,17 +80,30 @@ where
 
 struct VersionEdit<'a> {
     root: &'a Path,
-    files: [(&'static str, Vec<u8>, String); 2],
+    files: Vec<(&'static str, Vec<u8>, String)>,
     applied: bool,
 }
 
 impl<'a> VersionEdit<'a> {
-    fn new(root: &'a Path, manifest: String, lock: String) -> Result<Self> {
+    fn new(root: &'a Path, prepared: version::Prepared) -> Result<Self> {
         Ok(Self {
             root,
-            files: [
-                ("Cargo.toml", fs::read(root.join("Cargo.toml"))?, manifest),
-                ("Cargo.lock", fs::read(root.join("Cargo.lock"))?, lock),
+            files: vec![
+                (
+                    "Cargo.toml",
+                    fs::read(root.join("Cargo.toml"))?,
+                    prepared.manifest,
+                ),
+                (
+                    "Cargo.lock",
+                    fs::read(root.join("Cargo.lock"))?,
+                    prepared.lock,
+                ),
+                (
+                    "ios/project.yml",
+                    fs::read(root.join("ios/project.yml"))?,
+                    prepared.ios_project,
+                ),
             ],
             applied: false,
         })

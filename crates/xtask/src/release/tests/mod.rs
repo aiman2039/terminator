@@ -67,6 +67,12 @@ impl Fixture {
         .unwrap();
         fs::write(root.join("crates/sample/src/lib.rs"), "").unwrap();
         fs::write(root.join("Cargo.lock"), "# retain lock comment\nversion = 4\n[[package]]\nname = \"sample\"\nversion = \"0.1.0\"\n").unwrap();
+        fs::create_dir_all(root.join("ios")).unwrap();
+        fs::write(
+            root.join("ios/project.yml"),
+            "settings:\n  base:\n    DEVELOPMENT_TEAM: \"TEAM\"\n    MARKETING_VERSION: \"0.1.0\"\n",
+        )
+        .unwrap();
         fs::write(root.join("tracked"), "before\n").unwrap();
         fs::write(root.join(".gitignore"), ".artifacts/\nignored\n").unwrap();
         git(&root, &["add", "--all"]).unwrap();
@@ -639,6 +645,9 @@ fn version_bump_preserves_comments_and_external_package_versions() {
     let lock = fs::read_to_string(path).unwrap();
     assert!(lock.starts_with("# retain lock comment"));
     assert!(lock.contains("version = \"0.1.0\"\nsource"));
+    let ios = fs::read_to_string(fixture.root.join("ios/project.yml")).unwrap();
+    assert!(ios.contains("DEVELOPMENT_TEAM: \"TEAM\""));
+    assert!(ios.contains("MARKETING_VERSION: \"0.2.0\""));
 }
 
 #[test]

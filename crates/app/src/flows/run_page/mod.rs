@@ -184,9 +184,6 @@ impl App {
                     if run.ended() {
                         self.run_summary_ui(ui, (run, page), act);
                     }
-                    if !run.ended() {
-                        self.track_events(ui, run);
-                    }
                     page.data.activity_and_history(ui, run, act);
                     if !run.ended() {
                         ui.weak("Closing the tab leaves this run active.");
@@ -212,8 +209,18 @@ impl App {
                 if ui.button("Export report").clicked() {
                     *act = Some(Act::ExportReport(run.dir.clone()));
                 }
-            } else if appearance::secondary_button(ui, "Cancel run…").clicked() {
-                *act = Some(Act::AskCancel(run.dir.clone()));
+            } else {
+                let limit = run.state.max_parallel.clamp(1, control::MAX_PARALLEL);
+                if ui.small_button("−").clicked() && limit > 1 {
+                    *act = Some(Act::Limit(run.dir.clone(), limit.saturating_sub(1)));
+                }
+                ui.weak(format!("Max {limit}"));
+                if ui.small_button("+").clicked() && limit < control::MAX_PARALLEL {
+                    *act = Some(Act::Limit(run.dir.clone(), limit.saturating_add(1)));
+                }
+                if appearance::secondary_button(ui, "Cancel run…").clicked() {
+                    *act = Some(Act::AskCancel(run.dir.clone()));
+                }
             }
         });
         let count = run

@@ -4,6 +4,7 @@ struct RootView: View {
     enum Tab: Hashable {
         case inbox
         case projects
+        case swarms
     }
 
     @EnvironmentObject private var client: HostsModel
@@ -26,6 +27,9 @@ struct RootView: View {
                     ProjectsView()
                         .tabItem { Label("Projects", systemImage: "folder") }
                         .tag(Tab.projects)
+                    SwarmsView()
+                        .tabItem { Label("Swarms", systemImage: "square.stack.3d.up") }
+                        .tag(Tab.swarms)
                 }
             }
         }
@@ -91,7 +95,9 @@ struct RootView: View {
             get: { tab },
             set: { new in
                 tab = new
-                client.selectedTab = new == .projects ? .projects : .inbox
+                if new != .swarms {
+                    client.selectedTab = new == .projects ? .projects : .inbox
+                }
             }
         )
     }
