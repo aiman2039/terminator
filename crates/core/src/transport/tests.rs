@@ -23,6 +23,12 @@ fn bind_accept_and_probe_round_trip() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("daemon.sock");
     let listener = Listener::bind_ipc(&path).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "IPC socket must be private from creation");
+    }
     assert!(probe_ipc(&path));
     // `probe_ipc` leaves a pending connection; drain it first.
     listener.set_nonblocking(true).unwrap();
@@ -82,6 +88,91 @@ fn nvim_listen_arg_is_stable_and_unique_per_socket() {
             .to_str()
             .is_some_and(|s| s.starts_with(r"\\.\pipe\terminator-nvim-"))
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn accepted_unix_peer_is_the_same_user_and_other_uids_are_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("daemon.sock");
+    let listener = Listener::bind_ipc(&path).unwrap();
+    let client_path = path.clone();
+    let handle = std::thread::spawn(move || {
+        let _ = Stream::connect_ipc(&client_path).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    });
+    let (stream, _) = listener.accept().unwrap();
+    let peer = terminator_sys::unix_peer_uid(stream.as_std()).unwrap();
+    assert!(same_user(peer));
+    assert!(!same_user(peer.wrapping_add(1)));
+    assert!(ensure_same_user_peer(stream.as_std()).is_ok());
+    handle.join().unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn accept_skips_a_rejected_peer_and_accepts_the_next_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("skip.sock");
+    let listener = Listener::bind_ipc(&path).unwrap();
+    let Listener::Unix(unix_listener) = &listener else {
+        unreachable!("unix listener")
+    };
+    let first = {
+        let path = path.clone();
+        std::thread::spawn(move || {
+            let stream = Stream::connect_ipc(&path).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            drop(stream);
+        })
+    };
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let second = {
+        let path = path.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            Stream::connect_ipc(&path).unwrap()
+        })
+    };
+    let mut seen = 0u32;
+    let (accepted, _) = accept_unix_peer(unix_listener, |_uid| {
+        seen = seen.saturating_add(1);
+        seen == 2
+    })
+    .unwrap();
+    assert_eq!(seen, 2, "the first peer was dropped before accept returned");
+    assert!(ensure_same_user_peer(&accepted).is_ok());
+    drop(accepted);
+    first.join().unwrap();
+    let client = second.join().unwrap();
+    drop(client);
+}
+
+#[cfg(all(unix, feature = "async-client"))]
+#[test]
+fn async_listener_rejects_other_uids_at_accept_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("async.sock");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async move {
+        let listener = AsyncListener::bind_ipc(&path).unwrap();
+        let client_path = path.clone();
+        let client =
+            tokio::spawn(async move { AsyncStream::connect_ipc(&client_path).await.unwrap() });
+        let (server, _) = listener.accept().await.unwrap();
+        let peer = terminator_sys::unix_peer_uid(match &server {
+            AsyncStream::Unix(stream) => stream,
+            AsyncStream::Tcp(_) => unreachable!("unix endpoint"),
+        })
+        .unwrap();
+        assert!(same_user(peer));
+        assert!(!same_user(peer.wrapping_add(1)));
+        drop(server);
+        client.await.unwrap();
+    });
 }
 
 #[test]

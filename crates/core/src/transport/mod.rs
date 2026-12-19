@@ -192,6 +192,63 @@ impl Write for Stream {
     }
 }
 
+#[cfg(unix)]
+fn same_user(uid: u32) -> bool {
+    uid == rustix::process::geteuid().as_raw()
+}
+
+/// Verify that a connected Unix socket peer runs as the same effective user.
+#[cfg(unix)]
+pub fn ensure_same_user_peer(stream: &UnixStream) -> std::io::Result<()> {
+    let uid = terminator_sys::unix_peer_uid(stream)?;
+    if same_user(uid) {
+        Ok(())
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "IPC peer has a different user id",
+        ))
+    }
+}
+
+/// Bind a Unix socket and tighten it to mode 0600 before `listen`, so no
+/// peer can connect while the socket has broader permissions. This avoids a
+/// process-wide umask change that could race other threads.
+#[cfg(unix)]
+pub fn bind_private_unix(socket_path: &Path) -> std::io::Result<UnixListener> {
+    use std::os::unix::fs::PermissionsExt;
+    let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)?;
+    let address = socket2::SockAddr::unix(socket_path)?;
+    socket.bind(&address)?;
+    let result = (|| {
+        std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))?;
+        socket.listen(128)
+    })();
+    if let Err(error) = result {
+        drop(socket);
+        let _ = std::fs::remove_file(socket_path);
+        return Err(error);
+    }
+    Ok(UnixListener::from(socket))
+}
+
+#[cfg(unix)]
+fn accept_unix_peer(
+    listener: &UnixListener,
+    mut allowed: impl FnMut(u32) -> bool,
+) -> std::io::Result<(UnixStream, std::os::unix::net::SocketAddr)> {
+    loop {
+        let (stream, addr) = listener.accept()?;
+        match terminator_sys::unix_peer_uid(&stream) {
+            Ok(uid) if allowed(uid) => return Ok((stream, addr)),
+            Ok(_) => {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 /// A bound IPC endpoint. `Unix` on Unix, TCP loopback on Windows.
 pub enum Listener {
     #[cfg(unix)]
@@ -205,12 +262,7 @@ impl Listener {
         #[cfg(unix)]
         {
             let _ = std::fs::remove_file(socket_path);
-            let listener = UnixListener::bind(socket_path)?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))?;
-            }
+            let listener = bind_private_unix(socket_path)?;
             Ok(Self::Unix(listener))
         }
         #[cfg(not(unix))]
@@ -247,7 +299,7 @@ impl Listener {
         match self {
             #[cfg(unix)]
             Self::Unix(l) => {
-                let (stream, addr) = l.accept()?;
+                let (stream, addr) = accept_unix_peer(l, same_user)?;
                 Ok((Stream::Unix(stream), format!("{addr:?}")))
             }
             Self::Tcp(l) => {
@@ -430,8 +482,9 @@ impl AsyncListener {
         #[cfg(unix)]
         {
             let _ = std::fs::remove_file(socket_path);
-            let listener = tokio::net::UnixListener::bind(socket_path)?;
-            Ok(Self::Unix(listener))
+            let listener = bind_private_unix(socket_path)?;
+            listener.set_nonblocking(true)?;
+            Ok(Self::Unix(tokio::net::UnixListener::from_std(listener)?))
         }
         #[cfg(not(unix))]
         {
@@ -448,10 +501,16 @@ impl AsyncListener {
     pub async fn accept(&self) -> Result<(AsyncStream, String)> {
         match self {
             #[cfg(unix)]
-            Self::Unix(l) => {
+            Self::Unix(l) => loop {
                 let (stream, addr) = l.accept().await?;
-                Ok((AsyncStream::Unix(stream), format!("{addr:?}")))
-            }
+                match terminator_sys::unix_peer_uid(&stream) {
+                    Ok(uid) if same_user(uid) => {
+                        return Ok((AsyncStream::Unix(stream), format!("{addr:?}")));
+                    }
+                    Ok(_) => drop(stream),
+                    Err(error) => return Err(error.into()),
+                }
+            },
             Self::Tcp(l) => {
                 let (stream, addr) = l.accept().await?;
                 Ok((AsyncStream::Tcp(stream), addr.to_string()))

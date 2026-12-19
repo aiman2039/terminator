@@ -227,7 +227,7 @@ pub(crate) fn bind_listener(paths: &Paths) -> Result<transport::Listener> {
 
 /// Writes a fresh client auth token and returns it.
 pub(crate) fn publish_auth(paths: &Paths) -> Result<String> {
-    let auth = id();
+    let auth = random_token();
     atomic_write(&paths.auth(), auth.as_bytes())?;
     Ok(auth)
 }

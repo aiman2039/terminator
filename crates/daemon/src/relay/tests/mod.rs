@@ -534,6 +534,7 @@ fn notice_text_is_listed_only_with_the_opt_in() {
         .unwrap();
     assert_eq!(hidden[0].state, "waiting_input");
     assert_eq!(hidden[0].text, None);
+    relock(&f.shared.state).settings.remote_relay.include_text = true;
     let shown = ops::answer(&host, (2, PhoneOp::List), (true, false), ("", ""))
         .items
         .unwrap();

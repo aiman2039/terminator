@@ -9595,6 +9595,8 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "shell-words",
+ "socket2",
+ "subtle",
  "sysinfo",
  "tempfile",
  "terminator-relay-proto",

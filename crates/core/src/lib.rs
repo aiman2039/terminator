@@ -108,6 +108,18 @@ pub fn now() -> u64 {
 pub fn id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
+/// A fresh 256-bit random token as unpadded base64url (43 characters).
+/// Used for local IPC authentication and session hook tokens.
+#[must_use]
+pub fn random_token() -> String {
+    terminator_relay_proto::keys::b64(&terminator_relay_proto::keys::random_bytes::<32>())
+}
+/// Constant-time comparison for authentication tokens of equal length.
+#[must_use]
+pub fn constant_time_eq(left: &str, right: &str) -> bool {
+    use subtle::ConstantTimeEq as _;
+    left.len() == right.len() && bool::from(left.as_bytes().ct_eq(right.as_bytes()))
+}
 /// Find an executable without invoking a shell. Include standard GUI-launch paths.
 pub fn find_executable(program: &str) -> Option<PathBuf> {
     // Settings fields are typed by hand, so accept a leading `~/`.

@@ -24,6 +24,26 @@ fn shell_preference_skips_missing_and_nonexecutable_files() {
 }
 
 #[test]
+fn random_tokens_are_256_bits_and_constant_time_compare_works() {
+    let first = random_token();
+    let again = random_token();
+    assert_eq!(first.len(), 43, "32 bytes base64url without padding");
+    assert_ne!(first, again);
+    assert!(
+        first
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    );
+    assert!(constant_time_eq(&first, &first));
+    let mut changed = first.clone().into_bytes();
+    changed[0] ^= 1;
+    let changed = String::from_utf8(changed).unwrap();
+    assert!(!constant_time_eq(&first, &changed));
+    assert!(!constant_time_eq(&first, first.get(..42).unwrap()));
+    assert!(!constant_time_eq("", "x"));
+}
+
+#[test]
 fn bundled_names_already_carry_the_platform_suffix() {
     for name in bundled_exes() {
         assert_eq!(exe_name(&name), name);

@@ -1,6 +1,6 @@
 import type { Env } from "./env";
 import { MINUTE_MS } from "./limiter";
-import { roomFromPath, SOCKETS_PER_IP_PER_MIN } from "./protocol";
+import { clientRateLimitKey, roomFromPath, SOCKETS_PER_IP_PER_MIN } from "./protocol";
 
 export { IpLimiter } from "./limiter";
 export { Room } from "./room";
@@ -16,7 +16,8 @@ export default {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("expected websocket", { status: 426 });
     }
-    const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+    const ip = clientRateLimitKey(request.headers.get("CF-Connecting-IP"));
+    if (!ip) return new Response("missing client ip", { status: 400 });
     const limiter = env.IP_LIMITER.get(env.IP_LIMITER.idFromName(ip));
     if (!(await limiter.hit("sock", SOCKETS_PER_IP_PER_MIN, MINUTE_MS))) {
       return new Response("rate_limited", { status: 429 });

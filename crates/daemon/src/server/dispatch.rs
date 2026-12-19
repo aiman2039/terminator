@@ -120,19 +120,19 @@ fn snapshot_frames(snapshot: &[u8]) -> Vec<Response> {
 }
 
 fn authenticated(env: &Envelope, shared: &Shared) -> bool {
-    if env.auth == shared.auth {
+    if constant_time_eq(&env.auth, &shared.auth) {
         return true;
     }
     match &env.request {
         Request::Hook(e) | Request::HookUsage(e) => shared
             .runtime(&e.terminal_session_id)
-            .is_ok_and(|r| relock(&r).token == env.auth),
+            .is_ok_and(|r| constant_time_eq(&relock(&r).token, &env.auth)),
         Request::ShellCommand { session }
         | Request::ShellPrompt { session, .. }
         | Request::Cwd { session, .. }
         | Request::TerminalNotify { session, .. } => shared
             .runtime(session)
-            .is_ok_and(|r| relock(&r).token == env.auth),
+            .is_ok_and(|r| constant_time_eq(&relock(&r).token, &env.auth)),
         _ => false,
     }
 }

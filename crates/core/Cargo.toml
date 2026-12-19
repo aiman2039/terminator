@@ -21,6 +21,8 @@ terminator-relay-proto.workspace = true
 terminator-remote-apps.workspace = true
 toml_edit = { version = "0.25", features = ["serde"] }
 zeroize = "1"
+subtle = "2.6"
+socket2 = { version = "0.6", features = ["all"] }
 # iTerm2 `.itermcolors` theme import (appearance/import.rs).
 plist = "1.10"
 

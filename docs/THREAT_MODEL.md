@@ -13,6 +13,8 @@ This page lists the main trust boundaries of Terminator and the remote phone fea
 
 The daemon is the authority. The relay never sees plaintext. The GUI and daemon run as the same local user.
 
+Local IPC sockets live in the mode-0700 runtime directory, bind as mode 0600 from creation, compare 256-bit auth and session tokens in constant time, and on Unix reject connections whose peer effective UID differs from the daemon's. Windows uses TCP loopback and relies on the private runtime directory and token, because TCP has no per-peer UID check. Same-user processes (including agents) can still reach local IPC when they can read the token file. The target generation of `Request::RelayGateway` intersects incoming options with its own local relay settings and managed policy, but `Request::RemoteRelay` Approve and Full control remain explicit desktop actions in the GUI and typed-code/CLI automation; a mandatory interactive gate would need a new protocol capability.
+
 ## Relay metadata
 
 The relay can see:

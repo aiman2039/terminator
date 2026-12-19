@@ -1,5 +1,5 @@
 use super::{GenerationsError, Result};
-use crate::{Paths, State, atomic_write, fs, id};
+use crate::{Paths, State, atomic_write, fs, random_token};
 use fs2::FileExt;
 use rusqlite::Connection;
 #[cfg(unix)]
@@ -49,7 +49,7 @@ fn lock_released_soon(lock: &fs::File) -> std::io::Result<()> {
 fn migrate(paths: &Paths, reconcile_exited: bool) -> Result<()> {
     let _coordination = coordinate(paths)?;
     if !paths.auth().exists() {
-        atomic_write(&paths.auth(), id().as_bytes())?;
+        atomic_write(&paths.auth(), random_token().as_bytes())?;
     }
     if exists(paths) {
         return Ok(());

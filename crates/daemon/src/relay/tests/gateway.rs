@@ -713,11 +713,167 @@ fn relay_gateway_intersects_target_policy_and_rejects_bad_callers() {
     );
     // A forged caller name is replaced by the stored device name: List still
     // works after the intersection and the local policy stays authoritative.
-    let third = old.handle(Request::RelayGateway(Box::new(call))).unwrap();
+    let third = old
+        .handle(Request::RelayGateway(Box::new(call.clone())))
+        .unwrap();
     let CoreResponse::RelayGateway(reply) = third else {
         panic!("expected RelayGateway reply");
     };
     assert!(reply.response.unwrap().ok);
+
+    // The target generation's local relay enable switch is authoritative too:
+    // an IPC caller cannot serve phone operations while the relay is off.
+    relock(&old.state).settings.remote_relay.terminal = true;
+    relock(&old.state).settings.remote_relay.enabled = false;
+    let disabled = old
+        .handle(Request::RelayGateway(Box::new(call.clone())))
+        .unwrap();
+    let CoreResponse::RelayGateway(reply) = disabled else {
+        panic!("expected RelayGateway reply");
+    };
+    let response = reply.response.unwrap();
+    assert_eq!(
+        response.error.as_deref(),
+        Some(terminator_relay_proto::term::error_code::FORBIDDEN)
+    );
+    assert!(response.items.is_none());
+    let direct = crate::relay::bridge::handle(&old, call.clone()).unwrap();
+    assert_eq!(
+        direct.response.unwrap().error.as_deref(),
+        Some(terminator_relay_proto::term::error_code::FORBIDDEN),
+        "direct local bridge path applies the same gate"
+    );
+    relock(&old.state).settings.remote_relay.enabled = true;
+}
+
+#[test]
+fn disabled_local_relay_gate_allows_cleanup_operations() {
+    use terminator_core::remote_relay::{GatewayCall, GatewayCaller, GatewayOp};
+    let f = fixture();
+    open_old_stream(&f);
+    gateway::tick(&f.active.shared, (false, true, &f.room, 1));
+    assert_eq!(f.old.shared.remote_relay.status().attached.len(), 1);
+    relock(&f.old.shared.state).settings.remote_relay.enabled = false;
+    let call = |op: GatewayOp| GatewayCall {
+        caller: GatewayCaller::default(),
+        include_text: true,
+        terminal: true,
+        room: f.room.clone(),
+        now_ms: crate::relay::now_ms(),
+        deadline_ms: 0,
+        preferred_stream: None,
+        op,
+    };
+    let phone = crate::relay::bridge::handle(
+        &f.old.shared,
+        call(GatewayOp::Phone {
+            id: 7,
+            op: PhoneOp::List,
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        phone.response.unwrap().error.as_deref(),
+        Some(terminator_relay_proto::term::error_code::FORBIDDEN)
+    );
+    let input =
+        crate::relay::bridge::handle(&f.old.shared, call(GatewayOp::Input { plain: vec![1; 17] }))
+            .unwrap();
+    assert!(input.out.is_empty());
+    let stop = crate::relay::bridge::handle(&f.old.shared, call(GatewayOp::Stop { device: None }))
+        .unwrap();
+    assert!(stop.response.is_none());
+    assert!(
+        relock(&f.old.shared.remote_relay.hub)
+            .stream_ids()
+            .is_empty(),
+        "Stop still clears streams when the local relay switch is off"
+    );
+
+    let f = fixture();
+    open_old_stream(&f);
+    gateway::tick(&f.active.shared, (false, true, &f.room, 1));
+    assert_eq!(f.old.shared.remote_relay.status().attached.len(), 1);
+    relock(&f.old.shared.state).settings.remote_relay.enabled = false;
+    let all_gone = crate::relay::bridge::handle(
+        &f.old.shared,
+        GatewayCall {
+            caller: GatewayCaller::default(),
+            include_text: false,
+            terminal: false,
+            room: f.room.clone(),
+            now_ms: crate::relay::now_ms(),
+            deadline_ms: 0,
+            preferred_stream: None,
+            op: GatewayOp::AllGone,
+        },
+    )
+    .unwrap();
+    assert!(all_gone.response.is_none());
+    assert!(
+        f.old.shared.remote_relay.status().attached.is_empty(),
+        "AllGone still clears streams when the local relay switch is off"
+    );
+}
+
+#[test]
+fn local_relay_gate_intersects_settings_and_policy() {
+    use crate::relay::bridge::{LocalGate, local_gate_for};
+    use terminator_core::policy::{EffectivePolicy, Policy};
+    use terminator_core::remote_relay::Options;
+    let options = Options {
+        enabled: true,
+        relay_url: "wss://relay.test".into(),
+        include_text: true,
+        terminal: true,
+    };
+    assert_eq!(
+        local_gate_for(&options, &EffectivePolicy::default()),
+        LocalGate {
+            enabled: true,
+            include_text: true,
+            terminal: true,
+        }
+    );
+    let mut off = options.clone();
+    off.enabled = false;
+    assert_eq!(
+        local_gate_for(&off, &EffectivePolicy::default()),
+        LocalGate {
+            enabled: false,
+            include_text: false,
+            terminal: false,
+        }
+    );
+    let restricted = EffectivePolicy {
+        policy: Policy::parse("version = 1\ndisable_terminal = true\ndisable_notice_text = true\n")
+            .unwrap(),
+        source: None,
+        error: None,
+    };
+    assert_eq!(
+        local_gate_for(&options, &restricted),
+        LocalGate {
+            enabled: true,
+            include_text: false,
+            terminal: false,
+        }
+    );
+    let relay_off = EffectivePolicy {
+        policy: Policy::parse("version = 1\n[relay]\ndisabled = true\n").unwrap(),
+        source: None,
+        error: None,
+    };
+    assert!(!local_gate_for(&options, &relay_off).enabled);
+    let failed = EffectivePolicy {
+        policy: Policy::restrictive(),
+        source: None,
+        error: Some("bad policy".into()),
+    };
+    assert!(!local_gate_for(&options, &failed).enabled);
+    let mut bad_url = options;
+    bad_url.relay_url = "http://relay.test".into();
+    assert!(!local_gate_for(&bad_url, &EffectivePolicy::default()).enabled);
 }
 
 #[test]

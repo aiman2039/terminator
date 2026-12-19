@@ -3,16 +3,50 @@
 //! this directly for itself and through `Request::RelayGateway` for other
 //! live generations.
 use std::sync::Arc;
-use terminator_core::remote_relay::{GatewayCall, GatewayOp, GatewayOut, GatewayReply};
-use terminator_relay_proto::app::PhoneOp;
+use terminator_core::policy::EffectivePolicy;
+use terminator_core::remote_relay::{
+    GatewayCall, GatewayOp, GatewayOut, GatewayReply, Options as RelayOptions,
+};
+use terminator_relay_proto::app::{PhoneOp, Response as PhoneResponse};
+use terminator_relay_proto::term::error_code as term_error_code;
 
 use super::ops::{self, LocalHost};
 use super::terminal::{Caller, Env, Hub};
 use crate::server::{Shared, relock};
 
+/// The target generation's effective relay gate: local settings intersected
+/// with managed policy and fail-closed policy errors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LocalGate {
+    pub(crate) enabled: bool,
+    pub(crate) include_text: bool,
+    pub(crate) terminal: bool,
+}
+
+pub(crate) fn local_gate_for(options: &RelayOptions, effective: &EffectivePolicy) -> LocalGate {
+    let mut options = options.clone();
+    effective.policy.apply_to_relay_options(&mut options);
+    let enabled = effective.error.is_none()
+        && options.enabled
+        && options.problem().is_none()
+        && effective.policy.relay_allowed(&options.relay_url);
+    LocalGate {
+        enabled,
+        include_text: enabled && options.include_text,
+        terminal: enabled && options.terminal,
+    }
+}
+
+pub(crate) fn local_gate(shared: &Shared) -> LocalGate {
+    let options = relock(&shared.state).settings.remote_relay.clone();
+    let effective = EffectivePolicy::load();
+    local_gate_for(&options, &effective)
+}
+
 pub(crate) fn handle(shared: &Arc<Shared>, call: GatewayCall) -> anyhow::Result<GatewayReply> {
     let service = &shared.remote_relay;
     service.refresh_store();
+    let local = local_gate(shared);
     let GatewayCall {
         caller: device,
         include_text,
@@ -23,10 +57,22 @@ pub(crate) fn handle(shared: &Arc<Shared>, call: GatewayCall) -> anyhow::Result<
         preferred_stream,
         op,
     } = call;
-    let effective = terminator_core::policy::EffectivePolicy::load();
-    let include_text = include_text && !effective.policy.disable_notice_text;
-    let terminal =
-        terminal && !effective.policy.disable_terminal && !effective.policy.relay.disabled;
+    let include_text = include_text && local.include_text;
+    let terminal = terminal && local.terminal;
+    if !local.enabled {
+        // Cleanup and stream-state operations still run so a disabled
+        // generation closes its streams. Phone data and input are refused.
+        match &op {
+            GatewayOp::Phone { id, .. } => {
+                return Ok(GatewayReply {
+                    response: Some(PhoneResponse::error(*id, term_error_code::FORBIDDEN)),
+                    ..GatewayReply::default()
+                });
+            }
+            GatewayOp::Input { .. } => return Ok(GatewayReply::default()),
+            _ => {}
+        }
+    }
     let env = Env {
         shared,
         service,

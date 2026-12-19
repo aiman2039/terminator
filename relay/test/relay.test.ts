@@ -2,6 +2,7 @@ import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare
 import { describe, expect, it } from "vitest";
 import { b64urlEncode } from "../src/b64";
 import { ctx, sha256 } from "../src/crypto";
+import { clientRateLimitKey, storedRateLimitKey } from "../src/protocol";
 import {
   Client,
   connect,
@@ -417,7 +418,98 @@ describe("data frames", () => {
   });
 });
 
+describe("client ip rate-limit keys", () => {
+  it("groups IPv6 by /64, maps IPv4-mapped IPv6, and rejects missing or invalid", () => {
+    const a = clientRateLimitKey("2001:db8:1:2::1");
+    const b = clientRateLimitKey("2001:db8:1:2:ffff:aaaa:bbbb:cccc");
+    expect(a).not.toBeNull();
+    expect(a).toBe(b);
+    expect(clientRateLimitKey("2001:db8:1:3::1")).not.toBe(a);
+    expect(clientRateLimitKey("::ffff:192.0.2.1")).toBe(clientRateLimitKey("192.0.2.1"));
+    expect(clientRateLimitKey("2001:db8:1:2::192.0.2.1")).toBe(
+      clientRateLimitKey("2001:db8:1:2:c000:201::"),
+    );
+    for (const bad of [null, "", "unknown", "999.1.1.1", "1.2.3", "2001:db8::1::2", "gggg::1"]) {
+      expect(clientRateLimitKey(bad)).toBeNull();
+    }
+    // Stored keys are validated, and legacy raw addresses still normalize.
+    expect(storedRateLimitKey("v4:192.0.2.1")).toBe("v4:192.0.2.1");
+    expect(storedRateLimitKey("v6:2001:db8:1:2::/64")).toBe("v6:2001:db8:1:2::/64");
+    expect(storedRateLimitKey("192.0.2.1")).toBe("v4:192.0.2.1");
+    expect(storedRateLimitKey("2001:db8:1:2::1")).toBe("v6:2001:db8:1:2::/64");
+    for (const bad of [
+      "unknown",
+      "v4:not-an-ip",
+      "v4:1.2.3.999",
+      "v6:not-a-prefix::/64",
+      "v6:2001:db8:1:2::1",
+      "v6:2001:db8:1:2::/65",
+    ]) {
+      expect(storedRateLimitKey(bad)).toBeNull();
+    }
+  });
+});
+
 describe("limits per IP", () => {
+  it("rejects a missing or invalid CF-Connecting-IP", async () => {
+    const key = await newKey();
+    const missing = await SELF.fetch(`https://relay.test/v1/rooms/${key.id}/ws`, {
+      headers: { Upgrade: "websocket" },
+    });
+    expect(missing.status).toBe(400);
+    const invalid = await SELF.fetch(`https://relay.test/v1/rooms/${key.id}/ws`, {
+      headers: { Upgrade: "websocket", "CF-Connecting-IP": "unknown" },
+    });
+    expect(invalid.status).toBe(400);
+    // The Durable Object enforces the same check if called directly.
+    const stub = env.ROOM.get(env.ROOM.idFromName(key.id));
+    const url = `https://relay.test/v1/rooms/${key.id}/ws`;
+    const directMissing = await stub.fetch(new Request(url, {
+      headers: { Upgrade: "websocket" },
+    }));
+    expect(directMissing.status).toBe(400);
+    const directInvalid = await stub.fetch(new Request(url, {
+      headers: { Upgrade: "websocket", "CF-Connecting-IP": "v4:not-an-ip" },
+    }));
+    expect(directInvalid.status).toBe(400);
+  });
+
+  it("shares the 20 socket limit across one IPv6 /64", async () => {
+    const r = () => Math.floor(Math.random() * 65535).toString(16);
+    const prefix = `2001:db8:${r()}:${r()}`;
+    const first = `${prefix}::1`;
+    const second = `${prefix}:aaaa:bbbb:cccc:dddd`;
+    const other = `2001:db8:${r()}:${r()}::1`;
+    const key = await newKey();
+    for (let i = 0; i < 10; i++) {
+      for (const ip of [first, second]) {
+        const res = await open(key.id, ip);
+        expect(res.status).toBe(101);
+        res.webSocket!.accept();
+        res.webSocket!.close(1000);
+      }
+    }
+    expect((await open(key.id, first)).status).toBe(429);
+    const fresh = await open(key.id, other);
+    expect(fresh.status).toBe(101);
+    fresh.webSocket!.accept();
+    fresh.webSocket!.close(1000);
+  });
+
+  it("shares the daily room limit across an IPv6 /64", async () => {
+    const r = () => Math.floor(Math.random() * 65535).toString(16);
+    const prefix = `2001:db8:${r()}:${r()}`;
+    for (let i = 0; i < 10; i++) {
+      const k = await newKey();
+      const ip = i < 5 ? `${prefix}::${i + 1}` : `${prefix}:aaaa::${i + 1}`;
+      expect((await hello("daemon", k.id, k, ip)).reply.t).toBe("ok");
+    }
+    const k = await newKey();
+    expect(
+      (await hello("daemon", k.id, k, `${prefix}:bbbb::1`)).reply,
+    ).toEqual({ t: "error", code: "rate_limited" });
+  });
+
   it("allows 20 new sockets per minute", async () => {
     const ip = freshIp();
     const key = await newKey();
@@ -510,6 +602,35 @@ describe("hardening", () => {
     expect((await second.c.closed).code).toBe(1008);
   });
 
+  it("rejects unversioned pairing frames after a versioned frame", async () => {
+    const daemon = await newKey();
+    const { c: d } = await hello("daemon", daemon.id, daemon);
+    const token = crypto.getRandomValues(new Uint8Array(32));
+    const hash = b64urlEncode(await sha256(token));
+    const slot = { token_hash: hash, expires_ms: Date.now() + 60_000 };
+    d.send(await control(daemon, "pairing", { ...slot, version: 1 }));
+    await sync(d);
+    // Unversioned open and close frames are refused once a version exists.
+    d.send(await control(daemon, "pairing", slot));
+    expect(await d.json()).toEqual({ t: "error", code: "bad_frame" });
+    d.send(await control(daemon, "pairing", {}));
+    expect(await d.json()).toEqual({ t: "error", code: "bad_frame" });
+    // A strictly higher versioned frame still works.
+    d.send(await control(daemon, "pairing", { ...slot, version: 2 }));
+    await sync(d);
+    d.send(await control(daemon, "pairing", { version: 3 }));
+    await sync(d);
+    // Old unversioned daemons stay refused even after a versioned close.
+    d.send(await control(daemon, "pairing", slot));
+    expect(await d.json()).toEqual({ t: "error", code: "bad_frame" });
+    // A fresh room without a version stays compatible with old unversioned daemons.
+    const old = await newKey();
+    const { c: d2 } = await hello("daemon", old.id, old);
+    d2.send(await control(old, "pairing", slot));
+    await sync(d2);
+    expect((await helloPairing(old.id, token)).reply.t).toBe("ok");
+  });
+
   it("delivers paired before a versioned close and keeps old daemon ordering working", async () => {
     for (const oldOrder of [false, true]) {
       const daemon = await newKey();
@@ -599,6 +720,34 @@ describe("hardening", () => {
     expect(await pending[0].json()).toEqual({ t: "error", code: "bad_frame" });
     expect((await pending[0].closed).code).toBe(1008);
     for (const c of pending.slice(1)) c.close();
+  });
+
+  it("migrates legacy stored attachment ip keys instead of failing hello", async () => {
+    const cases: [string, string][] = [
+      ["unknown", "legacy:unknown"],
+      ["v4:not-an-ip", "legacy:unknown"],
+      ["2001:db8:1:2::1", "v6:2001:db8:1:2::/64"],
+    ];
+    for (const [stored, expected] of cases) {
+      const daemon = await newKey();
+      const { c, nonce } = await connect(daemon.id);
+      const stub = env.ROOM.get(env.ROOM.idFromName(daemon.id));
+      await runInDurableObject(stub, (_, s) => {
+        for (const ws of s.getWebSockets()) {
+          const att = ws.deserializeAttachment() as Record<string, unknown>;
+          ws.serializeAttachment({ ...att, ip: stored });
+        }
+      });
+      const sig = await sign(daemon, ctx("auth", daemon.id, nonce));
+      c.send(JSON.stringify({ t: "hello", role: "daemon", pub: daemon.pubB64, sig: b64urlEncode(sig) }));
+      expect(await c.json(), stored).toEqual({ t: "ok", peer_online: false, pairing_version: true });
+      const migrated = await runInDurableObject(stub, (_, s) => {
+        const att = s.getWebSockets()[0].deserializeAttachment() as Record<string, unknown>;
+        return att.ip;
+      });
+      expect(migrated, stored).toBe(expected);
+      c.close();
+    }
   });
 
   it("deletes per-device push seq state when a device is removed and refuses seq 0", async () => {
