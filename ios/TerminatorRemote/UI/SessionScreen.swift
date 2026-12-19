@@ -110,6 +110,7 @@ struct SessionScreen: View {
                 canTakeControl: fullControl,
                 takeControl: { Task { await reopenControl() } }
             )
+            .id(terminal.id)
         } else {
             ProgressView("Waiting for Face ID…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -136,8 +137,10 @@ struct SessionScreen: View {
             case .chat where chat == nil:
                 chat = try await host.openChat(opened.session)
             case .terminal where terminal == nil || take:
-                terminal?.close()
-                terminal = try await host.openTerminal(opened.session, control: canControl, take: take)
+                let previous = terminal
+                let openedTerminal = try await host.openTerminal(opened.session, control: canControl, take: take)
+                terminal = openedTerminal
+                previous?.close()
             default:
                 break
             }

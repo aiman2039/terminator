@@ -118,6 +118,8 @@ struct TermMessage: Decodable {
     let turns: [ChatTurn]?
     let first: UInt64?
     let agentState: String?
+    /// True when the daemon sent `agent_state`, including an explicit null.
+    let agentStatePresent: Bool
     let request: Int?
     let session: String?
     let error: String?
@@ -126,6 +128,27 @@ struct TermMessage: Decodable {
         case op, hosts, opened, stream, chat, rows, cols, mode, reason, turns, first, request, session, error
         case sizeOwner = "size_owner"
         case agentState = "agent_state"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        op = try c.decodeIfPresent(String.self, forKey: .op)
+        hosts = try c.decodeIfPresent(HostsInfo.self, forKey: .hosts)
+        opened = try c.decodeIfPresent(Opened.self, forKey: .opened)
+        stream = try c.decodeIfPresent(UInt32.self, forKey: .stream)
+        chat = try c.decodeIfPresent(UInt32.self, forKey: .chat)
+        rows = try c.decodeIfPresent(Int.self, forKey: .rows)
+        cols = try c.decodeIfPresent(Int.self, forKey: .cols)
+        sizeOwner = try c.decodeIfPresent(String.self, forKey: .sizeOwner)
+        mode = try c.decodeIfPresent(String.self, forKey: .mode)
+        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        turns = try c.decodeIfPresent([ChatTurn].self, forKey: .turns)
+        first = try c.decodeIfPresent(UInt64.self, forKey: .first)
+        agentState = try c.decodeIfPresent(String.self, forKey: .agentState)
+        agentStatePresent = c.contains(.agentState)
+        request = try c.decodeIfPresent(Int.self, forKey: .request)
+        session = try c.decodeIfPresent(String.self, forKey: .session)
+        error = try c.decodeIfPresent(String.self, forKey: .error)
     }
 
     static func decode(_ data: Data) throws -> TermMessage {

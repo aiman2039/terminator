@@ -58,6 +58,11 @@ final class TerminalModel: ObservableObject, Identifiable {
             }
         case "term_mode":
             state.mode = event.mode ?? "view"
+            if !state.controls {
+                resizeTask?.cancel()
+                resizeTask = nil
+                desiredSize = nil
+            }
         case "term_end":
             end(event.reason ?? "closed")
         default:
@@ -65,10 +70,28 @@ final class TerminalModel: ObservableObject, Identifiable {
         }
     }
 
+    /// Applies a successful `resume` answer (mode, size, size owner).
+    func resumed(_ opened: Opened) {
+        state.applyResumed(opened)
+        if !state.controls {
+            resizeTask?.cancel()
+            resizeTask = nil
+            desiredSize = nil
+        } else if let desired = desiredSize, desired.rows == state.rows && desired.cols == state.cols {
+            desiredSize = nil
+        }
+        if state.needsSnapshotAfterResume {
+            host?.post(.unpause(stream: id))
+        }
+    }
+
     func end(_ reason: String) {
         state.end(reason)
         keyTask?.cancel()
         ackTask?.cancel()
+        resizeTask?.cancel()
+        resizeTask = nil
+        desiredSize = nil
     }
 
     // MARK: Phone → computer
@@ -110,6 +133,12 @@ final class TerminalModel: ObservableObject, Identifiable {
         guard reflow, state.controls, state.ended == nil else { return }
         guard rows >= 4, cols >= 10 else { return }
         lastSize = (rows, cols)
+        guard !state.paused else {
+            resizeTask?.cancel()
+            resizeTask = nil
+            desiredSize = nil
+            return
+        }
         guard state.rows != rows || state.cols != cols else {
             desiredSize = nil
             return
@@ -125,13 +154,16 @@ final class TerminalModel: ObservableObject, Identifiable {
     }
 
     private func sendDesiredSize() async {
-        guard let size = desiredSize, reflow, state.controls, state.ended == nil else { return }
+        guard let size = desiredSize, reflow, state.controls, state.ended == nil, !state.paused else { return }
         if state.rows == size.rows && state.cols == size.cols {
             desiredSize = nil
             return
         }
         do {
             try await resize(rows: size.rows, cols: size.cols)
+            if desiredSize?.rows == size.rows && desiredSize?.cols == size.cols {
+                desiredSize = nil
+            }
         } catch {
             desiredSize = nil
         }
@@ -153,13 +185,15 @@ final class TerminalModel: ObservableObject, Identifiable {
             }
         } else {
             state.pause()
+            resizeTask?.cancel()
+            resizeTask = nil
+            desiredSize = nil
             host?.post(.pause(stream: id))
         }
     }
 
     func close() {
-        host?.post(.close(stream: id))
-        host?.forgetStream(id)
+        host?.closeStream(id)
         end("closed")
     }
 
@@ -213,7 +247,12 @@ final class ChatModel: ObservableObject, Identifiable {
     func apply(_ event: TermMessage) {
         switch event.op {
         case "chat_turns":
-            store.apply(event.turns ?? [], first: event.first ?? store.first, agentState: event.agentState)
+            store.apply(
+                event.turns ?? [],
+                first: event.first ?? store.first,
+                agentState: event.agentState,
+                statePresent: event.agentStatePresent
+            )
         case "chat_end":
             end(event.reason ?? "closed")
         default:
@@ -235,8 +274,7 @@ final class ChatModel: ObservableObject, Identifiable {
     }
 
     func close() {
-        host?.post(.chatClose(chat: id))
-        host?.forgetStream(id)
+        host?.closeStream(id)
         end("closed")
     }
 }

@@ -147,6 +147,46 @@ impl Rig {
         self.f.shared.apply_output("s1", &runtime, data);
     }
 
+    /// A replaced phone socket connects with a new Noise session while the
+    /// daemon still holds the old one. The relay sends peerState online.
+    pub(super) fn reconnect_without_offline(&mut self) -> bool {
+        let peer = self.relay.conns[self.phone.conn].peer;
+        self.relay.conns[self.phone.conn].open = false;
+        let conn = self.relay.connect_device(&self.key).unwrap();
+        let ctx = ctx_of(&self.f, &self.host, self.terminal, 0);
+        let online = DataFrame {
+            kind: FrameKind::PeerState,
+            peer,
+            body: vec![1],
+        };
+        self.engine.on_binary(&online.encode().unwrap(), &ctx);
+        let Some(phone) = handshake(
+            &mut self.relay,
+            (&mut self.engine, &ctx),
+            (conn, &self.key),
+            None,
+        ) else {
+            return false;
+        };
+        self.phone = phone;
+        self.ctr = 0;
+        self.take();
+        true
+    }
+
+    /// The phone's socket dropped; a new session connects.
+    pub(super) fn drop_offline(&mut self) {
+        let offline = DataFrame {
+            kind: FrameKind::PeerState,
+            peer: self.relay.conns[self.phone.conn].peer,
+            body: vec![0],
+        };
+        let ctx = ctx_of(&self.f, &self.host, self.terminal, 0);
+        self.engine.on_binary(&offline.encode().unwrap(), &ctx);
+        self.relay.conns[self.phone.conn].open = false;
+        self.take();
+    }
+
     /// The phone's socket dropped; a new session connects.
     pub(super) fn reconnect(&mut self) {
         let offline = DataFrame {
@@ -430,6 +470,39 @@ fn resume_replays_from_offset_or_resyncs() {
         *resume = "wrong-token".into();
     }
     assert!(!response(&r.ask(wrong)).ok);
+}
+
+#[test]
+fn peer_online_replaces_a_stale_noise_session() {
+    let mut r = rig(Scope::View, true);
+    let open = response(&r.open(Mode::View)).opened.clone().unwrap();
+    assert!(
+        r.reconnect_without_offline(),
+        "the new device handshake must replace the old Noise session"
+    );
+    let back = r.ask(PhoneOp::Resume {
+        stream: open.stream,
+        resume: open.resume.clone(),
+        last_off: 0,
+    });
+    assert!(
+        response(&back).ok,
+        "the parked stream resumes on the new session"
+    );
+}
+
+#[test]
+fn an_unconfirmed_open_gets_only_a_short_grace() {
+    let mut r = rig(Scope::View, true);
+    r.open(Mode::View);
+    r.drop_offline();
+    r.tick(1_000);
+    assert!(r.engine.busy(), "still parked during the short grace");
+    r.tick(6_000);
+    assert!(
+        !r.engine.busy(),
+        "the lost open response frees the device slot"
+    );
 }
 
 #[test]

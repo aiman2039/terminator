@@ -309,9 +309,11 @@ private struct ProjectScreen: View {
     @ObservedObject var host: HostClient
     let project: ProjectInfo
     @State private var opened: OpenedScreen?
-    @State private var creating = false
     @State private var createError: String?
     @State private var loadError: String?
+
+    /// The button stays busy until `term_created` arrives or the request fails.
+    private var creating: Bool { host.createPending }
 
     private var info: HostsInfo? { host.hostsInfo }
     private var canControl: Bool { info?.canControl == true }
@@ -389,7 +391,11 @@ private struct ProjectScreen: View {
         .navigationTitle(project.name)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
-        .task { await load() }
+        .task {
+            openCreated()
+            await load()
+            openCreated()
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 StatusPill(text: canControl ? "Full control" : "View only", color: canControl ? .green : .gray)
@@ -428,7 +434,6 @@ private struct ProjectScreen: View {
 
     private func create() {
         guard !creating else { return }
-        creating = true
         createError = nil
         Task {
             do {
@@ -436,7 +441,6 @@ private struct ProjectScreen: View {
             } catch {
                 createError = RemoteError.describe(error)
             }
-            creating = false
         }
     }
 
@@ -444,6 +448,7 @@ private struct ProjectScreen: View {
         guard let id = host.createdSession,
               let session = host.hostsInfo?.sessions.first(where: { $0.id == id }) else { return }
         host.createdSession = nil
+        host.finishCreate()
         open(session)
     }
 }

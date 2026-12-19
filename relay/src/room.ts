@@ -262,8 +262,18 @@ export class Room extends DurableObject<Env> {
     const peerId = b64urlEncode(peer);
     // One socket per daemon and per device: a new hello replaces the old socket.
     if (role !== "pairing") {
+      let replaced = false;
       for (const other of this.sockets(role, peerId)) {
-        if (other !== ws) this.kick(other, 4000, "replaced");
+        if (other !== ws) {
+          replaced = true;
+          this.kick(other, 4000, "replaced");
+        }
+      }
+      // A replaced device socket leaves the daemon's old Noise session stale.
+      // Tell the daemon it went offline before the new socket comes online.
+      if (replaced && role === "device") {
+        const daemon = this.daemonSocket();
+        if (daemon) this.trySend(daemon, peerStateFrame(peer, false));
       }
     }
     att.nonce = undefined;
@@ -430,21 +440,22 @@ export class Room extends DurableObject<Env> {
     const peer = frame.subarray(1, 1 + PEER_LEN);
     if (att.role === "daemon") {
       const target = this.peerSocket(b64urlEncode(peer));
-      if (!target) {
-        ws.send(peerStateFrame(peer, false));
+      if (!target || !this.trySend(target, frame)) {
+        this.trySend(ws, peerStateFrame(peer, false));
         return;
       }
-      target.send(frame);
       return;
     }
     const daemon = this.daemonSocket();
     if (!daemon) {
-      ws.send(peerStateFrame(DAEMON_PEER, false));
+      this.trySend(ws, peerStateFrame(DAEMON_PEER, false));
       return;
     }
     const out = frame.slice();
     out.set(b64urlDecode(att.peer)!, 1);
-    daemon.send(out);
+    if (!this.trySend(daemon, out)) {
+      this.trySend(ws, peerStateFrame(DAEMON_PEER, false));
+    }
   }
 
   // ---- sockets ----
@@ -501,11 +512,13 @@ export class Room extends DurableObject<Env> {
     }
   }
 
-  private trySend(ws: WebSocket, data: string | Uint8Array): void {
+  private trySend(ws: WebSocket, data: string | Uint8Array): boolean {
     try {
       ws.send(data);
+      return true;
     } catch {
       // Socket is closing.
+      return false;
     }
   }
 }

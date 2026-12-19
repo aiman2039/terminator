@@ -95,8 +95,11 @@ impl Hub {
             return Err(term_code::BUSY);
         }
         let id = *id;
+        let mut sized = false;
         if let Body::Term(term) = &mut stream.body {
             term.mode = Mode::View;
+            sized = term.phone_sized;
+            term.phone_sized = false;
         }
         let (peer, device) = (stream.peer, stream.device.clone());
         if let Some(peer) = peer {
@@ -107,6 +110,9 @@ impl Hub {
             self.event(peer, event);
         }
         self.audit(env, &device, ("take", session, "view"));
+        if sized {
+            self.restore_desktop_if_unowned(env.shared, session);
+        }
         Ok(())
     }
 

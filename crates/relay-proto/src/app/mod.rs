@@ -323,7 +323,9 @@ pub enum DaemonEvent {
         chat: u32,
         turns: Vec<ChatTurn>,
         first: u64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        /// Explicit null means the agent has no state now; an old daemon
+        /// omitted this field when there was no state.
+        #[serde(default)]
         agent_state: Option<String>,
     },
     ChatEnd {

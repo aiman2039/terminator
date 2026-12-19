@@ -194,11 +194,15 @@ impl Engine {
             return;
         };
         match frame.kind {
-            FrameKind::PeerState => {
-                if frame.peer_online() == Some(false) {
+            FrameKind::PeerState => match frame.peer_online() {
+                Some(false) => self.peer_gone(frame.peer, ctx),
+                // A new socket for this peer replaces any stale Noise
+                // session. Its handshake must not be dropped as data.
+                Some(true) if self.peers.contains_key(&frame.peer) => {
                     self.peer_gone(frame.peer, ctx);
                 }
-            }
+                _ => {}
+            },
             FrameKind::Data => self.on_data(frame.peer, &frame.body, ctx),
         }
     }

@@ -33,6 +33,8 @@ const PER_DAEMON: usize = 8;
 const OPENS_PER_MINUTE: usize = 10;
 /// A disconnected stream waits this long for `resume`.
 const PARK_MS: u64 = 120_000;
+/// A stream whose open response was never confirmed gets only a short grace.
+const UNCONFIRMED_PARK_MS: u64 = 5_000;
 
 /// What one hub call may use.
 pub(crate) struct Env<'a> {
@@ -97,6 +99,32 @@ impl Hub {
     /// True when this generation owns `stream`.
     pub(crate) fn has_stream(&self, stream: u32) -> bool {
         self.streams.contains_key(&stream)
+    }
+
+    /// True while a visible controlling phone owns the size of `session`.
+    pub(crate) fn session_phone_sized(&self, session: &str) -> bool {
+        self.streams.values().any(|s| {
+            s.session == session
+                && s.peer.is_some()
+                && matches!(&s.body, Body::Term(t) if t.phone_sized && t.tap.is_some() && t.mode == Mode::Control)
+        })
+    }
+
+    /// Restores the saved desktop size only when no other visible controller
+    /// still owns the size of `session`.
+    pub(super) fn restore_desktop_if_unowned(
+        &mut self,
+        shared: &crate::server::Shared,
+        session: &str,
+    ) {
+        if !self.session_phone_sized(session) {
+            self.restore_desktop(shared, session);
+        }
+    }
+
+    /// Remembers the desktop's requested size while a phone owns the size.
+    pub(crate) fn remember_desktop_size(&mut self, session: &str, rows: u16, cols: u16) {
+        self.saved_sizes.insert(session.to_owned(), (rows, cols));
     }
 
     /// Plaintexts to encrypt for each peer, in order.
@@ -207,7 +235,11 @@ impl Hub {
                 resume,
                 last_off,
             } => return self.resume(env, caller, (id, stream, &resume, last_off)),
-            PhoneOp::TermAck { stream, off } => self.with_term(caller, stream, |t| t.ack(off)),
+            PhoneOp::TermAck { stream, off } => self.owned(caller, stream).map(|()| {
+                if let Some(Body::Term(term)) = self.streams.get_mut(&stream).map(|s| &mut s.body) {
+                    term.ack(off);
+                }
+            }),
             PhoneOp::TermPause { stream } => self.pause(env, caller, stream),
             PhoneOp::TermUnpause { stream } => self.unpause(env, caller, stream),
             PhoneOp::TermClose { stream } | PhoneOp::ChatClose { chat: stream } => {
@@ -246,23 +278,10 @@ impl Hub {
     }
 
     /// The stream exists and belongs to this phone session.
-    fn owned(&self, caller: Caller<'_>, stream: u32) -> Result<(), &'static str> {
-        match self.streams.get(&stream) {
-            Some(s) if s.device == caller.device && s.peer == Some(caller.peer) => Ok(()),
-            _ => Err(error_code::NOT_FOUND),
-        }
-    }
-
-    fn with_term(
-        &mut self,
-        caller: Caller<'_>,
-        stream: u32,
-        run: impl FnOnce(&mut stream::Term),
-    ) -> Result<(), &'static str> {
-        self.owned(caller, stream)?;
-        match self.streams.get_mut(&stream).map(|s| &mut s.body) {
-            Some(Body::Term(term)) => {
-                run(term);
+    fn owned(&mut self, caller: Caller<'_>, stream: u32) -> Result<(), &'static str> {
+        match self.streams.get_mut(&stream) {
+            Some(s) if s.device == caller.device && s.peer == Some(caller.peer) => {
+                s.confirmed = true;
                 Ok(())
             }
             _ => Err(error_code::NOT_FOUND),
@@ -296,7 +315,7 @@ impl Hub {
         self.audit(env, &stream.device, (event, &stream.session, reason));
         self.drop_writer(&stream.session);
         if restore {
-            self.restore_desktop(env.shared, &stream.session);
+            self.restore_desktop_if_unowned(env.shared, &stream.session);
         }
     }
 
@@ -322,13 +341,16 @@ impl Hub {
             if stream.peer == Some(peer) {
                 stream.peer = None;
                 stream.parked_ms = Some(now_ms);
-                if matches!(&stream.body, Body::Term(t) if t.phone_sized) {
+                if let Body::Term(t) = &mut stream.body
+                    && t.phone_sized
+                {
+                    t.phone_sized = false;
                     restore.push(stream.session.clone());
                 }
             }
         }
         for session in restore {
-            self.restore_desktop(shared, &session);
+            self.restore_desktop_if_unowned(shared, &session);
         }
     }
 

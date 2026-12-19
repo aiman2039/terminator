@@ -58,8 +58,19 @@ impl Hub {
         {
             return Err(term_code::LIMIT);
         }
-        opens.push_back(env.now_ms);
         Ok(())
+    }
+
+    /// Counts a successful open against the device's per-minute budget.
+    fn record_open(&mut self, env: &Env<'_>, device: &str) {
+        let opens = self.opens.entry(device.to_owned()).or_default();
+        while opens
+            .front()
+            .is_some_and(|at| env.now_ms.saturating_sub(*at) >= MINUTE_MS)
+        {
+            opens.pop_front();
+        }
+        opens.push_back(env.now_ms);
     }
 
     fn new_stream(
@@ -78,6 +89,7 @@ impl Hub {
                 session: session.to_owned(),
                 peer: Some(caller.peer),
                 parked_ms: None,
+                confirmed: false,
                 resume: resume.clone(),
                 since: crate::relay::now_ms() / 1000,
                 body,
@@ -124,6 +136,7 @@ impl Hub {
             .and_then(|()| self.attach_term(env, caller, request));
         match opened {
             Ok(opened) => {
+                self.record_open(env, caller.device);
                 let mode = request.mode.as_str();
                 self.audit(env, caller.device, ("term_open", request.session, mode));
                 let mut response = Response::ok(id);
@@ -200,6 +213,7 @@ impl Hub {
             .and_then(|()| self.attach_chat(env, caller, session));
         match opened {
             Ok(opened) => {
+                self.record_open(env, caller.device);
                 self.audit(env, caller.device, ("chat_open", session, ""));
                 let mut response = Response::ok(id);
                 response.opened = Some(Box::new(opened));
@@ -278,6 +292,7 @@ impl Hub {
         };
         found.peer = Some(caller.peer);
         found.parked_ms = None;
+        found.confirmed = true;
         let session = found.session.clone();
         let resume = found.resume.clone();
         let mut opened = Opened {
