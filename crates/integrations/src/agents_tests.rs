@@ -110,7 +110,13 @@ fn copilot_hooks_use_vs_code_event_names_in_their_own_file() {
     run(home.path(), "copilot", false);
     let doc = read_json(&path);
     assert_eq!(doc["version"], 1);
-    for event in ["SessionStart", "UserPromptSubmit", "PostToolUse", "Stop"] {
+    for event in [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PostToolUse",
+        "Stop",
+        "notification",
+    ] {
         let hook = &doc["hooks"][event][0];
         assert_eq!(hook["type"], "command");
         assert!(
@@ -122,6 +128,7 @@ fn copilot_hooks_use_vs_code_event_names_in_their_own_file() {
     let doc = read_json(&path);
     assert_eq!(doc["hooks"]["sessionStart"][0]["bash"], "echo mine");
     assert!(doc["hooks"].get("Stop").is_none());
+    assert!(doc["hooks"].get("notification").is_none());
     atomic_write(&path, br#"{"version":2,"hooks":{}}"#).unwrap();
     let refused = install_at(InstallAtInput {
         home: home.path(),
@@ -182,6 +189,53 @@ fn gemini_turn_events_map_to_running_waiting_and_done() {
         state("gemini", permission),
         Some(AgentState::WaitingPermission)
     );
+}
+
+#[test]
+fn copilot_notification_payloads_map_permission_and_questions() {
+    let permission = json!({
+        "sessionId": "c",
+        "hook_event_name": "Notification",
+        "notification_type": "permission_prompt",
+        "message": "Permission needed",
+        "title": "Permission needed"
+    });
+    assert_eq!(
+        state("copilot", permission.clone()),
+        Some(AgentState::WaitingPermission)
+    );
+    let event = normalize(NormalizeInput {
+        kind: "copilot",
+        session: "s",
+        parent: "p",
+        payload: &permission,
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        event.prompt,
+        Some(terminator_core::remote_relay::PromptSignal::Reminder)
+    );
+    assert_eq!(event.provider_session_id.as_deref(), Some("c"));
+    let question = json!({
+        "sessionId": "c",
+        "hook_event_name": "Notification",
+        "notification_type": "elicitation_dialog",
+        "message": "Which option?"
+    });
+    assert_eq!(
+        state("copilot", question.clone()),
+        Some(AgentState::WaitingInput)
+    );
+    // Background-agent notifications do not drive the parent session.
+    for kind in ["agent_completed", "agent_idle", "shell_completed"] {
+        let payload = json!({
+            "sessionId": "c",
+            "hook_event_name": "Notification",
+            "notification_type": kind
+        });
+        assert_eq!(state("copilot", payload), None, "{kind}");
+    }
 }
 
 #[test]

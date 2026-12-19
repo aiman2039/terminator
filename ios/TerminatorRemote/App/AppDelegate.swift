@@ -32,12 +32,9 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let info = response.notification.request.content.userInfo
-        let room = info["r"] as? String
-        let notice = info["notice"] as? String
-        await HostsModel.shared.refreshAll()
-        await MainActor.run {
-            HostsModel.shared.openNotification(room: room, notice: notice)
-        }
+        // Route by host and notice id only. The alert title and body are never
+        // read here, so opt-in notice text never leaks into routing or actions.
+        let userInfo = response.notification.request.content.userInfo
+        await HostsModel.shared.handleNotificationTap(userInfo: userInfo)
     }
 }

@@ -1,23 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// The Projects tab: a computer switcher, then that computer's projects.
-struct ProjectsView: View {
-    @EnvironmentObject private var hosts: HostsModel
-
-    var body: some View {
-        Group {
-            if let host = hosts.host(hosts.selected) ?? hosts.hosts.first {
-                if let block = host.pairing.blocked {
-                    BlockedView(host: host, block: block)
-                } else {
-                    ProjectListView(host: host).id(host.id)
-                }
-            }
-        }
-    }
-}
-
 /// A pushed project screen, optionally with a tab, file and line.
 struct ProjectRoute: Hashable {
     let projectId: String
@@ -26,170 +9,337 @@ struct ProjectRoute: Hashable {
     let line: Int?
 }
 
+/// The Projects tab: a computer switcher, then that computer's projects.
+struct ProjectsView: View {
+    @EnvironmentObject private var hosts: HostsModel
+    @State private var path: [ProjectRoute] = []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            Group {
+                if let host = hosts.host(hosts.selected) ?? hosts.hosts.first {
+                    ProjectHostScreen(host: host, path: $path).id(host.id)
+                } else {
+                    EmptyStateView(
+                        icon: "desktopcomputer",
+                        title: "No computer",
+                        message: "Pair a computer to open projects."
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.groupedBackground)
+                }
+            }
+            .navigationDestination(for: ProjectRoute.self) { route in
+                if let host = hosts.host(hosts.selected) ?? hosts.hosts.first,
+                   let info = host.hostsInfo,
+                   let project = info.projects.first(where: { $0.id == route.projectId }) {
+                    ProjectScreen(
+                        host: host,
+                        project: project,
+                        initialTab: route.tab ?? .sessions,
+                        initialPath: route.path,
+                        initialLine: route.line
+                    )
+                } else {
+                    Text("This project is not on the computer.")
+                        .foregroundStyle(.secondary)
+                        .padding()
+                }
+            }
+        }
+    }
+}
+
+/// Observes one host so a block or host change rebuilds only this tab.
+private struct ProjectHostScreen: View {
+    @ObservedObject var host: HostClient
+    @Binding var path: [ProjectRoute]
+
+    var body: some View {
+        if let block = host.pairing.blocked {
+            BlockedView(host: host, block: block)
+        } else {
+            ProjectListView(host: host, path: $path)
+        }
+    }
+}
+
 /// Projects of one computer, from `hosts_info`.
 private struct ProjectListView: View {
     @ObservedObject var host: HostClient
+    @Binding var path: [ProjectRoute]
     @EnvironmentObject private var hosts: HostsModel
-    @EnvironmentObject private var links: LinkCoordinator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var pinned: Set<String> = []
     @State private var error: String?
     @State private var showSettings = false
-    @State private var path: [ProjectRoute] = []
 
     private var pins: ProjectPins { ProjectPins(host: host.id) }
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var info: HostsInfo? { host.hostsInfo }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            projectList
-                .navigationDestination(for: ProjectRoute.self) { route in
-                    if let info = host.hostsInfo,
-                       let project = info.projects.first(where: { $0.id == route.projectId }) {
-                        ProjectScreen(
-                            host: host,
-                            project: project,
-                            initialTab: route.tab ?? .sessions,
-                            initialPath: route.path,
-                            initialLine: route.line
-                        )
-                    } else {
-                        Text("This project is not on the computer.")
-                            .foregroundStyle(.secondary)
-                            .padding()
-                    }
+        List {
+            if host.status != .online && host.status != .idle {
+                Section {
+                    ConnectionBanner(status: host.status, name: host.name, reconnect: { host.connect() })
+                        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                        .listRowBackground(Color.clear)
                 }
-        }
-        .task(id: hosts.pendingRoute) { await handlePendingRoute() }
-        .onChange(of: host.hostsInfo) { _, _ in takePendingRoute() }
-    }
-
-    private var projectList: some View {
-        VStack(spacing: 0) {
-            if host.terminalAccess && host.hostsInfo != nil {
-                filterBar
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    StatusRow(status: host.status, name: host.name, reconnect: { host.connect() })
-                    if host.relayOutdated {
-                        Label(RemoteError.updateRelayText, systemImage: "arrow.up.circle")
-                            .foregroundStyle(.orange)
-                            .font(.footnote)
-                    }
-                    if !host.terminalAccess {
-                        accessOffCard
-                    } else if let info = host.hostsInfo {
-                        if host.status == .online {
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(host.status == .online ? Color.green : Color.orange)
-                                    .frame(width: 8, height: 8)
-                                Text(host.name)
-                                Text("·")
-                                Text(host.status == .online ? "Online" : "Connecting")
-                                Spacer()
-                                Text(projectCount(info))
-                            }
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 4)
-                        }
-                        ForEach(visibleProjects(info)) { project in
-                            HStack(spacing: 6) {
-                                NavigationLink(value: ProjectRoute(projectId: project.id, tab: nil, path: nil, line: nil)) {
-                                    ProjectCard(project: project, sessions: info.sessions.filter { $0.project == project.id && $0.live })
-                                }
-                                .buttonStyle(.plain)
-                                .frame(maxWidth: .infinity)
-                                Button { togglePin(project) } label: {
-                                    Image(systemName: pinned.contains(project.id) ? "pin.fill" : "pin")
-                                        .font(.subheadline)
-                                        .foregroundStyle(pinned.contains(project.id) ? Color.accentColor : Color.secondary)
-                                        .frame(width: 32, height: 44)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(pinned.contains(project.id) ? "Unpin \(project.name)" : "Pin \(project.name)")
-                            }
-                        }
-                        if info.projects.isEmpty {
-                            emptyCard("No projects on this computer.")
-                        } else if visibleProjects(info).isEmpty {
-                            emptyCard(trimmedQuery.isEmpty ? "No projects with an available folder." : "No projects match “\(trimmedQuery)”.")
-                        }
-                        let missing = info.projects.filter(\.missing).count
-                        if missing > 0 {
-                            Text("\(missing) project folder\(missing == 1 ? "" : "s") not found on the computer. Use Locate Folder or Remove Project in Terminator on the computer.")
+            if host.relayOutdated {
+                Section {
+                    InlineBanner(
+                        text: RemoteError.updateRelayText,
+                        icon: "arrow.up.circle.fill",
+                        tone: .warning
+                    )
+                    .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                    .listRowBackground(Color.clear)
+                }
+            }
+            if !host.terminalAccess {
+                Section {
+                    Card {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Terminal access is off")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.textPrimary)
+                            Text("Turn on Settings → Notifications → iPhone app → Allow terminal access on the computer, and give this iPhone View or Full control.")
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 4)
+                                .foregroundStyle(Theme.textSecondary)
                         }
-                    } else if error == nil {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                            Text("Loading projects…").foregroundStyle(.secondary)
-                        }
-                        .font(.footnote)
-                        .padding(.horizontal, 4)
                     }
-                    if let error {
-                        Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal, 4)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+            } else if let info {
+                hostSummarySection(info: info)
+                if let error {
+                    Section {
+                        InlineBanner(
+                            text: error,
+                            icon: "exclamationmark.triangle.fill",
+                            tone: .danger,
+                            actionTitle: "Retry",
+                            action: { Task { await load() } }
+                        )
+                        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                        .listRowBackground(Color.clear)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+                let visible = visibleProjects(info)
+                let pinnedProjects = visible.filter { pinned.contains($0.id) }
+                let otherProjects = visible.filter { !pinned.contains($0.id) }
+                if !pinnedProjects.isEmpty {
+                    Section {
+                        ForEach(pinnedProjects) { project in
+                            projectRow(project, info: info)
+                        }
+                    } header: {
+                        SectionHeader(title: "Pinned", count: pinnedProjects.count)
+                    }
+                }
+                if !otherProjects.isEmpty {
+                    Section {
+                        ForEach(otherProjects) { project in
+                            projectRow(project, info: info)
+                        }
+                    } header: {
+                        SectionHeader(title: "Projects", count: otherProjects.count)
+                    }
+                }
+                if visible.isEmpty {
+                    Section {
+                        if host.isLoadingHosts && info.projects.isEmpty {
+                            HStack(spacing: 10) {
+                                ProgressView()
+                                Text("Loading projects…")
+                                    .font(.subheadline)
+                                    .foregroundStyle(Theme.textSecondary)
+                            }
+                            .padding(.vertical, 12)
+                            .listRowBackground(Color.clear)
+                        } else {
+                            EmptyStateView(
+                                icon: trimmedQuery.isEmpty ? "folder" : "magnifyingglass",
+                                title: trimmedQuery.isEmpty ? "No projects" : "No matches",
+                                message: trimmedQuery.isEmpty
+                                    ? (info.projects.isEmpty
+                                        ? "This computer has no projects."
+                                        : "No projects with an available folder.")
+                                    : "No project matches “\(trimmedQuery)”.",
+                                actionTitle: trimmedQuery.isEmpty ? nil : "Clear search",
+                                action: trimmedQuery.isEmpty ? nil : { query = "" }
+                            )
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                        }
+                    }
+                }
+                let missing = info.projects.filter(\.missing)
+                if !missing.isEmpty {
+                    Section {
+                        ForEach(missing) { project in
+                            MissingProjectRow(project: project)
+                                .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12))
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                        }
+                    } header: {
+                        SectionHeader(title: "Missing folders", count: missing.count)
+                    } footer: {
+                        Text("Use Locate Folder or Remove Project in Terminator on the computer.")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                }
+            } else if let error {
+                Section {
+                    ErrorStateView(
+                        title: "Projects did not load",
+                        message: error,
+                        retryTitle: "Try again",
+                        retry: { Task { await load() } }
+                    )
+                    .frame(minHeight: 220)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+            } else {
+                Section {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Loading projects…")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    .padding(.vertical, 12)
+                    .listRowBackground(Color.clear)
+                }
             }
-            .refreshable { await load() }
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .listStyle(.insetGrouped)
+        .background(Theme.groupedBackground)
         .navigationTitle("Projects")
+        .searchable(
+            text: $query,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: "Search projects"
+        )
+        .refreshable { await load() }
         .task { pinned = pins.all() }
         .task(id: host.status) { if host.status == .online { await load() } }
         .task(id: host.terminalAccess) { if host.status == .online { await load() } }
+        .task(id: hosts.pendingLinkRoute) { await handlePendingRoute() }
+        .onChange(of: host.hostsInfo) { _, _ in takePendingRoute() }
         .toolbar {
             if hosts.hosts.count > 1 {
                 ToolbarItem(placement: .principal) {
-                    Picker("Computer", selection: $hosts.selected) {
-                        ForEach(hosts.hosts) { host in
-                            Text(host.name).tag(Optional(host.id))
+                    Menu {
+                        ForEach(hosts.hosts) { item in
+                            Button {
+                                hosts.selected = item.id
+                            } label: {
+                                if item.id == host.id {
+                                    Label(item.name, systemImage: "checkmark")
+                                } else {
+                                    Text(item.name)
+                                }
+                            }
                         }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(host.name)
+                                .font(.headline)
+                            Image(systemName: "chevron.down")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .frame(minHeight: Theme.tapTarget)
                     }
-                    .pickerStyle(.menu)
+                    .accessibilityLabel("Computer, \(host.name)")
+                    .accessibilityHint("Changes the computer shown.")
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                    .accessibilityLabel("Settings")
+                Button { showSettings = true } label: {
+                    Image(systemName: "gearshape")
+                        .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
+                }
+                .accessibilityLabel("Settings")
             }
         }
         .sheet(isPresented: $showSettings) {
-            SettingsView().environmentObject(links)
+            SettingsView()
+                .environmentObject(hosts)
         }
     }
 
-    private var filterBar: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-            TextField("Filter projects", text: $query)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
+    private func hostSummarySection(info: HostsInfo) -> some View {
+        Section {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(host.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text(projectCount(info))
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear filter")
+                Spacer(minLength: 6)
+                if host.isLoadingHosts {
+                    ProgressView().controlSize(.small)
+                        .accessibilityLabel("Refreshing")
+                }
+                StatusBadge(
+                    text: host.status == .online ? "Online" : "Connecting",
+                    icon: host.status == .online ? "wifi" : "antenna.radiowaves.left.and.right",
+                    tone: host.status == .online ? .success : .neutral
+                )
             }
+            .padding(.vertical, 4)
+            .accessibilityElement(children: .combine)
+            .listRowBackground(Color.clear)
         }
-        .font(.subheadline)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 2)
+    }
+
+    @ViewBuilder
+    private func projectRow(_ project: ProjectInfo, info: HostsInfo) -> some View {
+        let sessions = host.liveSessions(project: project.id)
+        HStack(spacing: 4) {
+            NavigationLink(value: ProjectRoute(projectId: project.id, tab: nil, path: nil, line: nil)) {
+                ProjectCard(project: project, sessions: sessions)
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button {
+                    togglePin(project)
+                } label: {
+                    Label(pinned.contains(project.id) ? "Unpin" : "Pin", systemImage: pinned.contains(project.id) ? "pin.slash" : "pin")
+                }
+                Button {
+                    UIPasteboard.general.string = project.name
+                    Announce.say("Project name copied.")
+                } label: {
+                    Label("Copy name", systemImage: "doc.on.doc")
+                }
+            }
+            Button { togglePin(project) } label: {
+                Image(systemName: pinned.contains(project.id) ? "pin.fill" : "pin")
+                    .font(.subheadline)
+                    .foregroundStyle(pinned.contains(project.id) ? Theme.accent : Theme.textSecondary)
+                    .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(pinned.contains(project.id) ? "Unpin \(project.name)" : "Pin \(project.name)")
+            .accessibilityAddTraits(pinned.contains(project.id) ? .isSelected : [])
+        }
+        .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 8))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 
     private func projectCount(_ info: HostsInfo) -> String {
@@ -218,31 +368,13 @@ private struct ProjectListView: View {
     }
 
     private func togglePin(_ project: ProjectInfo) {
-        withAnimation {
-            pinned = pins.toggle(project.id)
+        let update = { pinned = pins.toggle(project.id) }
+        if reduceMotion {
+            update()
+        } else {
+            withAnimation { update() }
         }
-    }
-
-    private var accessOffCard: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label("Terminal access is off", systemImage: "lock")
-                .font(.subheadline.weight(.semibold))
-            Text("Turn on Settings → Notifications → iPhone app → Allow terminal access on the computer, and give this iPhone View or Full control.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
-    }
-
-    private func emptyCard(_ text: String) -> some View {
-        Text(text)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+        Announce.say(pinned.contains(project.id) ? "\(project.name) pinned." : "\(project.name) unpinned.")
     }
 
     private func load() async {
@@ -257,14 +389,14 @@ private struct ProjectListView: View {
 
     /// A `terminator://project` or `file` link switches host, then pushes.
     private func handlePendingRoute() async {
-        guard let route = hosts.pendingRoute,
+        guard let route = hosts.pendingLinkRoute,
               case .project = route.destination
         else { return }
         if host.terminalAccess && host.hostsInfo == nil {
             do {
                 try await host.loadHosts()
             } catch {
-                hosts.pendingRoute = nil
+                hosts.pendingLinkRoute = nil
                 hosts.routeError = RemoteError.describe(error)
                 return
             }
@@ -273,17 +405,17 @@ private struct ProjectListView: View {
     }
 
     private func takePendingRoute() {
-        guard let route = hosts.pendingRoute,
+        guard let route = hosts.pendingLinkRoute,
               case let .project(id, tab, filePath, line) = route.destination
         else { return }
         guard route.room == nil || route.room == host.id else { return }
         guard let info = host.hostsInfo else { return }
         guard info.projects.contains(where: { $0.id == id }) else {
-            hosts.pendingRoute = nil
+            hosts.pendingLinkRoute = nil
             hosts.routeError = "This project is not on the computer."
             return
         }
-        hosts.pendingRoute = nil
+        hosts.pendingLinkRoute = nil
         path = [ProjectRoute(projectId: id, tab: tab, path: filePath, line: line)]
     }
 }
@@ -308,18 +440,18 @@ private struct ProjectCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(project.name)
                     .font(.headline)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
                 Text(sessions.isEmpty ? "No open terminals" : "\(sessions.count) open terminal\(sessions.count == 1 ? "" : "s")")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
                 if !sessions.isEmpty {
                     HStack(spacing: 6) {
                         if waiting > 0 {
-                            StatusPill(text: "\(waiting) waiting", color: .orange)
+                            StatusBadge(text: "\(waiting) needs input", icon: "hand.raised.fill", tone: .warning)
                         }
                         if active > 0 {
-                            StatusPill(text: "\(active) running", color: .green)
+                            StatusBadge(text: "\(active) active", icon: "play.fill", tone: .success)
                         }
                     }
                 }
@@ -327,20 +459,66 @@ private struct ProjectCard: View {
             Spacer(minLength: 4)
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.textTertiary)
+                .accessibilityHidden(true)
         }
         .padding(12)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 15))
+        .frame(minHeight: Theme.tapTarget)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 15)
-                .strokeBorder(Color.primary.opacity(0.06))
+            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                .strokeBorder(Theme.cardBorder, lineWidth: 1)
         )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(projectAccessibilityLabel)
+        .accessibilityHint("Opens the project and its open terminals.")
+    }
+
+    private var projectAccessibilityLabel: String {
+        var parts = [project.name]
+        parts.append(sessions.isEmpty ? "No open terminals" : "\(sessions.count) open terminals")
+        if waiting > 0 { parts.append("\(waiting) needs input") }
+        if active > 0 { parts.append("\(active) active") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// A missing project folder row with a plain state label.
+private struct MissingProjectRow: View {
+    let project: ProjectInfo
+
+    var body: some View {
+        Card(padding: 12) {
+            HStack(spacing: 10) {
+                ProjectIcon(name: project.name)
+                    .opacity(0.6)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(project.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    StatusBadge(text: "Folder not found", icon: "folder.badge.questionmark", tone: .warning)
+                }
+                Spacer(minLength: 4)
+            }
+        }
+        .contextMenu {
+            Button {
+                UIPasteboard.general.string = project.name
+                Announce.say("Project name copied.")
+            } label: {
+                Label("Copy name", systemImage: "doc.on.doc")
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(project.name). Folder not found on the computer.")
     }
 }
 
 /// A stable colored square with the project's first letter.
 private struct ProjectIcon: View {
     let name: String
+    @ScaledMetric(relativeTo: .headline) private var size: CGFloat = 36
 
     private static let colors: [Color] = [
         Color(red: 0.06, green: 0.09, blue: 0.16),
@@ -357,14 +535,15 @@ private struct ProjectIcon: View {
     }
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 10)
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
             .fill(color)
-            .frame(width: 36, height: 36)
+            .frame(width: size, height: size)
             .overlay(
                 Text(String(name.first ?? "?").uppercased())
-                    .font(.system(size: 15, weight: .heavy))
-                    .foregroundStyle(.white)
+                    .font(.headline.weight(.heavy))
+                    .foregroundStyle(Color.white)
             )
+            .accessibilityHidden(true)
     }
 }
 
@@ -379,12 +558,12 @@ private struct InitialFileTarget: Identifiable, Hashable {
 private struct ProjectScreen: View {
     @ObservedObject var host: HostClient
     let project: ProjectInfo
-    @EnvironmentObject private var links: LinkCoordinator
     @State private var tab: AppTab
     @State private var initialFile: InitialFileTarget?
     @State private var opened: OpenedScreen?
     @State private var createError: String?
     @State private var loadError: String?
+    @State private var showErrorDismissed = false
 
     init(
         host: HostClient,
@@ -405,7 +584,13 @@ private struct ProjectScreen: View {
     private var info: HostsInfo? { host.hostsInfo }
     private var canControl: Bool { info?.canControl == true }
     private var sessions: [SessionInfo] {
-        info?.sessions.filter { $0.project == project.id && $0.live } ?? []
+        host.liveSessions(project: project.id)
+    }
+    private var needsInput: [SessionInfo] {
+        sessions.filter { $0.agentState?.contains("waiting") == true }
+    }
+    private var otherSessions: [SessionInfo] {
+        sessions.filter { $0.agentState?.contains("waiting") != true }
     }
 
     var body: some View {
@@ -417,9 +602,9 @@ private struct ProjectScreen: View {
                     Text("Files").tag(AppTab.files)
                 }
                 .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, Theme.Spacing.large)
                 .padding(.vertical, 8)
-                .background(Color(uiColor: .systemGroupedBackground))
+                .background(Theme.groupedBackground)
             }
             switch tab {
             case .sessions:
@@ -427,35 +612,38 @@ private struct ProjectScreen: View {
             case .changes:
                 ScrollView {
                     ReviewChangesView(host: host, project: project)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, Theme.Spacing.large)
+                        .padding(.vertical, 10)
                 }
-                .background(Color(uiColor: .systemGroupedBackground))
+                .background(Theme.groupedBackground)
             case .files:
                 ScrollView {
                     ReviewFilesView(host: host, project: project)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, Theme.Spacing.large)
+                        .padding(.vertical, 10)
                 }
-                .background(Color(uiColor: .systemGroupedBackground))
+                .background(Theme.groupedBackground)
             }
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(Theme.groupedBackground)
         .navigationTitle(project.name)
         .navigationBarTitleDisplayMode(.inline)
-        .task {
-            openCreated()
-            await load()
+        .task { openCreated() }
+        .task(id: host.status) {
+            if host.status == .online { await load() }
             openCreated()
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                StatusPill(text: canControl ? "Full control" : "View only", color: canControl ? .green : .gray)
+                StatusBadge(
+                    text: canControl ? "Full control" : "View only",
+                    icon: canControl ? "lock.open.fill" : "eye",
+                    tone: canControl ? .success : .neutral
+                )
             }
         }
         .fullScreenCover(item: $opened) { screen in
             SessionScreen(host: host, opened: screen)
-                .environmentObject(links)
         }
         .navigationDestination(item: $initialFile) { target in
             ReviewFileScreen(
@@ -472,9 +660,19 @@ private struct ProjectScreen: View {
 
     private var sessionsContent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
+            LazyVStack(alignment: .leading, spacing: 10) {
+                if host.status != .online && host.status != .idle {
+                    ConnectionBanner(status: host.status, name: host.name, reconnect: { host.connect() })
+                }
+                if host.relayOutdated {
+                    InlineBanner(text: RemoteError.updateRelayText, icon: "arrow.up.circle.fill", tone: .warning)
+                }
                 if !host.terminalAccess {
-                    infoCard("Terminal access is off. Turn it on in Terminator on the computer.", icon: "lock")
+                    InlineBanner(
+                        text: "Terminal access is off. Turn it on in Terminator on the computer.",
+                        icon: "lock.fill",
+                        tone: .neutral
+                    )
                 } else {
                     if canControl {
                         Button { create() } label: {
@@ -485,67 +683,111 @@ private struct ProjectScreen: View {
                                     Image(systemName: "plus.circle.fill")
                                 }
                                 Text(creating ? "Creating…" : "New Terminal")
-                                    .font(.subheadline.weight(.semibold))
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 13))
-                            .foregroundStyle(.white)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PrimaryButtonStyle(fullWidth: true))
                         .disabled(creating)
-                        Text("Creates a new shell in \(project.name) and opens it")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                        .accessibilityHint("Creates a new shell in this project and opens it.")
+                        Text("Creates a new shell in \(project.name) and opens it.")
+                            .font(.caption)
+                            .foregroundStyle(Theme.textSecondary)
                             .frame(maxWidth: .infinity, alignment: .center)
                     } else {
-                        infoCard("View only. Turn on Full control for this iPhone on the computer to create terminals.", icon: "eye")
+                        InlineBanner(
+                            text: "View only. Turn on Full control for this iPhone on the computer to create terminals.",
+                            icon: "eye",
+                            tone: .neutral
+                        )
                     }
                     if let message = createError ?? host.createdError {
-                        Text(message).font(.footnote).foregroundStyle(.red)
+                        InlineBanner(
+                            text: message,
+                            icon: "exclamationmark.triangle.fill",
+                            tone: .danger,
+                            dismiss: {
+                                createError = nil
+                                host.createdError = nil
+                            }
+                        )
                     }
-                    HStack {
-                        Text("OPEN TERMINALS")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.secondary)
-                            .tracking(0.7)
-                        Spacer()
-                        if !sessions.isEmpty {
-                            Text("\(sessions.count)").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    if let loadError, !showErrorDismissed {
+                        InlineBanner(
+                            text: loadError,
+                            icon: "exclamationmark.triangle.fill",
+                            tone: .danger,
+                            actionTitle: "Retry",
+                            action: { Task { await load() } },
+                            dismiss: { showErrorDismissed = true }
+                        )
+                    }
+                    if host.isLoadingHosts && sessions.isEmpty {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("Loading sessions…")
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.textSecondary)
                         }
+                        .padding(.vertical, 8)
                     }
-                    .padding(.horizontal, 4)
-                    .padding(.top, 8)
-
                     if sessions.isEmpty {
-                        if let loadError {
-                            infoCard(loadError, icon: "exclamationmark.triangle")
-                        } else {
-                            infoCard("No open terminals in this project.", icon: "terminal")
+                        if loadError == nil && !host.isLoadingHosts {
+                            EmptyStateView(
+                                icon: "terminal",
+                                title: "No open terminals",
+                                message: canControl
+                                    ? "Create a terminal to start a shell in this project."
+                                    : "Open a terminal on the computer to see it here."
+                            )
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
                         }
                     } else {
-                        ForEach(sessions) { session in
-                            Button { open(session) } label: {
-                                SessionCard(session: session)
+                        if !needsInput.isEmpty {
+                            SectionHeader(title: "Needs input", count: needsInput.count)
+                                .padding(.top, 6)
+                            ForEach(needsInput) { session in
+                                sessionButton(session)
                             }
-                            .buttonStyle(.plain)
+                        }
+                        if !otherSessions.isEmpty {
+                            SectionHeader(title: "Open terminals", count: otherSessions.count)
+                                .padding(.top, 6)
+                            ForEach(otherSessions) { session in
+                                sessionButton(session)
+                            }
+                        }
+                        if host.isLoadingHosts {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text("Refreshing sessions…")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.textSecondary)
+                            }
+                            .frame(maxWidth: .infinity)
                         }
                     }
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, Theme.Spacing.large)
             .padding(.vertical, 10)
         }
         .refreshable { await load() }
     }
 
-    private func infoCard(_ text: String, icon: String) -> some View {
-        Label(text, systemImage: icon)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+    @ViewBuilder
+    private func sessionButton(_ session: SessionInfo) -> some View {
+        Button { open(session) } label: {
+            SessionCard(session: session)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button { open(session) } label: { Label("Open", systemImage: "arrow.up.right.square") }
+            Button {
+                UIPasteboard.general.string = session.label
+                Announce.say("Session label copied.")
+            } label: {
+                Label("Copy label", systemImage: "doc.on.doc")
+            }
+        }
     }
 
     private func load() async {
@@ -554,8 +796,10 @@ private struct ProjectScreen: View {
         do {
             try await host.loadHosts()
             loadError = nil
+            showErrorDismissed = false
         } catch {
             loadError = RemoteError.describe(error)
+            showErrorDismissed = false
         }
     }
 
@@ -571,6 +815,7 @@ private struct ProjectScreen: View {
                 try await host.createTerminal(project: project.id)
             } catch {
                 createError = RemoteError.describe(error)
+                Announce.say(createError ?? "")
             }
         }
     }
@@ -592,8 +837,8 @@ private struct SessionCard: View {
         session.kind == "agent" ? "sparkles" : session.kind == "editor" ? "doc.text" : "terminal"
     }
 
-    private var kindColor: Color {
-        session.kind == "agent" ? .orange : session.kind == "editor" ? .gray : .blue
+    private var kindTone: Tone {
+        session.kind == "agent" ? .warning : session.kind == "editor" ? .neutral : .info
     }
 
     private var kindLabel: String {
@@ -603,80 +848,84 @@ private struct SessionCard: View {
         return session.kind == "editor" ? "Editor" : "Shell"
     }
 
-    private var stateLabel: String? {
-        session.agentState?.replacingOccurrences(of: "_", with: " ")
+    private var waiting: Bool {
+        session.agentState?.contains("waiting") == true
     }
 
-    private var waiting: Bool {
-        stateLabel?.contains("waiting") == true
+    private var stateText: String {
+        if session.agentState != nil {
+            return NoticeStateText.text(session.agentState ?? "")
+        }
+        return "Live"
     }
 
     var body: some View {
         HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 9)
-                .fill(kindColor.opacity(0.15))
-                .frame(width: 32, height: 32)
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(kindTone.background)
+                .frame(width: 34, height: 34)
                 .overlay(
                     Image(systemName: kindIcon)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(kindColor)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(kindTone.foreground)
                 )
-            VStack(alignment: .leading, spacing: 2) {
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
                 Text(session.label)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
                 HStack(spacing: 4) {
                     Text(kindLabel)
-                    if let stateLabel {
-                        Text("·")
-                        Text(stateLabel)
-                    }
                     if session.desktopAttached {
                         Text("·")
-                        Image(systemName: "desktopcomputer")
+                        Text("On desktop")
                     }
                     if let controller = session.controller {
                         Text("·")
-                        Label(controller, systemImage: "iphone")
+                        Text("Phone: \(controller)")
                     }
                 }
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.textSecondary)
                 .lineLimit(1)
             }
             Spacer(minLength: 4)
-            if session.viewOnly {
-                StatusPill(text: "View only", color: .gray)
-            } else if waiting {
-                StatusPill(text: "Needs input", color: .orange)
-            } else {
-                StatusPill(text: "live", color: .green)
-            }
+            StatusBadge(
+                text: session.viewOnly ? "View only" : stateText,
+                icon: session.viewOnly ? "eye" : (waiting ? "hand.raised.fill" : "play.fill"),
+                tone: session.viewOnly ? .neutral : (waiting ? .warning : .success)
+            )
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.textTertiary)
+                .accessibilityHidden(true)
         }
         .padding(11)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+        .frame(minHeight: Theme.tapTarget)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(Color.primary.opacity(0.06))
+            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                .strokeBorder(Theme.cardBorder, lineWidth: 1)
         )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(accessibilityText)
+        .accessibilityHint("Opens the session. Face ID is required.")
+    }
+
+    private var accessibilityText: String {
+        var parts = [session.label, kindLabel]
+        if session.viewOnly {
+            parts.append("View only")
+        } else if waiting {
+            parts.append("Needs input")
+        } else if session.agentState != nil {
+            parts.append(stateText)
+        }
+        if session.desktopAttached { parts.append("Attached to desktop") }
+        if let controller = session.controller { parts.append("Controlled by \(controller)") }
+        return parts.joined(separator: ", ")
     }
 }
 
-/// A compact status pill used in lists and navigation bars.
-struct StatusPill: View {
-    let text: String
-    var color: Color = .green
 
-    var body: some View {
-        Text(text)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(color)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(color.opacity(0.16), in: Capsule())
-    }
-}

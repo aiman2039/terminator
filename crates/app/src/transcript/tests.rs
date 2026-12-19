@@ -19,6 +19,8 @@ fn agent(session: &str, kind: &str, id: Option<&str>) -> terminator_core::Agent 
         updated: 1,
         resume: None,
         process: None,
+        parent_invocation_id: None,
+        name: None,
     }
 }
 

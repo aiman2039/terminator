@@ -70,14 +70,16 @@ environment, receives no App Store Connect secrets at job level, writes the
 saves kache only on trusted `master` or tag refs. The release workflow has no
 `pull_request_target` or `workflow_run` trigger.
 
-The iOS pull request/CI workflow (`.github/workflows/ios.yml`) uses a separate
-cache and never receives release R2 secrets. To enable kache there, configure
-dedicated repository secrets `IOS_SCCACHE_BUCKET`, `IOS_SCCACHE_ENDPOINT`,
-`IOS_R2_ACCESS_KEY_ID`, and `IOS_R2_SECRET_ACCESS_KEY` for a bucket and key
-limited to that iOS cache bucket. Never reuse the release bucket or key. The
-workflow uses prefix and namespace `ios-ci`. If any of the four secrets is
-empty, the kache steps are skipped and the build falls back to the Rust
-registry/workspace cache, the hash-keyed RelayCore cache, and the SwiftPM cache.
+The iOS pull request/CI workflow (`.github/workflows/ios.yml`) uses the shared
+R2 bucket under prefix and manifest namespace `ios-ci`, separate from the
+release `terminator` prefix. No new bucket is required. On a trusted `master`
+push, optional repository secrets `IOS_SCCACHE_BUCKET`, `IOS_SCCACHE_ENDPOINT`,
+`IOS_R2_ACCESS_KEY_ID`, and `IOS_R2_SECRET_ACCESS_KEY` override the shared
+`SCCACHE_*`/`R2_*` secrets. Pull request jobs never receive the release R2
+credentials; they use only `IOS_*` secrets (use a read-only key or separate
+bucket) or fall back to the Rust registry/workspace cache, the hash-keyed
+RelayCore cache, and the SwiftPM cache. If no credentials are available for a
+job, kache is skipped and the build uses the cache fallbacks.
 Owner-authored pull requests restore kache read-only: the composite action
 writes `remote_readonly = true` to the kache config, sets
 `KACHE_REMOTE_READONLY=1`, does not write the `BASH_ENV` protected-push

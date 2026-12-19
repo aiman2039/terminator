@@ -131,9 +131,9 @@ struct ReviewDecodingTests {
     }
 }
 
-struct DiffParserTests {
+struct ReviewDiffParserTests {
     @Test func colorsLinesAndNumbersThem() {
-        let rows = DiffParser.parse("@@ -1,2 +1,2 @@\n keep\n-old\n+new\n")
+        let rows = ReviewDiffParser.parse("@@ -1,2 +1,2 @@\n keep\n-old\n+new\n")
         #expect(rows.contains(.context(run: -1, index: 0, total: 0, old: 1, new: 1, text: "keep")))
         #expect(rows.contains(.remove(old: 2, new: nil, text: "old")))
         #expect(rows.contains(.add(old: nil, new: 2, text: "new")))
@@ -144,7 +144,7 @@ struct DiffParserTests {
 
 
     @Test func linesStartingWithPlusPlusOrMinusMinusAreContentInsideAHunk() {
-        let rows = DiffParser.parse("@@ -1,2 +1,2 @@\n---old\n+++new\n keep\n")
+        let rows = ReviewDiffParser.parse("@@ -1,2 +1,2 @@\n---old\n+++new\n keep\n")
         #expect(rows.contains(.remove(old: 1, new: nil, text: "--old")))
         #expect(rows.contains(.add(old: nil, new: 1, text: "++new")))
         #expect(!rows.contains { row in
@@ -166,7 +166,7 @@ struct DiffParserTests {
         -c
         +d
         """
-        let rows = DiffParser.parse(text)
+        let rows = ReviewDiffParser.parse(text)
         #expect(rows.contains(.meta("--- a/two")))
         #expect(rows.contains(.meta("+++ b/two")))
         #expect(rows.contains(.remove(old: 1, new: nil, text: "c")))
@@ -175,13 +175,13 @@ struct DiffParserTests {
 
     @Test func longContextRunFoldsAndExpands() {
         let context = (0..<10).map { " line\($0)" }.joined(separator: "\n")
-        let rows = DiffParser.parse("@@ -1,10 +1,11 @@\n\(context)\n+added\n")
-        let folded = DiffParser.visible(rows, expanded: [])
+        let rows = ReviewDiffParser.parse("@@ -1,10 +1,11 @@\n\(context)\n+added\n")
+        let folded = ReviewDiffParser.visible(rows, expanded: [])
         #expect(folded.contains { $0.expandInfo?.count == 4 })
         #expect(!folded.contains { $0.text == "line4" })
         #expect(folded.contains { $0.text == "line0" })
         #expect(folded.contains { $0.text == "line9" })
-        let expanded = DiffParser.visible(rows, expanded: [0])
+        let expanded = ReviewDiffParser.visible(rows, expanded: [0])
         #expect(!expanded.contains { $0.expandInfo != nil })
         #expect(expanded.contains { $0.text == "line4" })
     }

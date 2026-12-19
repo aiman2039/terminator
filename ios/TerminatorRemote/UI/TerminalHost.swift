@@ -101,11 +101,14 @@ struct TerminalHost: UIViewRepresentable {
         coordinator.layout(rows: model.state.rows, cols: model.state.cols, bounds: scroll.bounds.size)
         coordinator.syncFocus()
         let fit = coordinator.fittingSize(in: scroll.bounds.size)
-        if phoneSize?.rows != fit.rows || phoneSize?.cols != fit.cols {
-            DispatchQueue.main.async { phoneSize = fit }
-        }
-        if model.reflow {
-            model.requestResize(rows: fit.rows, cols: fit.cols)
+        if coordinator.fitChanged(to: fit) {
+            coordinator.record(fit: fit)
+            if phoneSize?.rows != fit.rows || phoneSize?.cols != fit.cols {
+                DispatchQueue.main.async { phoneSize = fit }
+            }
+            if model.reflow {
+                model.requestResize(rows: fit.rows, cols: fit.cols)
+            }
         }
     }
 
@@ -151,6 +154,7 @@ struct TerminalHost: UIViewRepresentable {
         private let onScaleChange: (Double) -> Void
         private let openLink: (String) -> Void
         private var pinchStart: Double?
+        private var lastFit: (rows: Int, cols: Int)?
 
         init(
             model: TerminalModel,
@@ -317,6 +321,17 @@ struct TerminalHost: UIViewRepresentable {
             let cols = max(10, Int(bounds.width / max(cell.width, 1)))
             let rows = max(4, Int(bounds.height / max(cell.height, 1)))
             return (rows, cols)
+        }
+
+        /// True only when the fitted grid changed, so SwiftUI updates do not
+        /// repeat the same PTY resize.
+        func fitChanged(to fit: (rows: Int, cols: Int)) -> Bool {
+            guard let lastFit else { return true }
+            return lastFit.rows != fit.rows || lastFit.cols != fit.cols
+        }
+
+        func record(fit: (rows: Int, cols: Int)) {
+            lastFit = fit
         }
 
         func syncFocus() {

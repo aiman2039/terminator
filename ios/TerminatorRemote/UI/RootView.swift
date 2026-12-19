@@ -1,27 +1,42 @@
 import SwiftUI
 
 struct RootView: View {
+    enum Tab: Hashable {
+        case inbox
+        case projects
+    }
+
     @EnvironmentObject private var client: HostsModel
     @EnvironmentObject private var links: LinkCoordinator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var tab: Tab = .inbox
 
     var body: some View {
         Group {
             if client.hosts.isEmpty {
                 PairView()
             } else {
-                TabView(selection: $client.selectedTab) {
+                TabView(selection: tabBinding) {
                     NoticesView()
                         .tabItem { Label("Inbox", systemImage: "tray") }
-                        .tag(RootTab.inbox)
+                        .tag(Tab.inbox)
+                        .badge(client.answerableCount)
                     ProjectsView()
                         .tabItem { Label("Projects", systemImage: "folder") }
-                        .tag(RootTab.projects)
+                        .tag(Tab.projects)
                 }
             }
         }
-        .animation(.default, value: client.hosts.isEmpty)
+        .animation(Theme.animation(reduceMotion), value: client.hosts.isEmpty)
         .onAppear {
             links.onRoute = { [weak client] route in client?.route(route) }
+            routeToInboxIfNeeded()
+        }
+        .onChange(of: client.pendingRoute) { _, _ in routeToInboxIfNeeded() }
+        .onChange(of: client.inboxNotice) { _, _ in routeToInboxIfNeeded() }
+        .onChange(of: client.selectedTab) { _, selected in
+            let wanted: Tab = selected == .projects ? .projects : .inbox
+            if tab != wanted { tab = wanted }
         }
         .sheet(item: $links.prompt) { prompt in
             LinkPromptView(prompt: prompt).environmentObject(links)
@@ -66,6 +81,23 @@ struct RootView: View {
             )
         ) {
             RouteErrorView(message: client.routeError ?? "")
+        }
+    }
+
+    private var tabBinding: Binding<Tab> {
+        Binding(
+            get: { tab },
+            set: { new in
+                tab = new
+                client.selectedTab = new == .projects ? .projects : .inbox
+            }
+        )
+    }
+
+    private func routeToInboxIfNeeded() {
+        if client.pendingRoute != nil || client.inboxNotice != nil {
+            tab = .inbox
+            client.selectedTab = .inbox
         }
     }
 }

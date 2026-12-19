@@ -93,7 +93,7 @@ impl App {
             .state
             .agents
             .iter()
-            .filter(|a| a.kind == agent)
+            .filter(|a| a.kind == agent && a.parent_invocation_id.is_none())
             .filter(|a| {
                 self.state
                     .sessions

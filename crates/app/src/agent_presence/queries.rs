@@ -52,8 +52,12 @@ pub(crate) fn build_presentation(view: &SessionView<'_>, now: u64) -> AgentPrese
         attention,
         unread,
         fresh,
+        presence_current: _,
         notice_preview,
-        ..
+        open_requests,
+        children,
+        child_wait,
+        alert_notes,
     } = *view;
     let verified = session.lifecycle.live()
         && support.supported
@@ -71,15 +75,21 @@ pub(crate) fn build_presentation(view: &SessionView<'_>, now: u64) -> AgentPrese
     // but terminal chrome must not keep the brand or lifecycle status.
     let plain_shell = verified && detected.is_empty();
     let (brand_icon, brand_label) = brand(&detected, hook.filter(|_| !plain_shell));
-    let lifecycle = if plain_shell {
+    let mut lifecycle = if plain_shell {
         None
     } else {
         hook.map(|agent| agent.state)
     };
-    let status_label = match lifecycle {
+    let mut status_label = match lifecycle {
         Some(status) if status != AgentState::Unknown => status.label().to_string(),
         _ => "Status unavailable".to_string(),
     };
+    if let Some((child_state, name, count)) = child_wait
+        && lifecycle == Some(AgentState::Running)
+    {
+        lifecycle = Some(child_state);
+        status_label = format!("{} · {name} ({count} waiting)", child_state.label());
+    }
     let status_icon = attention_status_icon(lifecycle.unwrap_or(AgentState::Unknown));
     let hook_linked = hook_linked(hook, &detected);
     AgentPresentation {
@@ -102,6 +112,9 @@ pub(crate) fn build_presentation(view: &SessionView<'_>, now: u64) -> AgentPrese
             hook: hook.cloned(),
             support,
             hook_linked,
+            open_requests,
+            children: children.to_vec(),
+            alert_notes: alert_notes.to_vec(),
         }),
     }
 }
@@ -170,6 +183,9 @@ pub(crate) struct DiagnosticsTextInput<'a> {
     pub(crate) hook_linked: bool,
     pub(crate) status_label: &'a str,
     pub(crate) unread: usize,
+    pub(crate) open_requests: usize,
+    pub(crate) children: &'a [String],
+    pub(crate) alert_notes: &'a [String],
     pub(crate) now: u64,
 }
 
@@ -184,6 +200,9 @@ pub(super) fn diagnostics_text(input: DiagnosticsTextInput<'_>) -> String {
         hook_linked,
         status_label,
         unread,
+        open_requests,
+        children,
+        alert_notes,
         now,
     } = input;
     let mut lines = Vec::new();
@@ -209,6 +228,13 @@ pub(super) fn diagnostics_text(input: DiagnosticsTextInput<'_>) -> String {
     });
     lines.push(hook_line(hook, hook_linked, now));
     lines.push(format!("Status: {status_label}"));
+    lines.push(format!("Open requests: {open_requests}"));
+    for child in children {
+        lines.push(format!("Child: {child}"));
+    }
+    for note in alert_notes {
+        lines.push(note.clone());
+    }
     if unread > 0 {
         lines.push(format!("Unread: {unread}"));
     }
@@ -280,7 +306,7 @@ fn live_agents_line(
 fn hook_line(hook: Option<&terminator_core::Agent>, hook_linked: bool, now: u64) -> String {
     match hook {
         Some(h) => format!(
-            "Hook ({}): {} · {} · {}",
+            "Last accepted event ({}): {} · {} · {}",
             agents::display_name(&h.kind),
             h.state.label(),
             if hook_linked {

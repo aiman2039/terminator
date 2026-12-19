@@ -185,6 +185,10 @@ mod tests {
                 dismissed: false,
                 resolved: false,
                 snoozed_until: 0,
+                prompt_key: None,
+                turn_id: None,
+                passive: false,
+                uncertain: false,
             }
         }
         let groups = group_notices(vec![
@@ -318,6 +322,10 @@ mod tests {
             dismissed: false,
             resolved: false,
             snoozed_until: 0,
+            prompt_key: None,
+            turn_id: None,
+            passive: false,
+            uncertain: false,
         };
         let theme = AppearanceConfig::default();
         for selected in [false, true] {
@@ -455,6 +463,10 @@ mod tests {
             dismissed: false,
             resolved: false,
             snoozed_until: 0,
+            prompt_key: None,
+            turn_id: None,
+            passive: false,
+            uncertain: false,
         };
         assert!(notice_waiting(&notice));
         assert!(notice_pending(&notice, 10));

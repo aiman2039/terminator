@@ -36,7 +36,7 @@ impl App {
         self.state
             .agents
             .iter()
-            .filter(|agent| agent.session_id == session)
+            .filter(|agent| agent.session_id == session && agent.parent_invocation_id.is_none())
             .find_map(|agent| agent.resume.as_ref().map(Resume::display))
     }
 

@@ -360,6 +360,8 @@ mod tests {
             updated: 0,
             resume: None,
             process: None,
+            parent_invocation_id: None,
+            name: None,
         }
     }
 

@@ -186,6 +186,8 @@ fn stopped_agent_fixture() -> Agent {
             args: vec!["resume".into(), "provider-1".into()],
         }),
         process: None,
+        parent_invocation_id: None,
+        name: None,
     }
 }
 

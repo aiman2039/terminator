@@ -1,111 +1,281 @@
 import SwiftUI
+import UIKit
 
 /// The Agents inbox of every paired computer, tagged by computer.
 struct NoticesView: View {
     @EnvironmentObject private var hosts: HostsModel
-    @EnvironmentObject private var links: LinkCoordinator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var replying: InboxItem?
     @State private var showSettings = false
     @State private var actionError: String?
-    @State private var path: [InboxItem] = []
+    @State private var query = ""
 
-    var body: some View {
-        NavigationStack(path: $path) {
-            List {
-                ForEach(hosts.hosts) { host in
-                    HostStatusRow(host: host)
-                }
-                ForEach(hosts.inbox) { item in
-                    if let host = hosts.host(item.host) {
-                        NavigationLink(value: item) {
-                            NoticeRow(
-                                notice: item.notice,
-                                answerable: host.canAnswer(item.notice),
-                                computer: computerTag(host),
-                                room: host.id
-                            )
-                        }
-                        .swipeActions(edge: .trailing) {
-                            Button("Dismiss", role: .destructive) { act { try await host.dismiss(item.notice) } }
-                            Button("Snooze 15 min") { act { try await host.snooze(item.notice) } }
-                                .tint(.orange)
-                        }
-                        .swipeActions(edge: .leading) {
-                            Button("Reply") { replying = item }
-                                .tint(.blue)
-                        }
-                    }
-                }
-                if hosts.inbox.isEmpty, hosts.hosts.contains(where: { $0.status == .online }) {
-                    Text("No notices.").foregroundStyle(.secondary)
-                }
-            }
-            .refreshable { await hosts.refreshAll() }
-            .navigationTitle("Inbox")
-            .navigationDestination(for: InboxItem.self) { item in
-                if let host = hosts.host(item.host) {
-                    // Rows with an open permission prompt open the permission screen.
-                    Group {
-                        if host.canAnswer(item.notice) {
-                            PermissionView(notice: item.notice)
-                        } else {
-                            PeekView(notice: item.notice)
-                        }
-                    }
-                    .environmentObject(host)
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                        .accessibilityLabel("Settings")
-                }
-            }
-            .sheet(item: $replying) { item in
-                if let host = hosts.host(item.host) {
-                    ReplySheet(notice: item.notice).environmentObject(host)
-                }
-            }
-            .sheet(isPresented: $showSettings) {
-                SettingsView().environmentObject(links)
-            }
-            .alert("Not done", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(actionError ?? "")
-            }
-            .task { await takePendingNotice() }
-            .onChange(of: hosts.pendingRoute) { _, _ in
-                Task { await takePendingNotice() }
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var filtered: [InboxItem] {
+        let all = hosts.inbox
+        guard !trimmedQuery.isEmpty else { return all }
+        return all.filter { item in
+            let notice = item.notice
+            let computer = hosts.host(item.host)?.name ?? ""
+            let state = NoticeStateText.text(notice.state)
+            let fields = [
+                AgentName.display(notice.agent),
+                notice.project,
+                notice.state,
+                state,
+                computer,
+                notice.text ?? "",
+                notice.permission?.tool ?? "",
+                notice.permission?.summary ?? "",
+            ]
+            return fields.contains { $0.localizedCaseInsensitiveContains(trimmedQuery) }
+        }
+    }
+
+    private var needsInput: [InboxItem] {
+        filtered.filter { item in
+            guard let host = hosts.host(item.host) else { return false }
+            return host.canAnswer(item.notice)
+        }
+    }
+
+    private var otherItems: [InboxItem] {
+        filtered.filter { item in
+            guard let host = hosts.host(item.host) else { return true }
+            return !host.canAnswer(item.notice)
+        }
+    }
+
+    private var banners: [HostClient] {
+        hosts.hosts.filter { host in
+            host.pairing.blocked != nil || (host.status != .online && host.status != .idle)
+        }
+    }
+
+    private var isLoadingFirstNotices: Bool {
+        hosts.inbox.isEmpty && hosts.hosts.contains { host in
+            host.status == .online && !host.hasLoadedNotices
+        }
+    }
+
+    private var allOffline: Bool {
+        !hosts.hosts.isEmpty && hosts.hosts.allSatisfy { host in
+            switch host.status {
+            case .online, .connecting, .waitingForComputer: return false
+            case .idle, .offline, .locked: return host.pairing.blocked == nil
             }
         }
     }
 
-    /// A `terminator://notice` link or notification tap switches the inbox
-    /// and pushes the matching notice; a missing notice shows an error screen.
-    private func takePendingNotice() async {
-        guard let route = hosts.pendingRoute, case let .notice(id) = route.destination else { return }
-        func match() -> InboxItem? {
-            hosts.inbox.first { item in
-                item.notice.id == id && (route.room == nil || item.host == route.room)
+    var body: some View {
+        NavigationStack {
+            List {
+                if let message = hosts.inboxNotice {
+                    Section {
+                        InlineBanner(
+                            text: message,
+                            icon: "bell.slash.fill",
+                            tone: .warning,
+                            dismiss: { hosts.inboxNotice = nil }
+                        )
+                        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                        .listRowBackground(Color.clear)
+                    }
+                }
+                if let actionError {
+                    Section {
+                        InlineBanner(
+                            text: actionError,
+                            icon: "exclamationmark.triangle.fill",
+                            tone: .danger,
+                            dismiss: { self.actionError = nil }
+                        )
+                        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                        .listRowBackground(Color.clear)
+                    }
+                }
+                if !banners.isEmpty {
+                    Section {
+                        ForEach(banners) { host in
+                            HostStatusRow(host: host)
+                        }
+                    } header: {
+                        SectionHeader(title: "Computers")
+                    }
+                }
+                if !needsInput.isEmpty {
+                    Section {
+                        ForEach(needsInput) { item in
+                            noticeRow(item, answerable: true)
+                        }
+                    } header: {
+                        SectionHeader(title: "Needs input", count: needsInput.count)
+                    }
+                }
+                if !otherItems.isEmpty {
+                    Section {
+                        ForEach(otherItems) { item in
+                            noticeRow(item, answerable: false)
+                        }
+                    } header: {
+                        SectionHeader(title: "Notices", count: otherItems.count)
+                    }
+                }
+                if filtered.isEmpty {
+                    Section {
+                        if isLoadingFirstNotices {
+                            HStack(spacing: 10) {
+                                ProgressView()
+                                Text("Loading notices…")
+                                    .font(.subheadline)
+                                    .foregroundStyle(Theme.textSecondary)
+                            }
+                            .padding(.vertical, 12)
+                            .listRowBackground(Color.clear)
+                        } else if allOffline && hosts.inbox.isEmpty {
+                            EmptyStateView(
+                                icon: "wifi.slash",
+                                title: "No connection",
+                                message: "Notices show after a computer connects.",
+                                actionTitle: "Try again",
+                                action: { hosts.connectAll() }
+                            )
+                            .listRowBackground(Color.clear)
+                        } else {
+                            EmptyStateView(
+                                icon: "tray",
+                                title: trimmedQuery.isEmpty ? "No notices" : "No matches",
+                                message: trimmedQuery.isEmpty
+                                    ? "New agent notices appear here."
+                                    : "No notice matches “\(trimmedQuery)”.",
+                                actionTitle: trimmedQuery.isEmpty ? "Refresh" : "Clear search",
+                                action: {
+                                    if trimmedQuery.isEmpty {
+                                        Task { await hosts.refreshAll() }
+                                    } else {
+                                        query = ""
+                                    }
+                                }
+                            )
+                            .listRowBackground(Color.clear)
+                        }
+                    }
+                    .listRowSeparator(.hidden)
+                }
+            }
+            .listStyle(.insetGrouped)
+            .refreshable { await hosts.refreshAll() }
+            .searchable(
+                text: $query,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "Search notices"
+            )
+            .navigationTitle("Inbox")
+            .navigationDestination(for: InboxItem.self) { item in
+                InboxNoticeDestination(item: item)
+            }
+            .navigationDestination(item: $hosts.pendingRoute) { route in
+                NotificationNoticeDestination(route: route)
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showSettings = true } label: {
+                        Image(systemName: "gearshape")
+                            .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
+                    }
+                    .accessibilityLabel("Settings")
+                }
+            }
+            .sheet(item: $replying) { item in
+                if let host = hosts.host(item.host) {
+                    ReplySheet(notice: item.notice)
+                        .environmentObject(host)
+                }
+            }
+            .sheet(isPresented: $showSettings) {
+                SettingsView()
+                    .environmentObject(hosts)
+            }
+            .onChange(of: hosts.inboxNotice) { _, message in
+                if let message { Announce.say(message) }
             }
         }
-        if let item = match() {
-            path = [item]
-            hosts.pendingRoute = nil
-            return
-        }
-        let host = hosts.host(route.room) ?? hosts.host(hosts.selected) ?? hosts.hosts.first
-        if let host {
-            await host.refresh()
-            if let item = match() {
-                path = [item]
-                hosts.pendingRoute = nil
-                return
+    }
+
+    @ViewBuilder
+    private func noticeRow(_ item: InboxItem, answerable: Bool) -> some View {
+        if let host = hosts.host(item.host) {
+            NavigationLink(value: item) {
+                NoticeRow(
+                    notice: item.notice,
+                    answerable: host.canAnswer(item.notice),
+                    computer: computerTag(host),
+                    room: host.id
+                )
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                Button(role: .destructive) {
+                    act { try await host.dismiss(item.notice) }
+                } label: {
+                    Label("Dismiss", systemImage: "trash")
+                }
+                Button {
+                    act { try await host.snooze(item.notice, minutes: 15) }
+                } label: {
+                    Label("Snooze 15 min", systemImage: "clock")
+                }
+                .tint(Theme.warning)
+            }
+            .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                Button {
+                    replying = item
+                } label: {
+                    Label("Reply", systemImage: "arrowshape.turn.up.left")
+                }
+                .tint(Theme.accent)
+            }
+            .contextMenu {
+                Button {
+                    hosts.pendingRoute = NoticeRoute(hostId: item.host, noticeId: item.notice.id)
+                } label: {
+                    Label(
+                        answerable ? "Review permission" : "Review screen",
+                        systemImage: answerable ? "hand.raised" : "rectangle.dashed"
+                    )
+                }
+                Button {
+                    replying = item
+                } label: {
+                    Label("Reply", systemImage: "arrowshape.turn.up.left")
+                }
+                Button {
+                    act { try await host.snooze(item.notice, minutes: 15) }
+                } label: {
+                    Label("Snooze 15 min", systemImage: "clock")
+                }
+                Button {
+                    act { try await host.snooze(item.notice, minutes: 60) }
+                } label: {
+                    Label("Snooze 1 hour", systemImage: "clock.badge")
+                }
+                Divider()
+                Button(role: .destructive) {
+                    act { try await host.dismiss(item.notice) }
+                } label: {
+                    Label("Dismiss", systemImage: "trash")
+                }
+                Button {
+                    let summary = "\(AgentName.display(item.notice.agent)) · \(item.notice.project) · \(NoticeStateText.text(item.notice.state))"
+                    UIPasteboard.general.string = summary
+                    Announce.say("Notice summary copied.")
+                } label: {
+                    Label("Copy summary", systemImage: "doc.on.doc")
+                }
             }
         }
-        hosts.pendingRoute = nil
-        hosts.routeError = "This notice is gone or it is on another computer."
     }
 
     /// The computer name, only when more than one is paired.
@@ -115,12 +285,18 @@ struct NoticesView: View {
 
     private func act(_ work: @escaping () async throws -> Void) {
         Task {
-            do { try await work() } catch { actionError = RemoteError.describe(error) }
+            do {
+                try await work()
+                actionError = nil
+            } catch {
+                actionError = RemoteError.describe(error)
+                Announce.say(actionError ?? "")
+            }
         }
     }
 }
 
-/// Status of one computer; a blocked computer opens its explanation.
+/// Status of one computer in the inbox: a blocked row or a compact offline banner.
 private struct HostStatusRow: View {
     @ObservedObject var host: HostClient
 
@@ -129,39 +305,98 @@ private struct HostStatusRow: View {
             NavigationLink {
                 BlockedView(host: host, block: block)
             } label: {
-                Label("\(host.name): \(block.title)", systemImage: "exclamationmark.octagon")
-                    .foregroundStyle(.red)
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.octagon.fill")
+                        .foregroundStyle(Theme.danger)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(host.name)
+                            .font(.subheadline.weight(.semibold))
+                        Text(block.title)
+                            .font(.caption)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    Spacer()
+                    StatusBadge(text: "Stopped", icon: "lock.fill", tone: .danger)
+                }
+                .frame(minHeight: Theme.tapTarget)
+                .accessibilityElement(children: .combine)
             }
         } else {
-            StatusRow(status: host.status, name: host.name, reconnect: { host.connect() })
+            ConnectionBanner(status: host.status, name: host.name, reconnect: { host.connect() })
+                .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                .listRowBackground(Color.clear)
         }
     }
 }
 
-struct StatusRow: View {
-    let status: LinkStatus
-    var name: String = ""
-    let reconnect: () -> Void
+/// A row from the list: uses the snapshot it was opened with so a later
+/// permission change shows as closed, not as a different request.
+private struct InboxNoticeDestination: View {
+    @EnvironmentObject private var hosts: HostsModel
+    let item: InboxItem
 
     var body: some View {
-        switch status {
-        case .online:
-            EmptyView()
-        case .idle, .connecting:
-            Label("\(name) Connecting…", systemImage: "antenna.radiowaves.left.and.right")
-                .foregroundStyle(.secondary)
-        case .waitingForComputer:
-            Label("Waiting for \(name.isEmpty ? "the computer" : name) to come online", systemImage: "desktopcomputer")
-                .foregroundStyle(.secondary)
-        case let .offline(message):
-            Label(name.isEmpty ? message : "\(name): \(message)", systemImage: "exclamationmark.triangle")
-                .foregroundStyle(.orange)
-        case .locked:
-            Button {
-                reconnect()
-            } label: {
-                Label("Connect with Face ID", systemImage: "faceid")
+        if let host = hosts.host(item.host) {
+            if let live = host.notices.first(where: { $0.id == item.notice.id }) {
+                if host.canAnswer(item.notice) {
+                    PermissionView(notice: item.notice)
+                        .environmentObject(host)
+                } else {
+                    PeekView(notice: live)
+                        .environmentObject(host)
+                }
+            } else {
+                EmptyStateView(
+                    icon: "bell.slash",
+                    title: "Notice is gone",
+                    message: "The computer no longer lists this notice."
+                )
             }
+        } else {
+            EmptyStateView(
+                icon: "desktopcomputer",
+                title: "Computer not found",
+                message: "This computer is no longer paired on this iPhone."
+            )
+        }
+    }
+}
+
+/// A notification tap destination: resolved by host and notice id only.
+private struct NotificationNoticeDestination: View {
+    @EnvironmentObject private var hosts: HostsModel
+    let route: NoticeRoute
+    @State private var snapshot: Notice?
+    @State private var resolved = false
+
+    var body: some View {
+        Group {
+            if let snapshot, let host = hosts.host(route.hostId) {
+                if host.canAnswer(snapshot) {
+                    PermissionView(notice: snapshot)
+                        .environmentObject(host)
+                } else {
+                    PeekView(notice: snapshot)
+                        .environmentObject(host)
+                }
+            } else if resolved {
+                EmptyStateView(
+                    icon: "bell.slash",
+                    title: "Notice is gone",
+                    message: "The computer no longer lists this notice."
+                )
+            } else {
+                LoadingStateView(title: "Opening notice…")
+            }
+        }
+        .task(id: route) {
+            guard let host = hosts.host(route.hostId) else {
+                resolved = true
+                return
+            }
+            snapshot = host.notices.first { $0.id == route.noticeId }
+            resolved = true
         }
     }
 }
@@ -174,44 +409,86 @@ struct NoticeRow: View {
     var room: String? = nil
     @EnvironmentObject private var links: LinkCoordinator
 
+    private var stateText: String {
+        NoticeStateText.text(notice.state)
+    }
+
+    private var stateTone: Tone {
+        switch notice.state {
+        case "waiting_permission", "waiting_input": return .warning
+        case "failed": return .danger
+        case "completed", "done": return .success
+        case "running": return .info
+        default: return .neutral
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(notice.agent).font(.headline)
-                if answerable {
-                    Label("Answer", systemImage: "hand.raised.fill")
-                        .labelStyle(.iconOnly)
-                        .foregroundStyle(.orange)
-                        .accessibilityLabel("Waiting for your answer")
-                }
-                Spacer()
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(AgentName.display(notice.agent))
+                    .font(.headline)
+                    .foregroundStyle(Theme.textPrimary)
+                Spacer(minLength: 4)
                 if let created = notice.created {
                     Text(created, style: .relative)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                 }
             }
-            HStack {
+            HStack(spacing: 6) {
+                StatusBadge(
+                    text: stateText,
+                    icon: answerable ? "hand.raised.fill" : NoticeStateText.icon(notice.state),
+                    tone: answerable ? .warning : stateTone
+                )
                 if let computer {
-                    Text(computer).lineLimit(1)
-                    Text("·")
+                    Text(computer)
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
                 }
-                Text(notice.project).lineLimit(1)
-                Text("·")
-                Text(notice.state)
+                Spacer(minLength: 0)
             }
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
+            if !notice.project.isEmpty {
+                Text(notice.project)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+            }
             if answerable, let prompt = notice.permission {
                 Text(prompt.summary.isEmpty ? AgentName.title(notice) : prompt.summary)
-                    .font(.system(.callout, design: .monospaced))
+                    .font(.themeMono(.footnote))
+                    .foregroundStyle(Theme.textPrimary)
                     .lineLimit(2)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: Theme.Radius.small))
             } else if let text = notice.text {
                 Text(LinkText.attributed(text, project: notice.projectId, room: room))
-                    .font(.body)
-                    .lineLimit(4)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(3)
                     .environment(\.openURL, links.openURLAction(project: notice.projectId, room: room))
             }
         }
+        .padding(.vertical, 4)
+        .frame(minHeight: Theme.tapTarget, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(accessibilityText)
+        .accessibilityValue(answerable ? "Can answer on this iPhone" : "")
+        .accessibilityHint(answerable ? "Opens the permission review." : "Opens the screen snapshot.")
+    }
+
+    private var accessibilityText: String {
+        var parts = [AgentName.display(notice.agent), stateText]
+        if let computer { parts.append(computer) }
+        if !notice.project.isEmpty { parts.append(notice.project) }
+        if answerable {
+            parts.append("Needs your answer")
+        } else if let text = notice.text {
+            parts.append(text)
+        }
+        return parts.joined(separator: ", ")
     }
 }

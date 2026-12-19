@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The agent chat of one session, from the agent's own conversation file.
 /// Read only in View; Full control adds the composer. Send types without
@@ -8,151 +9,366 @@ struct ChatView: View {
     @ObservedObject var host: HostClient
     let canSend: Bool
     @EnvironmentObject private var links: LinkCoordinator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showThinking = false
     @State private var selectText = false
     @State private var draft = ""
     @State private var error: String?
     @State private var sending = false
+    @State private var nearBottom = true
+    @State private var unread = 0
+    @State private var lastVisibleIndex: UInt64?
+    @State private var lastVisibleCount = 0
+    @State private var showReview = false
+    @FocusState private var composerFocused: Bool
 
-    /// An open permission prompt of this session that the iPhone may answer.
-    private var prompt: Notice? {
-        host.notices.first { $0.session == model.session.id && host.canAnswer($0) }
+    private var visibleTurns: [ChatTurn] {
+        model.store.visible(showThinking: showThinking)
+    }
+
+    private var diffFiles: [DiffFile] {
+        model.store.diffTurns.flatMap { turn in
+            DiffParser.parse(turn.unified ?? "", fallbackPath: turn.path ?? "Diff")
+        }
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        ForEach(model.store.visible(showThinking: showThinking)) { turn in
-                            TurnView(
-                                turn: turn,
-                                selectText: selectText,
-                                project: model.session.project,
-                                room: host.id
-                            )
-                            .id(turn.index)
-                        }
-                        if let ended = model.store.ended {
-                            Text(TermErrorText.ended(ended)).font(.footnote).foregroundStyle(.secondary)
-                        }
+            PermissionBanner(host: host, sessionId: model.session.id)
+            chatScroll
+            if canSend {
+                composer
+                    .onChange(of: model.store.ended) { _, _ in
+                        if model.store.ended != nil { composerFocused = false }
                     }
-                    .padding()
-                }
-                .onChange(of: model.store.turns.count) { _, _ in
-                    if let last = model.store.visible(showThinking: showThinking).last {
-                        proxy.scrollTo(last.index, anchor: .bottom)
-                    }
-                }
+            } else {
+                InlineBanner(
+                    text: "View only. Full control lets you type messages.",
+                    icon: "eye",
+                    tone: .neutral
+                )
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(.bar)
             }
-            if let prompt {
-                NavigationLink {
-                    PermissionView(notice: prompt).environmentObject(host)
-                } label: {
-                    Label(AgentName.title(prompt), systemImage: "hand.raised.fill")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .background(.orange.opacity(0.2))
-                }
-            }
-            if canSend { composer }
         }
+        .background(Theme.groupedBackground)
         .environment(\.openURL, links.openURLAction(project: model.session.project, room: host.id))
         .onAppear { takePendingDraft() }
         .onChange(of: host.pendingComposerDraft) { _, _ in takePendingDraft() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Toggle(isOn: $selectText) { Image(systemName: "text.cursor") }
-                    .accessibilityLabel("Select text")
+                overflowMenu
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                Toggle(isOn: $showThinking) { Image(systemName: "brain") }
-                    .accessibilityLabel("Show thinking")
+        }
+        .sheet(isPresented: $showReview) {
+            ReviewSheet(files: diffFiles, title: "Review")
+        }
+        .onChange(of: showThinking) { _, on in
+            Announce.say(on ? "Thinking shown." : "Thinking hidden.")
+        }
+        .onChange(of: selectText) { _, on in
+            Announce.say(on ? "Select text on." : "Select text off.")
+        }
+    }
+
+    // MARK: Scroll
+
+    private var chatScroll: some View {
+        GeometryReader { outer in
+            ScrollViewReader { proxy in
+                ZStack(alignment: .bottom) {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            if visibleTurns.isEmpty {
+                                if !model.store.hasLoaded {
+                                    HStack(spacing: 10) {
+                                        ProgressView()
+                                        Text("Loading chat…")
+                                            .font(.subheadline)
+                                            .foregroundStyle(Theme.textSecondary)
+                                    }
+                                    .padding(.vertical, 24)
+                                    .frame(maxWidth: .infinity)
+                                } else {
+                                    EmptyStateView(
+                                        icon: "text.bubble",
+                                        title: "No messages yet",
+                                        message: showThinking ? "This chat has no turns." : "This chat has no messages."
+                                    )
+                                }
+                            } else {
+                                ForEach(visibleTurns) { turn in
+                                    TurnView(
+                                        turn: turn,
+                                        selectText: selectText,
+                                        project: model.session.project,
+                                        room: host.id
+                                    )
+                                    .id(turn.index)
+                                }
+                            }
+                            if let ended = model.store.ended {
+                                InlineBanner(
+                                    text: TermErrorText.ended(ended),
+                                    icon: "flag.checkered",
+                                    tone: .neutral
+                                )
+                            }
+                            if !visibleTurns.isEmpty {
+                                Color.clear
+                                    .frame(height: 1)
+                                    .id("chat-bottom")
+                                    .background(
+                                        GeometryReader { geo in
+                                            Color.clear.preference(
+                                                key: ChatBottomKey.self,
+                                                value: geo.frame(in: .named("chat-scroll")).maxY
+                                            )
+                                        }
+                                    )
+                            }
+                        }
+                        .padding(Theme.Spacing.medium)
+                    }
+                    .coordinateSpace(name: "chat-scroll")
+                    .onPreferenceChange(ChatBottomKey.self) { bottom in
+                        let isNear = bottom <= outer.size.height + 80
+                        if nearBottom != isNear { nearBottom = isNear }
+                        if isNear, unread != 0 { unread = 0 }
+                    }
+                    .onChange(of: model.store.revision) { _, _ in
+                        followNewest(proxy: proxy, countUnread: true)
+                    }
+                    .onChange(of: showThinking) { _, _ in
+                        followNewest(proxy: proxy, countUnread: false)
+                    }
+                    if unread > 0 {
+                        Button {
+                            scrollToBottom(proxy: proxy)
+                            unread = 0
+                            Announce.say("At newest message.")
+                        } label: {
+                            Label(
+                                unread == 1 ? "1 new message" : "\(unread) new messages",
+                                systemImage: "arrow.down.circle.fill"
+                            )
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .frame(minHeight: Theme.tapTarget)
+                            .background(Theme.accent, in: Capsule())
+                            .shadow(radius: 4, y: 2)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.bottom, 10)
+                        .accessibilityHint("Scrolls to the newest message.")
+                    }
+                }
             }
         }
     }
 
-    private var composer: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let error { Text(error).font(.footnote).foregroundStyle(.red) }
-            TextField("Message", text: $draft, axis: .vertical)
-                .lineLimit(1...6)
-                .textFieldStyle(.roundedBorder)
-            HStack {
-                Text(stateText).font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("Send") { send(submit: false) }
-                    .disabled(sending || ChatText.clean(draft) == nil)
-                Button("Send and submit") { send(submit: true) }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(sending || ChatText.clean(draft) == nil || !model.store.canSubmit)
+    private func followNewest(proxy: ScrollViewProxy, countUnread: Bool) {
+        let turns = visibleTurns
+        let newLast = turns.last?.index
+        let newCount = turns.count
+        if nearBottom || lastVisibleIndex == nil {
+            if !turns.isEmpty {
+                scrollToBottom(proxy: proxy)
+            }
+            unread = 0
+        } else if countUnread, newLast != lastVisibleIndex || newCount != lastVisibleCount {
+            unread += max(1, newCount - lastVisibleCount)
+            if unread == 1 {
+                Announce.say("New message.")
             }
         }
-        .padding(10)
+        lastVisibleIndex = newLast
+        lastVisibleCount = newCount
+    }
+
+    private func scrollToBottom(proxy: ScrollViewProxy) {
+        let reduce = reduceMotion
+        // Wait for the new turn to lay out, then follow it.
+        DispatchQueue.main.async {
+            if reduce {
+                proxy.scrollTo("chat-bottom", anchor: .bottom)
+            } else {
+                withAnimation(.default) {
+                    proxy.scrollTo("chat-bottom", anchor: .bottom)
+                }
+            }
+        }
+    }
+
+    // MARK: Composer
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let error {
+                InlineBanner(
+                    text: error,
+                    icon: "exclamationmark.triangle.fill",
+                    tone: .danger,
+                    dismiss: { self.error = nil }
+                )
+            }
+            TextField("Message", text: $draft, axis: .vertical)
+                .lineLimit(1...6)
+                .font(.body)
+                .textFieldStyle(.roundedBorder)
+                .focused($composerFocused)
+                .accessibilityLabel("Message")
+                .accessibilityHint("Grows as you type. Type does not press Enter.")
+            HStack(spacing: 10) {
+                Button {
+                    send(submit: false)
+                } label: {
+                    Label("Type", systemImage: "text.cursor")
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .disabled(sending || ChatText.clean(draft) == nil)
+                .accessibilityHint("Types the message into the agent terminal without pressing Enter.")
+                Spacer(minLength: 4)
+                Button {
+                    send(submit: true)
+                } label: {
+                    Label("Type and press Enter", systemImage: "return")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(sending || ChatText.clean(draft) == nil || !model.store.canSubmit)
+                .accessibilityHint(model.store.canSubmit
+                    ? "Types the message and presses Enter."
+                    : "Not available now. Enter works only while the agent waits for input or is done.")
+            }
+            HStack(spacing: 8) {
+                if sending { ProgressView().controlSize(.small) }
+                Text("Agent: \(stateText)")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                Spacer(minLength: 4)
+                Text(model.store.canSubmit ? "Enter on" : "Enter off")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(model.store.canSubmit ? Theme.success : Theme.textSecondary)
+            }
+            Text(enterRuleText)
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(Theme.Spacing.medium)
         .background(.bar)
     }
 
     private var stateText: String {
-        (model.store.agentState ?? "unknown").replacingOccurrences(of: "_", with: " ")
+        NoticeStateText.text(model.store.agentState ?? "unknown").lowercased()
     }
 
-    /// Ask agent pre-fills the draft; only Send or Send and submit sends it.
+    /// Ask agent pre-fills the draft; only Type or Type and press Enter sends it.
     private func takePendingDraft() {
         guard canSend, let pending = host.pendingComposerDraft else { return }
         draft = pending
         host.pendingComposerDraft = nil
     }
 
+    private var enterRuleText: String {
+        if model.store.canSubmit {
+            return "Enter is on now. Type and press Enter sends the message with Enter."
+        }
+        return "Enter is off now. Type adds the message without Enter."
+    }
+
+    // MARK: Overflow menu
+
+    private var overflowMenu: some View {
+        Menu {
+            Toggle(isOn: $showThinking) {
+                Label("Show thinking", systemImage: "brain")
+            }
+            Toggle(isOn: $selectText) {
+                Label("Select text", systemImage: "text.cursor")
+            }
+            if !diffFiles.isEmpty {
+                Divider()
+                Button {
+                    showReview = true
+                } label: {
+                    Label("Review changes", systemImage: "doc.text.magnifyingglass")
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
+        }
+        .accessibilityLabel("Chat actions")
+        .accessibilityHint("Show thinking, select text, or review changes.")
+    }
+
     private func send(submit: Bool) {
+        guard !sending else { return }
         sending = true
         Task {
             do {
                 try await model.send(draft, submit: submit)
                 draft = ""
                 error = nil
+                Announce.say(submit ? "Message typed and Enter pressed." : "Message typed without Enter.")
             } catch {
                 self.error = RemoteError.describe(error)
+                Announce.say(self.error ?? "")
             }
             sending = false
         }
     }
 }
 
-/// One chat turn as a bubble, a tool card, a diff or a notice.
+private struct ChatBottomKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+/// One chat turn as a bubble, a compact tool card, a diff card or a notice.
 private struct TurnView: View {
     let turn: ChatTurn
     let selectText: Bool
     let project: String?
     let room: String?
-    @State private var expanded = false
 
     var body: some View {
         switch turn.role {
         case "user":
             HStack {
                 Spacer(minLength: 40)
-                bubble(turn.text ?? "", color: .accentColor.opacity(0.2))
+                bubble(turn.text ?? "", color: Theme.bubbleUser)
             }
         case "assistant":
-            bubble(turn.text ?? "", color: Color.secondary.opacity(0.12))
+            bubble(turn.text ?? "", color: Theme.bubbleAssistant)
         case "thinking":
-            copyWhole(
-                selectable(Text(turn.text ?? "").font(.footnote).italic().foregroundStyle(.secondary)),
-                turn.text ?? ""
+            compactNote(
+                turn.text ?? "",
+                icon: "brain",
+                label: "Thinking",
+                style: .footnote.italic()
             )
         case "tool":
-            tool
+            ToolTurnView(tool: turn.tool, selectText: selectText)
         case "diff":
-            DisclosureGroup(turn.path ?? "Diff") {
-                copyWhole(
-                    selectable(Text(turn.unified ?? "").font(.system(.caption, design: .monospaced))),
-                    turn.unified ?? ""
-                )
-            }
+            DiffSummaryCard(
+                path: turn.path ?? "Diff",
+                unified: turn.unified ?? ""
+            )
         default:
-            copyWhole(
-                selectable(Text(turn.text ?? "").font(.footnote).foregroundStyle(.secondary)),
-                turn.text ?? ""
+            compactNote(
+                turn.text ?? "",
+                icon: "bell",
+                label: "Notice",
+                style: .footnote
             )
         }
     }
@@ -161,8 +377,28 @@ private struct TurnView: View {
         copyWhole(
             selectable(
                 Text(LinkText.attributed(text, project: project, room: room))
+                    .font(.body)
+                    .foregroundStyle(Theme.textPrimary)
                     .padding(10)
-                    .background(color, in: RoundedRectangle(cornerRadius: 12))
+                    .background(color, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            ),
+            text
+        )
+    }
+
+    private func compactNote(_ text: String, icon: String, label: String, style: Font) -> some View {
+        copyWhole(
+            selectable(
+                Card(padding: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label(label, systemImage: icon)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.textSecondary)
+                        Text(text)
+                            .font(style)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                }
             ),
             text
         )
@@ -186,41 +422,110 @@ private struct TurnView: View {
             content
         } else {
             content.contextMenu {
-                Button { copy(text) } label: { Label("Copy", systemImage: "doc.on.doc") }
+                Button {
+                    UIPasteboard.general.string = text
+                    Announce.say("Copied.")
+                } label: {
+                    Label("Copy", systemImage: "doc.on.doc")
+                }
             }
         }
     }
 
-    private func copy(_ text: String) {
-        UIPasteboard.general.string = text
-    }
+}
 
-    @ViewBuilder private var tool: some View {
-        if let tool = turn.tool {
-            DisclosureGroup(isExpanded: $expanded) {
-                let text = [tool.inputPreview, tool.resultPreview]
-                    .compactMap { $0 }
-                    .joined(separator: "\n")
-                copyWhole(
-                    selectable(
-                        VStack(alignment: .leading, spacing: 6) {
-                            if let input = tool.inputPreview, !input.isEmpty {
-                                Text(input).font(.system(.caption, design: .monospaced))
-                            }
-                            if let result = tool.resultPreview {
-                                Text(result).font(.system(.caption, design: .monospaced))
-                                    .foregroundStyle(tool.error == true ? .red : .primary)
+/// Compact tool card: summary row is always visible; details expand on tap.
+private struct ToolTurnView: View {
+    let tool: ChatTool?
+    let selectText: Bool
+    @State private var expanded = false
+
+    var body: some View {
+        if let tool {
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    expanded.toggle()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: tool.error == true ? "xmark.octagon.fill" : "wrench.and.screwdriver.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(tool.error == true ? Theme.danger : Theme.info)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(tool.name)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.textPrimary)
+                            if let summary = tool.summary, !summary.isEmpty {
+                                Text(summary)
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.textSecondary)
+                                    .lineLimit(1)
                             }
                         }
-                    ),
-                    text
-                )
-            } label: {
-                Label("\(tool.name) \(tool.summary ?? "")", systemImage: tool.error == true ? "xmark.octagon" : "wrench")
-                    .font(.callout)
-                    .lineLimit(1)
+                        Spacer(minLength: 4)
+                        StatusBadge(
+                            text: tool.error == true ? "Failed" : "Done",
+                            icon: tool.error == true ? "xmark" : "checkmark",
+                            tone: tool.error == true ? .danger : .neutral
+                        )
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.textSecondary)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .frame(minHeight: Theme.tapTarget)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(tool.name), \(tool.error == true ? "failed" : "done"). \(tool.summary ?? "")")
+                .accessibilityHint(expanded ? "Collapses details." : "Expands input and result.")
+
+                if expanded {
+                    let text = [tool.inputPreview, tool.resultPreview]
+                        .compactMap { $0 }
+                        .joined(separator: "\n")
+                    Divider().overlay(Theme.separator)
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let input = tool.inputPreview, !input.isEmpty {
+                            Text("Input")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Theme.textSecondary)
+                            Text(input)
+                                .font(.themeMono(.caption))
+                                .foregroundStyle(Theme.textPrimary)
+                                .textSelection(.enabled)
+                        }
+                        if let result = tool.resultPreview {
+                            Text("Result")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Theme.textSecondary)
+                            Text(result)
+                                .font(.themeMono(.caption))
+                                .foregroundStyle(tool.error == true ? Theme.danger : Theme.textPrimary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.codeBackground)
+                    .contextMenu {
+                        Button {
+                            UIPasteboard.general.string = text
+                            Announce.say("Copied.")
+                        } label: {
+                            Label("Copy details", systemImage: "doc.on.doc")
+                        }
+                    }
+                }
             }
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
+                    .strokeBorder(Theme.cardBorder, lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
         }
     }
-
 }

@@ -73,12 +73,11 @@ pub fn rpc(paths: &Paths, request: Request) -> Result<Response> {
     if matches!(request, Request::Snapshot) && generations::exists(paths) {
         return Ok(Response::State(Box::new(generations::snapshot(paths)?)));
     }
-    if generations::exists(paths)
-        && matches!(
-            &request,
-            Request::Heartbeat { .. } | Request::ClearHistory { session: None }
-        )
-    {
+    let broadcast = matches!(
+        &request,
+        Request::Heartbeat { .. } | Request::ClearHistory { session: None }
+    ) || matches!(&request, Request::Focus { session } if session.is_empty());
+    if generations::exists(paths) && broadcast {
         fanout_owners(paths, &request)?;
         return Ok(Response::Ok);
     }
@@ -175,9 +174,9 @@ fn fanout_owners(paths: &Paths, request: &Request) -> Result<()> {
             // health is reported by Snapshot; a best-effort focus heartbeat
             // must still reach the active owner and other healthy owners.
             // Explicit history mutations continue to report every failure.
-            if !matches!(request, Request::Heartbeat { .. })
-                || active.as_deref() == Some(owner.id.as_str())
-            {
+            let best_effort = matches!(request, Request::Heartbeat { .. })
+                || matches!(&request, Request::Focus { session } if session.is_empty());
+            if !best_effort || active.as_deref() == Some(owner.id.as_str()) {
                 result?;
             }
         }

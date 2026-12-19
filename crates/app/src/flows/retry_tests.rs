@@ -45,6 +45,8 @@ fn agent(session: &str, updated: u64) -> Agent {
         updated,
         resume: None,
         process: None,
+        parent_invocation_id: None,
+        name: None,
     }
 }
 

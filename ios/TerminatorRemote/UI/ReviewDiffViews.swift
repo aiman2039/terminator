@@ -21,7 +21,7 @@ struct UnifiedDiffView: View {
     @State private var expanded: Set<Int> = []
 
     var body: some View {
-        let rows = DiffParser.visible(DiffParser.parse(unified), expanded: expanded)
+        let rows = ReviewDiffParser.visible(ReviewDiffParser.parse(unified), expanded: expanded)
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 if let info = row.expandInfo {

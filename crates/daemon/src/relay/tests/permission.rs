@@ -40,6 +40,13 @@ impl<'a> Agent<'a> {
             process: None,
             usage: None,
             prompt,
+            idle_reminder: false,
+            parent_invocation_id: None,
+            subagent_name: None,
+            subagent_id: None,
+            turn_id: None,
+            question_resolved: false,
+            notification_only: false,
         };
         self.f.shared.handle(Request::Hook(event)).unwrap();
     }
@@ -278,6 +285,13 @@ fn spooled(kind: &str, n: u64, state: AgentState, prompt: Option<PromptSignal>) 
         process: None,
         usage: None,
         prompt,
+        idle_reminder: false,
+        parent_invocation_id: None,
+        subagent_name: None,
+        subagent_id: None,
+        turn_id: None,
+        question_resolved: false,
+        notification_only: false,
     }
 }
 
@@ -357,6 +371,8 @@ fn mark(signal: Option<&PromptSignal>, fresh: bool) -> HookMark<'_> {
         session: "s",
         invocation: "i",
         state: AgentState::Running,
+        request_id: None,
+        root: true,
         signal,
         fresh,
     }
@@ -388,4 +404,348 @@ fn a_stale_spooled_request_never_opens_a_prompt() {
     let mut gate = Gate::default();
     gate.on_hook(&mark(Some(&open("k1")), false));
     assert!(gate.permission("n", ("s", "i"), 0).is_none());
+}
+
+fn spool_at(f: &Fixture, event: HookEvent, token: &str, at: u64) {
+    agent_workflow::spool::append(&f.shared.paths.data, event, token.into(), at).unwrap();
+}
+
+fn raw_hook(
+    event_id: &str,
+    state_and_request: (AgentState, Option<&str>),
+    summary: &str,
+    prompt: Option<PromptSignal>,
+) -> HookEvent {
+    let (state, request_id) = state_and_request;
+    HookEvent {
+        protocol_version: PROTOCOL_VERSION,
+        event_id: event_id.into(),
+        terminal_session_id: "s1".into(),
+        agent_invocation_id: "claude:run".into(),
+        agent_kind: "claude".into(),
+        provider_session_id: Some("p".into()),
+        state,
+        request_id: request_id.map(str::to_owned),
+        sequence: None,
+        summary: summary.into(),
+        details: String::new(),
+        resume: None,
+        process: None,
+        usage: None,
+        prompt,
+        idle_reminder: false,
+        parent_invocation_id: None,
+        subagent_name: None,
+        subagent_id: None,
+        turn_id: None,
+        question_resolved: false,
+        notification_only: false,
+    }
+}
+
+fn open_named(key: &str, summary: &str) -> PromptSignal {
+    PromptSignal::Open {
+        key: key.into(),
+        tool: "Bash".into(),
+        summary: summary.into(),
+    }
+}
+
+#[test]
+fn a_replayed_permission_then_stop_never_offers_allow() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let at = now().saturating_sub(5);
+    spool_at(
+        &f,
+        spooled("claude", 1, AgentState::WaitingPermission, Some(open("k1"))),
+        "fixture",
+        at,
+    );
+    spool_at(
+        &f,
+        spooled(
+            "claude",
+            2,
+            AgentState::Completed,
+            Some(PromptSignal::ClearAll),
+        ),
+        "fixture",
+        at,
+    );
+    f.shared.drain_hook_spool();
+    assert!(shown(&host).is_none(), "the later Stop closes the prompt");
+    let state = relock(&f.shared.state);
+    let agent = state
+        .agents
+        .iter()
+        .find(|a| a.invocation_id == "claude:run")
+        .unwrap();
+    assert_eq!(agent.state, AgentState::Completed);
+    assert!(
+        state
+            .notifications
+            .iter()
+            .all(|n| n.resolved || n.state != AgentState::WaitingPermission)
+    );
+}
+
+#[test]
+fn a_replayed_running_then_request_keeps_both_events_in_order() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let at = now().saturating_sub(5);
+    spool_at(
+        &f,
+        spooled("claude", 1, AgentState::Running, None),
+        "fixture",
+        at,
+    );
+    spool_at(
+        &f,
+        spooled("claude", 2, AgentState::WaitingPermission, Some(open("k1"))),
+        "fixture",
+        at,
+    );
+    f.shared.drain_hook_spool();
+    let state = relock(&f.shared.state);
+    let agent = state
+        .agents
+        .iter()
+        .find(|a| a.invocation_id == "claude:run")
+        .unwrap();
+    assert_eq!(agent.state, AgentState::WaitingPermission);
+    assert!(
+        state
+            .notifications
+            .iter()
+            .any(|n| n.state == AgentState::WaitingPermission && !n.resolved)
+    );
+    drop(state);
+    assert!(shown(&host).is_some());
+}
+
+#[test]
+fn a_duplicate_permission_delivery_does_not_disable_allow() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let first = raw_hook(
+        "e1",
+        (AgentState::WaitingPermission, Some("r1")),
+        "cargo test",
+        Some(open("k1")),
+    );
+    f.shared.handle(Request::Hook(first)).unwrap();
+    let prompt = shown(&host).expect("first delivery offers Allow");
+    let second = raw_hook(
+        "e2",
+        (AgentState::WaitingPermission, Some("r1")),
+        "cargo test",
+        Some(open("k1")),
+    );
+    f.shared.handle(Request::Hook(second)).unwrap();
+    assert_eq!(
+        shown(&host),
+        Some(prompt),
+        "an exact duplicate keeps the same prompt and Allow"
+    );
+    assert_eq!(
+        relock(&f.shared.state)
+            .notifications
+            .iter()
+            .filter(|n| n.state == AgentState::WaitingPermission && !n.resolved)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn conflicting_request_ids_withhold_the_phone_answer() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let first = raw_hook(
+        "e1",
+        (AgentState::WaitingPermission, Some("r1")),
+        "cargo test",
+        Some(open_named("k1", "cargo test")),
+    );
+    f.shared.handle(Request::Hook(first)).unwrap();
+    assert!(shown(&host).is_some());
+    let second = raw_hook(
+        "e2",
+        (AgentState::WaitingPermission, Some("r1")),
+        "rm -rf build",
+        Some(open_named("k2", "rm -rf build")),
+    );
+    f.shared.handle(Request::Hook(second)).unwrap();
+    assert!(shown(&host).is_none(), "an ID conflict withholds Allow");
+}
+
+#[test]
+fn another_tool_result_keeps_the_permission_notice_until_its_own_close() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let mut claude = Agent::new(&f, "claude");
+    claude.ask_permission("k1");
+    assert!(shown(&host).is_some());
+    claude.hook(
+        AgentState::Running,
+        Some(PromptSignal::Close { key: "k2".into() }),
+    );
+    let state = relock(&f.shared.state);
+    let notice = state
+        .notifications
+        .iter()
+        .find(|n| n.state == AgentState::WaitingPermission)
+        .unwrap()
+        .clone();
+    assert!(!notice.resolved, "tool B must not resolve tool A's notice");
+    drop(state);
+    assert!(shown(&host).is_none(), "the phone still withholds Allow");
+    claude.hook(
+        AgentState::Running,
+        Some(PromptSignal::Close { key: "k1".into() }),
+    );
+    let state = relock(&f.shared.state);
+    assert!(
+        state
+            .notifications
+            .iter()
+            .find(|n| n.id == notice.id)
+            .unwrap()
+            .resolved
+    );
+}
+
+#[test]
+fn a_permission_reminder_after_stop_creates_no_wait_or_phone_prompt() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let mut claude = Agent::new(&f, "claude");
+    claude.ask_permission("k1");
+    claude.hook(AgentState::Completed, Some(PromptSignal::ClearAll));
+    claude.hook(AgentState::WaitingPermission, Some(PromptSignal::Reminder));
+    assert!(shown(&host).is_none());
+    let state = relock(&f.shared.state);
+    let agent = state
+        .agents
+        .iter()
+        .find(|a| a.invocation_id == "claude:run")
+        .unwrap();
+    assert_eq!(agent.state, AgentState::Completed);
+    assert!(
+        state
+            .notifications
+            .iter()
+            .all(|n| n.state != AgentState::WaitingPermission || n.resolved)
+    );
+}
+
+fn mark_req<'a>(
+    signal: Option<&'a PromptSignal>,
+    request_id: Option<&'a str>,
+    fresh: bool,
+) -> HookMark<'a> {
+    HookMark {
+        session: "s",
+        invocation: "i",
+        state: AgentState::WaitingPermission,
+        request_id,
+        root: true,
+        signal,
+        fresh,
+    }
+}
+
+#[test]
+fn conflicting_request_ids_withhold_at_the_gate() {
+    let mut gate = Gate::default();
+    let k1 = open_named("k1", "cargo test");
+    gate.on_hook(&mark_req(Some(&k1), Some("r1"), true));
+    assert!(gate.permission("n", ("s", "i"), 0).is_some());
+    let k2 = open_named("k2", "rm -rf build");
+    gate.on_hook(&mark_req(Some(&k2), Some("r1"), true));
+    assert!(gate.permission("n", ("s", "i"), 0).is_none());
+}
+
+#[test]
+fn an_exact_duplicate_open_at_the_gate_keeps_the_first_prompt_answerable() {
+    let mut gate = Gate::default();
+    let k1 = open_named("k1", "cargo test");
+    gate.on_hook(&mark_req(Some(&k1), Some("r1"), true));
+    assert!(gate.permission("n", ("s", "i"), 0).is_some());
+    gate.on_hook(&mark_req(Some(&k1), Some("r1"), true));
+    assert!(gate.permission("n", ("s", "i"), 0).is_some());
+}
+
+#[test]
+fn an_invalid_live_event_after_replay_still_publishes_the_replayed_request() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    spool(
+        &f,
+        spooled("claude", 1, AgentState::WaitingPermission, Some(open("k1"))),
+        "fixture",
+        5,
+    );
+    let mut invalid = raw_hook(
+        "invalid",
+        (AgentState::WaitingPermission, Some("r-bad")),
+        "bad version",
+        Some(open_named("k9", "bad version")),
+    );
+    invalid.protocol_version = PROTOCOL_VERSION.saturating_add(1);
+    assert!(f.shared.handle(Request::Hook(invalid)).is_err());
+    assert!(
+        shown(&host).is_some(),
+        "replayed request still reaches the phone"
+    );
+    assert!(
+        relock(&f.shared.state)
+            .notifications
+            .iter()
+            .any(|n| n.state == AgentState::WaitingPermission && !n.resolved)
+    );
+}
+
+#[test]
+fn root_turn_end_clears_child_prompt_at_the_gate() {
+    let mut gate = Gate::default();
+    let k1 = open_named("k1", "child tool");
+    gate.on_hook(&HookMark {
+        session: "s",
+        invocation: "child",
+        state: AgentState::WaitingPermission,
+        request_id: None,
+        root: false,
+        signal: Some(&k1),
+        fresh: true,
+    });
+    assert!(gate.permission("child-notice", ("s", "child"), 0).is_some());
+    gate.on_hook(&HookMark {
+        session: "s",
+        invocation: "root",
+        state: AgentState::Completed,
+        request_id: None,
+        root: true,
+        signal: Some(&PromptSignal::ClearAll),
+        fresh: true,
+    });
+    assert!(gate.permission("child-notice", ("s", "child"), 0).is_none());
+    assert!(gate.open_keys("s", "child").is_empty());
+}
+
+#[test]
+fn conflict_clears_after_its_prompt_closes() {
+    let mut gate = Gate::default();
+    let k1 = open_named("k1", "cargo test");
+    gate.on_hook(&mark_req(Some(&k1), Some("r1"), true));
+    let k2 = open_named("k2", "rm -rf build");
+    gate.on_hook(&mark_req(Some(&k2), Some("r1"), true));
+    assert!(gate.permission("n", ("s", "i"), 0).is_none());
+    let close = PromptSignal::Close { key: "k1".into() };
+    gate.on_hook(&mark_req(Some(&close), None, true));
+    let k3 = open_named("k3", "cargo check");
+    gate.on_hook(&mark_req(Some(&k3), Some("r2"), true));
+    assert!(gate.permission("n", ("s", "i"), 0).is_some());
 }

@@ -82,14 +82,24 @@ pub fn select_matched_agent<'a>(
     matched: impl IntoIterator<Item = &'a crate::Agent>,
 ) -> Option<&'a crate::Agent> {
     let matched: Vec<_> = matched.into_iter().collect();
-    let has_conversation = matched.iter().any(|agent| {
+    // Subagent records never drive the parent session's lifecycle.
+    let roots: Vec<_> = if matched.iter().any(|a| a.parent_invocation_id.is_none()) {
+        matched
+            .iter()
+            .copied()
+            .filter(|a| a.parent_invocation_id.is_none())
+            .collect()
+    } else {
+        matched
+    };
+    let has_conversation = roots.iter().any(|agent| {
         agent.kind == "muse"
             && agent
                 .provider_session_id
                 .as_deref()
                 .is_some_and(muse_conversation_id)
     });
-    matched
+    roots
         .into_iter()
         .filter(|agent| {
             !has_conversation

@@ -50,7 +50,7 @@ enum DiffRow: Equatable {
 
 /// Parses `git diff` output with 3 lines of context. Consecutive context
 /// runs longer than 6 become foldable with "Show N lines".
-enum DiffParser {
+enum ReviewDiffParser {
     static let foldThreshold = 6
     static let keepEdges = 3
 
