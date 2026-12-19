@@ -171,6 +171,20 @@ fn a_reply_is_typed_without_enter_and_a_stale_reply_types_nothing() {
 }
 
 #[test]
+fn ping_is_ok_without_notices_and_capabilities_include_it() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let pong = ops::answer(&host, (1, PhoneOp::Ping), (false, false), "");
+    assert!(pong.ok);
+    assert_eq!(pong.id, 1);
+    assert!(pong.items.is_none());
+    assert!(pong.capabilities.is_none());
+    let list = ops::answer(&host, (2, PhoneOp::List), (false, false), "");
+    let caps = list.capabilities.unwrap();
+    assert!(caps.iter().any(|c| c == "relay-ping-v1"));
+}
+
+#[test]
 fn notice_text_is_listed_only_with_the_opt_in() {
     let f = fixture();
     let host = SharedHost(Arc::clone(&f.shared));
@@ -446,6 +460,34 @@ fn a_paired_iphone_lists_replies_dismisses_gets_pushes_and_revoke_kicks_it() {
     };
     let (seq, alert) = push::open(target, &pushed.payload).unwrap();
     assert_eq!((seq, alert.notice.as_str(), alert.body), (1, "n2", None));
+
+    // A notice dismissed by desktop focus before the next poll still pushes.
+    f.shared
+        .remote_relay
+        .queue_push_notice(terminator_relay_proto::app::NoticeItem {
+            id: "dismissed-early".into(),
+            agent: "claude".into(),
+            project: "demo".into(),
+            state: "waiting_input".into(),
+            created_ms: 0,
+            text: Some("private question".into()),
+            permission: None,
+            session: None,
+        });
+    let tick = ctx(&f, &host, 30_000);
+    engine.tick(&tick);
+    relay.pump(&mut engine, &tick);
+    let pushed = relay.pushes.last().expect("queued notice push");
+    let target = PushTarget {
+        key: &push_key,
+        room_id: relay.room(),
+        device_id: &device,
+    };
+    let (seq, alert) = push::open(target, &pushed.payload).unwrap();
+    assert_eq!(
+        (seq, alert.notice.as_str(), alert.body),
+        (2, "dismissed-early", None)
+    );
 
     let answer = phone.ask(
         &mut relay,

@@ -21,7 +21,7 @@ mod terminal;
 mod tests;
 
 use anyhow::{Context, Result, ensure};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -87,6 +87,9 @@ pub(crate) struct Service {
     /// The generation that owns each phone stream (its catalog generation
     /// id, or `local` without a catalog).
     pub(crate) stream_owners: Mutex<HashMap<u32, String>>,
+    /// Notices raised by hooks, queued for an immediate push even when the
+    /// desktop dismisses the notice before the next poll.
+    push_notices: Mutex<VecDeque<terminator_relay_proto::app::NoticeItem>>,
 }
 
 impl Service {
@@ -104,7 +107,25 @@ impl Service {
             hub: Mutex::new(terminal::Hub::default()),
             next_stream: AtomicU32::new(u32::from_le_bytes(keys::random_bytes::<4>()) | 1),
             stream_owners: Mutex::new(HashMap::new()),
+            push_notices: Mutex::new(VecDeque::new()),
         }
+    }
+
+    /// Queues a newly raised notice for push delivery.
+    pub(crate) fn queue_push_notice(&self, item: terminator_relay_proto::app::NoticeItem) {
+        let mut queue = relock(&self.push_notices);
+        if queue.len() >= 64 {
+            queue.pop_front();
+        }
+        queue.push_back(item);
+    }
+
+    pub(crate) fn take_push_notices(&self) -> Vec<terminator_relay_proto::app::NoticeItem> {
+        relock(&self.push_notices).drain(..).collect()
+    }
+
+    pub(crate) fn clear_push_notices(&self) {
+        relock(&self.push_notices).clear();
     }
 
     /// Reloads the shared device file when another generation changed it.

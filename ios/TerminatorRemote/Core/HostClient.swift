@@ -11,6 +11,23 @@ enum LinkStatus: Equatable {
     case locked
 }
 
+/// Counts consecutive unanswered heartbeats. One miss is tolerated so a
+/// single latency spike does not close healthy streams.
+struct HeartbeatTracker: Equatable {
+    static let missesBeforeClose = 2
+    private(set) var misses = 0
+
+    mutating func answered() {
+        misses = 0
+    }
+
+    /// Returns true when the session should close.
+    mutating func missed() -> Bool {
+        misses += 1
+        return misses >= Self.missesBeforeClose
+    }
+}
+
 /// One paired computer: its live connection, notices and terminal streams.
 /// The app keeps one per computer (`HostsModel`).
 @MainActor
@@ -51,6 +68,8 @@ final class HostClient: ObservableObject, Identifiable {
     var createTimeout: Task<Void, Never>?
     private var pushToken: String?
     private var pushTokenSent = false
+    static let heartbeatEvery: Duration = .seconds(10)
+    static let heartbeatTimeout: Duration = .seconds(8)
 
     init(pairing: Pairing, engine: RelayEngine, store: HostStore) {
         self.pairing = pairing
@@ -148,7 +167,11 @@ final class HostClient: ObservableObject, Identifiable {
         openCounter = OpenCounter()
         status = .online
         online()
+        let heartbeat = Task { [weak self] in
+            await self?.runHeartbeat(rpc)
+        }
         defer {
+            heartbeat.cancel()
             if self.rpc === rpc {
                 self.rpc = nil
                 self.handshakeHash = nil
@@ -163,6 +186,48 @@ final class HostClient: ObservableObject, Identifiable {
             try await rpc.run(handlers())
         } onCancel: {
             Task { await rpc.shutdown() }
+        }
+    }
+
+    /// Pings the computer through the Noise session. A sleeping or dead
+    /// computer stops answering; two misses in a row close the session so
+    /// the loop reconnects. New daemons answer a tiny `ping`; older ones get
+    /// `list`, whose answer also refreshes the notices.
+    private func runHeartbeat(_ rpc: RPCChannel) async {
+        var tracker = HeartbeatTracker()
+        var pingRefused = false
+        while !Task.isCancelled {
+            try? await Task.sleep(for: Self.heartbeatEvery)
+            guard !Task.isCancelled, self.rpc === rpc else { return }
+            let usePing = !pingRefused && capabilities.contains(Capability.relayPing)
+            let request: AppRequest = usePing ? .ping : .list
+            do {
+                let reply = try await rpc.call(
+                    request,
+                    timeout: Self.heartbeatTimeout,
+                    closeOnTimeout: false
+                )
+                guard self.rpc === rpc else { return }
+                tracker.answered()
+                if request == .list, let items = reply.items {
+                    setNotices(items, capabilities: reply.capabilities)
+                }
+            } catch RPCError.refused {
+                guard self.rpc === rpc else { return }
+                tracker.answered()
+                // A daemon that does not answer `ping` still answers `list`.
+                if request == .ping { pingRefused = true }
+            } catch RPCError.timeout {
+                guard self.rpc === rpc else { return }
+                if tracker.missed() {
+                    await rpc.shutdownAfterTimeout()
+                    return
+                }
+            } catch {
+                guard self.rpc === rpc else { return }
+                await rpc.shutdown()
+                return
+            }
         }
     }
 

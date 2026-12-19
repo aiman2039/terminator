@@ -8,6 +8,7 @@ struct ChatView: View {
     @ObservedObject var host: HostClient
     let canSend: Bool
     @State private var showThinking = false
+    @State private var selectText = false
     @State private var draft = ""
     @State private var error: String?
     @State private var sending = false
@@ -23,7 +24,7 @@ struct ChatView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         ForEach(model.store.visible(showThinking: showThinking)) { turn in
-                            TurnView(turn: turn).id(turn.index)
+                            TurnView(turn: turn, selectText: selectText).id(turn.index)
                         }
                         if let ended = model.store.ended {
                             Text(TermErrorText.ended(ended)).font(.footnote).foregroundStyle(.secondary)
@@ -50,6 +51,10 @@ struct ChatView: View {
             if canSend { composer }
         }
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Toggle(isOn: $selectText) { Image(systemName: "text.cursor") }
+                    .accessibilityLabel("Select text")
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Toggle(isOn: $showThinking) { Image(systemName: "brain") }
                     .accessibilityLabel("Show thinking")
@@ -99,6 +104,7 @@ struct ChatView: View {
 /// One chat turn as a bubble, a tool card, a diff or a notice.
 private struct TurnView: View {
     let turn: ChatTurn
+    let selectText: Bool
     @State private var expanded = false
 
     var body: some View {
@@ -111,38 +117,85 @@ private struct TurnView: View {
         case "assistant":
             bubble(turn.text ?? "", color: Color.secondary.opacity(0.12))
         case "thinking":
-            Text(turn.text ?? "").font(.footnote).italic().foregroundStyle(.secondary)
+            copyWhole(
+                selectable(Text(turn.text ?? "").font(.footnote).italic().foregroundStyle(.secondary)),
+                turn.text ?? ""
+            )
         case "tool":
             tool
         case "diff":
             DisclosureGroup(turn.path ?? "Diff") {
-                Text(turn.unified ?? "").font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                copyWhole(
+                    selectable(Text(turn.unified ?? "").font(.system(.caption, design: .monospaced))),
+                    turn.unified ?? ""
+                )
             }
         default:
-            Text(turn.text ?? "").font(.footnote).foregroundStyle(.secondary)
+            copyWhole(
+                selectable(Text(turn.text ?? "").font(.footnote).foregroundStyle(.secondary)),
+                turn.text ?? ""
+            )
         }
     }
 
     private func bubble(_ text: String, color: Color) -> some View {
-        Text(Self.markdown(text))
-            .textSelection(.enabled)
-            .padding(10)
-            .background(color, in: RoundedRectangle(cornerRadius: 12))
+        copyWhole(
+            selectable(
+                Text(Self.markdown(text))
+                    .padding(10)
+                    .background(color, in: RoundedRectangle(cornerRadius: 12))
+            ),
+            text
+        )
+    }
+
+    /// In Select text mode, long press selects part of the text; otherwise
+    /// scrolling stays the normal gesture.
+    @ViewBuilder
+    private func selectable(_ content: some View) -> some View {
+        if selectText {
+            content.textSelection(.enabled)
+        } else {
+            content
+        }
+    }
+
+    /// Copy all of the text from a context menu when not in Select text mode.
+    @ViewBuilder
+    private func copyWhole(_ content: some View, _ text: String) -> some View {
+        if selectText {
+            content
+        } else {
+            content.contextMenu {
+                Button { copy(text) } label: { Label("Copy", systemImage: "doc.on.doc") }
+            }
+        }
+    }
+
+    private func copy(_ text: String) {
+        UIPasteboard.general.string = text
     }
 
     @ViewBuilder private var tool: some View {
         if let tool = turn.tool {
             DisclosureGroup(isExpanded: $expanded) {
-                VStack(alignment: .leading, spacing: 6) {
-                    if let input = tool.inputPreview, !input.isEmpty {
-                        Text(input).font(.system(.caption, design: .monospaced))
-                    }
-                    if let result = tool.resultPreview {
-                        Text(result).font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(tool.error == true ? .red : .primary)
-                    }
-                }
-                .textSelection(.enabled)
+                let text = [tool.inputPreview, tool.resultPreview]
+                    .compactMap { $0 }
+                    .joined(separator: "\n")
+                copyWhole(
+                    selectable(
+                        VStack(alignment: .leading, spacing: 6) {
+                            if let input = tool.inputPreview, !input.isEmpty {
+                                Text(input).font(.system(.caption, design: .monospaced))
+                            }
+                            if let result = tool.resultPreview {
+                                Text(result).font(.system(.caption, design: .monospaced))
+                                    .foregroundStyle(tool.error == true ? .red : .primary)
+                            }
+                        }
+                    ),
+                    text
+                )
             } label: {
                 Label("\(tool.name) \(tool.summary ?? "")", systemImage: tool.error == true ? "xmark.octagon" : "wrench")
                     .font(.callout)

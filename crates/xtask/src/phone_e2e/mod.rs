@@ -142,12 +142,15 @@ fn notices(phone: &mut Phone) -> Result<()> {
     let caps = listed.capabilities.unwrap_or_default();
     for cap in [
         "permission-reply-v1",
+        "relay-ping-v1",
         "remote-terminal-v1",
         "remote-terminal-reflow-v1",
     ] {
         ensure!(caps.iter().any(|c| c == cap), "list lacks {cap}: {caps:?}");
     }
-    step("notices list with capabilities");
+    let pong = phone.ask(PhoneOp::Ping)?;
+    ensure!(pong.ok && pong.items.is_none(), "ping failed: {pong:?}");
+    step("notices list with capabilities and ping");
     Ok(())
 }
 
