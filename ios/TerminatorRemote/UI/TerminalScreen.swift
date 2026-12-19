@@ -15,6 +15,8 @@ struct TerminalScreen: View {
     @State private var error: String?
     @State private var phoneSize: (rows: Int, cols: Int)?
     @State private var textScale = TerminalTextScale.load()
+    @State private var readText = ""
+    @State private var showReadText = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -44,6 +46,9 @@ struct TerminalScreen: View {
         }
         .onAppear { model.setVisible(true) }
         .onDisappear { model.setVisible(false) }
+        .sheet(isPresented: $showReadText, onDismiss: { readText = "" }) {
+            TerminalTextSheet(text: readText)
+        }
         .confirmationDialog(
             "Paste more than one line?",
             isPresented: Binding(get: { pasteText != nil }, set: { if !$0 { pasteText = nil } }),
@@ -121,6 +126,18 @@ struct TerminalScreen: View {
                     links.showToast("Select a link or path:line first.")
                 }
             } label: { Label("Open Link from Selection", systemImage: "link") }
+            Button {
+                let text = viewport.readText()
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    error = "No terminal text to read."
+                } else {
+                    readText = text
+                    showReadText = true
+                }
+            } label: {
+                Label("Read as text", systemImage: "doc.text")
+            }
+            Divider()
             if model.reflow {
                 Menu {
                     ForEach(TerminalTextScale.presets, id: \.self) { value in
@@ -188,6 +205,44 @@ struct TerminalScreen: View {
         guard let size = phoneSize else { return }
         Task {
             do { try await model.resize(rows: size.rows, cols: size.cols) } catch { self.error = RemoteError.describe(error) }
+        }
+    }
+}
+
+/// The visible terminal screen as native, selectable iOS text that follows
+/// Dynamic Type and wraps to the phone width.
+private struct TerminalTextSheet: View {
+    let text: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(text)
+                    .font(.system(.body, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            .navigationTitle("Terminal text")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Done") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        UIPasteboard.general.setItems(
+                            [[UIPasteboard.typeAutomatic: text]],
+                            options: [UIPasteboard.OptionsKey.localOnly: true]
+                        )
+                        copied = true
+                    } label: {
+                        Label(copied ? "Copied" : "Copy all", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    }
+                }
+            }
         }
     }
 }

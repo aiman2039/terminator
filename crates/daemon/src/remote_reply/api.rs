@@ -116,7 +116,7 @@ fn live_session(state: &State, session: &str) -> Result<String, Refusal> {
         .ok_or(Refusal::NotFound)
 }
 
-fn clean_text(summary: &str) -> String {
+pub(crate) fn clean_text(summary: &str) -> String {
     summary
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
