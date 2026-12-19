@@ -3,7 +3,12 @@
 //! credential store, never an IPC request.
 use crate::ntfy_token::{Keychain, TokenStore};
 use std::{
-    collections::HashMap, path::PathBuf, process::Command, sync::mpsc, thread, time::Duration,
+    collections::HashMap,
+    path::PathBuf,
+    process::Command,
+    sync::{Arc, Mutex, Weak, mpsc},
+    thread,
+    time::{Duration, Instant},
 };
 use terminator_core::{
     HookEvent, Settings,
@@ -35,6 +40,82 @@ impl Ping {
             message = format!("{message}\n{text}");
         }
         Self::build(settings, (&subject, message), "robot", &options.click)
+    }
+
+    pub fn from_open(settings: &Settings, state: &terminator_core::State) -> Option<Self> {
+        Self::urgent(settings, state)
+    }
+
+    /// One urgent push for the open permission and question requests,
+    /// rebuilt from current state just before sending. Bursts from several
+    /// agents become one count; message text stays opt-in.
+    fn open_urgent<'a>(
+        settings: &Settings,
+        state: &'a terminator_core::State,
+    ) -> Vec<&'a terminator_core::Notification> {
+        let now = terminator_core::now();
+        state
+            .notifications
+            .iter()
+            .filter(|n| {
+                !n.dismissed
+                    && !n.resolved
+                    && n.snoozed_until <= now
+                    && settings.events.contains(&n.state)
+                    && matches!(
+                        n.state,
+                        terminator_core::AgentState::WaitingPermission
+                            | terminator_core::AgentState::WaitingInput
+                    )
+            })
+            .collect()
+    }
+
+    fn urgent_signature(settings: &Settings, state: &terminator_core::State) -> String {
+        let mut ids: Vec<&str> = Self::open_urgent(settings, state)
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect();
+        ids.sort_unstable();
+        ids.join(",")
+    }
+
+    fn urgent(settings: &Settings, state: &terminator_core::State) -> Option<Self> {
+        let open = Self::open_urgent(settings, state);
+        if open.is_empty() {
+            return None;
+        }
+        let sessions: std::collections::BTreeSet<&str> =
+            open.iter().map(|n| n.session_id.as_str()).collect();
+        let click = settings.ntfy_options.click.as_str();
+        if open.len() == 1 && sessions.len() == 1 {
+            let newest = open.first()?;
+            let agent = state
+                .agents
+                .iter()
+                .find(|a| a.invocation_id == newest.invocation_id)
+                .map_or_else(
+                    || "agent".to_owned(),
+                    |a| {
+                        a.kind
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(80)
+                            .collect()
+                    },
+                );
+            let subject = format!("{agent}: {}", newest.state.label());
+            let mut message = subject.clone();
+            if settings.ntfy_options.include_text && open.len() == 1 {
+                let text = notice_text(&newest.summary);
+                if !text.is_empty() && text != newest.state.label() {
+                    message = format!("{subject}\n{text}");
+                }
+            }
+            return Self::build(settings, (&subject, message), "robot", click);
+        }
+        let subject = format!("{} requests need attention", open.len());
+        Self::build(settings, (&subject, subject.clone()), "robot", click)
     }
 
     /// An agent quota push. It carries only `title` (agent name and window,
@@ -140,8 +221,16 @@ fn quoted(text: &str) -> String {
 /// Work for the ntfy worker thread.
 pub enum Job {
     Ping(Ping),
+    /// An urgent request was created; the worker combines bursts and
+    /// rebuilds the count from open requests before sending.
+    Urgent,
     /// A new access token; empty removes it.
     Token(Zeroizing<String>),
+}
+
+/// The bounded worker channel.
+pub(crate) fn channel() -> (mpsc::SyncSender<Job>, mpsc::Receiver<Job>) {
+    mpsc::sync_channel(64)
 }
 
 /// Delivers pings with the saved token. The token is read from `store`
@@ -150,31 +239,112 @@ fn run_worker(
     rx: &mpsc::Receiver<Job>,
     mut store: Option<Box<dyn TokenStore>>,
     mut deliver: impl FnMut(&Ping, Option<&str>) -> anyhow::Result<()>,
+    mut urgent: impl FnMut() -> Option<Ping>,
 ) {
     let mut token: Option<Option<Zeroizing<String>>> = None;
-    while let Ok(job) = rx.recv() {
-        match job {
-            Job::Token(new) => {
-                let new = (!new.is_empty()).then_some(new);
-                let saved = store
-                    .as_mut()
-                    .map(|store| store.save(new.as_ref().map(|t| t.as_str())));
-                if !matches!(saved, Some(Ok(()))) {
-                    crate::console::Console::err(format_args!("ntfy token could not be saved"));
-                }
-                token = Some(new);
+    let mut urgent_since: Option<Instant> = None;
+    loop {
+        let job = if let Some(since) = urgent_since {
+            let wait = Duration::from_millis(300).saturating_sub(since.elapsed());
+            match rx.recv_timeout(wait) {
+                Ok(job) => Some(job),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
-            Job::Ping(ping) => {
+        } else {
+            match rx.recv() {
+                Ok(job) => Some(job),
+                Err(_) => break,
+            }
+        };
+        if let Some(job) = job {
+            match job {
+                Job::Token(new) => {
+                    let new = (!new.is_empty()).then_some(new);
+                    let saved = store
+                        .as_mut()
+                        .map(|store| store.save(new.as_ref().map(|t| t.as_str())));
+                    if !matches!(saved, Some(Ok(()))) {
+                        crate::console::Console::err(format_args!("ntfy token could not be saved"));
+                    }
+                    token = Some(new);
+                }
+                Job::Ping(ping) => {
+                    let token = token.get_or_insert_with(|| {
+                        store.as_mut().and_then(|store| store.load().ok().flatten())
+                    });
+                    if deliver(&ping, token.as_ref().map(|t| t.as_str())).is_err() {
+                        // Do not expose the channel, token or provider text in logs.
+                        crate::console::Console::err(format_args!(
+                            "ntfy notification delivery failed"
+                        ));
+                    }
+                }
+                Job::Urgent => {
+                    if urgent_since.is_none() {
+                        urgent_since = Some(Instant::now());
+                    }
+                }
+            }
+        }
+        if urgent_since.is_some_and(|since| since.elapsed() >= Duration::from_millis(300)) {
+            urgent_since = None;
+            if let Some(ping) = urgent() {
                 let token = token.get_or_insert_with(|| {
                     store.as_mut().and_then(|store| store.load().ok().flatten())
                 });
                 if deliver(&ping, token.as_ref().map(|t| t.as_str())).is_err() {
-                    // Do not expose the channel, token or provider text in logs.
                     crate::console::Console::err(format_args!("ntfy notification delivery failed"));
                 }
             }
         }
     }
+}
+
+/// Starts the worker. `data` names the credential store entry.
+pub(crate) fn spawn(data: PathBuf, rx: mpsc::Receiver<Job>, shared: Weak<crate::server::Shared>) {
+    thread::spawn(move || {
+        let last_urgent = Arc::new(Mutex::new(None::<String>));
+        let urgent = {
+            let last_urgent = Arc::clone(&last_urgent);
+            move || {
+                let shared = shared.upgrade()?;
+                let (ping, signature) = {
+                    let state = crate::server::relock(&shared.state);
+                    let ping = Ping::from_open(&state.settings, &state)?;
+                    let signature = Ping::urgent_signature(&state.settings, &state);
+                    (ping, signature)
+                };
+                let mut last = last_urgent.lock().ok()?;
+                if last.as_deref() == Some(signature.as_str()) {
+                    return None;
+                }
+                *last = Some(signature);
+                Some(ping)
+            }
+        };
+        // Fixtures neither deliver nor touch the OS credential store.
+        if std::env::var_os("TERMINATOR_NO_NOTIFICATIONS").is_some() {
+            run_worker(&rx, None, |_, _| Ok(()), || None);
+            return;
+        }
+        let store = Keychain::new(&data)
+            .ok()
+            .map(|store| Box::new(store) as Box<dyn TokenStore>);
+        let deliver = {
+            let last_urgent = Arc::clone(&last_urgent);
+            move |ping: &Ping, token: Option<&str>| {
+                let result = Ping::send(ping, token);
+                if result.is_err()
+                    && let Ok(mut last) = last_urgent.lock()
+                {
+                    *last = None;
+                }
+                result
+            }
+        };
+        run_worker(&rx, store, deliver, urgent);
+    });
 }
 
 /// Repeat pushes from one agent run and state are dropped for a minute;
@@ -217,23 +387,6 @@ impl Cooldown {
     }
 }
 
-/// Starts the worker. `data` names the credential store entry.
-pub fn start(data: PathBuf) -> mpsc::SyncSender<Job> {
-    let (tx, rx) = mpsc::sync_channel::<Job>(64);
-    thread::spawn(move || {
-        // Fixtures neither deliver nor touch the OS credential store.
-        if std::env::var_os("TERMINATOR_NO_NOTIFICATIONS").is_some() {
-            run_worker(&rx, None, |_, _| Ok(()));
-            return;
-        }
-        let store = Keychain::new(&data)
-            .ok()
-            .map(|store| Box::new(store) as Box<dyn TokenStore>);
-        run_worker(&rx, store, Ping::send);
-    });
-    tx
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,6 +408,13 @@ mod tests {
             process: None,
             usage: None,
             prompt: None,
+            idle_reminder: false,
+            parent_invocation_id: None,
+            subagent_name: None,
+            subagent_id: None,
+            turn_id: None,
+            question_resolved: false,
+            notification_only: false,
         }
     }
     #[test]
@@ -381,6 +541,7 @@ mod tests {
                 used.push(token.map(str::to_owned));
                 Ok(())
             },
+            || None,
         );
         assert_eq!(
             used,
@@ -465,5 +626,84 @@ mod tests {
             .send(Some("tk_fixture"))
             .unwrap();
         server.join().unwrap();
+    }
+
+    fn notice(
+        id: &str,
+        session: &str,
+        state: AgentState,
+        summary: &str,
+    ) -> terminator_core::Notification {
+        terminator_core::Notification {
+            id: id.into(),
+            session_id: session.into(),
+            invocation_id: id.into(),
+            request_id: None,
+            state,
+            summary: summary.into(),
+            details: String::new(),
+            created: 1,
+            read: false,
+            dismissed: false,
+            resolved: false,
+            snoozed_until: 0,
+            prompt_key: None,
+            turn_id: None,
+            passive: false,
+            uncertain: false,
+        }
+    }
+
+    #[test]
+    fn urgent_pushes_combine_open_requests_and_ignore_completions() {
+        let mut settings = Settings {
+            ntfy_enabled: true,
+            ntfy_channel: "fixture".into(),
+            ..Default::default()
+        };
+        let mut state = terminator_core::State::default();
+        state.notifications.push(notice(
+            "n1",
+            "s1",
+            AgentState::Completed,
+            "finished private output",
+        ));
+        assert!(Ping::from_open(&settings, &state).is_none());
+        state.notifications.push(notice(
+            "n2",
+            "s1",
+            AgentState::WaitingPermission,
+            "private prompt one",
+        ));
+        let one = Ping::from_open(&settings, &state).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&one.payload).unwrap();
+        assert_eq!(json["title"], "agent: Needs permission");
+        assert!(!json.to_string().contains("private"));
+        settings.ntfy_options.include_text = true;
+        let one = Ping::from_open(&settings, &state).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&one.payload).unwrap();
+        assert!(
+            json["message"]
+                .as_str()
+                .unwrap()
+                .ends_with("\nprivate prompt one")
+        );
+        state.notifications.push(notice(
+            "n3",
+            "s2",
+            AgentState::WaitingInput,
+            "private question two",
+        ));
+        let burst = Ping::from_open(&settings, &state).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&burst.payload).unwrap();
+        assert_eq!(json["title"], "2 requests need attention");
+        assert_eq!(json["message"], "2 requests need attention");
+        assert!(!json.to_string().contains("private"));
+        state.notifications[1].resolved = true;
+        state.notifications[2].resolved = true;
+        assert!(
+            Ping::from_open(&settings, &state).is_none(),
+            "rechecked before send"
+        );
     }
 }

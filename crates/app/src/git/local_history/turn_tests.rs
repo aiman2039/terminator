@@ -111,6 +111,8 @@ fn revert_last_turn_refuses_while_the_agent_is_still_working() {
         updated: 1,
         resume: None,
         process: None,
+        parent_invocation_id: None,
+        name: None,
     });
     app.revert_last_turn();
     assert_eq!(requests.try_iter().count(), 0);

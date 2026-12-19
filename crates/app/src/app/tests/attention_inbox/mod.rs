@@ -245,6 +245,8 @@ fn attention_actions_fit_minimum_sidebar_widths() {
             updated: 0,
             resume: None,
             process: None,
+            parent_invocation_id: None,
+            name: None,
         }];
         app.state.notifications = vec![notice_fixture(NoticeFixtureInput {
             id: "wait",
@@ -337,6 +339,8 @@ fn attention_row_glyphs_share_one_center_line() {
         updated: 0,
         resume: None,
         process: None,
+        parent_invocation_id: None,
+        name: None,
     }];
     app.state.notifications = vec![notice_fixture(NoticeFixtureInput {
         id: "wait",
@@ -422,6 +426,8 @@ fn waiting_badge_matches_pending_notices_not_live_agents() {
         updated: 0,
         resume: None,
         process: None,
+        parent_invocation_id: None,
+        name: None,
     }];
     assert_eq!(app.waiting_notice_count(), 0);
     app.state.notifications = vec![Notification {
@@ -437,6 +443,10 @@ fn waiting_badge_matches_pending_notices_not_live_agents() {
         dismissed: false,
         resolved: false,
         snoozed_until: 0,
+        prompt_key: None,
+        turn_id: None,
+        passive: false,
+        uncertain: false,
     }];
     assert_eq!(app.waiting_notice_count(), 1);
     update_notice(&mut app, |notice| {
@@ -503,6 +513,8 @@ fn agents_inbox_lists_pending_notices_not_stopped_agents() {
         updated: 1,
         resume: None,
         process: None,
+        parent_invocation_id: None,
+        name: None,
     }];
     app.state.notifications = vec![notice_fixture(NoticeFixtureInput {
         id: "wait",
@@ -1006,6 +1018,8 @@ fn unread_selection_survives_marking_read_without_touching_lifecycle() {
         updated: 0,
         resume: None,
         process: None,
+        parent_invocation_id: None,
+        name: None,
     }];
     app.state.notifications = vec![
         notice_fixture(NoticeFixtureInput {
@@ -1110,6 +1124,8 @@ fn all_live_groups_verified_agents_with_an_unverified_section() {
         updated: now(),
         resume: None,
         process: None,
+        parent_invocation_id: None,
+        name: None,
     }];
     render_agents(&mut app, &ctx, vec![]);
     assert!(agent_target(&ctx, "live-project:a").is_some());

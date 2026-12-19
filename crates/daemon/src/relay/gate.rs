@@ -36,6 +36,12 @@ struct Run {
     /// Tick of the newest hook event of this run that counts.
     last: u64,
     open: Vec<Open>,
+    /// Request IDs seen in this run and the identity they carried.
+    seen_requests: HashMap<String, (String, String)>,
+    /// Insertion order for bounded eviction of `seen_requests`.
+    seen_order: VecDeque<String>,
+    /// A request ID carried two different identities: no phone answer.
+    conflict: bool,
 }
 
 /// One hook event as the gate sees it.
@@ -43,6 +49,9 @@ pub(crate) struct HookMark<'a> {
     pub session: &'a str,
     pub invocation: &'a str,
     pub state: AgentState,
+    pub request_id: Option<&'a str>,
+    /// True for the parent invocation, false for a subagent child.
+    pub root: bool,
     pub signal: Option<&'a PromptSignal>,
     /// False for a spooled event older than the phone limit: it never opens
     /// a prompt the phone may answer.
@@ -68,6 +77,34 @@ impl Gate {
         if mark.signal == Some(&PromptSignal::Reminder) {
             return;
         }
+        // An exact duplicate request changes neither the open list nor the
+        // freshness tick. A conflicting body under the same ID withholds.
+        if let Some(PromptSignal::Open { key, summary, .. }) = mark.signal
+            && let Some(request_id) = mark.request_id
+            && let Some(run) = self
+                .runs
+                .get(&(mark.session.to_owned(), mark.invocation.to_owned()))
+            && let Some((old_key, old_summary)) = run.seen_requests.get(request_id)
+            && old_key == key
+            && old_summary == summary
+        {
+            return;
+        }
+        if mark.root
+            && (matches!(
+                mark.state,
+                AgentState::Completed | AgentState::Failed | AgentState::Stopped
+            ) || mark.signal == Some(&PromptSignal::ClearAll))
+        {
+            for ((session, _), run) in &mut self.runs {
+                if session == mark.session {
+                    run.open.clear();
+                    run.conflict = false;
+                    run.seen_requests.clear();
+                    run.seen_order.clear();
+                }
+            }
+        }
         let tick = self.next_tick();
         let run = self
             .runs
@@ -75,18 +112,50 @@ impl Gate {
             .or_default();
         run.last = tick;
         match mark.signal {
-            Some(PromptSignal::Open { key, tool, summary }) if mark.fresh => run.open.push(Open {
-                key: key.clone(),
-                tool: tool.clone(),
-                summary: summary.clone(),
-                seq: tick,
-            }),
+            Some(PromptSignal::Open { key, tool, summary }) => {
+                let duplicate = if let Some(request_id) = mark.request_id {
+                    if let Some((old_key, old_summary)) = run.seen_requests.get(request_id) {
+                        if old_key != key || old_summary != summary {
+                            run.conflict = true;
+                        }
+                        true
+                    } else {
+                        while run.seen_order.len() >= 512 {
+                            if let Some(oldest) = run.seen_order.pop_front() {
+                                run.seen_requests.remove(&oldest);
+                            }
+                        }
+                        run.seen_order.push_back(request_id.to_owned());
+                        run.seen_requests
+                            .insert(request_id.to_owned(), (key.clone(), summary.clone()));
+                        false
+                    }
+                } else {
+                    false
+                };
+                if mark.fresh && !duplicate {
+                    run.open.push(Open {
+                        key: key.clone(),
+                        tool: tool.clone(),
+                        summary: summary.clone(),
+                        seq: tick,
+                    });
+                }
+            }
             Some(PromptSignal::Close { key }) => {
                 if let Some(i) = run.open.iter().position(|o| o.key == *key) {
                     run.open.remove(i);
                 }
+                if run.open.is_empty() {
+                    run.conflict = false;
+                }
             }
-            Some(PromptSignal::ClearAll) => run.open.clear(),
+            Some(PromptSignal::ClearAll) => {
+                run.open.clear();
+                run.conflict = false;
+                run.seen_requests.clear();
+                run.seen_order.clear();
+            }
             _ => {}
         }
         if matches!(
@@ -94,6 +163,9 @@ impl Gate {
             AgentState::Completed | AgentState::Failed | AgentState::Stopped
         ) {
             run.open.clear();
+            run.conflict = false;
+            run.seen_requests.clear();
+            run.seen_order.clear();
         }
         self.trim();
     }
@@ -131,8 +203,10 @@ impl Gate {
         last_input: u64,
     ) -> Option<Permission> {
         let (run, open) = self.single(session, invocation)?;
-        let answerable =
-            run.last == open.seq && last_input < open.seq && !self.used.iter().any(|n| n == notice);
+        let answerable = !run.conflict
+            && run.last == open.seq
+            && last_input < open.seq
+            && !self.used.iter().any(|n| n == notice);
         answerable.then(|| Permission {
             tool: open.tool.clone(),
             summary: open.summary.clone(),
@@ -157,6 +231,7 @@ impl Gate {
         }
         if let Some(entry) = self.runs.get_mut(&(run.0.to_owned(), run.1.to_owned())) {
             entry.open.clear();
+            entry.conflict = false;
         }
         self.used.push_back(notice.to_owned());
         while self.used.len() > USED {

@@ -134,7 +134,7 @@ pub(super) fn rows(state: &State, now: u64) -> Vec<Row> {
             let agent = state
                 .agents
                 .iter()
-                .filter(|a| a.session_id == s.id)
+                .filter(|a| a.session_id == s.id && a.parent_invocation_id.is_none())
                 .max_by_key(|a| (a.updated, a.sequence));
             let notice = notice_for(state, &s.id, now);
             if !s.lifecycle.live() && notice.is_none() {

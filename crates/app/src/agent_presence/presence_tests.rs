@@ -89,6 +89,8 @@ mod tests {
                 pid: 200,
                 start_time: 500,
             }),
+            parent_invocation_id: None,
+            name: None,
         });
     }
 
@@ -183,6 +185,10 @@ mod tests {
             dismissed: false,
             resolved: false,
             snoozed_until: 300,
+            prompt_key: None,
+            turn_id: None,
+            passive: false,
+            uncertain: false,
         });
         cache.clear();
         assert_eq!(
@@ -372,6 +378,8 @@ mod tests {
             updated: 10,
             resume: None,
             process: None,
+            parent_invocation_id: None,
+            name: None,
         });
         state.agents.push(Agent {
             invocation_id: "tool".into(),
@@ -383,6 +391,8 @@ mod tests {
             updated: 50,
             resume: None,
             process: None,
+            parent_invocation_id: None,
+            name: None,
         });
         let presented = present_session(&state, "s", 100);
         assert_eq!(presented.status_label, "Completed");
@@ -431,6 +441,10 @@ mod tests {
                 dismissed: false,
                 resolved: false,
                 snoozed_until: 0,
+                prompt_key: None,
+                turn_id: None,
+                passive: false,
+                uncertain: false,
             });
         }
         // Dismissed, resolved, and snoozed notices never count.
@@ -448,6 +462,10 @@ mod tests {
             dismissed: false,
             resolved: false,
             snoozed_until: now() + 600,
+            prompt_key: None,
+            turn_id: None,
+            passive: false,
+            uncertain: false,
         });
         let counts = tab_attention(&state, &["s".into(), "other".into()], now());
         assert_eq!(
@@ -488,6 +506,8 @@ mod tests {
             updated: now(),
             resume: None,
             process: None,
+            parent_invocation_id: None,
+            name: None,
         });
         let live = live_sessions(&state, now());
         assert_eq!(live.len(), 1);
@@ -524,6 +544,10 @@ mod tests {
             dismissed: false,
             resolved: false,
             snoozed_until: 0,
+            prompt_key: None,
+            turn_id: None,
+            passive: false,
+            uncertain: false,
         }
     }
 

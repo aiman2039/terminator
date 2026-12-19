@@ -58,7 +58,7 @@ impl Viewer<'_> {
             .state
             .agents
             .iter()
-            .filter(|a| a.session_id == session.id)
+            .filter(|a| a.session_id == session.id && a.parent_invocation_id.is_none())
         {
             let Some(resume) = &a.resume else {
                 ui.weak(format!("{}: resume command unavailable", a.kind));

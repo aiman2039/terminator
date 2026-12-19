@@ -84,6 +84,8 @@ fn resume_button_runs_resume_in_session_cwd() {
             args: vec!["resume".into(), "p1".into()],
         }),
         process: None,
+        parent_invocation_id: None,
+        name: None,
     });
     let command = app.resume_command("old").unwrap();
     assert_eq!(command, "'codex' 'resume' 'p1'");
