@@ -119,6 +119,13 @@ pub fn hello_events(session: &str, agents: &[&str]) -> Vec<HookEvent> {
             process: None,
             usage: None,
             prompt: None,
+            idle_reminder: false,
+            parent_invocation_id: None,
+            subagent_name: None,
+            subagent_id: None,
+            turn_id: None,
+            question_resolved: false,
+            notification_only: false,
         })
         .collect()
 }

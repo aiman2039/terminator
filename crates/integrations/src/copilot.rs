@@ -4,10 +4,18 @@
 //! carries `hook_event_name` and `session_id` like Claude's.
 use super::*;
 
-/// Lifecycle events with a VS Code-compatible name. `permissionRequest`
-/// and `notification` exist only in camelCase, whose payload has no event
-/// name, so waiting states are not reported.
-const EVENTS: [&str; 4] = ["SessionStart", "UserPromptSubmit", "PostToolUse", "Stop"];
+/// Lifecycle events plus the asynchronous lowercase `notification` hook.
+/// GitHub's schema gives that hook a `hook_event_name: "Notification"`
+/// field, `sessionId` and `notification_type`, so the normalizer reads its
+/// permission and elicitation alerts. `permissionRequest` runs before the
+/// permission service's automatic decisions and stays uninstalled.
+const EVENTS: [&str; 5] = [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PostToolUse",
+    "Stop",
+    "notification",
+];
 
 pub(crate) fn copilot_config(before: &str, command: &str, remove: bool) -> Result<String> {
     let mut doc: Value = if before.trim().is_empty() {

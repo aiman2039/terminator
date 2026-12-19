@@ -25,7 +25,7 @@ impl App {
         settings_row(SettingsRowInput {
             ui,
             label: "Terminal access",
-            description: "Lets paired iPhones see terminals and agent chats. Each iPhone also needs a scope below. Every open asks for Face ID on the iPhone.",
+            description: "Lets paired iPhones see terminals, agent chats and read-only project review. Each iPhone also needs a scope below. Every terminal open asks for Face ID on the iPhone.",
             add_control: |ui| {
                 ui.checkbox(&mut options.terminal, "Allow terminal access");
             },
@@ -34,7 +34,7 @@ impl App {
         settings_row(SettingsRowInput {
             ui,
             label: "iPhone scopes",
-            description: "Notices only is the default. View shows terminals and chats read only. Full control adds keys, paste, new terminals and the chat composer.",
+            description: "Notices only is the default. View shows terminals, chats and project review read only. Full control adds keys, paste, new terminals and the chat composer.",
             add_control: |ui| action = scope_controls(ui, status),
         });
         if !status.attached.is_empty() {

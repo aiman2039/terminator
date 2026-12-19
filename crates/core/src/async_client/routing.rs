@@ -52,7 +52,9 @@ impl Client {
                         continue;
                     }
                     if !generations::historical(&owner, active.as_deref()) {
-                        let required = !matches!(original, Request::Heartbeat { .. })
+                        let best_effort = matches!(original, Request::Heartbeat { .. })
+                            || matches!(&original, Request::Focus { session } if session.is_empty());
+                        let required = !best_effort
                             || active.as_deref() == Some(owner.id.as_str());
                         targets.push((owner.paths(), original.clone(), required));
                     } else if matches!(original, Request::ClearHistory { .. }) {

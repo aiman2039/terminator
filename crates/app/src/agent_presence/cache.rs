@@ -4,7 +4,7 @@ use super::presentation::AgentPresentation;
 use super::queries::{build_presentation, notice_preview, unknown_presentation};
 use std::collections::{HashMap, HashSet};
 use terminator_core::{
-    AGENT_PRESENCE_CAPABILITY, Session, State,
+    AGENT_PRESENCE_CAPABILITY, AgentState, Session, State,
     agents::{self},
 };
 
@@ -58,6 +58,10 @@ struct PresentationDeps {
     attention: AttentionCounts,
     unread: usize,
     fresh: Option<bool>,
+    open_requests: usize,
+    children: Vec<String>,
+    child_wait: Option<(AgentState, String, usize)>,
+    alert_notes: Vec<String>,
     /// `fresh` when the connection reports it. Otherwise the observation is
     /// still inside the legacy staleness window. This is what makes a deadline
     /// replace the presentation instead of reusing a stale `verified` flag.
@@ -219,6 +223,88 @@ impl PresentationCache {
                 (!text.is_empty() && text != notice.state.label()).then_some(text)
             })
         });
+        let open_requests = state
+            .notifications
+            .iter()
+            .filter(|n| {
+                n.session_id == session.id
+                    && !n.dismissed
+                    && !n.resolved
+                    && n.snoozed_until <= now
+                    && matches!(
+                        n.state,
+                        AgentState::WaitingInput | AgentState::WaitingPermission
+                    )
+            })
+            .count();
+        let root_invocation = hook.as_ref().map(|h| h.invocation_id.as_str());
+        let mut children = Vec::new();
+        let mut waiting_names = Vec::new();
+        let mut waiting_states = Vec::new();
+        let mut child_wait_total = 0usize;
+        for agent in state.agents.iter().filter(|a| {
+            a.session_id == session.id
+                && a.parent_invocation_id.is_some()
+                && root_invocation
+                    .is_some_and(|root| a.parent_invocation_id.as_deref() == Some(root))
+        }) {
+            let waiting: Vec<AgentState> = state
+                .notifications
+                .iter()
+                .filter(|n| {
+                    n.session_id == session.id
+                        && n.invocation_id == agent.invocation_id
+                        && !n.dismissed
+                        && !n.resolved
+                        && n.snoozed_until <= now
+                        && matches!(
+                            n.state,
+                            AgentState::WaitingInput | AgentState::WaitingPermission
+                        )
+                })
+                .map(|n| n.state)
+                .collect();
+            let count = waiting.len();
+            if count == 0 {
+                continue;
+            }
+            let name = agent.name.as_deref().unwrap_or("subagent").to_owned();
+            waiting_names.push(name.clone());
+            waiting_states.extend(waiting);
+            child_wait_total = child_wait_total.saturating_add(count);
+            children.push(format!("{name} ({count} waiting)"));
+        }
+        let child_wait = if child_wait_total > 0 {
+            let state = if waiting_states.contains(&AgentState::WaitingPermission) {
+                AgentState::WaitingPermission
+            } else {
+                AgentState::WaitingInput
+            };
+            Some((state, waiting_names.join(", "), child_wait_total))
+        } else {
+            None
+        };
+        children.sort();
+        let alert_notes: Vec<String> = state
+            .alert_traces
+            .get(&session.id)
+            .map(|list| {
+                list.iter()
+                    .rev()
+                    .take(2)
+                    .map(|t| {
+                        format!(
+                            "Alert ({} · {}): inbox {}, OS {}, ntfy {}",
+                            t.state.label(),
+                            ago(t.created, now),
+                            t.inbox,
+                            t.os,
+                            t.ntfy
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let view = SessionView {
             session,
             support,
@@ -229,6 +315,12 @@ impl PresentationCache {
             fresh,
             presence_current,
             notice_preview: &notice_preview,
+            open_requests,
+            children: &children,
+            child_wait: child_wait
+                .as_ref()
+                .map(|(state, name, count)| (*state, name.as_str(), *count)),
+            alert_notes: &alert_notes,
         };
         if self
             .entries
@@ -252,6 +344,10 @@ impl PresentationCache {
                     fresh,
                     presence_current,
                     notice_preview,
+                    open_requests,
+                    children,
+                    child_wait,
+                    alert_notes,
                 },
                 presentation,
             },
@@ -422,6 +518,7 @@ pub(super) struct InputStamp {
     presence: CollectionId,
     generations: CollectionId,
     capabilities: CollectionId,
+    alert_traces: u64,
 }
 
 impl InputStamp {
@@ -457,6 +554,15 @@ impl InputStamp {
                 state.capabilities.len(),
                 state.capabilities.capacity(),
             ),
+            alert_traces: {
+                use std::hash::{Hash, Hasher};
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                for (session, list) in &state.alert_traces {
+                    session.hash(&mut hasher);
+                    list.hash(&mut hasher);
+                }
+                hasher.finish()
+            },
         }
     }
 }
@@ -472,6 +578,10 @@ pub(super) struct SessionView<'a> {
     pub(super) fresh: Option<bool>,
     pub(super) presence_current: bool,
     pub(super) notice_preview: &'a Option<String>,
+    pub(super) open_requests: usize,
+    pub(super) children: &'a [String],
+    pub(super) child_wait: Option<(AgentState, &'a str, usize)>,
+    pub(super) alert_notes: &'a [String],
 }
 
 impl PresentationDeps {
@@ -485,6 +595,14 @@ impl PresentationDeps {
             && self.fresh == view.fresh
             && self.presence_current == view.presence_current
             && &self.notice_preview == view.notice_preview
+            && self.open_requests == view.open_requests
+            && self.children == view.children
+            && self
+                .child_wait
+                .as_ref()
+                .map(|(state, name, count)| (*state, name.as_str(), *count))
+                == view.child_wait
+            && self.alert_notes == view.alert_notes
     }
 }
 

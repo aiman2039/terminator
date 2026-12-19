@@ -204,10 +204,12 @@ impl App {
             .agents
             .iter()
             .filter(|a| {
-                self.state
-                    .sessions
-                    .iter()
-                    .any(|s| s.id == a.session_id && s.project_id == project)
+                a.parent_invocation_id.is_none()
+                    && self
+                        .state
+                        .sessions
+                        .iter()
+                        .any(|s| s.id == a.session_id && s.project_id == project)
             })
             .max_by_key(|a| a.updated)
             .map(|a| a.session_id.clone())

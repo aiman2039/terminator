@@ -3,6 +3,8 @@ import Foundation
 enum RPCError: Error, Equatable {
     /// `{"ok":false,"error":code}` from the daemon.
     case refused(String)
+    /// `{"ok":false,"error":code,"message":text}` from the daemon.
+    case refusedMessage(code: String, message: String)
     case timeout
     case closed
 }
@@ -70,7 +72,11 @@ actor RPCChannel {
         timeout: Duration = RPCChannel.timeout,
         closeOnTimeout: Bool = true
     ) async throws -> IncomingMessage {
-        try await exchange(timeout: timeout, closeOnTimeout: closeOnTimeout) { try request.json(id: $0) }.message
+        try await exchange(
+            timeout: timeout,
+            closeOnTimeout: closeOnTimeout,
+            cancellable: request.isReview
+        ) { try request.json(id: $0) }.message
     }
 
     /// A terminal or chat request; returns its terminal fields.
@@ -115,20 +121,29 @@ actor RPCChannel {
         id reservedId: Int? = nil,
         timeout: Duration = RPCChannel.timeout,
         closeOnTimeout: Bool = true,
+        cancellable: Bool = false,
         _ body: (Int) throws -> Data
     ) async throws -> (id: Int, message: IncomingMessage, raw: Data) {
         guard !closed else { throw RPCError.closed }
         let id = reservedId ?? reserveId()
         let data = try body(id)
-        let reply: (IncomingMessage, Data) = try await withCheckedThrowingContinuation { continuation in
-            pending[id] = continuation
-            enqueue(.request(id: id, data: data))
-            Task {
-                try? await Task.sleep(for: timeout)
-                self.expire(id, closeOnTimeout: closeOnTimeout)
+        let reply: (IncomingMessage, Data)
+        if cancellable {
+            reply = try await withTaskCancellationHandler {
+                try await waitForReply(id, data: data, timeout: timeout, closeOnTimeout: closeOnTimeout)
+            } onCancel: {
+                Task { await self.cancelPending(id) }
             }
+        } else {
+            reply = try await waitForReply(id, data: data, timeout: timeout, closeOnTimeout: closeOnTimeout)
         }
-        if reply.0.ok == false { throw RPCError.refused(reply.0.error ?? "unknown") }
+        if reply.0.ok == false {
+            let code = reply.0.error ?? "unknown"
+            if let message = reply.0.message, !message.isEmpty {
+                throw RPCError.refusedMessage(code: code, message: message)
+            }
+            throw RPCError.refused(code)
+        }
         return (id, reply.0, reply.1)
     }
 
@@ -266,8 +281,37 @@ actor RPCChannel {
         channel.close()
     }
 
+    private func waitForReply(
+        _ id: Int,
+        data: Data,
+        timeout: Duration,
+        closeOnTimeout: Bool
+    ) async throws -> (IncomingMessage, Data) {
+        try await withCheckedThrowingContinuation { continuation in
+            pending[id] = continuation
+            enqueue(.request(id: id, data: data))
+            Task {
+                try? await Task.sleep(for: timeout)
+                self.expire(id, closeOnTimeout: closeOnTimeout)
+            }
+        }
+    }
+
     private func finish(_ id: Int, _ result: Result<(IncomingMessage, Data), Error>) {
         pending.removeValue(forKey: id)?.resume(with: result)
+    }
+
+    /// A canceled review Task stops waiting and asks the computer to cancel
+    /// the queued or running job. The cancel frame has no pending waiter;
+    /// its response is ignored. Only review calls pass `cancellable`.
+    private func cancelPending(_ id: Int) {
+        guard let waiting = pending.removeValue(forKey: id) else { return }
+        waiting.resume(throwing: CancellationError())
+        guard !closed else { return }
+        let cancelId = Self.requestIds.nextId()
+        let object: [String: Any] = ["id": cancelId, "op": "review_cancel", "request": id]
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return }
+        enqueue(.request(id: cancelId, data: data))
     }
 
     /// A request that did not answer in time means the session is dead:

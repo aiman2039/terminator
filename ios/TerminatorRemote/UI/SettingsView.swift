@@ -3,6 +3,7 @@ import UserNotifications
 
 struct SettingsView: View {
     @EnvironmentObject private var hosts: HostsModel
+    @EnvironmentObject private var links: LinkCoordinator
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var pushOn = PushRegistration.enabled
@@ -16,6 +17,7 @@ struct SettingsView: View {
             List {
                 computersSection
                 notificationsSection
+                linksSection
                 securitySection
             }
             .listStyle(.insetGrouped)
@@ -97,6 +99,46 @@ struct SettingsView: View {
         }
     }
 
+    private var linksSection: some View {
+        Section {
+            Card {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Web links", systemImage: "safari")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text("http and https links open with the system browser, so Universal Links open their app. Local addresses (localhost, 127.0.0.1, ::1, 0.0.0.0) never open Safari on this iPhone.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+            .listRowBackground(Color.clear)
+            if links.preferences.trustedSchemes.isEmpty {
+                Text("No trusted link schemes. Other apps ask before they open.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textSecondary)
+            } else {
+                ForEach(links.preferences.trustedSchemes.sorted(), id: \.self) { scheme in
+                    HStack {
+                        Text("\(scheme)://")
+                            .font(.system(.footnote, design: .monospaced))
+                            .foregroundStyle(Theme.textPrimary)
+                        Spacer()
+                        Button("Remove") { links.untrust(scheme) }
+                            .buttonStyle(.borderless)
+                    }
+                    .frame(minHeight: Theme.tapTarget)
+                }
+            }
+        } header: {
+            SectionHeader(title: "Links")
+        } footer: {
+            Text("Trusted link schemes open without a question. Unknown or dangerous schemes always ask, and links never allow or deny a permission from the iPhone.")
+                .font(.footnote)
+                .foregroundStyle(Theme.textSecondary)
+        }
+    }
+
     private var securitySection: some View {
         Section {
             Card {
@@ -104,7 +146,7 @@ struct SettingsView: View {
                     Label("Face ID protects the key of this iPhone", systemImage: "faceid")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Theme.textPrimary)
-                    Text("The app asks for Face ID once each time it opens, and again for each terminal or chat you open. Face ID is also required for each Allow once or Deny answer. If you change Face ID, pair again.")
+                    Text("The app asks for Face ID once each time it opens, and again for each terminal, chat or review file you open. Face ID is also required for each Allow once or Deny answer. If you change Face ID, pair again.")
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
                 }

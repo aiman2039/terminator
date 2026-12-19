@@ -15,6 +15,9 @@ pub(crate) struct NoticeView {
     pub label: &'static str,
     pub session: String,
     pub project: String,
+    /// Used by the relay only; never serialized on the loopback phone page.
+    #[serde(skip_serializing)]
+    pub project_id: String,
     pub created: u64,
     pub snoozed: bool,
     /// A reply can be typed: the agent still waits on this notice.
@@ -58,6 +61,7 @@ pub(crate) fn notices(state: &State, include_text: bool, now: u64) -> Vec<Notice
                 label: n.state.label(),
                 session: session.label.clone(),
                 project,
+                project_id: session.project_id.clone(),
                 created: n.created,
                 snoozed: n.snoozed_until > now,
                 replyable: reply_session(state, &n.id, n.state).is_ok(),
@@ -88,16 +92,26 @@ pub(crate) fn reply_session(state: &State, id: &str, seen: AgentState) -> Result
         .iter()
         .find(|n| n.id == id)
         .ok_or(Refusal::NotFound)?;
-    let waiting = matches!(
-        notice.state,
-        AgentState::WaitingInput | AgentState::WaitingPermission
-    );
+    let waiting = match notice.state {
+        AgentState::WaitingInput => true,
+        // Passive permission alerts open no phone answer. Older persisted
+        // permission notices predate the flag and stay replyable.
+        AgentState::WaitingPermission => !notice.passive,
+        _ => false,
+    };
     let agent_waits = state
         .agents
         .iter()
         .find(|a| a.invocation_id == notice.invocation_id)
         .is_some_and(|a| a.state == notice.state);
-    if notice.dismissed || notice.resolved || notice.state != seen || !waiting || !agent_waits {
+    if notice.dismissed
+        || notice.resolved
+        || notice.uncertain
+        || notice.snoozed_until > terminator_core::now()
+        || notice.state != seen
+        || !waiting
+        || !agent_waits
+    {
         return Err(Refusal::Stale);
     }
     live_session(state, &notice.session_id).map_err(|_| Refusal::Stale)

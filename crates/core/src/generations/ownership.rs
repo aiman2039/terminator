@@ -102,7 +102,6 @@ fn request_sessions(request: &Request) -> (Option<&str>, Option<&str>) {
         Request::Stop { session }
         | Request::Rename { session, .. }
         | Request::Remove { session }
-        | Request::Focus { session }
         | Request::RemoteAgent { session, .. }
         | Request::Cwd { session, .. }
         | Request::Attach { session, .. }
@@ -120,6 +119,7 @@ fn request_sessions(request: &Request) -> (Option<&str>, Option<&str>) {
         | Request::ClearHistory {
             session: Some(session),
         } => Some(session.as_str()),
+        Request::Focus { session } if !session.is_empty() => Some(session.as_str()),
         Request::Hook(e) | Request::HookUsage(e) => Some(e.terminal_session_id.as_str()),
         _ => None,
     };

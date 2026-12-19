@@ -162,6 +162,7 @@ pub(super) fn cleanup_streams(shared: &Arc<Shared>) {
             enabled: false,
             room: "",
             now_ms: now,
+            deadline_ms: 0,
         };
         let mut hub = relock(&service.hub);
         hub.all_gone(shared, now);
@@ -171,6 +172,8 @@ pub(super) fn cleanup_streams(shared: &Arc<Shared>) {
 
 fn turn_off(shared: &Arc<Shared>, engine: &mut Option<Engine>, link: &mut Option<Link>) {
     let service = &shared.remote_relay;
+    service.review.cancel_all();
+    super::gateway::cancel_all_reviews(shared);
     if engine.is_some() {
         cleanup_streams(shared);
     }

@@ -6,15 +6,18 @@ import UIKit
 final class TerminalViewport: ObservableObject {
     fileprivate var fitWidthAction: (() -> Void)?
     fileprivate var readableAction: (() -> Void)?
+    fileprivate var selectedTextAction: (() -> String?)?
     fileprivate var readTextAction: (() -> String)?
 
     func fitWidth() { fitWidthAction?() }
     func readable() { readableAction?() }
+    func selectedText() -> String? { selectedTextAction?() }
     func readText() -> String { readTextAction?() ?? "" }
 
     fileprivate func detach() {
         fitWidthAction = nil
         readableAction = nil
+        selectedTextAction = nil
         readTextAction = nil
     }
 }
@@ -31,6 +34,7 @@ struct TerminalHost: UIViewRepresentable {
     @Binding var phoneSize: (rows: Int, cols: Int)?
     let textScale: Double
     let onScaleChange: (Double) -> Void
+    let openLink: (String) -> Void
 
     static let background = UIColor(red: 0.043, green: 0.063, blue: 0.09, alpha: 1)
 
@@ -40,7 +44,8 @@ struct TerminalHost: UIViewRepresentable {
             bar: bar,
             viewport: viewport,
             textScale: textScale,
-            onScaleChange: onScaleChange
+            onScaleChange: onScaleChange,
+            openLink: openLink
         )
     }
 
@@ -73,6 +78,15 @@ struct TerminalHost: UIViewRepresentable {
         context.coordinator.viewport.readableAction = { [weak coordinator = context.coordinator] in
             coordinator?.readableSize()
         }
+        context.coordinator.viewport.selectedTextAction = { [weak coordinator = context.coordinator] in
+            coordinator?.selectedText()
+        }
+        let tap = UITapGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleViewTap(_:))
+        )
+        tap.cancelsTouchesInView = false
+        terminal.addGestureRecognizer(tap)
         context.coordinator.viewport.readTextAction = { [weak coordinator = context.coordinator] in
             coordinator?.screenText() ?? ""
         }
@@ -138,6 +152,7 @@ struct TerminalHost: UIViewRepresentable {
         private var lastBounds = CGSize.zero
         private var scale: Double
         private let onScaleChange: (Double) -> Void
+        private let openLink: (String) -> Void
         private var pinchStart: Double?
         private var lastFit: (rows: Int, cols: Int)?
 
@@ -146,13 +161,15 @@ struct TerminalHost: UIViewRepresentable {
             bar: KeyBarState,
             viewport: TerminalViewport,
             textScale: Double,
-            onScaleChange: @escaping (Double) -> Void
+            onScaleChange: @escaping (Double) -> Void,
+            openLink: @escaping (String) -> Void
         ) {
             self.model = model
             self.bar = bar
             self.viewport = viewport
             scale = model.reflow ? textScale : 1
             self.onScaleChange = onScaleChange
+            self.openLink = openLink
             terminal = ControlledTerminalView(
                 frame: .zero,
                 font: Self.font(model.reflow ? textScale : 1)
@@ -161,6 +178,26 @@ struct TerminalHost: UIViewRepresentable {
             terminal.nativeBackgroundColor = TerminalHost.background
             terminal.nativeForegroundColor = UIColor(red: 0.86, green: 0.91, blue: 0.96, alpha: 1)
             terminal.isScrollEnabled = false
+        }
+
+        func selectedText() -> String? {
+            let selection = terminal.getSelection()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return selection.isEmpty ? nil : selection
+        }
+
+        @objc func handleViewTap(_ gesture: UITapGestureRecognizer) {
+            guard gesture.state == .ended, !terminal.allowsInput else { return }
+            let point = gesture.location(in: terminal)
+            let cols = max(1, terminal.getTerminal().cols)
+            let rows = max(1, terminal.getTerminal().rows)
+            let col = min(cols - 1, max(0, Int(point.x * CGFloat(cols) / max(terminal.bounds.width, 1))))
+            let row = min(rows - 1, max(0, Int(point.y * CGFloat(rows) / max(terminal.bounds.height, 1))))
+            if let link = terminal.getTerminal().link(
+                at: .screen(Position(col: col, row: row)),
+                mode: .explicitAndImplicit
+            ), !link.isEmpty {
+                openLink(link)
+            }
         }
 
         private static func font(_ scale: Double) -> UIFont {
@@ -342,7 +379,10 @@ struct TerminalHost: UIViewRepresentable {
         func setTerminalTitle(source: TerminalView, title: String) {}
         func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
         func scrolled(source: TerminalView, position: Double) {}
-        func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {}
+        func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+            if link.lowercased().hasPrefix("terminator-mark:") { return }
+            openLink(link)
+        }
         func bell(source: TerminalView) {}
         func clipboardCopy(source: TerminalView, content: Data) {
             UIPasteboard.general.string = String(decoding: content, as: UTF8.self)

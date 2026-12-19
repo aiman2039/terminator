@@ -351,7 +351,7 @@ impl App {
         let session = lane.session()?;
         let agents = self.state.agents.iter();
         agents
-            .filter(|agent| &agent.session_id == session)
+            .filter(|agent| &agent.session_id == session && agent.parent_invocation_id.is_none())
             .max_by_key(|agent| agent.updated)
             .map(|agent| agent.kind.as_str())
     }

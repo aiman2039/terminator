@@ -266,6 +266,12 @@ fn merge_inventory(aggregate: &mut State, (owner, state, error): Inventory) {
     aggregate
         .notifications
         .extend(state.notifications.iter().cloned());
+    aggregate.alert_traces.extend(
+        state
+            .alert_traces
+            .iter()
+            .map(|(id, traces)| (id.clone(), traces.clone())),
+    );
     aggregate
         .terminal_notices
         .extend(state.terminal_notices.iter().cloned());

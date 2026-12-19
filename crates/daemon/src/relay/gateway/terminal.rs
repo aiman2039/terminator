@@ -7,8 +7,8 @@ use terminator_relay_proto::app::{PhoneOp, Response as PhoneResponse, error_code
 use terminator_relay_proto::term::HostsInfo;
 
 use super::{
-    Target, call_target, forget_stream, live_targets, local_target, make_call, remember_stream,
-    target_for_stream, target_from_paths,
+    Target, base_call, call_target, forget_stream, live_targets, local_target, make_call,
+    remember_stream, target_for_stream, target_from_paths,
 };
 use crate::relay::terminal::Caller;
 use crate::server::{Shared, relock};
@@ -64,7 +64,18 @@ fn is_terminal(op: &PhoneOp) -> bool {
             | PhoneOp::ChatOpen { .. }
             | PhoneOp::ChatClose { .. }
             | PhoneOp::ChatSend { .. }
-    )
+    ) || crate::relay::review::is_review(op)
+}
+
+/// A review worker calls this with a deadline; regular terminal requests use
+/// `terminal_op`.
+pub(crate) fn review_op(
+    shared: &Arc<Shared>,
+    caller: Caller<'_>,
+    ctx: (bool, bool, &str, u64),
+    (id, op, deadline_ms): (u64, PhoneOp, u64),
+) -> Option<GatewayReply> {
+    terminal_op_with(shared, caller, ctx, (id, op, deadline_ms))
 }
 
 /// Handles a terminal or chat phone operation. `None` means the operation is
@@ -75,13 +86,69 @@ pub(crate) fn terminal_op(
     ctx: (bool, bool, &str, u64),
     (id, op): (u64, PhoneOp),
 ) -> Option<GatewayReply> {
+    terminal_op_with(shared, caller, ctx, (id, op, 0))
+}
+
+enum ReviewTarget {
+    Owner(Target),
+    /// A live generation did not answer `HasProject`: it is older code.
+    Unsupported,
+    Missing,
+}
+
+fn review_target(shared: &Arc<Shared>, project: &str) -> ReviewTarget {
+    let mut targets = live_targets(shared);
+    targets.sort_by_key(|target| !target.local);
+    let mut older = false;
+    for target in targets {
+        let call = base_call(GatewayOp::HasProject {
+            project: project.to_owned(),
+        });
+        match call_target(shared, &target, call) {
+            Ok(reply) if reply.has_project => return ReviewTarget::Owner(target),
+            Ok(_) => {}
+            Err(_) => older = true,
+        }
+    }
+    if older {
+        ReviewTarget::Unsupported
+    } else {
+        ReviewTarget::Missing
+    }
+}
+
+fn terminal_op_with(
+    shared: &Arc<Shared>,
+    caller: Caller<'_>,
+    ctx: (bool, bool, &str, u64),
+    (id, op, deadline_ms): (u64, PhoneOp, u64),
+) -> Option<GatewayReply> {
     if matches!(op, PhoneOp::HostsInfo) {
         return Some(all_hosts(shared, caller, ctx, id));
     }
     if !is_terminal(&op) {
         return None;
     }
-    let (target, preferred) = if let Some(session) = session_of_op(&op) {
+    let review_project = crate::relay::review::project_id(&op);
+    let route = review_project.map(|project| review_target(shared, project));
+    if matches!(route, Some(ReviewTarget::Unsupported)) {
+        crate::relay::review::record_refusal(shared, caller.device, error_code::UNSUPPORTED);
+        return Some(GatewayReply {
+            response: Some(PhoneResponse::failed(
+                id,
+                error_code::UNSUPPORTED,
+                "Review is not available for this project on an older daemon generation.",
+            )),
+            ..GatewayReply::default()
+        });
+    }
+    let (target, preferred) = if let Some(route) = route {
+        let target = match route {
+            ReviewTarget::Owner(target) => target,
+            ReviewTarget::Unsupported | ReviewTarget::Missing => local_target(shared),
+        };
+        (target, None)
+    } else if let Some(session) = session_of_op(&op) {
         (
             session_target(shared, session).unwrap_or_else(|| local_target(shared)),
             Some(shared.remote_relay.next_stream_id()),
@@ -96,12 +163,15 @@ pub(crate) fn terminal_op(
     } else {
         (local_target(shared), None)
     };
-    let call = make_call(
+    let mut call = make_call(
         caller,
         ctx,
         preferred,
         GatewayOp::Phone { id, op: op.clone() },
     );
+    if review_project.is_some() {
+        call.deadline_ms = deadline_ms;
+    }
     let reply = if let Ok(reply) = call_target(shared, &target, call) {
         reply
     } else {

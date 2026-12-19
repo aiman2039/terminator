@@ -37,6 +37,8 @@ fn agent(session: &str, state: AgentState, updated: u64) -> Agent {
         updated,
         resume: None,
         process: None,
+        parent_invocation_id: None,
+        name: None,
     }
 }
 
@@ -54,6 +56,10 @@ fn notification(id: &str, session: &str, state: AgentState) -> Notification {
         dismissed: false,
         resolved: false,
         snoozed_until: 0,
+        prompt_key: None,
+        turn_id: None,
+        passive: false,
+        uncertain: false,
     }
 }
 
