@@ -25,12 +25,7 @@ const POLL: Duration = Duration::from_millis(500);
 const PROMPTS: &str = "prompts";
 
 /// `command` with the text of `file` as its last argument.
-fn prompt_command(command: &str, file: &Path) -> String {
-    let file = terminator_core::quote(&file.to_string_lossy());
-    format!("{command} \"$(cat {file})\"")
-}
-
-pub(super) use terminator_core::flow::job::headless_claude;
+pub(super) use terminator_core::flow::job::{headless_claude, prompt_command};
 
 /// Wait until run `dir` reaches `until` (`ended`, `done`, `waiting`, `stopped`).
 pub(super) fn wait_run(dir: &Path, until: &str, timeout: Duration) -> Result<Value> {
@@ -318,6 +313,10 @@ mod tests {
     fn prompt_is_the_last_argument_of_the_agent_command() {
         let line = prompt_command("codex", Path::new("/data/it's/plan.txt"));
         assert_eq!(line, r#"codex "$(cat '/data/it'\''s/plan.txt')""#);
+        assert_eq!(
+            prompt_command("opencode", Path::new("/data/plan.txt")),
+            r#"opencode --prompt "$(cat '/data/plan.txt')""#
+        );
     }
 
     #[test]

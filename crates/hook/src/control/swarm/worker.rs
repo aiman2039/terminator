@@ -9,7 +9,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use terminator_core::{
     AgentState, Paths, Project, State,
-    flow::job::headless_claude,
+    flow::job::{headless_claude, prompt_command},
     quote,
     signals::{ProcSignal, signal_group},
     swarm::{BoardConfig, RuntimeInfo, Task, db, prompts, tasks, transitions},
@@ -159,9 +159,9 @@ pub(super) fn launch_lead(ctx: &LaunchCtx<'_>, command: &str) -> Result<String> 
     let prompt = prompts::lead_prompt(&ctx.config.id, &ctx.config.goal, ctx.config.auto_worktree);
     let prompt_file = write_prompt_file(ctx.dir, "lead", &prompt)?;
     let line = format!(
-        "TERMINATOR_SWARM_BOARD={} TERMINATOR_SWARM_ACTOR=lead {command} \"$(cat {})\"",
+        "TERMINATOR_SWARM_BOARD={} TERMINATOR_SWARM_ACTOR=lead {}",
         quote(&ctx.config.id),
-        quote(&prompt_file.to_string_lossy()),
+        prompt_command(command, &prompt_file),
     );
     send_command_and_show(ctx.paths, &session.id, &line)?;
     Ok(session.id)
@@ -249,11 +249,11 @@ fn spawn_terminal_worker(
         ),
     );
     let line = format!(
-        "TERMINATOR_SWARM_BOARD={} TERMINATOR_SWARM_TASK={} TERMINATOR_SWARM_ACTOR={} {base_cmd} \"$(cat {})\"",
+        "TERMINATOR_SWARM_BOARD={} TERMINATOR_SWARM_TASK={} TERMINATOR_SWARM_ACTOR={} {}",
         quote(&ctx.config.id),
         quote(task_key),
         quote(actor),
-        quote(&prompt_file.to_string_lossy()),
+        prompt_command(base_cmd, prompt_file),
     );
     send_command_and_show(ctx.paths, &session.id, &line)?;
     Ok(ActiveWorker {
@@ -283,10 +283,7 @@ fn spawn_headless_job(
     std::fs::create_dir_all(&jobs_dir)?;
     let out_path = jobs_dir.join(format!("{task_key}-{actor}.out"));
     let err_path = jobs_dir.join(format!("{task_key}-{actor}.err"));
-    let line = format!(
-        "{command} \"$(cat {})\"",
-        quote(&prompt_file.to_string_lossy())
-    );
+    let line = prompt_command(command, prompt_file);
     let mut proc = Command::new("sh");
     proc.args(["-c", &line])
         .current_dir(cwd)

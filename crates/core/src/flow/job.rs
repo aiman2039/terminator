@@ -35,6 +35,17 @@ pub fn headless_claude(command: &str, has_prompt: bool) -> Option<String> {
     Some(line)
 }
 
+/// Shell line that runs `command` with the prompt in `file`. OpenCode takes
+/// `--prompt`; its positional argument is a directory.
+pub fn prompt_command(command: &str, file: &Path) -> String {
+    let file = crate::quote(&file.to_string_lossy());
+    if agent_kind(command) == Some("opencode") {
+        format!("{command} --prompt \"$(cat {file})\"")
+    } else {
+        format!("{command} \"$(cat {file})\"")
+    }
+}
+
 /// Display only. Never store the command, its arguments or the prompt.
 pub fn agent_program(command: &str) -> Option<(&'static str, String)> {
     let words = shell_words::split(command).ok()?;
