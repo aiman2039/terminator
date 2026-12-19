@@ -17,7 +17,9 @@ fn vectors_are_stable_and_match_the_file() {
     if std::env::var_os("RELAY_PROTO_WRITE_VECTORS").is_some() || !path().exists() {
         std::fs::write(path(), &first).unwrap();
     }
-    let saved = std::fs::read_to_string(path()).unwrap();
+    let saved = std::fs::read_to_string(path())
+        .unwrap()
+        .replace("\r\n", "\n");
     assert_eq!(
         first, saved,
         "run with RELAY_PROTO_WRITE_VECTORS=1 to refresh"

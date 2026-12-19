@@ -38,11 +38,15 @@ fn proxy_and_command_selection_reads_admin_values() {
     assert!(
         matches!(proxy.unwrap(), Dialer::Proxy { timeout, .. } if timeout == Duration::from_secs(20))
     );
-    let command = env(Some("command"), None, Some("/opt/corp/dialer"), None).unwrap();
+    #[cfg(windows)]
+    const DIALER: &str = "C:/corp/dialer.exe";
+    #[cfg(not(windows))]
+    const DIALER: &str = "/opt/corp/dialer";
+    let command = env(Some("command"), None, Some(DIALER), None).unwrap();
     assert_eq!(
         command,
         Dialer::Command {
-            program: "/opt/corp/dialer".into(),
+            program: DIALER.into(),
             timeout: Duration::from_secs(10),
             managed: false
         }

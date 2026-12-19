@@ -242,7 +242,13 @@ fn run_flow_starts_nothing_for_a_project_marked_not_trusted() {
     assert!(received.try_recv().is_err(), "no terminal for the runner");
     assert!(app.post_create.by_tab.is_empty(), "nothing is typed");
     let launch = app.flows.launched.last().expect("a runner");
-    assert!(launch.program.ends_with("terminator-hook"), "{launch:?}");
+    assert_eq!(
+        std::path::Path::new(&launch.program)
+            .file_stem()
+            .and_then(std::ffi::OsStr::to_str),
+        Some("terminator-hook"),
+        "{launch:?}"
+    );
     assert_eq!(launch.root, project.path());
     assert!(launch.run.starts_with("build-"), "{launch:?}");
     assert_eq!(launch.args.last().map(String::as_str), Some("build"));

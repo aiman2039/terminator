@@ -101,9 +101,9 @@ private struct SwarmBoardRow: View {
             HStack {
                 Text(board.name).font(.headline)
                 Spacer()
-                StatusPill(
+                StatusBadge(
                     text: board.isRunning ? "Running" : "Stopped",
-                    color: board.isRunning ? .green : .secondary
+                    tone: board.isRunning ? .success : .neutral
                 )
             }
             if board.decisionsWaiting > 0 {
@@ -171,9 +171,9 @@ private struct SwarmBoardScreen: View {
                     Section {
                         Text(detail.goal).font(.subheadline)
                         HStack {
-                            StatusPill(
+                            StatusBadge(
                                 text: detail.isRunning ? "Running" : detail.status,
-                                color: detail.isRunning ? .green : .secondary
+                                tone: detail.isRunning ? .success : .neutral
                             )
                             Text("Pool max \(detail.maxWorkers)")
                                 .font(.caption)
@@ -264,7 +264,7 @@ private struct SwarmTaskRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(task.key).font(.headline)
-                StatusPill(text: task.role, color: task.isDecision ? .orange : .blue)
+                StatusBadge(text: task.role, tone: task.isDecision ? .warning : .info)
                 Spacer()
                 Text(task.state).font(.caption).foregroundStyle(.secondary)
             }
@@ -306,8 +306,8 @@ private struct SwarmTaskThreadScreen: View {
                 if let task = thread?.task {
                     Section("Task") {
                         HStack {
-                            StatusPill(text: task.state, color: stateColor(task.state))
-                            StatusPill(text: task.role, color: .blue)
+                            StatusBadge(text: task.state, tone: stateTone(task.state))
+                            StatusBadge(text: task.role, tone: .info)
                             if let wt = task.worktreeName {
                                 Text(wt).font(.caption).foregroundStyle(.secondary)
                             }
@@ -408,13 +408,13 @@ private struct SwarmTaskThreadScreen: View {
         .background(Color(uiColor: .systemBackground))
     }
 
-    private func stateColor(_ state: String) -> Color {
+    private func stateTone(_ state: String) -> Tone {
         switch state {
-        case "done": return .green
-        case "failed": return .red
-        case "blocked": return .orange
-        case "claimed": return .blue
-        default: return .secondary
+        case "done": return .success
+        case "failed": return .danger
+        case "blocked": return .warning
+        case "claimed": return .info
+        default: return .neutral
         }
     }
 

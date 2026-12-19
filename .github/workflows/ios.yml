@@ -3,19 +3,10 @@ name: iOS
 # Builds the iPhone app (ios/) without signing and runs its unit tests on a
 # simulator. Nothing is signed, archived, uploaded or published.
 on:
+  # PRs test the simulator build. Master releases run their own TestFlight
+  # archive in release.yaml, which also saves the RelayCore cache; a push
+  # trigger here would start a second macOS build for every release bump.
   pull_request:
-    paths:
-      - 'ios/**'
-      - 'crates/relay-proto/**'
-      - 'crates/xtask/src/ios_core.rs'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.cargo/config.toml'
-      - 'rust-toolchain.toml'
-      - 'scripts/ios-trust-plugins.sh'
-      - '.github/workflows/ios.yml'
-  push:
-    branches: [master]
     paths:
       - 'ios/**'
       - 'crates/relay-proto/**'
@@ -152,6 +143,15 @@ jobs:
           s3-endpoint: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/master') && secrets.KACHE_ENDPOINT) || secrets.IOS_KACHE_ENDPOINT || '' }}
           s3-access-key-id: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/master') && secrets.R2_ACCESS_KEY_ID) || secrets.IOS_R2_ACCESS_KEY_ID || '' }}
           s3-secret-access-key: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/master') && secrets.R2_SECRET_ACCESS_KEY) || secrets.IOS_R2_SECRET_ACCESS_KEY || '' }}
+      - name: Cache Homebrew downloads
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/Library/Caches/Homebrew/downloads
+            ~/Library/Caches/Homebrew/api
+          key: brew-${{ runner.os }}-xcodegen-${{ hashFiles('ios/project.yml') }}
+          restore-keys: |
+            brew-${{ runner.os }}-xcodegen-
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Restore SwiftPM cache

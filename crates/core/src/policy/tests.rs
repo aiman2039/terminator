@@ -167,9 +167,13 @@ fn dialer_policy_validates_proxy_and_command_forms() {
         "version = 1\n[dialer]\nmode = \"proxy\"\nproxy = \"http://proxy.corp.test:3128\"\ntimeout_seconds = 20\n",
     );
     assert_eq!(proxy.dialer.timeout(), std::time::Duration::from_secs(20));
-    let command = managed(
-        "version = 1\n[dialer]\nmode = \"command\"\ncommand = \"/usr/local/bin/corp-dialer\"\n",
-    );
+    #[cfg(windows)]
+    const DIALER: &str = "C:/Program Files/corp/corp-dialer.exe";
+    #[cfg(not(windows))]
+    const DIALER: &str = "/usr/local/bin/corp-dialer";
+    let command = managed(&format!(
+        "version = 1\n[dialer]\nmode = \"command\"\ncommand = \"{DIALER}\"\n"
+    ));
     assert_eq!(command.dialer.timeout(), std::time::Duration::from_secs(10));
 }
 

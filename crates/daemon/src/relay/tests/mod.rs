@@ -13,7 +13,6 @@ use super::store::{Identity, Store};
 use crate::remote_reply::tests::{Capture, runtime, seed};
 use crate::server::{Shared, relock};
 use fake::{FakeRelay, Phone, handshake};
-use std::path::Path;
 use std::sync::Arc;
 use terminator_core::remote_relay::{Control, Options, Pairing};
 use terminator_core::*;
@@ -43,7 +42,8 @@ fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::at(dir.path().join("data"));
     paths.init().unwrap();
-    let helper = crate::helper::Helper::stage(Path::new("/bin/sh"), &paths.data).unwrap();
+    let helper =
+        crate::helper::Helper::stage(&crate::helper::fixture_source(), &paths.data).unwrap();
     let (store, mut state) = crate::storage::Store::open(&paths).unwrap();
     seed(&mut state, true);
     state.settings.remote_relay = options();

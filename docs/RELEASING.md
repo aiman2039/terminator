@@ -95,8 +95,10 @@ available for a job, kache is skipped and the build uses the cache fallbacks.
 Owner-authored pull requests restore kache read-only: the composite action
 writes `remote_readonly = true` to the kache config, sets
 `KACHE_REMOTE_READONLY=1`, does not write the `BASH_ENV` protected-push
-identity, and the workflow does not run `kache-save`. Only a push to `master`
-writes the iOS cache. The job guard skips automatic `pull_request` runs for PRs
+identity, and the workflow does not run `kache-save`. The iOS workflow runs
+only for pull requests and manual dispatches; the Release workflow's
+`ios-testflight` job builds the master archive and saves the shared RelayCore
+and SwiftPM caches. The job guard skips automatic `pull_request` runs for PRs
 not opened by `github.repository_owner`; forks never receive repository secrets
 even if the workflow guard is edited, so such runs also fall back without
 kache. Manual `workflow_dispatch` runs are accepted only on `master`, so a
@@ -118,9 +120,10 @@ macro; a hit skips the Rust toolchain and Cargo work, and only `master` saves
 it. On a RelayCore cache miss, the fixed Rust toolchain (`~/.rustup/toolchains`)
 is restored from a cache keyed by `rust-toolchain.toml`, so
 rustup does not download Rust 1.97.1 and the iOS targets on every run; only
-`master` saves it. The iOS workflow `push` trigger runs only on `master`; pull
-requests use `pull_request` to avoid duplicate branch runs. It does not cache
-Xcode DerivedData across runs.
+`master` saves it. Pull requests use `pull_request` and the release
+`ios-testflight` job saves the same RelayCore cache key on `master` releases;
+master pushes do not start a duplicate iOS workflow. It does not cache Xcode
+DerivedData across runs.
 
 ## Trigger a release
 

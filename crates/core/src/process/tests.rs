@@ -68,12 +68,27 @@ fn timed_out_command_gets_ctrl_c_to_clean_up_before_the_kill() {
 }
 /// A child that never reads stdin must not wedge the caller in a blocking
 /// write: the timeout clock starts before stdin is touched.
+#[cfg(not(unix))]
+fn sleeper(seconds: u32) -> Command {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let powershell =
+        std::path::PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let mut command = Command::new(powershell);
+    command.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        &format!("Start-Sleep -Seconds {seconds}"),
+    ]);
+    command
+}
+
 #[cfg(windows)]
 #[test]
 fn blocked_stdin_still_times_out() {
     let start = Instant::now();
     let error = run_command(
-        shell("ping -n 30 127.0.0.1 > nul"),
+        sleeper(30),
         CommandOptions {
             timeout: Duration::from_secs(3),
             input: Some(vec![b'x'; 4 * 1024 * 1024]),
@@ -160,7 +175,7 @@ fn timeout_kills_a_sleeping_child() {
     let start = Instant::now();
     assert!(
         run_command(
-            shell("ping -n 10 127.0.0.1 >nul"),
+            sleeper(10),
             CommandOptions {
                 timeout: Duration::from_millis(300),
                 ..Default::default()

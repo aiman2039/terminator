@@ -83,8 +83,16 @@ if [ -n "${ASC_KEY_FILE:-}${ASC_KEY_ID:-}${ASC_ISSUER_ID:-}" ]; then
     )
 fi
 
-# Release RelayCore.xcframework and Swift bindings.
-cargo xtask ios-core
+# Release RelayCore.xcframework and Swift bindings unless the workflow
+# restored them from the same cache key as the iOS CI workflow.
+if [ "${TERMINATOR_SKIP_IOS_CORE:-0}" = 1 ]; then
+    test -d ios/RelayCore.xcframework && test -d ios/RelayCoreGenerated || {
+        echo "TERMINATOR_SKIP_IOS_CORE=1 but RelayCore artifacts are missing." >&2
+        exit 1
+    }
+else
+    cargo xtask ios-core
+fi
 
 DERIVED="${IOS_DERIVED_DATA:-$PWD/ios/DerivedData}"
 SWIFT_PM="${IOS_SWIFT_PM_CACHE:-$DERIVED/SourcePackages}"

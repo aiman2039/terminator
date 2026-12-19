@@ -34,7 +34,8 @@ fn fixture(include_text: bool) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::at(dir.path().join("data"));
     paths.init().unwrap();
-    let helper = crate::helper::Helper::stage(Path::new("/bin/sh"), &paths.data).unwrap();
+    let helper =
+        crate::helper::Helper::stage(&crate::helper::fixture_source(), &paths.data).unwrap();
     let (store, mut state) = crate::storage::Store::open(&paths).unwrap();
     seed(&mut state, include_text);
     let shared = crate::startup::start_shared(crate::startup::StartInput {

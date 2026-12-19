@@ -222,6 +222,21 @@ async fn long_user_commands_keep_the_end_of_a_large_output() {
 }
 
 #[cfg(not(unix))]
+fn sleeper(seconds: u32) -> std::process::Command {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let powershell =
+        std::path::PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let mut command = std::process::Command::new(powershell);
+    command.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        &format!("Start-Sleep -Seconds {seconds}"),
+    ]);
+    command
+}
+
+#[cfg(not(unix))]
 #[tokio::test]
 async fn timeout_reaps_a_sleeping_child() {
     let stop = CancellationToken::new();
@@ -231,7 +246,7 @@ async fn timeout_reaps_a_sleeping_child() {
     assert!(
         processes
             .run(
-                shell("ping -n 10 127.0.0.1 >nul"),
+                sleeper(10),
                 CommandOptions {
                     timeout: Duration::from_millis(200),
                     ..Default::default()

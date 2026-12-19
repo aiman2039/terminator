@@ -216,9 +216,16 @@ fn agent_use_shows_for_a_minute_and_screenshots_are_private_and_pruned() {
         recent_agent_use(dir.path(), now + AGENT_CHIP_SECS + 1),
         None
     );
+    #[cfg(unix)]
     let mut last = PathBuf::new();
     for _ in 0..4 {
-        last = save_screenshot(dir.path(), "emulator-5554", b"png", 2).unwrap();
+        let shot = save_screenshot(dir.path(), "emulator-5554", b"png", 2).unwrap();
+        #[cfg(unix)]
+        {
+            last = shot;
+        }
+        #[cfg(not(unix))]
+        let _ = shot;
     }
     let shots = std::fs::read_dir(dir.path().join("devices/shots"))
         .unwrap()

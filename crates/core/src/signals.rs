@@ -248,9 +248,17 @@ mod tests {
     #[cfg(not(unix))]
     #[test]
     fn kill_ends_a_spawned_process() {
-        // `ping -n` with a large count sleeps in small increments.
-        let mut child = std::process::Command::new("cmd")
-            .args(["/c", "ping -n 30 127.0.0.1 >nul"])
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        let powershell =
+            std::path::PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let mut child = std::process::Command::new(powershell)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Sleep -Seconds 30",
+            ])
+            .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
         let pid = child.id();

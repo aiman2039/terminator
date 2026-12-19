@@ -111,13 +111,20 @@ runs:
         # on the other's lock), then `xtask package` finds the release build
         # fresh. Keep these flags equal to `cargo build` in xtask package,
         # including the dictation feature, or package rebuilds the app.
+        target_dir="${CARGO_TARGET_DIR:-target}"
+        xtask_dir="$target_dir/xtask"
         cargo build --locked --release --timings \
           --features terminator/dictation \
           -p terminator -p terminator-daemon -p terminator-hook &
         release=$!
-        cargo build --locked --package xtask --target-dir target/xtask
+        # Keep the xtask target beside CARGO_TARGET_DIR: on Windows both are
+        # on the ReFS Dev Drive, so kache hits can use zero-copy reflinks
+        # instead of copying across volumes.
+        cargo build --locked --package xtask --target-dir "$xtask_dir"
         wait "$release"
-        target/xtask/debug/xtask package --output "$RUNNER_TEMP/terminator-package"
+        xtask="$xtask_dir/debug/xtask"
+        [ -x "$xtask" ] || xtask="$xtask.exe"
+        "$xtask" package --output "$RUNNER_TEMP/terminator-package"
         echo "Release build ($TARGET): $((SECONDS - start)) s. Compile and link detail: cargo-timings-$TARGET artifact." >> "$GITHUB_STEP_SUMMARY"
     - name: Archive and inspect package
       shell: bash
@@ -174,9 +181,10 @@ runs:
       if: inputs.target == 'aarch64-apple-darwin'
       shell: bash
       run: |
-        test -x target/xtask/debug/xtask
+        xtask_dir="${CARGO_TARGET_DIR:-target}/xtask/debug"
+        test -x "$xtask_dir/xtask"
         # A tar preserves executable permissions across artifact upload/download.
-        tar -czf "$RUNNER_TEMP/terminator-assembly-tools.tar.gz" -C target/xtask/debug xtask
+        tar -czf "$RUNNER_TEMP/terminator-assembly-tools.tar.gz" -C "$xtask_dir" xtask
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       if: inputs.target == 'aarch64-apple-darwin'
       with:

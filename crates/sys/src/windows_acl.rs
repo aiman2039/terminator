@@ -273,7 +273,11 @@ mod tests {
             body.extend(std::iter::repeat_n(0u8, usize::from(prefix_guids)));
         }
         body.extend_from_slice(&sid_bytes());
-        let size = u16::try_from(body.len() + 4).unwrap();
+        let size = body
+            .len()
+            .checked_add(4)
+            .and_then(|size| u16::try_from(size).ok())
+            .unwrap();
         let mut ace = vec![ace_type, 0];
         ace.extend_from_slice(&size.to_le_bytes());
         ace.extend_from_slice(&body);

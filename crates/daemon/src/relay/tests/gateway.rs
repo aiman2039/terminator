@@ -5,7 +5,6 @@ use crate::relay::ops::{self, Host, SharedHost};
 use crate::relay::socket;
 use crate::remote_reply::tests::{Capture, runtime, seed};
 use crate::server::{Shared, relock};
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -41,7 +40,8 @@ fn build_shared(
     };
     paths.init().unwrap();
     terminator_core::atomic_write(&paths.auth(), auth.as_bytes()).unwrap();
-    let helper = crate::helper::Helper::stage(Path::new("/bin/sh"), &paths.data).unwrap();
+    let helper =
+        crate::helper::Helper::stage(&crate::helper::fixture_source(), &paths.data).unwrap();
     let (mut store, mut state) = crate::storage::Store::open(&paths).unwrap();
     state.generation = generation.to_owned();
     store.bind_owner(generation.to_owned());

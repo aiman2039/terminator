@@ -11,6 +11,21 @@ use terminator_core::{exe_name, executable_available};
 
 const PREFIX: &str = ".daemon-helper-";
 
+/// Existing executable used only to stage a private helper copy in tests.
+#[cfg(test)]
+pub(crate) fn fixture_source() -> PathBuf {
+    #[cfg(unix)]
+    {
+        PathBuf::from("/bin/sh")
+    }
+    #[cfg(not(unix))]
+    {
+        std::env::var_os("COMSPEC")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe"))
+    }
+}
+
 pub struct Helper {
     pub executable: PathBuf,
     _directory: tempfile::TempDir,
