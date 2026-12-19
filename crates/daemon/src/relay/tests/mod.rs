@@ -461,6 +461,34 @@ fn a_paired_iphone_lists_replies_dismisses_gets_pushes_and_revoke_kicks_it() {
     let (seq, alert) = push::open(target, &pushed.payload).unwrap();
     assert_eq!((seq, alert.notice.as_str(), alert.body), (1, "n2", None));
 
+    // A notice dismissed by desktop focus before the next poll still pushes.
+    f.shared
+        .remote_relay
+        .queue_push_notice(terminator_relay_proto::app::NoticeItem {
+            id: "dismissed-early".into(),
+            agent: "claude".into(),
+            project: "demo".into(),
+            state: "waiting_input".into(),
+            created_ms: 0,
+            text: Some("private question".into()),
+            permission: None,
+            session: None,
+        });
+    let tick = ctx(&f, &host, 30_000);
+    engine.tick(&tick);
+    relay.pump(&mut engine, &tick);
+    let pushed = relay.pushes.last().expect("queued notice push");
+    let target = PushTarget {
+        key: &push_key,
+        room_id: relay.room(),
+        device_id: &device,
+    };
+    let (seq, alert) = push::open(target, &pushed.payload).unwrap();
+    assert_eq!(
+        (seq, alert.notice.as_str(), alert.body),
+        (2, "dismissed-early", None)
+    );
+
     let answer = phone.ask(
         &mut relay,
         (&mut engine, &c),
