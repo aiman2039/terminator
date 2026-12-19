@@ -36,6 +36,7 @@ pub(super) struct Rig {
 /// A paired phone with `scope`; the computer switch is `terminal`.
 pub(super) fn rig(scope: Scope, terminal: bool) -> Rig {
     let f = fixture();
+    relock(&f.shared.state).settings.remote_relay.terminal = terminal;
     let host = SharedHost(Arc::clone(&f.shared));
     let identity = f.shared.remote_relay.identity().unwrap();
     let mut engine = Engine::new(Arc::clone(&identity));

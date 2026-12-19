@@ -13,6 +13,7 @@ mod engine;
 pub(crate) mod gate;
 pub(crate) mod gateway;
 mod ops;
+mod review;
 mod socket;
 mod store;
 mod stream;
@@ -52,6 +53,10 @@ pub(crate) enum Command {
     Stop {
         device: Option<String>,
     },
+    /// Cancels one device's review jobs in every live generation.
+    CancelReviewDevice {
+        device: String,
+    },
     /// An audit line from IPC; only the worker writes the log.
     Note(terminator_core::remote_relay::AuditEntry),
 }
@@ -87,6 +92,8 @@ pub(crate) struct Service {
     /// The generation that owns each phone stream (its catalog generation
     /// id, or `local` without a catalog).
     pub(crate) stream_owners: Mutex<HashMap<u32, String>>,
+    /// Blocking read-only review work (`remote-review-v1`).
+    pub(crate) review: review::worker::Worker,
     /// Notices raised by hooks, queued for an immediate push even when the
     /// desktop dismisses the notice before the next poll.
     push_notices: Mutex<VecDeque<terminator_relay_proto::app::NoticeItem>>,
@@ -107,6 +114,7 @@ impl Service {
             hub: Mutex::new(terminal::Hub::default()),
             next_stream: AtomicU32::new(u32::from_le_bytes(keys::random_bytes::<4>()) | 1),
             stream_owners: Mutex::new(HashMap::new()),
+            review: review::worker::Worker::new(),
             push_notices: Mutex::new(VecDeque::new()),
         }
     }
@@ -190,11 +198,15 @@ impl Service {
             Control::Revoke { id } => {
                 let removed = relock(&self.store).revoke(&id)?;
                 ensure!(removed, "No paired iPhone with this ID");
+                self.review.cancel_device(&id);
                 self.queue(Command::Note(audit::entry(&id, "revoke", "", "")));
+                self.queue(Command::CancelReviewDevice { device: id });
             }
             Control::SetScope { id, scope } => {
                 relock(&self.store).set_scope(&id, scope)?;
+                self.review.cancel_device(&id);
                 self.queue(Command::Note(audit::entry(&id, "scope", "", scope.wire())));
+                self.queue(Command::CancelReviewDevice { device: id });
             }
             Control::StopRemote { device } => self.queue(Command::Stop { device }),
         }

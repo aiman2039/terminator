@@ -485,6 +485,7 @@ fn push_notice_item(state: &State, id: &str) -> Option<terminator_relay_proto::a
         id: notice.id.clone(),
         agent,
         project,
+        project_id: None,
         state: state_name,
         created_ms: notice.created.saturating_mul(1000),
         text: Some(crate::remote_reply::api::clean_text(&notice.summary)),

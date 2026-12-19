@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// `terminator://pair?r=RELAY_URL&room=ROOM_ID&s=B64(S)&fp=B64(SHA-256(daemon_pub))`.
-struct PairingLink: Equatable {
+struct PairingLink: Equatable, Hashable {
     enum Failure: Error, Equatable {
         case notPairingLink
         case missing(String)
