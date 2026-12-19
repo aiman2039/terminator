@@ -47,6 +47,14 @@ final class HostClient: ObservableObject, Identifiable {
     @Published private(set) var sessionsByProject: [String: [SessionInfo]] = [:]
     /// A `hosts_info` request is in flight; old data stays visible.
     @Published var isLoadingHosts = false
+    /// The one in-flight `hosts_info` task shared by concurrent callers.
+    var hostsLoadTask: Task<HostsInfo, Error>?
+    /// Incremented when managed policy hides review; views clear cached data.
+    @Published private(set) var reviewPolicyEpoch = 0
+    /// Local Full control expired by managed policy; streams become view only.
+    @Published var controlExpired = false
+    var controlStartedAt: Date?
+    var controlExpiryTask: Task<Void, Never>?
     /// The relay refused with `rate_limited` while streams were open.
     @Published var relayOutdated = false
     /// A session made by `term_create`, to open next.
@@ -56,6 +64,8 @@ final class HostClient: ObservableObject, Identifiable {
     /// A `term_create` request waits for its `term_created` event.
     @Published var createPending = false
     var createRequest: Int?
+    /// Ask agent text for the next chat composer (never sent automatically).
+    @Published var pendingComposerDraft: String?
 
     nonisolated let id: String
     private let engine: RelayEngine
@@ -107,7 +117,7 @@ final class HostClient: ObservableObject, Identifiable {
     }
 
     /// Waits briefly for the connection loop to come online (notification tap).
-    func waitUntilOnline(timeout: Duration = .seconds(15)) async -> Bool {
+    func waitUntilOnline(timeout: Duration = .seconds(5)) async -> Bool {
         if status == .online { return true }
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
@@ -194,11 +204,17 @@ final class HostClient: ObservableObject, Identifiable {
         guard PairingLink.roomMatches(pairing.roomId, fingerprint: pairing.daemonFingerprint) else {
             throw RelayEngineError.wrongDaemon
         }
+        if let problem = ManagedPolicy.load().relayProblem(pairing.relayURL) {
+            throw PolicyError.refused(problem)
+        }
+        // Make the Noise session before Face ID, so a missing protocol core
+        // fails without a Face ID prompt.
+        let noise = try engine.makeSession(roomId: pairing.roomId, daemonFingerprint: pairing.daemonFingerprint)
         let key = try await unlock.key(blob: pairing.keyBlob, reason: "Connect to \(name)")
         let channel = SecureChannel(
             socketURL: pairing.socketURL,
             roomId: pairing.roomId,
-            session: try engine.makeSession(roomId: pairing.roomId, daemonFingerprint: pairing.daemonFingerprint)
+            session: noise
         )
         let hash = try await withTaskCancellationHandler {
             try await channel.open(role: .device, signer: key, pairing: nil) { [weak self] in
@@ -319,10 +335,62 @@ final class HostClient: ObservableObject, Identifiable {
         status = value
     }
 
-    private func setNotices(_ items: [Notice], capabilities: [String]?) {
-        notices = items
+    func setNotices(
+        _ items: [Notice], capabilities: [String]?, policy: ManagedPolicy = ManagedPolicy.load()
+    ) {
+        notices = items.map {
+            Self.sanitizedNotice(
+                $0, allowingText: policy.allowsNoticeText, allowingTerminal: policy.allowsTerminal
+            )
+        }
         self.capabilities = Set(capabilities ?? [])
         hasLoadedNotices = true
+    }
+
+    /// Test hook: sets connection status without opening a connection.
+    func setStatusForTesting(_ value: LinkStatus) {
+        setStatus(value)
+    }
+
+    /// Test hook: replaces the notice list and capabilities without a socket.
+    func setNoticesForTesting(_ items: [Notice], capabilities: [String]? = nil) {
+        setNotices(items, capabilities: capabilities)
+    }
+
+    /// Removes notice text, session ids and project ids already loaded in
+    /// memory when managed policy turns them off.
+    func clearNoticeAccessIfPolicyDenies(
+        allowingTerminal terminalAllow: Bool? = nil,
+        allowingText textAllow: Bool? = nil
+    ) {
+        let policy = ManagedPolicy.load()
+        let allowTerminal = terminalAllow ?? policy.allowsTerminal
+        let allowText = textAllow ?? policy.allowsNoticeText
+        let stripped = notices.map {
+            Self.sanitizedNotice($0, allowingText: allowText, allowingTerminal: allowTerminal)
+        }
+        if stripped != notices { notices = stripped }
+    }
+
+    /// Lets extensions invalidate cached review screens after a policy change.
+    func noteReviewPolicyDenied() {
+        reviewPolicyEpoch &+= 1
+    }
+
+    private static func sanitizedNotice(
+        _ item: Notice, allowingText: Bool, allowingTerminal: Bool
+    ) -> Notice {
+        let keepText = allowingText || item.text == nil
+        let keepTerminal = allowingTerminal || (item.session == nil && item.projectId == nil)
+        guard keepText && keepTerminal else {
+            return Notice(
+                id: item.id, agent: item.agent, project: item.project, state: item.state,
+                createdMs: item.createdMs, text: allowingText ? item.text : nil,
+                permission: item.permission, session: allowingTerminal ? item.session : nil,
+                projectId: allowingTerminal ? item.projectId : nil
+            )
+        }
+        return item
     }
 
     // MARK: Operations
@@ -392,21 +460,27 @@ final class HostClient: ObservableObject, Identifiable {
 
     /// Removes the notice at once; restores it at its old index on error.
     func dismiss(_ notice: Notice) async throws {
-        try await removeOptimistically(notice) { .dismiss(notice: notice.id) }
+        try await removeOptimistically(notice) { [self] in
+            _ = try await call(.dismiss(notice: notice.id))
+        }
     }
 
     /// Removes the notice at once; restores it at its old index on error.
     func snooze(_ notice: Notice, minutes: Int = 15) async throws {
-        try await removeOptimistically(notice) { .snooze(notice: notice.id, minutes: minutes) }
+        try await removeOptimistically(notice) { [self] in
+            _ = try await call(.snooze(notice: notice.id, minutes: minutes))
+        }
     }
 
-    private func removeOptimistically(_ notice: Notice, request: () -> AppRequest) async throws {
+    /// Removes the notice at once; restores it at its old index on error.
+    /// The send closure lets tests drive success and failure without a socket.
+    func removeOptimistically(_ notice: Notice, send: () async throws -> Void) async throws {
         let originalIndex = notices.firstIndex { $0.id == notice.id }
         if originalIndex != nil {
             notices = NoticeList.removing(notice.id, from: notices)
         }
         do {
-            _ = try await call(request())
+            try await send()
         } catch {
             if let originalIndex {
                 notices = NoticeList.restoring(notice, at: originalIndex, to: notices)
@@ -451,6 +525,7 @@ final class HostClient: ObservableObject, Identifiable {
         createRequest = nil
         createdSession = nil
         createdError = nil
+        pendingComposerDraft = nil
         store.forget(pairing.roomId)
         notices = []
     }

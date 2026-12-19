@@ -23,7 +23,11 @@ final class NotificationService: UNNotificationServiceExtension {
     }
 
     /// The APNs body `r` (room id) picks the computer's push key and `seq` record.
-    static func decrypted(_ content: UNNotificationContent, store: PushSecretsStore = PushSecretsStore()) -> UNNotificationContent? {
+    static func decrypted(
+        _ content: UNNotificationContent,
+        store: PushSecretsStore = PushSecretsStore(),
+        policyStore: ManagedPolicyStore = ManagedPolicyStore()
+    ) -> UNNotificationContent? {
         guard let encoded = content.userInfo["c"] as? String,
               let payload = Base64URL.decode(encoded),
               let room = PushRouting.roomId(userInfo: content.userInfo, known: store.rooms())
@@ -48,8 +52,12 @@ final class NotificationService: UNNotificationServiceExtension {
               let out = content.mutableCopy() as? UNMutableNotificationContent
         else { return nil }
         out.title = opened.alert.title
-        // No body without the notice-text opt-in: keep the generic "New notice".
-        if let body = opened.alert.body { out.body = body }
+        // No body without the notice-text opt-in and managed policy allow.
+        // Managed policy is also enforced here in the extension process.
+        if ManagedPolicyStore.noticeTextAllowed(store: policyStore),
+           let body = opened.alert.body {
+            out.body = body
+        }
         if let notice = opened.alert.notice { out.userInfo["notice"] = notice }
         out.userInfo["r"] = room
         return out

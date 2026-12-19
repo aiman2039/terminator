@@ -73,4 +73,65 @@ struct DiffParserTests {
         #expect(files[0].removed == 1)
         #expect(files[0].added == 0)
     }
+
+    @Test func removedAndAddedLinesThatLookLikeHeadersStayContent() {
+        let files = DiffParser.parse("""
+        diff --git a/x.txt b/x.txt
+        --- a/x.txt
+        +++ b/x.txt
+        @@ -1,3 +1,3 @@
+         keep
+        --- old
+        +++ new
+         tail
+        """)
+        #expect(files.count == 1)
+        #expect(files[0].path == "x.txt")
+        let content = files[0].lines.filter {
+            $0.kind == .remove || $0.kind == .add || $0.kind == .context
+        }
+        #expect(content.map(\.kind) == [.context, .remove, .add, .context])
+        #expect(content.map(\.text) == ["keep", "-- old", "++ new", "tail"])
+        #expect(content.map(\.oldLine) == [1, 2, nil, 3])
+        #expect(content.map(\.newLine) == [1, nil, 2, 3])
+        #expect(files[0].added == 1)
+        #expect(files[0].removed == 1)
+    }
+
+    @Test func hunkCountsDecideWhenHeaderLookingLinesAreContent() {
+        let files = DiffParser.parse("""
+        @@ -1,2 +1,2 @@
+        --- removed
+        +++ added
+        """, fallbackPath: "notes.txt")
+        #expect(files.count == 1)
+        #expect(files[0].path == "notes.txt")
+        let content = files[0].lines.filter { $0.kind == .add || $0.kind == .remove }
+        #expect(content.map(\.kind) == [.remove, .add])
+        #expect(content.map(\.text) == ["-- removed", "++ added"])
+    }
+
+    @Test func plainMultiFileUnifiedDiffSplitsFiles() {
+        let files = DiffParser.parse("""
+        --- a/one.txt
+        +++ b/one.txt
+        @@ -1 +1 @@
+        -old one
+        +new one
+        --- a/two.txt
+        +++ b/two.txt
+        @@ -1,2 +1,2 @@
+         keep
+        -old two
+        +new two
+        """)
+        #expect(files.map(\.path) == ["one.txt", "two.txt"])
+        #expect(files[0].added == 1)
+        #expect(files[0].removed == 1)
+        #expect(files[0].lines.filter { $0.kind == .remove || $0.kind == .add }.map(\.text) == ["old one", "new one"])
+        #expect(files[1].added == 1)
+        #expect(files[1].removed == 1)
+        #expect(files[1].lines.filter { $0.kind == .context }.map(\.text) == ["keep"])
+        #expect(files[1].lines.filter { $0.kind == .remove || $0.kind == .add }.map(\.text) == ["old two", "new two"])
+    }
 }

@@ -85,10 +85,11 @@ impl Client {
         if matches!(request, Request::Snapshot) {
             return self.snapshot(None).await;
         }
-        if matches!(
+        let broadcast = matches!(
             request,
             Request::Heartbeat { .. } | Request::ClearHistory { session: None }
-        ) {
+        ) || matches!(&request, Request::Focus { session } if session.is_empty());
+        if broadcast {
             return self.broadcast(request).await;
         }
         let (request, mut resolved) = self.route_archived(request).await?;

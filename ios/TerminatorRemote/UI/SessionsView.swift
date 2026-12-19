@@ -1,15 +1,24 @@
 import SwiftUI
 import UIKit
 
+/// A pushed project screen, optionally with a tab, file and line.
+struct ProjectRoute: Hashable {
+    let projectId: String
+    let tab: AppTab?
+    let path: String?
+    let line: Int?
+}
+
 /// The Projects tab: a computer switcher, then that computer's projects.
 struct ProjectsView: View {
     @EnvironmentObject private var hosts: HostsModel
+    @State private var path: [ProjectRoute] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
                 if let host = hosts.host(hosts.selected) ?? hosts.hosts.first {
-                    ProjectHostScreen(host: host).id(host.id)
+                    ProjectHostScreen(host: host, path: $path).id(host.id)
                 } else {
                     EmptyStateView(
                         icon: "desktopcomputer",
@@ -20,6 +29,23 @@ struct ProjectsView: View {
                     .background(Theme.groupedBackground)
                 }
             }
+            .navigationDestination(for: ProjectRoute.self) { route in
+                if let host = hosts.host(hosts.selected) ?? hosts.hosts.first,
+                   let info = host.hostsInfo,
+                   let project = info.projects.first(where: { $0.id == route.projectId }) {
+                    ProjectScreen(
+                        host: host,
+                        project: project,
+                        initialTab: route.tab ?? .sessions,
+                        initialPath: route.path,
+                        initialLine: route.line
+                    )
+                } else {
+                    Text("This project is not on the computer.")
+                        .foregroundStyle(.secondary)
+                        .padding()
+                }
+            }
         }
     }
 }
@@ -27,12 +53,13 @@ struct ProjectsView: View {
 /// Observes one host so a block or host change rebuilds only this tab.
 private struct ProjectHostScreen: View {
     @ObservedObject var host: HostClient
+    @Binding var path: [ProjectRoute]
 
     var body: some View {
         if let block = host.pairing.blocked {
             BlockedView(host: host, block: block)
         } else {
-            ProjectListView(host: host)
+            ProjectListView(host: host, path: $path)
         }
     }
 }
@@ -40,12 +67,15 @@ private struct ProjectHostScreen: View {
 /// Projects of one computer, from `hosts_info`.
 private struct ProjectListView: View {
     @ObservedObject var host: HostClient
+    @Binding var path: [ProjectRoute]
     @EnvironmentObject private var hosts: HostsModel
+    @EnvironmentObject private var links: LinkCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var pinned: Set<String> = []
     @State private var error: String?
     @State private var showSettings = false
+    @State private var opened: OpenedScreen?
 
     private var pins: ProjectPins { ProjectPins(host: host.id) }
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -72,13 +102,16 @@ private struct ProjectListView: View {
                 }
             }
             if !host.terminalAccess {
+                let managedOff = !ManagedPolicy.load().allowsTerminal
                 Section {
                     Card {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Terminal access is off")
+                            Text(managedOff ? "Terminal access is managed" : "Terminal access is off")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(Theme.textPrimary)
-                            Text("Turn on Settings → Notifications → iPhone app → Allow terminal access on the computer, and give this iPhone View or Full control.")
+                            Text(managedOff
+                                ? "Your organization turned off terminal access on this iPhone."
+                                : "Turn on Settings → Notifications → iPhone app → Allow terminal access on the computer, and give this iPhone View or Full control.")
                                 .font(.footnote)
                                 .foregroundStyle(Theme.textSecondary)
                         }
@@ -103,8 +136,34 @@ private struct ProjectListView: View {
                     }
                 }
                 let visible = visibleProjects(info)
+                let waiting = waitingSessions(info)
                 let pinnedProjects = visible.filter { pinned.contains($0.id) }
                 let otherProjects = visible.filter { !pinned.contains($0.id) }
+                if !waiting.isEmpty {
+                    Section {
+                        ForEach(waiting) { item in
+                            Button {
+                                opened = OpenedScreen(session: item.session, control: host.canControl)
+                            } label: {
+                                SessionCard(session: item.session, projectName: item.project.name)
+                            }
+                            .buttonStyle(PressableButtonStyle())
+                            .contextMenu {
+                                Button {
+                                    UIPasteboard.general.string = item.session.label
+                                    Announce.say("Session label copied.")
+                                } label: {
+                                    Label("Copy label", systemImage: "doc.on.doc")
+                                }
+                            }
+                            .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                        }
+                    } header: {
+                        SectionHeader(title: "Needs input", count: waiting.count)
+                    }
+                }
                 if !pinnedProjects.isEmpty {
                     Section {
                         ForEach(pinnedProjects) { project in
@@ -205,6 +264,8 @@ private struct ProjectListView: View {
         .task { pinned = pins.all() }
         .task(id: host.status) { if host.status == .online { await load() } }
         .task(id: host.terminalAccess) { if host.status == .online { await load() } }
+        .task(id: hosts.pendingLinkRoute) { await handlePendingRoute() }
+        .onChange(of: host.hostsInfo) { _, _ in takePendingRoute() }
         .toolbar {
             if hosts.hosts.count > 1 {
                 ToolbarItem(placement: .principal) {
@@ -244,6 +305,18 @@ private struct ProjectListView: View {
         .sheet(isPresented: $showSettings) {
             SettingsView()
                 .environmentObject(hosts)
+                .environmentObject(links)
+        }
+        .fullScreenCover(item: $opened) { screen in
+            SessionScreen(host: host, opened: screen)
+        }
+    }
+
+    private func waitingSessions(_ info: HostsInfo) -> [WaitingSessionItem] {
+        visibleProjects(info).flatMap { project in
+            host.liveSessions(project: project.id)
+                .filter { SessionStatePresentation.isWaiting($0) }
+                .map { WaitingSessionItem(project: project, session: $0) }
         }
     }
 
@@ -279,12 +352,10 @@ private struct ProjectListView: View {
     private func projectRow(_ project: ProjectInfo, info: HostsInfo) -> some View {
         let sessions = host.liveSessions(project: project.id)
         HStack(spacing: 4) {
-            NavigationLink {
-                ProjectScreen(host: host, project: project)
-            } label: {
+            NavigationLink(value: ProjectRoute(projectId: project.id, tab: nil, path: nil, line: nil)) {
                 ProjectCard(project: project, sessions: sessions)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             .contextMenu {
                 Button {
                     togglePin(project)
@@ -305,7 +376,7 @@ private struct ProjectListView: View {
                     .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             .accessibilityLabel(pinned.contains(project.id) ? "Unpin \(project.name)" : "Pin \(project.name)")
             .accessibilityAddTraits(pinned.contains(project.id) ? .isSelected : [])
         }
@@ -358,6 +429,45 @@ private struct ProjectListView: View {
             self.error = RemoteError.describe(error)
         }
     }
+
+    /// A `terminator://project` or `file` link switches host, then pushes.
+    private func handlePendingRoute() async {
+        guard let route = hosts.pendingLinkRoute,
+              case .project = route.destination
+        else { return }
+        if host.terminalAccess && host.hostsInfo == nil {
+            do {
+                try await host.loadHosts()
+            } catch {
+                hosts.pendingLinkRoute = nil
+                hosts.routeError = RemoteError.describe(error)
+                return
+            }
+        }
+        takePendingRoute()
+    }
+
+    private func takePendingRoute() {
+        guard let route = hosts.pendingLinkRoute,
+              case let .project(id, tab, filePath, line) = route.destination
+        else { return }
+        guard route.room == nil || route.room == host.id else { return }
+        guard let info = host.hostsInfo else { return }
+        guard info.projects.contains(where: { $0.id == id }) else {
+            hosts.pendingLinkRoute = nil
+            hosts.routeError = "This project is not on the computer."
+            return
+        }
+        hosts.pendingLinkRoute = nil
+        path = [ProjectRoute(projectId: id, tab: tab, path: filePath, line: line)]
+    }
+}
+
+/// One waiting session shown at the root of the Projects tab.
+private struct WaitingSessionItem: Identifiable {
+    let project: ProjectInfo
+    let session: SessionInfo
+    var id: String { session.id }
 }
 
 /// One project card on the Projects tab.
@@ -366,33 +476,27 @@ private struct ProjectCard: View {
     let sessions: [SessionInfo]
 
     private var waiting: Int {
-        sessions.filter { session in
-            guard let state = session.agentState else { return false }
-            return state.contains("waiting")
-        }.count
+        sessions.filter(SessionStatePresentation.isWaiting).count
     }
 
     private var active: Int { max(0, sessions.count - waiting) }
 
     var body: some View {
-        HStack(spacing: 11) {
+        HStack(alignment: .top, spacing: 11) {
             ProjectIcon(name: project.name)
             VStack(alignment: .leading, spacing: 4) {
                 Text(project.name)
                     .font(.headline)
                     .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
+                    .lineLimit(2)
                 Text(sessions.isEmpty ? "No open terminals" : "\(sessions.count) open terminal\(sessions.count == 1 ? "" : "s")")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(2)
                 if !sessions.isEmpty {
-                    HStack(spacing: 6) {
-                        if waiting > 0 {
-                            StatusBadge(text: "\(waiting) needs input", icon: "hand.raised.fill", tone: .warning)
-                        }
-                        if active > 0 {
-                            StatusBadge(text: "\(active) active", icon: "play.fill", tone: .success)
-                        }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) { badges }
+                        VStack(alignment: .leading, spacing: 4) { badges }
                     }
                 }
             }
@@ -412,6 +516,15 @@ private struct ProjectCard: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(projectAccessibilityLabel)
         .accessibilityHint("Opens the project and its open terminals.")
+    }
+
+    @ViewBuilder private var badges: some View {
+        if waiting > 0 {
+            StatusBadge(text: "\(waiting) needs input", icon: "hand.raised.fill", tone: .warning)
+        }
+        if active > 0 {
+            StatusBadge(text: "\(active) active", icon: "play.fill", tone: .success)
+        }
     }
 
     private var projectAccessibilityLabel: String {
@@ -487,31 +600,136 @@ private struct ProjectIcon: View {
     }
 }
 
-/// All open terminals of one project, plus the New Terminal action.
+private struct InitialFileTarget: Identifiable, Hashable {
+    let id = UUID()
+    let path: String
+    let line: Int?
+}
+
+/// All open terminals of one project, plus the New Terminal action, and the
+/// review Changes and Files tabs when the computer supports `remote-review-v1`.
 private struct ProjectScreen: View {
     @ObservedObject var host: HostClient
     let project: ProjectInfo
+    @State private var tab: AppTab
+    @State private var initialFile: InitialFileTarget?
     @State private var opened: OpenedScreen?
     @State private var createError: String?
     @State private var loadError: String?
     @State private var showErrorDismissed = false
 
+    init(
+        host: HostClient,
+        project: ProjectInfo,
+        initialTab: AppTab = .sessions,
+        initialPath: String? = nil,
+        initialLine: Int? = nil
+    ) {
+        self.host = host
+        self.project = project
+        _tab = State(initialValue: initialTab)
+        _initialFile = State(initialValue: initialPath.flatMap { path in
+            host.canReview ? InitialFileTarget(path: path, line: initialLine) : nil
+        })
+    }
+
     /// The button stays busy until `term_created` arrives or the request fails.
     private var creating: Bool { host.createPending }
 
     private var info: HostsInfo? { host.hostsInfo }
-    private var canControl: Bool { info?.canControl == true }
+    private var canControl: Bool { host.canControl }
     private var sessions: [SessionInfo] {
         host.liveSessions(project: project.id)
     }
     private var needsInput: [SessionInfo] {
-        sessions.filter { $0.agentState?.contains("waiting") == true }
+        sessions.filter(SessionStatePresentation.isWaiting)
     }
     private var otherSessions: [SessionInfo] {
-        sessions.filter { $0.agentState?.contains("waiting") != true }
+        sessions.filter { !SessionStatePresentation.isWaiting($0) }
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            if host.reviewCapability {
+                Picker("Project view", selection: $tab) {
+                    Text("Sessions").tag(AppTab.sessions)
+                    Text("Changes").tag(AppTab.changes)
+                    Text("Files").tag(AppTab.files)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, Theme.Spacing.large)
+                .padding(.vertical, 8)
+                .background(Theme.groupedBackground)
+            }
+            switch tab {
+            case .sessions:
+                sessionsContent
+            case .changes:
+                ScrollView {
+                    ReviewChangesView(host: host, project: project)
+                        .padding(.horizontal, Theme.Spacing.large)
+                        .padding(.vertical, 10)
+                }
+                .background(Theme.groupedBackground)
+            case .files:
+                ScrollView {
+                    ReviewFilesView(host: host, project: project)
+                        .padding(.horizontal, Theme.Spacing.large)
+                        .padding(.vertical, 10)
+                }
+                .background(Theme.groupedBackground)
+            }
+        }
+        .background(Theme.groupedBackground)
+        .navigationTitle(project.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .task { openCreated() }
+        .task(id: host.status) {
+            if host.status == .online { await load() }
+            openCreated()
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                StatusBadge(
+                    text: canControl ? "Full control" : "View only",
+                    icon: canControl ? "lock.open.fill" : "eye",
+                    tone: canControl ? .success : .neutral
+                )
+            }
+        }
+        .fullScreenCover(item: $opened) { screen in
+            SessionScreen(host: host, opened: screen)
+        }
+        .navigationDestination(item: $initialFile) { target in
+            if host.canReview {
+                ReviewFileScreen(
+                    host: host,
+                    project: project,
+                    path: target.path,
+                    line: target.line,
+                    initialMode: .file
+                )
+            } else {
+                ReviewAccessCard(host: host).padding()
+            }
+        }
+        .onChange(of: host.createdSession) { _, _ in openCreated() }
+        .onChange(of: host.hostsInfo) { _, _ in openCreated() }
+        .onChange(of: host.canReview) { _, allowed in
+            if !allowed {
+                initialFile = nil
+                opened = nil
+            }
+        }
+        .onChange(of: host.reviewPolicyEpoch) { _, _ in
+            if !host.canReview {
+                initialFile = nil
+                opened = nil
+            }
+        }
+    }
+
+    private var sessionsContent: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
                 if host.status != .online && host.status != .idle {
@@ -521,8 +739,11 @@ private struct ProjectScreen: View {
                     InlineBanner(text: RemoteError.updateRelayText, icon: "arrow.up.circle.fill", tone: .warning)
                 }
                 if !host.terminalAccess {
+                    let managedOff = !ManagedPolicy.load().allowsTerminal
                     InlineBanner(
-                        text: "Terminal access is off. Turn it on in Terminator on the computer.",
+                        text: managedOff
+                            ? "Terminal access is disabled by your organization."
+                            : "Terminal access is off. Turn on Settings → Notifications → iPhone app → Allow terminal access on the computer, and give this iPhone View or Full control.",
                         icon: "lock.fill",
                         tone: .neutral
                     )
@@ -623,29 +844,7 @@ private struct ProjectScreen: View {
             .padding(.horizontal, Theme.Spacing.large)
             .padding(.vertical, 10)
         }
-        .background(Theme.groupedBackground)
-        .navigationTitle(project.name)
-        .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
-        .task { openCreated() }
-        .task(id: host.status) {
-            if host.status == .online { await load() }
-            openCreated()
-        }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                StatusBadge(
-                    text: canControl ? "Full control" : "View only",
-                    icon: canControl ? "lock.open.fill" : "eye",
-                    tone: canControl ? .success : .neutral
-                )
-            }
-        }
-        .fullScreenCover(item: $opened) { screen in
-            SessionScreen(host: host, opened: screen)
-        }
-        .onChange(of: host.createdSession) { _, _ in openCreated() }
-        .onChange(of: host.hostsInfo) { _, _ in openCreated() }
     }
 
     @ViewBuilder
@@ -653,7 +852,7 @@ private struct ProjectScreen: View {
         Button { open(session) } label: {
             SessionCard(session: session)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
         .contextMenu {
             Button { open(session) } label: { Label("Open", systemImage: "arrow.up.right.square") }
             Button {
@@ -704,9 +903,10 @@ private struct ProjectScreen: View {
     }
 }
 
-/// One session card in the project screen.
+/// One session card in the project screen and in the Projects root.
 private struct SessionCard: View {
     let session: SessionInfo
+    var projectName: String? = nil
 
     private var kindIcon: String {
         session.kind == "agent" ? "sparkles" : session.kind == "editor" ? "doc.text" : "terminal"
@@ -723,58 +923,46 @@ private struct SessionCard: View {
         return session.kind == "editor" ? "Editor" : "Shell"
     }
 
-    private var waiting: Bool {
-        session.agentState?.contains("waiting") == true
+    private var badge: SessionBadge {
+        SessionStatePresentation.badge(for: session)
     }
 
-    private var stateText: String {
-        if session.agentState != nil {
-            return NoticeStateText.text(session.agentState ?? "")
+    private var badgeTone: Tone {
+        switch badge.tone {
+        case .success: return .success
+        case .warning: return .warning
+        case .danger: return .danger
+        case .info: return .info
+        case .neutral: return .neutral
         }
-        return "Live"
+    }
+
+    private var detailsText: String {
+        var parts = [kindLabel]
+        if let projectName, !projectName.isEmpty { parts.append(projectName) }
+        if session.desktopAttached { parts.append("On desktop") }
+        if let controller = session.controller { parts.append("Phone: \(controller)") }
+        return parts.joined(separator: " · ")
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(kindTone.background)
-                .frame(width: 34, height: 34)
-                .overlay(
-                    Image(systemName: kindIcon)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(kindTone.foreground)
-                )
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(session.label)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
-                HStack(spacing: 4) {
-                    Text(kindLabel)
-                    if session.desktopAttached {
-                        Text("·")
-                        Text("On desktop")
-                    }
-                    if let controller = session.controller {
-                        Text("·")
-                        Text("Phone: \(controller)")
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(Theme.textSecondary)
-                .lineLimit(1)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 10) {
+                icon
+                details
+                Spacer(minLength: 4)
+                statusBadge
+                chevron
             }
-            Spacer(minLength: 4)
-            StatusBadge(
-                text: session.viewOnly ? "View only" : stateText,
-                icon: session.viewOnly ? "eye" : (waiting ? "hand.raised.fill" : "play.fill"),
-                tone: session.viewOnly ? .neutral : (waiting ? .warning : .success)
-            )
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Theme.textTertiary)
-                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 10) {
+                    icon
+                    details
+                    Spacer(minLength: 4)
+                    chevron
+                }
+                statusBadge
+            }
         }
         .padding(11)
         .frame(minHeight: Theme.tapTarget)
@@ -788,14 +976,48 @@ private struct SessionCard: View {
         .accessibilityHint("Opens the session. Face ID is required.")
     }
 
+    private var icon: some View {
+        RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .fill(kindTone.background)
+            .frame(width: 34, height: 34)
+            .overlay(
+                Image(systemName: kindIcon)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(kindTone.foreground)
+            )
+            .accessibilityHidden(true)
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(session.label)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(2)
+            Text(detailsText)
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var statusBadge: some View {
+        StatusBadge(text: badge.text, icon: badge.icon, tone: badgeTone)
+    }
+
+    private var chevron: some View {
+        Image(systemName: "chevron.right")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Theme.textTertiary)
+            .accessibilityHidden(true)
+    }
+
     private var accessibilityText: String {
         var parts = [session.label, kindLabel]
-        if session.viewOnly {
-            parts.append("View only")
-        } else if waiting {
-            parts.append("Needs input")
-        } else if session.agentState != nil {
-            parts.append(stateText)
+        if let projectName, !projectName.isEmpty { parts.append(projectName) }
+        if session.viewOnly || session.agentState != nil {
+            parts.append(badge.text)
         }
         if session.desktopAttached { parts.append("Attached to desktop") }
         if let controller = session.controller { parts.append("Controlled by \(controller)") }
@@ -803,10 +1025,4 @@ private struct SessionCard: View {
     }
 }
 
-/// What the full-screen session view opens.
-struct OpenedScreen: Identifiable {
-    let session: SessionInfo
-    let control: Bool
 
-    var id: String { session.id }
-}

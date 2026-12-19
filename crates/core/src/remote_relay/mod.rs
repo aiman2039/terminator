@@ -66,7 +66,7 @@ pub fn dev_loopback() -> bool {
 }
 
 /// `ws://127.0.0.1:PORT[/PATH]` with a valid port: the debug loopback form.
-fn loopback_problem(url: &str) -> Option<&'static str> {
+pub(crate) fn loopback_problem(url: &str) -> Option<&'static str> {
     if url.len() > MAX_URL {
         return Some("Relay URL is too long");
     }
@@ -104,6 +104,11 @@ fn host_blocked(host: &url::Host<&str>) -> bool {
         url::Host::Ipv4(v4) => blocked_resolved_ip(std::net::IpAddr::V4(*v4)),
         url::Host::Ipv6(v6) => blocked_resolved_ip(std::net::IpAddr::V6(*v6)),
     }
+}
+
+/// True only for the exact debug loopback form (no env check here).
+pub(crate) fn valid_loopback_url(url: &str) -> bool {
+    url.starts_with(DEV_LOOPBACK_PREFIX) && loopback_problem(url).is_none()
 }
 
 impl Options {
@@ -249,6 +254,9 @@ pub struct Device {
     pub online: bool,
     #[serde(default)]
     pub scope: Scope,
+    /// Unix seconds when Full control drops to View, when policy sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_expires: Option<u64>,
 }
 
 #[cfg(test)]

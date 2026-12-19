@@ -24,11 +24,32 @@ extension Pairing: Identifiable {
     }
 }
 
+enum RootTab: Hashable {
+    case inbox
+    case projects
+}
+
+enum FileRouteFailure: Error, Equatable {
+    case missingProject
+    case unknownProject
+}
+
+/// A session opened from outside (deep link or Ask agent).
+struct PresentedSession: Identifiable {
+    let id = UUID()
+    let host: HostClient
+    let screen: OpenedScreen
+}
+
 /// All paired computers, the pairing flow and the unified inbox.
 @MainActor
 final class HostsModel: ObservableObject {
     static let shared = HostsModel()
-    static let goneNoticeMessage = "Notice is gone."
+    nonisolated static let goneNoticeMessage = "Notice is gone."
+    /// Neutral fallback for a notification tap that does not identify a live
+    /// notice (for example when the extension did not add the notice id).
+    nonisolated static let fallbackNoticeMessage = "Open Inbox to find this notice."
+    nonisolated static let notificationTapTimeout: Duration = .seconds(5)
 
     @Published private(set) var hosts: [HostClient] = []
     @Published private(set) var pairingProgress: PairingProgress?
@@ -36,6 +57,15 @@ final class HostsModel: ObservableObject {
     @Published var openedLink: PairingLink?
     /// The computer the Terminals tab shows.
     @Published var selected: String?
+    /// The app could not publish its managed policy to the shared keychain;
+    /// notice text stays off in the notification extension.
+    @Published private(set) var policySyncFailed = false
+    @Published var selectedTab: RootTab = .inbox
+    /// A deep link waiting for its screen to push it.
+    @Published var pendingLinkRoute: AppRoute?
+    /// A link or missing route error shown as its own screen.
+    @Published var routeError: String?
+    @Published var presentedSession: PresentedSession?
 
     /// Cached derived lists, rebuilt only when notices or capabilities change.
     @Published private(set) var inbox: [InboxItem] = []
@@ -47,8 +77,10 @@ final class HostsModel: ObservableObject {
 
     /// A notification tap or deep request to open one notice in the Inbox.
     @Published var pendingRoute: NoticeRoute?
-    /// Shown as a banner on the Inbox after a tap whose notice is gone.
+    /// Shown as a banner on the Inbox after a tap that could not open a notice.
     @Published var inboxNotice: String?
+    /// True while a notification tap waits for the computer and refreshes notices.
+    @Published private(set) var resolvingNotificationTap = false
 
     private let engine: RelayEngine
     private let store: HostStore
@@ -56,13 +88,65 @@ final class HostsModel: ObservableObject {
     private var watchers: [AnyCancellable] = []
     private var snapshots: [String: NoticeHostSnapshot] = [:]
     private var pushToken: String?
+    private var lastPolicy: ManagedPolicy?
+    private var lastPublishAt: Date?
+    private var policyTask: Task<Void, Never>?
+    /// Refresh while foreground well before the extension freshness limit.
+    static let snapshotRefreshEvery: TimeInterval = ManagedPolicyStore.snapshotMaxAge / 2
 
     init(engine: RelayEngine = RelayCoreAdapter(), store: HostStore = HostStore()) {
         self.engine = engine
         self.store = store
+        let policy = ManagedPolicy.load()
+        lastPolicy = policy
+        policySyncFailed = !ManagedPolicyStore().publish(policy)
+        lastPublishAt = Date()
         for pairing in store.loadAll() { add(pairing) }
         selected = hosts.first?.id
         rebuildInbox()
+    }
+
+    /// Publishes the snapshot only when policy changed or the extension
+    /// snapshot is near expiry, then updates streams and notice text when
+    /// policy changed. Unchanged periodic checks do no keychain write.
+    func syncPolicy() {
+        let policy = ManagedPolicy.load()
+        let changed = policy != lastPolicy
+        if changed { lastPolicy = policy }
+        let due = lastPublishAt.map { Date().timeIntervalSince($0) >= Self.snapshotRefreshEvery } ?? true
+        if changed || due {
+            policySyncFailed = !ManagedPolicyStore().publish(policy)
+            lastPublishAt = Date()
+        }
+        if changed {
+            hosts.forEach { $0.policyDidChange(policy: policy) }
+        }
+    }
+
+    /// UserDefaults notifications call this: unrelated keys are ignored.
+    func policyDefaultsChanged() {
+        guard ManagedPolicy.load() != lastPolicy else { return }
+        syncPolicy()
+    }
+
+    /// Watches for policy changes while the app stays foreground: periodic
+    /// checks; UserDefaults change notifications and scene activation also
+    /// call `syncPolicy()`.
+    func startPolicyObservation() {
+        syncPolicy()
+        policyTask?.cancel()
+        policyTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                guard !Task.isCancelled else { return }
+                self?.syncPolicy()
+            }
+        }
+    }
+
+    func stopPolicyObservation() {
+        policyTask?.cancel()
+        policyTask = nil
     }
 
     func host(_ id: String?) -> HostClient? {
@@ -113,19 +197,32 @@ final class HostsModel: ObservableObject {
     }
 
     /// A notification tap: route by host and notice id only. Never reads the
-    /// alert title or body. A missing host or notice opens the Inbox with the
-    /// gone message. Face ID still gates every open and answer.
-    func handleNotificationTap(userInfo: [AnyHashable: Any]) async {
+    /// alert title or body. A tap without a notice id (for example when the
+    /// extension did not decrypt it) or a missing notice opens the Inbox with
+    /// a neutral message. Face ID still gates every open and answer.
+    func handleNotificationTap(
+        userInfo: [AnyHashable: Any],
+        timeout: Duration = HostsModel.notificationTapTimeout
+    ) async {
+        resolvingNotificationTap = true
+        defer { resolvingNotificationTap = false }
+        inboxNotice = nil
         let tap = NoticeTap(userInfo: userInfo)
         if let tap, let target = host(tap.hostId), target.pairing.blocked == nil {
             if target.status != .online {
                 target.connect()
-                _ = await target.waitUntilOnline()
+                _ = await target.waitUntilOnline(timeout: timeout)
             }
-            await target.refresh()
+            if target.status == .online {
+                await target.refresh()
+            }
         }
         guard let tap else {
-            showInboxNotice(Self.goneNoticeMessage)
+            showInboxNotice(Self.fallbackNoticeMessage)
+            return
+        }
+        if let target = host(tap.hostId), target.pairing.blocked == nil, target.status != .online {
+            showInboxNotice("Connect to the computer to open the notice.")
             return
         }
         switch openNotice(hostId: tap.hostId, noticeId: tap.noticeId) {
@@ -133,11 +230,7 @@ final class HostsModel: ObservableObject {
             inboxNotice = nil
             pendingRoute = NoticeRoute(hostId: tap.hostId, noticeId: tap.noticeId)
         case .gone:
-            if let target = host(tap.hostId), target.status != .online, target.pairing.blocked == nil {
-                showInboxNotice("Connect to the computer to open the notice.")
-            } else {
-                showInboxNotice(Self.goneNoticeMessage)
-            }
+            showInboxNotice(Self.fallbackNoticeMessage)
         }
     }
 
@@ -154,6 +247,136 @@ final class HostsModel: ObservableObject {
         snapshots[client.id] = client.noticeSnapshot
         rewatch()
         rebuildInbox()
+    }
+
+    /// Routes one `terminator://` link or pressed notification.
+    func route(_ route: AppRoute) {
+        if case let .pair(link) = route.destination {
+            // A pairing link waits in PairView for an explicit tap; it never
+            // starts pairing or creates a key on open.
+            openedLink = link
+            selectedTab = .inbox
+            return
+        }
+        guard let host = hostForRoute(route.room) else {
+            routeError = route.room == nil
+                ? "Pair a computer before you open this link."
+                : "This link is for a computer that is not paired with this iPhone."
+            return
+        }
+        selected = host.id
+        switch route.destination {
+        case .pair:
+            break
+        case let .session(id):
+            selectedTab = .projects
+            Task { await openSession(host: host, sessionID: id) }
+        case let .notice(id):
+            selectedTab = .inbox
+            inboxNotice = nil
+            pendingRoute = NoticeRoute(hostId: host.id, noticeId: id)
+        case let .project(id, tab, path, line):
+            selectedTab = .projects
+            pendingLinkRoute = AppRoute(
+                room: route.room,
+                destination: .project(id: id, tab: tab, path: path, line: line)
+            )
+        case let .file(project, path, line, column):
+            selectedTab = .projects
+            switch Self.fileRoute(
+                room: route.room,
+                project: project,
+                path: path,
+                line: line,
+                column: column,
+                projects: host.hostsInfo?.projects
+            ) {
+            case let .success(resolved):
+                pendingLinkRoute = resolved
+            case .failure(.missingProject):
+                routeError = "This file link needs a project. Open the project in Review first."
+            case .failure(.unknownProject):
+                routeError = "This project is not on the computer."
+            }
+        }
+    }
+
+    /// Resolves a `terminator://file` link to a project route. When the
+    /// link omits `project`, it is valid only if the computer has one
+    /// usable project. A column is never treated as a line number.
+    nonisolated static func fileRoute(
+        room: String?,
+        project: String?,
+        path: String,
+        line: Int?,
+        column: Int?,
+        projects: [ProjectInfo]?
+    ) -> Result<AppRoute, FileRouteFailure> {
+        let resolved: String
+        if let project {
+            if let projects, !projects.contains(where: { $0.id == project }) {
+                return .failure(.unknownProject)
+            }
+            resolved = project
+        } else {
+            let usable = (projects ?? []).filter { !$0.missing }
+            guard usable.count == 1, let only = usable.first else {
+                return .failure(.missingProject)
+            }
+            resolved = only.id
+        }
+        _ = column
+        return .success(AppRoute(
+            room: room,
+            destination: .project(id: resolved, tab: .files, path: path, line: line)
+        ))
+    }
+
+    /// A notification tap routes by room and notice, after a refresh.
+    func openNotification(room: String?, notice: String?) {
+        guard let notice, !notice.isEmpty else { return }
+        route(AppRoute(room: room, destination: .notice(notice)))
+    }
+
+    private func hostForRoute(_ room: String?) -> HostClient? {
+        if let room {
+            return host(room)
+        }
+        if hosts.count == 1 { return hosts.first }
+        return host(selected) ?? hosts.first
+    }
+
+    private func openSession(host: HostClient, sessionID: String) async {
+        if host.terminalAccess && host.hostsInfo == nil {
+            try? await host.loadHosts()
+        }
+        guard let info = host.hostsInfo,
+              let session = info.sessions.first(where: { $0.id == sessionID })
+        else {
+            routeError = "This session is not open on the computer."
+            return
+        }
+        presentedSession = PresentedSession(
+            host: host,
+            screen: OpenedScreen(session: session, control: info.canControl)
+        )
+    }
+
+    /// Ask agent pre-fills a live chat composer; it never sends.
+    /// Returns false when there is no controlled chat session to open.
+    @discardableResult
+    func askAgent(host: HostClient, projectID: String, prompt: String) -> Bool {
+        guard let info = host.hostsInfo, info.canControl,
+              let session = info.sessions.first(where: {
+                  $0.project == projectID && $0.kind == "agent" && $0.chat && $0.live
+              })
+        else { return false }
+        host.pendingComposerDraft = prompt
+        presentedSession = PresentedSession(
+            host: host,
+            screen: OpenedScreen(session: session, control: true)
+        )
+        return true
     }
 
     /// A change in any computer redraws the views; notice changes rebuild the
@@ -198,6 +421,10 @@ final class HostsModel: ObservableObject {
 
     func startPairing(_ link: PairingLink, deviceName: String) {
         pairTask?.cancel()
+        if let problem = ManagedPolicy.load().relayProblem(link.relayURL) {
+            pairingProgress = .failed(problem)
+            return
+        }
         pairingProgress = .connecting
         pairTask = Task { await pair(link, deviceName: deviceName) }
     }

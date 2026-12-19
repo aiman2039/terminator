@@ -23,15 +23,15 @@ final class SessionLoader: ObservableObject {
     }
 
     var canControl: Bool {
-        control && host.hostsInfo?.canControl == true
+        control && host.canControl
     }
 
     var fullControl: Bool {
         canControl && !session.viewOnly
     }
 
-    func ensureChat() {
-        guard chatTracker.needsLoad(hasModel: chat != nil) else { return }
+    func ensureChat(force: Bool = false) {
+        guard chatTracker.needsLoad(hasModel: chat != nil, force: force) else { return }
         let generation = chatTracker.begin()
         chatTask?.cancel()
         chatTask = Task { @MainActor [weak self] in
@@ -55,10 +55,11 @@ final class SessionLoader: ObservableObject {
         }
     }
 
-    func ensureTerminal(take: Bool = false) {
-        // Reuse a load that is already in flight; only Take control reopens a ready pane.
+    func ensureTerminal(take: Bool = false, force: Bool = false) {
+        // Reuse a load that is already in flight. Only an explicit Try again or
+        // Take control (force) starts another Face ID prompt.
         if terminalTracker.isLoading { return }
-        guard terminalTracker.needsLoad(hasModel: terminal != nil, force: take) else { return }
+        guard terminalTracker.needsLoad(hasModel: terminal != nil, force: take || force) else { return }
         let generation = terminalTracker.begin()
         terminalTask?.cancel()
         terminalTask = Task { @MainActor [weak self] in
@@ -89,11 +90,11 @@ final class SessionLoader: ObservableObject {
     }
 
     func retryChat() {
-        ensureChat()
+        ensureChat(force: true)
     }
 
     func retryTerminal(take: Bool = false) {
-        ensureTerminal(take: take)
+        ensureTerminal(take: take, force: true)
     }
 
     func close() {
@@ -193,7 +194,7 @@ struct SessionScreen: View {
                 }
             }
             .toolbarBackground(paneBackground, for: .navigationBar)
-            .toolbarColorScheme(terminalPane ? .dark : .light, for: .navigationBar)
+            .toolbarColorScheme(terminalPane ? .dark : systemScheme, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
         }
         .task(id: pane) {
@@ -289,6 +290,7 @@ struct SessionScreen: View {
                     canTakeControl: loader.fullControl,
                     takeControl: { loader.retryTerminal(take: true) }
                 )
+                .id(terminal.id)
             }
         } else if case let .failed(message) = loader.terminalTracker.phase {
             let busy = message == TermErrorText.text("busy") && loader.fullControl

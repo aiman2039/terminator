@@ -2,6 +2,23 @@
 use std::time::Duration;
 
 use super::Request;
+use crate::remote_relay::GatewayOp;
+use terminator_relay_proto::app::PhoneOp;
+
+fn is_review_op(op: &PhoneOp) -> bool {
+    matches!(
+        op,
+        PhoneOp::ReviewSummary { .. }
+            | PhoneOp::ReviewChanges { .. }
+            | PhoneOp::ReviewDiff { .. }
+            | PhoneOp::ReviewTree { .. }
+            | PhoneOp::ReviewSearch { .. }
+            | PhoneOp::ReviewPreview { .. }
+            | PhoneOp::ReviewHistory { .. }
+            | PhoneOp::ReviewBlame { .. }
+            | PhoneOp::ReviewCommit { .. }
+    )
+}
 
 impl Request {
     /// How long a client waits for this request's response. Requests whose
@@ -31,6 +48,14 @@ impl Request {
             | Self::LocalHistoryTurn { .. } => 30,
             // Writing the OS keychain can wait on a macOS permission prompt.
             Self::VncProfileSave { .. } | Self::VncForgetCredential { .. } => 120,
+            // A review runs up to 8 s on its owner; the owner waits for its
+            // worker (up to 10 s), so the IPC call must outlast both.
+            Self::RelayGateway(call)
+                if call.deadline_ms > 0
+                    || matches!(&call.op, GatewayOp::Phone { op, .. } if is_review_op(op)) =>
+            {
+                15
+            }
             _ => 3,
         })
     }

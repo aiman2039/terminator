@@ -35,6 +35,7 @@ impl App {
     // sarah-allow(large_function): one struct literal naming every App field's initial value, a pure data table
     pub(crate) fn with_context(ctx: &egui::Context, paths: Paths) -> Self {
         appearance::install(ctx);
+        let _ = terminator_core::policy::EffectivePolicy::refresh();
         let loaded = UiPreferences::load(&paths.data);
         let preferences_writable = loaded.is_ok();
         let preference_error = loaded

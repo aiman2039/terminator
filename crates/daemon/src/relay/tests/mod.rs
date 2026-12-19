@@ -3,6 +3,7 @@ mod control;
 mod fake;
 mod gateway;
 mod permission;
+mod review;
 mod terminal;
 
 use super::engine::{Ctx, Engine};
@@ -142,6 +143,125 @@ fn device_changes_raise_the_list_version_and_survive_a_reload() {
     }
     std::fs::write(dir.path().join("relay-devices.json"), b"{damaged").unwrap();
     assert!(Store::load(dir.path()).list().devices.is_empty());
+}
+
+#[test]
+fn policy_blocks_terminal_for_terminal_relay_disable_and_policy_error() {
+    let policy = |text: &str| terminator_core::policy::Policy::parse(text).unwrap();
+    assert!(super::policy_blocks_terminal_value(
+        &policy("version = 1\ndisable_terminal = true\n"),
+        false
+    ));
+    assert!(super::policy_blocks_terminal_value(
+        &policy("version = 1\n[relay]\ndisabled = true\n"),
+        false
+    ));
+    assert!(super::policy_blocks_terminal_value(
+        &terminator_core::policy::Policy::default(),
+        true
+    ));
+    assert!(!super::policy_blocks_terminal_value(
+        &terminator_core::policy::Policy::default(),
+        false
+    ));
+}
+
+#[test]
+fn policy_changes_reconcile_existing_full_control_expiry() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::load(dir.path());
+    let phone = LocalSigner::generate();
+    let id = store
+        .add(
+            DeviceEntry::new(&phone.public_key_bytes(), "iPhone").unwrap(),
+            5,
+            &[4; 32],
+        )
+        .unwrap();
+    store
+        .set_scope(&id, terminator_core::remote_relay::Scope::Control)
+        .unwrap();
+    let at = 1_000;
+    assert!(store.reconcile_policy(at, 30).unwrap());
+    assert_eq!(
+        store.find(&id).unwrap().scope_expires,
+        Some(at.saturating_add(30 * 60))
+    );
+    assert!(store.reconcile_policy(at + 10, 10).unwrap());
+    assert_eq!(
+        store.find(&id).unwrap().scope_expires,
+        Some(at + 10 + 10 * 60),
+        "shorter policy clamps existing expiry"
+    );
+    assert!(store.reconcile_policy(at + 11, 0).unwrap());
+    assert_eq!(store.find(&id).unwrap().scope_expires, None);
+    store.reconcile_policy(at + 12, 5).unwrap();
+    assert!(store.reconcile_policy(at + 12 + 5 * 60 + 1, 5).unwrap());
+    assert_eq!(
+        store.find(&id).unwrap().scope,
+        terminator_core::remote_relay::Scope::View
+    );
+    let reloaded = Store::load(dir.path());
+    assert_eq!(
+        reloaded.find(&id).unwrap().scope,
+        terminator_core::remote_relay::Scope::View
+    );
+}
+
+#[test]
+fn service_sync_policy_clamps_existing_control() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = crate::relay::Service::new(dir.path());
+    let phone = LocalSigner::generate();
+    let id = relock(&service.store)
+        .add(
+            DeviceEntry::new(&phone.public_key_bytes(), "iPhone").unwrap(),
+            5,
+            &[5; 32],
+        )
+        .unwrap();
+    relock(&service.store)
+        .set_scope(&id, terminator_core::remote_relay::Scope::Control)
+        .unwrap();
+    let policy =
+        terminator_core::policy::Policy::parse("version = 1\nterminal_control_minutes = 20\n")
+            .unwrap();
+    let effective = terminator_core::policy::EffectivePolicy {
+        policy,
+        source: None,
+        error: None,
+    };
+    service.sync_policy(&effective);
+    assert!(
+        relock(&service.store)
+            .find(&id)
+            .unwrap()
+            .scope_expires
+            .is_some()
+    );
+}
+
+#[test]
+fn expired_full_control_drops_to_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::load(dir.path());
+    let phone = LocalSigner::generate();
+    let id = store
+        .add(
+            DeviceEntry::new(&phone.public_key_bytes(), "iPhone").unwrap(),
+            5,
+            &[3; 32],
+        )
+        .unwrap();
+    store
+        .set_scope_until(&id, terminator_core::remote_relay::Scope::Control, Some(0))
+        .unwrap();
+    assert_eq!(store.scope(&id), terminator_core::remote_relay::Scope::View);
+    assert_eq!(
+        store.views(&[]).first().unwrap().scope,
+        terminator_core::remote_relay::Scope::View
+    );
+    assert!(store.views(&[]).first().unwrap().scope_expires.is_none());
 }
 
 #[test]
@@ -507,6 +627,7 @@ fn a_paired_iphone_lists_replies_dismisses_gets_pushes_and_revoke_kicks_it() {
             id: "dismissed-early".into(),
             agent: "claude".into(),
             project: "demo".into(),
+            project_id: None,
             state: "waiting_input".into(),
             created_ms: 0,
             text: Some("private question".into()),

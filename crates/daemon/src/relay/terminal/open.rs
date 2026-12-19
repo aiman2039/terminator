@@ -2,6 +2,7 @@
 //! device signature over the Noise session hash and a growing counter.
 use std::sync::Arc;
 use terminator_core::SessionKind;
+use terminator_core::remote_relay::Scope;
 use terminator_relay_proto::app::{DaemonMessage, Response, error_code};
 use terminator_relay_proto::keys::{self, unb64};
 use terminator_relay_proto::term::binary::flags;
@@ -295,6 +296,9 @@ impl Hub {
         caller: Caller<'_>,
         (id, stream, token, last_off): (u64, u32, &str, u64),
     ) -> Response {
+        if let Err(response) = self.check_resume_allowed(env, caller, (id, stream)) {
+            return response;
+        }
         let Some(found_ref) = self.streams.get(&stream) else {
             self.audit(env, caller.device, ("refused", "", "resume"));
             return Response::error(id, error_code::NOT_FOUND);
@@ -302,24 +306,12 @@ impl Hub {
         let matches = found_ref.device == caller.device
             && crate::relay::codes_match(&found_ref.resume, token);
         let parked = found_ref.parked_ms.is_some();
-        let control = matches!(&found_ref.body, Body::Term(term) if term.mode == Mode::Control);
         let expired = found_ref
             .parked_ms
             .is_some_and(|at| env.now_ms.saturating_sub(at) >= PARK_MS);
         if !matches || !parked || expired {
             self.audit(env, caller.device, ("refused", "", "resume"));
             return Response::error(id, error_code::NOT_FOUND);
-        }
-        if control
-            && allowed(
-                env,
-                caller.device,
-                terminator_core::remote_relay::Scope::Control,
-            )
-            .is_err()
-        {
-            self.audit(env, caller.device, ("refused", "", "resume"));
-            return Response::error(id, term_code::FORBIDDEN);
         }
         let device_budget = self.resumes.entry(caller.device.to_owned()).or_default();
         let device_times = {
@@ -393,6 +385,43 @@ impl Hub {
         let mut response = Response::ok(id);
         response.opened = Some(Box::new(opened));
         response
+    }
+
+    /// Re-checks scope and managed policy for a resumed stream. A control
+    /// stream needs Full control even when the resume request asks for View.
+    fn check_resume_allowed(
+        &mut self,
+        env: &Env<'_>,
+        caller: Caller<'_>,
+        (id, stream): (u64, u32),
+    ) -> Result<(), Response> {
+        if !self.streams.contains_key(&stream) {
+            return Ok(());
+        }
+        let need = match self.streams.get(&stream) {
+            Some(s) if matches!(&s.body, Body::Term(t) if t.mode == Mode::Control) => {
+                Scope::Control
+            }
+            _ => Scope::View,
+        };
+        let Err(code) = allowed(env, caller.device, need) else {
+            return Ok(());
+        };
+        let reason = if code == term_code::FORBIDDEN {
+            end_reason::SCOPE
+        } else {
+            end_reason::REVOKED
+        };
+        self.end(env, stream, reason);
+        self.audit(env, caller.device, ("refused", "", code));
+        Err(Response::error(
+            id,
+            if code == error_code::NOT_FOUND {
+                code
+            } else {
+                term_code::FORBIDDEN
+            },
+        ))
     }
 
     /// Drops waiting output and sends a fresh snapshot. Rate limited per

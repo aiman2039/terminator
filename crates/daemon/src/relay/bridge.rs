@@ -19,15 +19,21 @@ pub(crate) fn handle(shared: &Arc<Shared>, call: GatewayCall) -> anyhow::Result<
         terminal,
         room,
         now_ms,
+        deadline_ms,
         preferred_stream,
         op,
     } = call;
+    let effective = terminator_core::policy::EffectivePolicy::load();
+    let include_text = include_text && !effective.policy.disable_notice_text;
+    let terminal =
+        terminal && !effective.policy.disable_terminal && !effective.policy.relay.disabled;
     let env = Env {
         shared,
         service,
         enabled: terminal,
         room: &room,
         now_ms,
+        deadline_ms,
     };
     let caller = Caller {
         peer: device.peer,
@@ -44,41 +50,113 @@ pub(crate) fn handle(shared: &Arc<Shared>, call: GatewayCall) -> anyhow::Result<
         preferred_stream,
     };
     let mut reply = GatewayReply::default();
+    dispatch(&ctx, op, &mut reply);
+    Ok(reply)
+}
+
+fn dispatch(ctx: &BridgeCtx<'_>, op: GatewayOp, reply: &mut GatewayReply) {
+    let shared = ctx.shared;
+    let service = ctx.service;
     match op {
-        GatewayOp::Phone { id, op } => ctx.phone(id, op, &mut reply),
+        GatewayOp::Phone { id, op } => {
+            if crate::relay::review::is_review(&op) {
+                reply.response = Some(
+                    if shared
+                        .relay_owner
+                        .load(std::sync::atomic::Ordering::Acquire)
+                    {
+                        super::terminal::review_handle(&ctx.env, ctx.caller, (id, op))
+                    } else {
+                        cross_generation_review(ctx, id, op)
+                    },
+                );
+            } else {
+                ctx.phone(id, op, reply);
+            }
+        }
+        GatewayOp::ReviewCancel { peer, h, request } => {
+            service.review.cancel(peer, &h, request);
+        }
+        GatewayOp::ReviewCancelAll => {
+            service.review.cancel_all();
+        }
+        GatewayOp::ReviewCancelDevice { device } => {
+            service.review.cancel_device(&device);
+        }
+        GatewayOp::HasProject { project } => {
+            let state = relock(&shared.state);
+            reply.has_project = state.projects.iter().any(|p| p.id == project)
+                || state.remote_projects.iter().any(|p| p.id == project);
+        }
+        other => dispatch_hub(ctx, other, reply),
+    }
+}
+
+fn dispatch_hub(ctx: &BridgeCtx<'_>, op: GatewayOp, reply: &mut GatewayReply) {
+    let mut hub = relock(&ctx.service.hub);
+    match op {
         GatewayOp::Input { plain } => {
-            let mut hub = relock(&service.hub);
             hub.input(&ctx.env, ctx.caller, &plain);
-            ctx.record(&mut hub, &mut reply);
+            ctx.record(&mut hub, reply);
         }
         GatewayOp::Tick => {
-            let mut hub = relock(&service.hub);
             hub.tick(&ctx.env);
-            ctx.record(&mut hub, &mut reply);
+            ctx.record(&mut hub, reply);
         }
         GatewayOp::Stop { device } => {
-            let mut hub = relock(&service.hub);
             hub.stop(&ctx.env, device.as_deref());
-            ctx.record(&mut hub, &mut reply);
+            ctx.record(&mut hub, reply);
         }
         GatewayOp::PeerGone { peer } => {
-            let mut hub = relock(&service.hub);
             hub.peer_gone(ctx.env.shared, peer, ctx.env.now_ms);
-            ctx.record(&mut hub, &mut reply);
+            ctx.record(&mut hub, reply);
         }
         GatewayOp::AllGone => {
-            let mut hub = relock(&service.hub);
             hub.all_gone(ctx.env.shared, ctx.env.now_ms);
             hub.publish(&ctx.env);
-            ctx.record(&mut hub, &mut reply);
+            ctx.record(&mut hub, reply);
         }
         GatewayOp::HasStream { stream } => {
-            let mut hub = relock(&service.hub);
             reply.has_stream = hub.has_stream(stream);
-            ctx.record(&mut hub, &mut reply);
+            ctx.record(&mut hub, reply);
         }
+        _ => {}
     }
-    Ok(reply)
+}
+
+/// A draining generation runs review work on its own worker and waits for
+/// the answer, so a cancel frame can reach that worker.
+fn cross_generation_review(
+    ctx: &BridgeCtx<'_>,
+    id: u64,
+    op: PhoneOp,
+) -> terminator_relay_proto::app::Response {
+    let now = if ctx.env.now_ms == 0 {
+        crate::relay::now_ms()
+    } else {
+        ctx.env.now_ms
+    };
+    let deadline_ms = if ctx.env.deadline_ms == 0 {
+        now.saturating_add(crate::relay::review::OVERALL_MS)
+    } else {
+        ctx.env.deadline_ms
+    };
+    let job = crate::relay::review::worker::Job {
+        shared: Arc::downgrade(ctx.shared),
+        peer: ctx.caller.peer,
+        device: ctx.caller.device.to_owned(),
+        h: ctx.caller.h.to_vec(),
+        include_text: ctx.include_text,
+        terminal: ctx.terminal,
+        cross_generation: true,
+        room: ctx.env.room.to_owned(),
+        now_ms: now,
+        deadline_ms,
+        id,
+        op,
+        cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    };
+    ctx.service.review.execute_sync(job)
 }
 
 struct BridgeCtx<'a> {

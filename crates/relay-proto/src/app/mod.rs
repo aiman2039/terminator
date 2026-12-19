@@ -9,6 +9,7 @@
 
 use crate::chat::ChatTurn;
 use crate::control::validate_apns_token;
+use crate::review::{Payload as ReviewPayload, Scope as ReviewScope};
 use crate::term::{HostsInfo, Mode, Opened};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,8 @@ pub mod error_code {
     pub const LIMIT: &str = "limit";
     /// The response would exceed its byte cap.
     pub const TOO_LARGE: &str = "too_large";
+    /// A request failed for a reason the phone can show in `message`.
+    pub const FAILED: &str = "failed";
 }
 
 /// Old unsigned allow/deny capability. Kept for reference and legacy tests;
@@ -207,6 +210,71 @@ pub enum PhoneOp {
         submit: bool,
         state: String,
     },
+    /// `remote-review-v1` (see `review`): read-only project review.
+    ReviewSummary {
+        project: String,
+    },
+    ReviewChanges {
+        project: String,
+        scope: ReviewScope,
+    },
+    ReviewDiff {
+        project: String,
+        path: String,
+        scope: ReviewScope,
+        #[serde(default)]
+        auth: String,
+        #[serde(default)]
+        open_ctr: u64,
+    },
+    ReviewTree {
+        project: String,
+        path: String,
+        #[serde(default)]
+        auth: String,
+        #[serde(default)]
+        open_ctr: u64,
+    },
+    ReviewSearch {
+        project: String,
+        query: String,
+    },
+    ReviewPreview {
+        project: String,
+        path: String,
+        #[serde(default)]
+        auth: String,
+        #[serde(default)]
+        open_ctr: u64,
+    },
+    ReviewHistory {
+        project: String,
+        path: String,
+        #[serde(default)]
+        auth: String,
+        #[serde(default)]
+        open_ctr: u64,
+    },
+    ReviewBlame {
+        project: String,
+        path: String,
+        #[serde(default)]
+        auth: String,
+        #[serde(default)]
+        open_ctr: u64,
+    },
+    ReviewCommit {
+        project: String,
+        hash: String,
+        #[serde(default)]
+        auth: String,
+        #[serde(default)]
+        open_ctr: u64,
+    },
+    /// Cancels one queued or running review request of this phone session.
+    ReviewCancel {
+        request: u64,
+    },
 }
 
 /// Removes control characters and invisible format/BiDi characters
@@ -259,7 +327,10 @@ impl PhoneRequest {
             // An empty token stops pushes to this device.
             PhoneOp::Apns { token } if token.is_empty() => {}
             PhoneOp::Apns { token } => validate_apns_token(token)?,
-            other => crate::term::validate(other)?,
+            other => {
+                crate::review::validate(other)?;
+                crate::term::validate(other)?;
+            }
         }
         Ok(self)
     }
@@ -283,6 +354,9 @@ pub struct NoticeItem {
     pub agent: String,
     #[serde(default)]
     pub project: String,
+    /// The project id, for routing to review (only with terminal access on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     pub state: String,
     #[serde(default)]
     pub created_ms: u64,
@@ -335,6 +409,12 @@ pub struct Response {
     /// `term_open`, `chat_open` and `resume` result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened: Option<Box<Opened>>,
+    /// `remote-review-v1` result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<Box<ReviewPayload>>,
+    /// Human-readable reason for a failed request, never typed text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 impl Response {
@@ -348,6 +428,8 @@ impl Response {
             capabilities: None,
             hosts: None,
             opened: None,
+            review: None,
+            message: None,
         }
     }
 
@@ -355,6 +437,20 @@ impl Response {
         Self {
             ok: false,
             error: Some(code.to_owned()),
+            ..Self::ok(id)
+        }
+    }
+
+    pub fn failed(id: u64, code: &str, message: impl Into<String>) -> Self {
+        Self {
+            message: Some(message.into()),
+            ..Self::error(id, code)
+        }
+    }
+
+    pub fn with_review(id: u64, review: ReviewPayload) -> Self {
+        Self {
+            review: Some(Box::new(review)),
             ..Self::ok(id)
         }
     }

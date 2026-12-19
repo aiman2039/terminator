@@ -33,12 +33,22 @@ struct PaneLoadTracker: Equatable {
 
     var isLoading: Bool { phase.isLoading }
 
-    /// A pane with a ready or in-flight load is reused; a failed or missing
-    /// one must start a load. `force` starts a new load for Take control.
+    /// A pane with a ready or in-flight load is reused. A missing model on an
+    /// idle or ready tracker must load; after a failure only an explicit
+    /// `force` (Try again / Take control) starts another Face ID prompt.
     func needsLoad(hasModel: Bool, force: Bool = false) -> Bool {
         if force { return true }
         if isLoading { return false }
-        return !hasModel || phase != .ready
+        switch phase {
+        case .failed:
+            return false
+        case .ready:
+            return !hasModel
+        case .idle:
+            return !hasModel
+        case .loading:
+            return false
+        }
     }
 
     mutating func begin() -> Int {

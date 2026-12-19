@@ -53,6 +53,7 @@ pub(crate) struct Env<'a> {
     pub enabled: bool,
     pub room: &'a str,
     pub now_ms: u64,
+    pub deadline_ms: u64,
 }
 
 /// The phone that sent a request.
@@ -226,6 +227,16 @@ impl Hub {
             _ => return None,
         };
         if let Err(code) = allowed(env, caller.device, need) {
+            if let PhoneOp::Resume { stream, .. } = &op
+                && self.streams.contains_key(stream)
+            {
+                let reason = if code == term_code::FORBIDDEN {
+                    end_reason::SCOPE
+                } else {
+                    end_reason::REVOKED
+                };
+                self.end(env, *stream, reason);
+            }
             self.audit(env, caller.device, ("refused", "", code));
             return Some(Response::error(id, code));
         }
@@ -430,16 +441,31 @@ fn under_window(times: &mut VecDeque<u64>, now_ms: u64, limit: usize) -> bool {
     true
 }
 
+/// Runs one review operation off the hub mutex with the current access
+/// policy. Only policy denials are audited as refused.
+pub(crate) fn review_handle(
+    env: &Env<'_>,
+    caller: Caller<'_>,
+    (id, op): (u64, PhoneOp),
+) -> Response {
+    if let Err(code) = allowed(env, caller.device, Scope::View) {
+        relock(&env.service.audit).record(audit::entry(caller.device, "refused", "", code));
+        return Response::error(id, code);
+    }
+    super::review::handle(env.shared, id, &op, env.deadline_ms)
+        .unwrap_or_else(|| Response::error(id, error_code::UNSUPPORTED))
+}
+
 /// The computer switch and the device scope allow `need`.
 fn allowed(env: &Env<'_>, device: &str, need: Scope) -> Result<(), &'static str> {
-    if !env.enabled {
+    if !env.enabled || env.service.policy_blocks_terminal() {
         return Err(term_code::FORBIDDEN);
     }
     let store = relock(&env.service.store);
-    let Some(found) = store.find(device) else {
+    if store.find(device).is_none() {
         return Err(error_code::NOT_FOUND);
-    };
-    if found.scope < need {
+    }
+    if store.scope(device) < need {
         return Err(term_code::FORBIDDEN);
     }
     Ok(())

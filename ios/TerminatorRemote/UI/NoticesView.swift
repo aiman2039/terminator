@@ -4,6 +4,7 @@ import UIKit
 /// The Agents inbox of every paired computer, tagged by computer.
 struct NoticesView: View {
     @EnvironmentObject private var hosts: HostsModel
+    @EnvironmentObject private var links: LinkCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var replying: InboxItem?
     @State private var showSettings = false
@@ -73,6 +74,18 @@ struct NoticesView: View {
     var body: some View {
         NavigationStack {
             List {
+                if hosts.resolvingNotificationTap {
+                    Section {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("Finding this notice…")
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.textSecondary)
+                        }
+                        .padding(.vertical, 10)
+                        .listRowBackground(Color.clear)
+                    }
+                }
                 if let message = hosts.inboxNotice {
                     Section {
                         InlineBanner(
@@ -198,6 +211,7 @@ struct NoticesView: View {
             .sheet(isPresented: $showSettings) {
                 SettingsView()
                     .environmentObject(hosts)
+                    .environmentObject(links)
             }
             .onChange(of: hosts.inboxNotice) { _, message in
                 if let message { Announce.say(message) }
@@ -212,7 +226,8 @@ struct NoticesView: View {
                 NoticeRow(
                     notice: item.notice,
                     answerable: host.canAnswer(item.notice),
-                    computer: computerTag(host)
+                    computer: computerTag(host),
+                    room: host.id
                 )
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -405,6 +420,8 @@ struct NoticeRow: View {
     var answerable = false
     /// The computer, when more than one is paired.
     var computer: String? = nil
+    var room: String? = nil
+    @EnvironmentObject private var links: LinkCoordinator
 
     private var stateText: String {
         NoticeStateText.text(notice.state)
@@ -422,15 +439,15 @@ struct NoticeRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(AgentName.display(notice.agent))
-                    .font(.headline)
-                    .foregroundStyle(Theme.textPrimary)
-                Spacer(minLength: 4)
-                if let created = notice.created {
-                    Text(created, style: .relative)
-                        .font(.caption)
-                        .foregroundStyle(Theme.textSecondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    agentTitle
+                    Spacer(minLength: 4)
+                    createdText
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    agentTitle
+                    createdText
                 }
             }
             HStack(spacing: 6) {
@@ -462,10 +479,11 @@ struct NoticeRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: Theme.Radius.small))
             } else if let text = notice.text {
-                Text(text)
+                Text(LinkText.attributed(text, project: notice.projectId, room: room))
                     .font(.subheadline)
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(3)
+                    .environment(\.openURL, links.openURLAction(project: notice.projectId, room: room))
             }
         }
         .padding(.vertical, 4)
@@ -474,6 +492,21 @@ struct NoticeRow: View {
         .accessibilityLabel(accessibilityText)
         .accessibilityValue(answerable ? "Can answer on this iPhone" : "")
         .accessibilityHint(answerable ? "Opens the permission review." : "Opens the screen snapshot.")
+    }
+
+    private var agentTitle: some View {
+        Text(AgentName.display(notice.agent))
+            .font(.headline)
+            .foregroundStyle(Theme.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var createdText: some View {
+        if let created = notice.created {
+            Text(created, style: .relative)
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+        }
     }
 
     private var accessibilityText: String {

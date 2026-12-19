@@ -59,7 +59,11 @@ fn live_agent<'a>(state: &'a State, session: &str) -> Option<&'a terminator_core
     state
         .agents
         .iter()
-        .filter(|a| a.session_id == session && a.state != AgentState::Stopped)
+        .filter(|a| {
+            a.session_id == session
+                && a.parent_invocation_id.is_none()
+                && a.state != AgentState::Stopped
+        })
         .max_by_key(|a| a.updated)
 }
 
@@ -76,7 +80,7 @@ pub(super) fn agent_state(state: &State, session: &str) -> Option<AgentState> {
     state
         .agents
         .iter()
-        .filter(|a| a.session_id == session)
+        .filter(|a| a.session_id == session && a.parent_invocation_id.is_none())
         .max_by_key(|a| a.updated)
         .map(|a| a.state)
 }

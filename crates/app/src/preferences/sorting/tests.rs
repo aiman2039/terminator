@@ -115,6 +115,8 @@ fn latest_activity_uses_max_timestamp_and_name_tie_break() {
         updated: 20,
         resume: None,
         process: None,
+        parent_invocation_id: None,
+        name: None,
     }];
     let ranked = |activity: &HashMap<String, u64>, agents: &[Agent]| {
         ids(VisibleProjects {
@@ -158,6 +160,10 @@ fn latest_activity_includes_notice_timestamps() {
         dismissed: false,
         resolved: true,
         snoozed_until: 0,
+        prompt_key: None,
+        turn_id: None,
+        passive: false,
+        uncertain: false,
     }];
     let terminal_notices = [TerminalNotice {
         id: "t".into(),
@@ -279,6 +285,8 @@ fn history_agent(session: &str, updated: u64) -> Agent {
         updated,
         resume: None,
         process: None,
+        parent_invocation_id: None,
+        name: None,
     }
 }
 

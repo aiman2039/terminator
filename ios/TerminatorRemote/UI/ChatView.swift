@@ -8,27 +8,20 @@ struct ChatView: View {
     @ObservedObject var model: ChatModel
     @ObservedObject var host: HostClient
     let canSend: Bool
+    @EnvironmentObject private var links: LinkCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showThinking = false
     @State private var selectText = false
     @State private var draft = ""
     @State private var error: String?
     @State private var sending = false
-    @State private var nearBottom = true
-    @State private var unread = 0
-    @State private var lastVisibleIndex: UInt64?
-    @State private var lastVisibleCount = 0
+    @State private var follow = ChatFollowState()
+    @State private var diffFiles: [DiffFile] = []
     @State private var showReview = false
     @FocusState private var composerFocused: Bool
 
     private var visibleTurns: [ChatTurn] {
         model.store.visible(showThinking: showThinking)
-    }
-
-    private var diffFiles: [DiffFile] {
-        model.store.diffTurns.flatMap { turn in
-            DiffParser.parse(turn.unified ?? "", fallbackPath: turn.path ?? "Diff")
-        }
     }
 
     var body: some View {
@@ -52,6 +45,9 @@ struct ChatView: View {
             }
         }
         .background(Theme.groupedBackground)
+        .environment(\.openURL, links.openURLAction(project: model.session.project, room: host.id))
+        .onAppear { takePendingDraft() }
+        .onChange(of: host.pendingComposerDraft) { _, _ in takePendingDraft() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 overflowMenu
@@ -59,6 +55,11 @@ struct ChatView: View {
         }
         .sheet(isPresented: $showReview) {
             ReviewSheet(files: diffFiles, title: "Review")
+        }
+        .onChange(of: model.store.revision, initial: true) { _, _ in
+            diffFiles = model.store.diffTurns.flatMap { turn in
+                DiffParser.parse(turn.unified ?? "", fallbackPath: turn.path ?? "Diff")
+            }
         }
         .onChange(of: showThinking) { _, on in
             Announce.say(on ? "Thinking shown." : "Thinking hidden.")
@@ -95,8 +96,14 @@ struct ChatView: View {
                                 }
                             } else {
                                 ForEach(visibleTurns) { turn in
-                                    TurnView(turn: turn, selectText: selectText)
-                                        .id(turn.index)
+                                    TurnView(
+                                        turn: turn,
+                                        selectText: selectText,
+                                        project: model.session.project,
+                                        room: host.id
+                                    )
+                                    .equatable()
+                                    .id(turn.index)
                                 }
                             }
                             if let ended = model.store.ended {
@@ -110,38 +117,59 @@ struct ChatView: View {
                                 Color.clear
                                     .frame(height: 1)
                                     .id("chat-bottom")
-                                    .background(
-                                        GeometryReader { geo in
-                                            Color.clear.preference(
-                                                key: ChatBottomKey.self,
-                                                value: geo.frame(in: .named("chat-scroll")).maxY
-                                            )
-                                        }
-                                    )
                             }
                         }
                         .padding(Theme.Spacing.medium)
+                        .background(
+                            GeometryReader { geo in
+                                let frame = geo.frame(in: .named("chat-scroll"))
+                                Color.clear.preference(
+                                    key: ChatScrollMetricsKey.self,
+                                    value: ChatScrollMetrics(
+                                        bottom: frame.maxY,
+                                        contentHeight: frame.maxY - frame.minY,
+                                        offset: -frame.minY
+                                    )
+                                )
+                            }
+                        )
                     }
                     .coordinateSpace(name: "chat-scroll")
-                    .onPreferenceChange(ChatBottomKey.self) { bottom in
-                        let isNear = bottom <= outer.size.height + 80
-                        if nearBottom != isNear { nearBottom = isNear }
-                        if isNear, unread != 0 { unread = 0 }
+                    .onPreferenceChange(ChatScrollMetricsKey.self) { metrics in
+                        follow.geometryChanged(
+                            bottom: metrics.bottom,
+                            viewportHeight: outer.size.height,
+                            contentHeight: metrics.contentHeight,
+                            offset: metrics.offset
+                        )
+                    }
+                    .onAppear {
+                        if follow.appeared(turns: visibleTurns) {
+                            scrollToBottom(proxy: proxy)
+                        }
                     }
                     .onChange(of: model.store.revision) { _, _ in
-                        followNewest(proxy: proxy, countUnread: true)
+                        let oldUnread = follow.unread
+                        if follow.update(turns: visibleTurns, countUnread: true) {
+                            scrollToBottom(proxy: proxy)
+                        }
+                        if oldUnread == 0, follow.unread > 0 {
+                            Announce.say("New message.")
+                        }
                     }
                     .onChange(of: showThinking) { _, _ in
-                        followNewest(proxy: proxy, countUnread: false)
-                    }
-                    if unread > 0 {
-                        Button {
+                        if follow.update(turns: visibleTurns, countUnread: false) {
                             scrollToBottom(proxy: proxy)
-                            unread = 0
+                        }
+                    }
+                    if follow.unread > 0 {
+                        Button {
+                            follow.jumpedToBottom()
+                            scrollToBottom(proxy: proxy)
                             Announce.say("At newest message.")
                         } label: {
                             Label(
-                                unread == 1 ? "1 new message" : "\(unread) new messages",
+                                follow.unread == 1 ? "1 new message" : "\(follow.unread) new messages",
                                 systemImage: "arrow.down.circle.fill"
                             )
                             .font(.subheadline.weight(.semibold))
@@ -152,32 +180,13 @@ struct ChatView: View {
                             .background(Theme.accent, in: Capsule())
                             .shadow(radius: 4, y: 2)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableButtonStyle())
                         .padding(.bottom, 10)
                         .accessibilityHint("Scrolls to the newest message.")
                     }
                 }
             }
         }
-    }
-
-    private func followNewest(proxy: ScrollViewProxy, countUnread: Bool) {
-        let turns = visibleTurns
-        let newLast = turns.last?.index
-        let newCount = turns.count
-        if nearBottom || lastVisibleIndex == nil {
-            if !turns.isEmpty {
-                scrollToBottom(proxy: proxy)
-            }
-            unread = 0
-        } else if countUnread, newLast != lastVisibleIndex || newCount != lastVisibleCount {
-            unread += max(1, newCount - lastVisibleCount)
-            if unread == 1 {
-                Announce.say("New message.")
-            }
-        }
-        lastVisibleIndex = newLast
-        lastVisibleCount = newCount
     }
 
     private func scrollToBottom(proxy: ScrollViewProxy) {
@@ -213,38 +222,33 @@ struct ChatView: View {
                 .focused($composerFocused)
                 .accessibilityLabel("Message")
                 .accessibilityHint("Grows as you type. Type does not press Enter.")
-            HStack(spacing: 10) {
-                Button {
-                    send(submit: false)
-                } label: {
-                    Label("Type", systemImage: "text.cursor")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    typeButton(fullWidth: false)
+                    Spacer(minLength: 4)
+                    sendButton(fullWidth: false)
                 }
-                .buttonStyle(SecondaryButtonStyle())
-                .disabled(sending || ChatText.clean(draft) == nil)
-                .accessibilityHint("Types the message into the agent terminal without pressing Enter.")
-                Spacer(minLength: 4)
-                Button {
-                    send(submit: true)
-                } label: {
-                    Label("Type and press Enter", systemImage: "return")
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                VStack(spacing: 8) {
+                    sendButton(fullWidth: true)
+                    typeButton(fullWidth: true)
                 }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(sending || ChatText.clean(draft) == nil || !model.store.canSubmit)
-                .accessibilityHint(model.store.canSubmit
-                    ? "Types the message and presses Enter."
-                    : "Not available now. Enter works only while the agent waits for input or is done.")
             }
-            HStack(spacing: 8) {
-                if sending { ProgressView().controlSize(.small) }
-                Text("Agent: \(stateText)")
-                    .font(.caption)
-                    .foregroundStyle(Theme.textSecondary)
-                Spacer(minLength: 4)
-                Text(model.store.canSubmit ? "Enter on" : "Enter off")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(model.store.canSubmit ? Theme.success : Theme.textSecondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    if sending { ProgressView().controlSize(.small) }
+                    Text("Agent: \(stateText)")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                    Spacer(minLength: 4)
+                    enterState
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    if sending { ProgressView().controlSize(.small) }
+                    Text("Agent: \(stateText)")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                    enterState
+                }
             }
             Text(enterRuleText)
                 .font(.caption)
@@ -255,8 +259,49 @@ struct ChatView: View {
         .background(.bar)
     }
 
+    private func typeButton(fullWidth: Bool) -> some View {
+        Button {
+            send(submit: false)
+        } label: {
+            Label("Type", systemImage: "text.cursor")
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .buttonStyle(SecondaryButtonStyle(fullWidth: fullWidth))
+        .disabled(sending || ChatText.clean(draft) == nil)
+        .accessibilityHint("Types the message into the agent terminal without pressing Enter.")
+    }
+
+    private func sendButton(fullWidth: Bool) -> some View {
+        Button {
+            send(submit: true)
+        } label: {
+            Label("Type and press Enter", systemImage: "return")
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .buttonStyle(PrimaryButtonStyle(fullWidth: fullWidth))
+        .disabled(sending || ChatText.clean(draft) == nil || !model.store.canSubmit)
+        .accessibilityHint(model.store.canSubmit
+            ? "Types the message and presses Enter."
+            : "Not available now. Enter works only while the agent waits for input or is done.")
+    }
+
+    private var enterState: some View {
+        Text(model.store.canSubmit ? "Enter on" : "Enter off")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(model.store.canSubmit ? Theme.success : Theme.textSecondary)
+    }
+
     private var stateText: String {
         NoticeStateText.text(model.store.agentState ?? "unknown").lowercased()
+    }
+
+    /// Ask agent pre-fills the draft; only Type or Type and press Enter sends it.
+    private func takePendingDraft() {
+        guard canSend, let pending = host.pendingComposerDraft else { return }
+        draft = pending
+        host.pendingComposerDraft = nil
     }
 
     private var enterRuleText: String {
@@ -310,17 +355,30 @@ struct ChatView: View {
     }
 }
 
-private struct ChatBottomKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+private struct ChatScrollMetrics: Equatable {
+    var bottom: CGFloat = 0
+    var contentHeight: CGFloat = 0
+    var offset: CGFloat = 0
+}
+
+private struct ChatScrollMetricsKey: PreferenceKey {
+    static var defaultValue = ChatScrollMetrics()
+    static func reduce(value: inout ChatScrollMetrics, nextValue: () -> ChatScrollMetrics) {
         value = nextValue()
     }
 }
 
 /// One chat turn as a bubble, a compact tool card, a diff card or a notice.
-private struct TurnView: View {
+private struct TurnView: View, Equatable {
     let turn: ChatTurn
     let selectText: Bool
+    let project: String?
+    let room: String?
+
+    static func == (lhs: TurnView, rhs: TurnView) -> Bool {
+        lhs.turn == rhs.turn && lhs.selectText == rhs.selectText
+            && lhs.project == rhs.project && lhs.room == rhs.room
+    }
 
     var body: some View {
         switch turn.role {
@@ -358,7 +416,7 @@ private struct TurnView: View {
     private func bubble(_ text: String, color: Color) -> some View {
         copyWhole(
             selectable(
-                Text(Self.markdown(text))
+                Text(LinkText.attributed(text, project: project, room: room))
                     .font(.body)
                     .foregroundStyle(Theme.textPrimary)
                     .padding(10)
@@ -417,9 +475,6 @@ private struct TurnView: View {
         }
     }
 
-    static func markdown(_ text: String) -> AttributedString {
-        SafeMarkdown.render(text)
-    }
 }
 
 /// Compact tool card: summary row is always visible; details expand on tap.
@@ -466,7 +521,7 @@ private struct ToolTurnView: View {
                     .frame(minHeight: Theme.tapTarget)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
                 .accessibilityLabel("\(tool.name), \(tool.error == true ? "failed" : "done"). \(tool.summary ?? "")")
                 .accessibilityHint(expanded ? "Collapses details." : "Expands input and result.")
 

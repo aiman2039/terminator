@@ -138,6 +138,13 @@ pub(crate) fn event(n: u64, state: AgentState) -> HookEvent {
         process: None,
         usage: None,
         prompt: None,
+        idle_reminder: false,
+        parent_invocation_id: None,
+        subagent_name: None,
+        subagent_id: None,
+        turn_id: None,
+        question_resolved: false,
+        notification_only: false,
     }
 }
 
@@ -442,6 +449,8 @@ fn agent_for(session: &str, resume: bool) -> Agent {
             args: vec!["resume".into(), "provider-1".into()],
         }),
         process: None,
+        parent_invocation_id: None,
+        name: None,
     }
 }
 
@@ -474,6 +483,10 @@ fn prune_keeps_only_live_or_resumable_ended_sessions() {
         dismissed: false,
         resolved: false,
         snoozed_until: 0,
+        prompt_key: None,
+        turn_id: None,
+        passive: false,
+        uncertain: false,
     });
     assert!(s.session_has_resume("resumable-ended"));
     assert!(!s.session_has_resume("plain-ended"));
@@ -515,6 +528,10 @@ fn compact_history_bounds_records_and_keeps_pending_attention() {
             dismissed: settled,
             resolved: settled,
             snoozed_until: 0,
+            prompt_key: None,
+            turn_id: None,
+            passive: false,
+            uncertain: false,
         }
     }
     let mut s = State::default();
@@ -608,4 +625,453 @@ fn a_live_daemon_drops_the_oldest_ended_agents_above_the_cap() {
     assert!(!state.agents.iter().any(|a| a.session_id == "ended-0"));
     assert!(!state.agents.iter().any(|a| a.session_id == "ended-1"));
     assert!(state.agents.iter().any(|a| a.session_id == "ended-2"));
+}
+
+fn permission_request(seq: u64, request_id: Option<&str>, key: &str, summary: &str) -> HookEvent {
+    let mut e = event(seq, AgentState::WaitingPermission);
+    e.event_id = format!("perm-{seq}");
+    e.request_id = request_id.map(str::to_owned);
+    e.summary = summary.into();
+    e.prompt = Some(crate::remote_relay::PromptSignal::Open {
+        key: key.into(),
+        tool: "Bash".into(),
+        summary: summary.into(),
+        truncated: false,
+    });
+    e
+}
+
+#[test]
+fn late_permission_reminder_after_stop_never_reopens_the_turn() {
+    use crate::remote_relay::PromptSignal;
+    let mut state = setup();
+    let mut stop = event(1, AgentState::Completed);
+    stop.request_id = None;
+    state.apply_hook(stop).unwrap();
+    let before = state.agents[0].state;
+    let notices = format!("{:?}", state.notifications);
+    let revision = state.revision;
+    let mut reminder = event(2, AgentState::WaitingPermission);
+    reminder.request_id = None;
+    reminder.prompt = Some(PromptSignal::Reminder);
+    assert!(state.apply_hook(reminder).unwrap().is_none());
+    assert_eq!(state.agents[0].state, before);
+    assert_eq!(format!("{:?}", state.notifications), notices);
+    assert_eq!(state.revision, revision, "ignored reminder changes nothing");
+}
+
+#[test]
+fn permission_reminder_with_open_request_is_ignored() {
+    use crate::remote_relay::PromptSignal;
+    let mut state = setup();
+    let open = permission_request(1, Some("r1"), "k1", "cargo test");
+    assert!(state.apply_hook(open).unwrap().is_some());
+    let notices = state.notifications.len();
+    let revision = state.revision;
+    let mut reminder = event(2, AgentState::WaitingPermission);
+    reminder.request_id = None;
+    reminder.prompt = Some(PromptSignal::Reminder);
+    assert!(state.apply_hook(reminder).unwrap().is_none());
+    assert_eq!(state.notifications.len(), notices);
+    assert_eq!(state.revision, revision);
+}
+
+#[test]
+fn exact_duplicate_permission_delivery_changes_nothing() {
+    let mut state = setup();
+    assert!(
+        state
+            .apply_hook(permission_request(1, Some("r1"), "k1", "cargo test"))
+            .unwrap()
+            .is_some()
+    );
+    let revision = state.revision;
+    assert!(
+        state
+            .apply_hook(permission_request(2, Some("r1"), "k1", "cargo test"))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(state.revision, revision);
+    assert_eq!(state.notifications.len(), 1);
+}
+
+#[test]
+fn conflicting_request_id_body_marks_existing_notice_uncertain() {
+    let mut state = setup();
+    state
+        .apply_hook(permission_request(1, Some("r1"), "k1", "cargo test"))
+        .unwrap();
+    let nid = state
+        .apply_hook(permission_request(2, Some("r1"), "k2", "rm -rf x"))
+        .unwrap();
+    assert!(nid.is_none(), "conflict adds no second alert");
+    assert_eq!(state.notifications.len(), 1);
+    assert!(state.notifications[0].uncertain);
+}
+
+#[test]
+fn other_tool_finish_keeps_another_permission_notice_until_it_closes() {
+    use crate::remote_relay::PromptSignal;
+    let mut state = setup();
+    let open = permission_request(1, None, "k1", "tool A");
+    state.apply_hook(open).unwrap();
+    let mut other = event(2, AgentState::Running);
+    other.event_id = "b".into();
+    other.request_id = None;
+    other.summary = "tool B finished".into();
+    other.prompt = Some(PromptSignal::Close { key: "k2".into() });
+    state.apply_hook(other).unwrap();
+    assert!(!state.notifications[0].resolved, "A remains visible");
+    let mut close = event(3, AgentState::Running);
+    close.event_id = "a-done".into();
+    close.request_id = None;
+    close.prompt = Some(PromptSignal::Close { key: "k1".into() });
+    state.apply_hook(close).unwrap();
+    assert!(state.notifications[0].resolved);
+}
+
+#[test]
+fn identical_permission_calls_stay_separate_and_close_one_by_one() {
+    use crate::remote_relay::PromptSignal;
+    let mut state = setup();
+    state
+        .apply_hook(permission_request(1, None, "k1", "cargo test"))
+        .unwrap();
+    state
+        .apply_hook(permission_request(2, None, "k1", "cargo test"))
+        .unwrap();
+    assert_eq!(state.notifications.len(), 2);
+    let mut close = event(3, AgentState::Running);
+    close.event_id = "close".into();
+    close.request_id = None;
+    close.prompt = Some(PromptSignal::Close { key: "k1".into() });
+    state.apply_hook(close).unwrap();
+    let open = state.notifications.iter().filter(|n| !n.resolved).count();
+    assert_eq!(open, 1, "one call closed, the other stays");
+}
+
+#[test]
+fn idle_reminder_retains_completed_and_never_replaces_a_pending_question() {
+    let mut state = setup();
+    let question = event(1, AgentState::WaitingInput);
+    state.apply_hook(question).unwrap();
+    let mut idle = event(2, AgentState::Completed);
+    idle.idle_reminder = true;
+    assert!(state.apply_hook(idle).unwrap().is_none());
+    assert_eq!(state.agents[0].state, AgentState::WaitingInput);
+
+    let mut state = setup();
+    let mut stop = event(1, AgentState::Completed);
+    stop.request_id = None;
+    state.apply_hook(stop).unwrap();
+    let mut idle = event(2, AgentState::Completed);
+    idle.idle_reminder = true;
+    let notices = state.notifications.len();
+    assert!(state.apply_hook(idle).unwrap().is_none());
+    assert_eq!(state.agents[0].state, AgentState::Completed);
+    assert_eq!(state.notifications.len(), notices);
+}
+
+#[test]
+fn child_completion_never_drives_the_parent_session_and_closes_its_own_request() {
+    let mut state = setup();
+    let parent = event(1, AgentState::Running);
+    state.apply_hook(parent).unwrap();
+    let root = state.agents[0].invocation_id.clone();
+    let mut child = permission_request(1, None, "kc", "child tool");
+    child.agent_invocation_id = format!("{root}:sub:child-1");
+    child.parent_invocation_id = Some(root.clone());
+    child.subagent_name = Some("Explore".into());
+    state.apply_hook(child).unwrap();
+    let mut other = permission_request(1, None, "kd", "other child tool");
+    other.event_id = "child2-open".into();
+    other.agent_invocation_id = format!("{root}:sub:child-2");
+    other.parent_invocation_id = Some(root.clone());
+    other.subagent_name = Some("Plan".into());
+    state.apply_hook(other).unwrap();
+    assert_eq!(
+        state.notifications.iter().filter(|n| !n.resolved).count(),
+        2
+    );
+    let mut child_stop = event(2, AgentState::Completed);
+    child_stop.event_id = "child-stop".into();
+    child_stop.request_id = None;
+    child_stop.agent_invocation_id = format!("{root}:sub:child-1");
+    child_stop.parent_invocation_id = Some(root.clone());
+    state.apply_hook(child_stop).unwrap();
+    let root_agent = state
+        .agents
+        .iter()
+        .find(|a| a.invocation_id == root)
+        .unwrap();
+    assert_eq!(root_agent.state, AgentState::Running);
+    let selected = crate::agents::select_matched_agent(state.agents.iter()).unwrap();
+    assert_eq!(selected.invocation_id, root);
+    assert!(
+        state
+            .notifications
+            .iter()
+            .any(|n| n.invocation_id == format!("{root}:sub:child-2") && !n.resolved)
+    );
+}
+
+#[test]
+fn permission_reminder_never_replaces_a_pending_question() {
+    use crate::remote_relay::PromptSignal;
+    let mut state = setup();
+    let question = event(1, AgentState::WaitingInput);
+    state.apply_hook(question).unwrap();
+    let mut reminder = event(2, AgentState::WaitingPermission);
+    reminder.request_id = None;
+    reminder.prompt = Some(PromptSignal::Reminder);
+    assert!(state.apply_hook(reminder).unwrap().is_none());
+    assert_eq!(state.agents[0].state, AgentState::WaitingInput);
+    assert_eq!(state.notifications.len(), 1);
+}
+
+#[test]
+fn unrelated_close_resolves_passive_permission_and_input_notices() {
+    use crate::remote_relay::PromptSignal;
+    let mut state = setup();
+    let mut passive = event(1, AgentState::WaitingPermission);
+    passive.request_id = None;
+    passive.prompt = Some(PromptSignal::Reminder);
+    state.apply_hook(passive).unwrap();
+    assert_eq!(state.notifications.len(), 1);
+    let mut close = event(2, AgentState::Running);
+    close.request_id = None;
+    close.prompt = Some(PromptSignal::Close {
+        key: "other".into(),
+    });
+    state.apply_hook(close).unwrap();
+    assert!(state.notifications[0].resolved);
+
+    let mut state = setup();
+    state
+        .apply_hook(event(1, AgentState::WaitingInput))
+        .unwrap();
+    let mut close = event(2, AgentState::Running);
+    close.request_id = None;
+    close.prompt = Some(PromptSignal::Close {
+        key: "other".into(),
+    });
+    state.apply_hook(close).unwrap();
+    assert!(
+        !state.notifications[0].resolved,
+        "a question waits for its reply"
+    );
+}
+
+#[test]
+fn child_completion_raises_no_completion_notice_while_parent_continues() {
+    let mut state = setup();
+    let mut parent = event(1, AgentState::Running);
+    parent.request_id = None;
+    state.apply_hook(parent).unwrap();
+    let root = state.agents[0].invocation_id.clone();
+    let mut child = event(1, AgentState::Completed);
+    child.event_id = "child-done".into();
+    child.request_id = None;
+    child.agent_invocation_id = format!("{root}:sub:c1");
+    child.parent_invocation_id = Some(root.clone());
+    child.subagent_name = Some("Explore".into());
+    assert!(state.apply_hook(child).unwrap().is_none());
+    assert!(
+        state
+            .notifications
+            .iter()
+            .all(|n| n.invocation_id == root || n.state != AgentState::Completed)
+    );
+    let root_agent = state
+        .agents
+        .iter()
+        .find(|a| a.invocation_id == root)
+        .unwrap();
+    assert_eq!(root_agent.state, AgentState::Running);
+}
+
+#[test]
+fn a_stale_idle_completion_never_erases_failure_or_its_notice() {
+    let mut state = setup();
+    let mut error = event(1, AgentState::Failed);
+    error.request_id = None;
+    error.details = "session.error".into();
+    state.apply_hook(error).unwrap();
+    assert_eq!(state.agents[0].state, AgentState::Failed);
+    assert_eq!(state.notifications.len(), 1);
+    let mut idle = event(2, AgentState::Completed);
+    idle.request_id = None;
+    idle.details = "session.idle".into();
+    idle.prompt = None;
+    assert!(state.apply_hook(idle).unwrap().is_none());
+    assert_eq!(state.agents[0].state, AgentState::Failed);
+    assert!(!state.notifications[0].resolved);
+}
+
+#[test]
+fn duplicate_permission_after_stop_never_reopens_the_wait() {
+    use crate::remote_relay::PromptSignal;
+    let mut state = setup();
+    state
+        .apply_hook(permission_request(1, Some("r1"), "k1", "cargo test"))
+        .unwrap();
+    let mut stop = event(2, AgentState::Completed);
+    stop.request_id = None;
+    stop.prompt = Some(PromptSignal::ClearAll);
+    state.apply_hook(stop).unwrap();
+    assert_eq!(state.agents[0].state, AgentState::Completed);
+    let notices = state.notifications.len();
+    let duplicate = permission_request(3, Some("r1"), "k1", "cargo test");
+    assert!(state.apply_hook(duplicate).unwrap().is_none());
+    assert_eq!(state.agents[0].state, AgentState::Completed);
+    assert_eq!(state.notifications.len(), notices);
+    assert!(
+        state
+            .notifications
+            .iter()
+            .all(|n| n.resolved || n.state != AgentState::WaitingPermission)
+    );
+}
+
+#[test]
+fn idle_reminder_never_replaces_an_open_permission_or_unknown_turn() {
+    let mut state = setup();
+    state
+        .apply_hook(permission_request(1, None, "k1", "cargo test"))
+        .unwrap();
+    let mut other = event(2, AgentState::Running);
+    other.event_id = "other-running".into();
+    other.request_id = None;
+    state.apply_hook(other).unwrap();
+    let mut idle = event(3, AgentState::Completed);
+    idle.request_id = None;
+    idle.idle_reminder = true;
+    assert!(state.apply_hook(idle).unwrap().is_none());
+    assert_eq!(state.agents[0].state, AgentState::Running);
+    assert!(!state.notifications[0].resolved);
+
+    let mut state = setup();
+    let mut interrupt = event(1, AgentState::Unknown);
+    interrupt.request_id = None;
+    interrupt.prompt = Some(crate::remote_relay::PromptSignal::ClearAll);
+    state.apply_hook(interrupt).unwrap();
+    let mut reminder = event(2, AgentState::WaitingPermission);
+    reminder.request_id = None;
+    reminder.prompt = Some(crate::remote_relay::PromptSignal::Reminder);
+    assert!(state.apply_hook(reminder).unwrap().is_none());
+    assert_eq!(state.agents[0].state, AgentState::Unknown);
+}
+
+#[test]
+fn root_stop_clears_child_requests_and_quiet_completion() {
+    use crate::remote_relay::PromptSignal;
+    let mut state = setup();
+    let mut parent = event(1, AgentState::Running);
+    parent.request_id = None;
+    state.apply_hook(parent).unwrap();
+    let root = state.agents[0].invocation_id.clone();
+    let mut child = permission_request(1, None, "kc", "child tool");
+    child.event_id = "child-open".into();
+    child.agent_invocation_id = format!("{root}:sub:c1");
+    child.parent_invocation_id = Some(root.clone());
+    child.subagent_name = Some("Explore".into());
+    state.apply_hook(child).unwrap();
+    assert_eq!(state.notifications.len(), 1);
+    let mut stop = event(2, AgentState::Completed);
+    stop.event_id = "root-stop".into();
+    stop.request_id = None;
+    stop.prompt = Some(PromptSignal::ClearAll);
+    assert!(
+        state.apply_hook(stop).unwrap().is_none(),
+        "completion is quiet"
+    );
+    assert!(state.notifications[0].resolved);
+    assert_eq!(state.agents[0].state, AgentState::Completed);
+}
+
+#[test]
+fn unrelated_running_keeps_a_pending_question_until_its_reply_or_close() {
+    use crate::remote_relay::PromptSignal;
+    let mut state = setup();
+    let mut question = event(1, AgentState::WaitingInput);
+    question.request_id = Some("tool-ask".into());
+    state.apply_hook(question).unwrap();
+    let mut other = event(2, AgentState::Running);
+    other.event_id = "other-tool".into();
+    other.request_id = Some("tool-other".into());
+    other.prompt = Some(PromptSignal::Close {
+        key: "other".into(),
+    });
+    state.apply_hook(other).unwrap();
+    assert!(!state.notifications[0].resolved);
+    let mut answered = event(3, AgentState::Running);
+    answered.event_id = "question-replied".into();
+    answered.request_id = Some("tool-ask".into());
+    answered.question_resolved = true;
+    state.apply_hook(answered).unwrap();
+    assert!(state.notifications[0].resolved);
+}
+
+#[test]
+fn open_without_request_id_after_stop_cannot_reopen_the_wait() {
+    let mut state = setup();
+    let stop = event(1, AgentState::Completed);
+    state.apply_hook(stop).unwrap();
+    let stale = permission_request(2, None, "k1", "cargo test");
+    assert!(state.apply_hook(stale).unwrap().is_none());
+    assert_eq!(state.agents[0].state, AgentState::Completed);
+    assert!(
+        state
+            .notifications
+            .iter()
+            .all(|n| n.state != AgentState::WaitingPermission)
+    );
+}
+
+#[test]
+fn root_idle_reminder_respects_a_waiting_child_request() {
+    let mut state = setup();
+    let mut parent = event(1, AgentState::Running);
+    parent.request_id = None;
+    state.apply_hook(parent).unwrap();
+    let root = state.agents[0].invocation_id.clone();
+    let mut child = permission_request(1, None, "kc", "child tool");
+    child.event_id = "child-open".into();
+    child.agent_invocation_id = format!("{root}:sub:c1");
+    child.parent_invocation_id = Some(root.clone());
+    child.subagent_name = Some("Explore".into());
+    state.apply_hook(child).unwrap();
+    let mut idle = event(2, AgentState::Completed);
+    idle.event_id = "idle".into();
+    idle.request_id = None;
+    idle.idle_reminder = true;
+    assert!(state.apply_hook(idle).unwrap().is_none());
+    let parent_agent = state
+        .agents
+        .iter()
+        .find(|a| a.invocation_id == root)
+        .unwrap();
+    assert_eq!(parent_agent.state, AgentState::Running);
+    assert!(
+        state
+            .notifications
+            .iter()
+            .any(|n| n.invocation_id.contains(":sub:") && !n.resolved)
+    );
+}
+
+#[test]
+fn passive_notification_wait_closes_on_a_later_running_event() {
+    let mut state = setup();
+    let mut dialog = event(1, AgentState::WaitingInput);
+    dialog.request_id = None;
+    dialog.notification_only = true;
+    state.apply_hook(dialog).unwrap();
+    assert!(state.notifications[0].passive);
+    let mut running = event(2, AgentState::Running);
+    running.event_id = "running".into();
+    running.request_id = None;
+    state.apply_hook(running).unwrap();
+    assert!(state.notifications[0].resolved);
 }

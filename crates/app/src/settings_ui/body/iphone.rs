@@ -71,6 +71,10 @@ impl App {
     }
 
     fn iphone_option_rows(&mut self, ui: &mut egui::Ui) {
+        let effective = terminator_core::policy::EffectivePolicy::cached();
+        let relay_disabled = effective.policy.relay.disabled || effective.error.is_some();
+        let text_disabled = effective.policy.disable_notice_text || effective.error.is_some();
+        let url_locked = effective.policy.relay.managed_url.is_some() || effective.error.is_some();
         let options = &mut self.settings_draft.remote_relay;
         let status = self.phone_pairing.relay.status.clone().unwrap_or_default();
         settings_row(SettingsRowInput {
@@ -78,7 +82,11 @@ impl App {
             label: "iPhone app",
             description: "Keeps one encrypted connection to your relay. The relay sees no notice content. Replies are typed without Enter.",
             add_control: |ui| {
-                ui.checkbox(&mut options.enabled, "Connect to the relay");
+                let response = ui.add_enabled(
+                    !relay_disabled,
+                    egui::Checkbox::new(&mut options.enabled, "Connect to the relay"),
+                );
+                response.on_disabled_hover_text("Disabled by your organization");
                 let text = match status.connection {
                     Connection::Off => "Off",
                     Connection::Connecting => "Connecting…",
@@ -95,11 +103,13 @@ impl App {
             label: "Relay URL",
             description: "Your relay (wss:// only). Apply saves it.",
             add_control: |ui| {
-                ui.add(
+                let field = ui.add_enabled(
+                    !url_locked,
                     appearance::singleline(&mut options.relay_url)
                         .hint_text(remote_relay::DEFAULT_RELAY_URL)
                         .desired_width(FIELD_WIDTH),
                 );
+                field.on_disabled_hover_text("The relay URL is managed by your organization");
             },
         });
         settings_row(SettingsRowInput {
@@ -107,7 +117,11 @@ impl App {
             label: "Notice text on the iPhone",
             description: "The notice text can contain the agent's question and private prompt text. It is end-to-end encrypted.",
             add_control: |ui| {
-                ui.checkbox(&mut options.include_text, "Show the notice text");
+                let response = ui.add_enabled(
+                    !text_disabled,
+                    egui::Checkbox::new(&mut options.include_text, "Show the notice text"),
+                );
+                response.on_disabled_hover_text("Disabled by your organization");
             },
         });
     }
@@ -121,7 +135,11 @@ impl App {
             .map(|s| s.pairing.clone())
             .unwrap_or_default();
         let url = self.phone_pairing.relay.url.clone();
-        let enabled = self.state.settings.remote_relay.enabled;
+        let effective = terminator_core::policy::EffectivePolicy::cached();
+        let enabled = self.state.settings.remote_relay.enabled
+            && effective
+                .policy
+                .relay_allowed(&self.state.settings.remote_relay.relay_url);
         let mut code = self.phone_pairing.relay.approve_code.clone();
         let mut action = None;
         settings_row(SettingsRowInput {

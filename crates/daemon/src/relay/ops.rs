@@ -111,6 +111,8 @@ pub(super) fn capabilities(terminal: bool) -> Vec<String> {
     if terminal {
         out.push(terminator_relay_proto::term::CAPABILITY.to_owned());
         out.push(terminator_relay_proto::term::REFLOW_CAPABILITY.to_owned());
+        out.push(terminator_relay_proto::review::CAPABILITY.to_owned());
+        out.push(terminator_relay_proto::review::AUTH_CAPABILITY.to_owned());
     }
     out
 }
@@ -247,6 +249,7 @@ pub(super) fn with_sessions(mut items: Vec<NoticeItem>, terminal: bool) -> Vec<N
     if !terminal {
         for item in &mut items {
             item.session = None;
+            item.project_id = None;
         }
     }
     items
@@ -279,9 +282,15 @@ pub(crate) fn truncate(mut text: String, max: usize) -> String {
 /// Only the newest open WaitingPermission notice of a run answers for it.
 fn prompt_run(state: &State, notice: &str) -> Option<(String, String, String)> {
     let n = state.notifications.iter().find(|n| n.id == notice)?;
+    let now = terminator_core::now();
+    if n.snoozed_until > now || n.uncertain {
+        return None;
+    }
     let open = |m: &&terminator_core::Notification| {
         !m.dismissed
             && !m.resolved
+            && !m.uncertain
+            && m.snoozed_until <= now
             && m.state == AgentState::WaitingPermission
             && m.session_id == n.session_id
             && m.invocation_id == n.invocation_id
@@ -386,6 +395,7 @@ impl Host for LocalHost {
                     id: n.id,
                     agent: n.agent,
                     project: n.project,
+                    project_id: Some(n.project_id),
                     state: state_name(n.state),
                     created_ms: n.created.saturating_mul(1000),
                     text: n.text,

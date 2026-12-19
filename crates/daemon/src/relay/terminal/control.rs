@@ -11,7 +11,7 @@ use terminator_relay_proto::term::{Mode, error_code as term_code};
 
 use super::stream::Body;
 use super::{Caller, Env, Hub, allowed, host};
-use crate::server::{Runtime, Shared};
+use crate::server::{Runtime, Shared, relock};
 use terminator_core::remote_relay::Scope;
 
 /// Typed-key frames per stream per second.
@@ -27,6 +27,9 @@ pub(super) struct Job {
     /// `Some((session, state))`: written only while the newest hook state
     /// of `session` is still `state` (a chat send bound to what it saw).
     pub expect: Option<(String, AgentState)>,
+    /// The device that asked for the write. Its scope and managed policy
+    /// are checked again at write time.
+    pub device: String,
 }
 
 /// The writer thread of one session.
@@ -66,6 +69,11 @@ fn write(shared: &Weak<Shared>, runtime: &Weak<Mutex<Runtime>>, job: Job) -> boo
     let (Some(shared), Some(runtime)) = (shared.upgrade(), runtime.upgrade()) else {
         return false;
     };
+    if shared.remote_relay.policy_blocks_terminal()
+        || relock(&shared.remote_relay.store).scope(&job.device) < Scope::Control
+    {
+        return false;
+    }
     let expect = job
         .expect
         .as_ref()
@@ -155,6 +163,7 @@ impl Hub {
         let job = Job {
             bytes: input.bytes,
             expect: None,
+            device: caller.device.to_owned(),
         };
         if !self.writer(env, &session).is_some_and(|w| w.send(job)) {
             self.audit(env, caller.device, ("refused", &session, term_code::LIMIT));

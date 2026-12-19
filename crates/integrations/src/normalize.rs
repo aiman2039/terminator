@@ -23,7 +23,8 @@ fn notification_state(payload: &Value) -> Option<AgentState> {
     match first_str(payload, &["notification_type", "notificationType"]) {
         // Gemini CLI reports a tool approval as `ToolPermission`.
         Some("permission_prompt" | "ToolPermission") => Some(AgentState::WaitingPermission),
-        Some("idle_prompt" | "elicitation_dialog") => Some(AgentState::WaitingInput),
+        Some("elicitation_dialog") => Some(AgentState::WaitingInput),
+        Some("idle_prompt") => Some(AgentState::Completed),
         _ => None,
     }
 }
@@ -79,9 +80,12 @@ fn prompt_signal(name: &str, payload: &Value) -> Option<PromptSignal> {
         "PostToolUse" | "PostToolUseFailure" | "postToolUse" | "postToolUseFailure" => {
             Some(PromptSignal::Close { key: key() })
         }
-        "Stop" | "StopFailure" | "UserPromptSubmit" | "Interrupt" | "SessionEnd" => {
-            Some(PromptSignal::ClearAll)
-        }
+        "Stop"
+        | "StopFailure"
+        | "UserPromptSubmit"
+        | "Interrupt"
+        | "session.execution.interrupted"
+        | "SessionEnd" => Some(PromptSignal::ClearAll),
         "Notification" | "notification"
             if notification_state(payload) == Some(AgentState::WaitingPermission) =>
         {
@@ -120,22 +124,30 @@ fn hook_state(input: HookStateInput<'_>) -> Option<AgentState> {
         | "permission.v2.replied"
         | "question.replied"
         | "question.rejected"
+        | "question.cancelled"
         | "question.v2.replied"
-        | "question.v2.rejected" => Some(AgentState::Running),
+        | "question.v2.rejected"
+        | "question.v2.cancelled"
+        | "form.replied"
+        | "form.cancelled"
+        | "session.execution.started" => Some(AgentState::Running),
         "PreToolUse" => Some(pre_tool_state(tool)),
         "PermissionRequest" | "permission.asked" | "permission.v2.asked" | "permission_request" => {
             Some(AgentState::WaitingPermission)
         }
-        "question.asked" | "question.v2.asked" => Some(AgentState::WaitingInput),
-        "Stop" | "session.idle" | "agent-turn-complete" | "SubagentStop" | "AfterAgent" => {
-            Some(AgentState::Completed)
-        }
+        "question.asked" | "question.v2.asked" | "form.created" => Some(AgentState::WaitingInput),
+        "Stop"
+        | "session.idle"
+        | "session.execution.succeeded"
+        | "agent-turn-complete"
+        | "SubagentStop"
+        | "AfterAgent" => Some(AgentState::Completed),
         "stop" => Some(cursor_stop_state(payload)),
         "SubagentStart" => Some(AgentState::Running),
-        "StopFailure" | "session.error" => Some(AgentState::Failed),
+        "StopFailure" | "session.error" | "session.execution.failed" => Some(AgentState::Failed),
         "sessionEnd" if kind == "cursor" => Some(cursor_session_end_state(payload)),
         "SessionEnd" | "session.deleted" | "sessionEnd" => Some(AgentState::Stopped),
-        "Interrupt" => Some(AgentState::Unknown),
+        "Interrupt" | "session.execution.interrupted" => Some(AgentState::Unknown),
         "Notification" | "notification" => notification_state(payload),
         "session.status" => session_status_state(payload),
         _ => None,
@@ -180,8 +192,12 @@ const PROVIDER_SESSION_KEYS: &[&str] = &[
     "sessionID",
     "/properties/sessionID",
     "/properties/info/id",
+    "/properties/form/sessionID",
+    "/properties/form/sessionId",
     "/data/sessionID",
     "/data/info/id",
+    "/data/form/sessionID",
+    "/data/form/sessionId",
 ];
 
 /// Payload keys carrying a human-readable summary, in lookup order.
@@ -200,8 +216,12 @@ const REQUEST_KEYS: &[&str] = &[
     "requestId",
     "/properties/id",
     "/properties/requestID",
+    "/properties/form/id",
+    "/properties/form/requestID",
     "/data/id",
     "/data/requestID",
+    "/data/form/id",
+    "/data/form/requestID",
 ];
 
 pub struct NormalizeInput<'a> {
@@ -251,6 +271,13 @@ pub fn usage_event(
         process: None,
         usage: Some(usage),
         prompt: None,
+        idle_reminder: false,
+        parent_invocation_id: None,
+        subagent_name: None,
+        subagent_id: None,
+        turn_id: None,
+        question_resolved: false,
+        notification_only: false,
     })
 }
 
@@ -277,7 +304,48 @@ pub fn normalize(input: NormalizeInput<'_>) -> Result<Option<HookEvent>> {
     let Some(provider) = provider else {
         return Ok(None);
     };
-    let invocation = invocation_id(kind, parent, payload, provider);
+    let root_invocation = invocation_id(kind, parent, payload, provider);
+    let subagent_id: Option<String> = first_str(payload, &["agent_id", "agentId"])
+        .map(|id| {
+            id.chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                .take(128)
+                .collect::<String>()
+        })
+        .filter(|id| !id.is_empty());
+    let subagent_name: Option<String> = first_str(
+        payload,
+        &["agent_type", "agentType", "agent_name", "agentName"],
+    )
+    .map(|name| {
+        name.chars()
+            .filter(|c| !c.is_control())
+            .take(128)
+            .collect::<String>()
+    })
+    .filter(|name| !name.is_empty());
+    let parent_invocation_id = subagent_id.as_ref().map(|_| root_invocation.clone());
+    let turn_id = first_str(payload, &["turn_id", "turnId"])
+        .map(|id| {
+            id.chars()
+                .filter(|c| !c.is_control())
+                .take(128)
+                .collect::<String>()
+        })
+        .filter(|id| !id.is_empty());
+    let idle_reminder = matches!(name, "Notification" | "notification")
+        && first_str(payload, &["notification_type", "notificationType"]) == Some("idle_prompt");
+    let question_resolved = matches!(
+        name,
+        "question.replied"
+            | "question.rejected"
+            | "question.cancelled"
+            | "question.v2.replied"
+            | "question.v2.rejected"
+            | "question.v2.cancelled"
+            | "form.replied"
+            | "form.cancelled"
+    );
     let summary = first_str(payload, SUMMARY_KEYS)
         .unwrap_or(state.label())
         .chars()
@@ -290,7 +358,7 @@ pub fn normalize(input: NormalizeInput<'_>) -> Result<Option<HookEvent>> {
         protocol_version: PROTOCOL_VERSION,
         event_id: first_str(payload, &["terminator_event"]).map_or_else(id, str::to_owned),
         terminal_session_id: session.into(),
-        agent_invocation_id: invocation,
+        agent_invocation_id: root_invocation,
         agent_kind: kind.into(),
         provider_session_id: Some(provider.into()),
         state,
@@ -298,7 +366,11 @@ pub fn normalize(input: NormalizeInput<'_>) -> Result<Option<HookEvent>> {
         sequence: payload.get("terminator_sequence").and_then(Value::as_u64),
         summary,
         details,
-        resume: resume_for(kind, provider),
+        resume: if parent_invocation_id.is_some() {
+            None
+        } else {
+            resume_for(kind, provider)
+        },
         // The hook helper attaches ancestor process identity after
         // normalization; the normalizer itself never inspects processes.
         process: None,
@@ -310,5 +382,12 @@ pub fn normalize(input: NormalizeInput<'_>) -> Result<Option<HookEvent>> {
             first_str(payload, &["permission_mode"]),
         ),
         prompt: prompt_signal(name, payload),
+        idle_reminder,
+        parent_invocation_id,
+        subagent_name,
+        subagent_id,
+        turn_id,
+        question_resolved,
+        notification_only: matches!(name, "Notification" | "notification"),
     }))
 }

@@ -3,6 +3,7 @@ import UserNotifications
 
 struct SettingsView: View {
     @EnvironmentObject private var hosts: HostsModel
+    @EnvironmentObject private var links: LinkCoordinator
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var pushOn = PushRegistration.enabled
@@ -15,8 +16,10 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                policySection
                 computersSection
                 notificationsSection
+                linksSection
                 securitySection
             }
             .listStyle(.insetGrouped)
@@ -43,6 +46,7 @@ struct SettingsView: View {
                 Text("Also remove this iPhone on the computer.")
             }
             .task { await refreshPermission() }
+            .onAppear { hosts.syncPolicy() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { Task { await refreshPermission() } }
             }
@@ -50,6 +54,37 @@ struct SettingsView: View {
     }
 
     // MARK: Sections
+
+    @ViewBuilder private var policySection: some View {
+        if hosts.policySyncFailed {
+            Section {
+                InlineBanner(
+                    text: "Notice text is off in notifications because the managed policy could not be shared with the notification service.",
+                    icon: "exclamationmark.triangle.fill",
+                    tone: .warning
+                )
+                .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                .listRowBackground(Color.clear)
+            }
+        }
+        let policy = ManagedPolicy.load()
+        if policy.managed {
+            Section {
+                if let failure = policy.failure {
+                    Text("Managed policy is invalid and fails closed: \(failure)")
+                        .foregroundStyle(Theme.danger)
+                        .font(.footnote)
+                }
+                ForEach(Self.policyLines(policy), id: \.self) { line in
+                    Text(line)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            } header: {
+                SectionHeader(title: "Managed by your organization")
+            }
+        }
+    }
 
     private var computersSection: some View {
         Section {
@@ -63,6 +98,7 @@ struct SettingsView: View {
                 Label("Pair another computer", systemImage: "plus.circle")
                     .frame(minHeight: Theme.tapTarget)
             }
+            .disabled(pairingDisabled)
             .accessibilityHint("Opens the QR code scanner.")
         } header: {
             SectionHeader(title: "Computer access")
@@ -92,7 +128,47 @@ struct SettingsView: View {
         } header: {
             SectionHeader(title: "Notifications")
         } footer: {
-            Text("Alerts are encrypted on the computer. Notice text shows only if you allow it there, and never on the lock screen or in a notification action.")
+            Text("Alerts are encrypted on the computer. Notice text shows only if you allow it there. If notice text is on, iPhone can show it on the lock screen and in notification previews.")
+                .font(.footnote)
+                .foregroundStyle(Theme.textSecondary)
+        }
+    }
+
+    private var linksSection: some View {
+        Section {
+            Card {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Web links", systemImage: "safari")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text("http and https links open with the system browser, so Universal Links open their app. Local addresses (localhost, 127.0.0.1, ::1, 0.0.0.0) never open Safari on this iPhone.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+            .listRowBackground(Color.clear)
+            if links.preferences.trustedSchemes.isEmpty {
+                Text("No trusted link schemes. Other apps ask before they open.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textSecondary)
+            } else {
+                ForEach(links.preferences.trustedSchemes.sorted(), id: \.self) { scheme in
+                    HStack {
+                        Text("\(scheme)://")
+                            .font(.system(.footnote, design: .monospaced))
+                            .foregroundStyle(Theme.textPrimary)
+                        Spacer()
+                        Button("Remove") { links.untrust(scheme) }
+                            .buttonStyle(.borderless)
+                    }
+                    .frame(minHeight: Theme.tapTarget)
+                }
+            }
+        } header: {
+            SectionHeader(title: "Links")
+        } footer: {
+            Text("Trusted link schemes open without a question. Unknown or dangerous schemes always ask, and links never allow or deny a permission from the iPhone.")
                 .font(.footnote)
                 .foregroundStyle(Theme.textSecondary)
         }
@@ -105,7 +181,7 @@ struct SettingsView: View {
                     Label("Face ID protects the key of this iPhone", systemImage: "faceid")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Theme.textPrimary)
-                    Text("The app asks for Face ID once each time it opens, and again for each terminal or chat you open. Face ID is also required for each Allow once or Deny answer. If you change Face ID, pair again.")
+                    Text("The app asks for Face ID once each time it opens, and again for each terminal, chat or review file you open. Face ID is also required for each Allow once or Deny answer. If you change Face ID, pair again.")
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
                 }
@@ -120,6 +196,11 @@ struct SettingsView: View {
         } header: {
             SectionHeader(title: "Security")
         }
+    }
+
+    private var pairingDisabled: Bool {
+        let policy = ManagedPolicy.load()
+        return policy.relay.disabled || policy.failure != nil
     }
 
     // MARK: Actions
@@ -165,6 +246,46 @@ struct SettingsView: View {
         }
     }
 
+    /// Plain lines that show the effective managed policy.
+    static func policyLines(_ policy: ManagedPolicy) -> [String] {
+        var lines: [String] = []
+        if policy.relay.disabled {
+            lines.append("Relay connections: disabled")
+        } else {
+            if let url = policy.relay.managedURL {
+                lines.append("Managed relay: \(url)")
+            }
+            if policy.relay.requireManaged {
+                lines.append("Managed relay: required")
+            }
+        }
+        if !policy.relay.allowHosts.isEmpty {
+            lines.append("Allowed relay hosts: \(policy.relay.allowHosts.joined(separator: ", "))")
+        }
+        if !policy.relay.allowURLs.isEmpty {
+            lines.append("Allowed relay URLs: \(policy.relay.allowURLs.joined(separator: ", "))")
+        }
+        if !policy.relay.denyHosts.isEmpty {
+            lines.append("Denied relay hosts: \(policy.relay.denyHosts.joined(separator: ", "))")
+        }
+        if !policy.relay.denyURLs.isEmpty {
+            lines.append("Denied relay URLs: \(policy.relay.denyURLs.joined(separator: ", "))")
+        }
+        if policy.disablePhonePage {
+            lines.append("Phone page: disabled")
+        }
+        if policy.disableTerminal {
+            lines.append("Terminal access: disabled")
+        }
+        if policy.terminalControlMinutes > 0 {
+            lines.append("Full control expires after \(policy.terminalControlMinutes) minutes")
+        }
+        if policy.disableNoticeText {
+            lines.append("Notice text: off")
+        }
+        return lines
+    }
+
     static func scopeText(_ scope: String) -> String {
         switch scope {
         case "view": return "View terminals"
@@ -204,19 +325,16 @@ private struct HostSettingsRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(host.name)
-                        .font(.headline)
-                        .foregroundStyle(Theme.textPrimary)
-                    if let block = host.pairing.blocked {
-                        Text(block.title)
-                            .font(.caption)
-                            .foregroundStyle(Theme.danger)
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    nameBlock
+                    Spacer(minLength: 4)
+                    accessBadge
                 }
-                Spacer(minLength: 4)
-                StatusBadge(text: access.text, icon: access.icon, tone: access.tone)
+                VStack(alignment: .leading, spacing: 6) {
+                    nameBlock
+                    accessBadge
+                }
             }
             Text("Change this access scope on the computer.")
                 .font(.footnote)
@@ -241,5 +359,24 @@ private struct HostSettingsRow: View {
                 .accessibilityHint("Removes the pairing on this iPhone and its push secrets.")
         }
         .padding(.vertical, 2)
+    }
+
+    private var nameBlock: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(host.name)
+                .font(.headline)
+                .foregroundStyle(Theme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let block = host.pairing.blocked {
+                Text(block.title)
+                    .font(.caption)
+                    .foregroundStyle(Theme.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var accessBadge: some View {
+        StatusBadge(text: access.text, icon: access.icon, tone: access.tone)
     }
 }

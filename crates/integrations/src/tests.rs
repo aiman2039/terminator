@@ -765,3 +765,204 @@ fn truncated_permission_summary_sets_the_flag_and_bidi_is_stripped() {
     );
     assert!(truncated);
 }
+
+#[test]
+fn claude_idle_prompt_is_an_idle_reminder_not_waiting_input() {
+    let event = normalize(NormalizeInput {
+        kind: "claude",
+        session: "s",
+        parent: "p",
+        payload: &json!({
+            "hook_event_name": "Notification",
+            "notification_type": "idle_prompt",
+            "session_id": "a"
+        }),
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(event.state, AgentState::Completed);
+    assert!(event.idle_reminder);
+    assert_eq!(event.prompt, None);
+    let dialog = normalize(NormalizeInput {
+        kind: "claude",
+        session: "s",
+        parent: "p",
+        payload: &json!({
+            "hook_event_name": "Notification",
+            "notification_type": "elicitation_dialog",
+            "session_id": "a"
+        }),
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(dialog.state, AgentState::WaitingInput);
+    assert!(!dialog.idle_reminder);
+}
+
+#[test]
+fn claude_subagent_events_get_their_own_child_invocation() {
+    let parent = normalize(NormalizeInput {
+        kind: "claude",
+        session: "s",
+        parent: "p",
+        payload: &json!({"hook_event_name": "UserPromptSubmit", "session_id": "a"}),
+    })
+    .unwrap()
+    .unwrap();
+    let child = normalize(NormalizeInput {
+        kind: "claude",
+        session: "s",
+        parent: "p",
+        payload: &json!({
+            "hook_event_name": "SubagentStart",
+            "session_id": "a",
+            "agent_id": "agent-1",
+            "agent_type": "Explore"
+        }),
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(child.state, AgentState::Running);
+    assert_eq!(child.agent_invocation_id, parent.agent_invocation_id);
+    assert_eq!(
+        child.parent_invocation_id.as_deref(),
+        Some(parent.agent_invocation_id.as_str())
+    );
+    assert_eq!(child.subagent_id.as_deref(), Some("agent-1"));
+    assert!(child.effective_invocation_id().ends_with(":sub:agent-1"));
+    assert_eq!(child.subagent_name.as_deref(), Some("Explore"));
+    assert!(
+        child.resume.is_none(),
+        "child records carry no resume command"
+    );
+}
+
+fn normalized_state(kind: &str, payload: Value) -> Option<AgentState> {
+    normalize(NormalizeInput {
+        kind,
+        session: "s",
+        parent: "p",
+        payload: &payload,
+    })
+    .unwrap()
+    .map(|event| event.state)
+}
+
+#[test]
+fn opencode_question_cancellation_and_failure_follow_recorded_events() {
+    for event in ["question.rejected", "question.v2.rejected"] {
+        assert_eq!(
+            normalized_state(
+                "opencode",
+                json!({"type": event, "properties": {"sessionID": "x"}})
+            ),
+            Some(AgentState::Running),
+            "{event}"
+        );
+    }
+    assert_eq!(
+        normalized_state(
+            "opencode",
+            json!({"type": "session.error", "properties": {"sessionID": "x"}})
+        ),
+        Some(AgentState::Failed)
+    );
+    assert_eq!(
+        normalized_state(
+            "opencode",
+            json!({"type": "session.idle", "properties": {"sessionID": "x"}})
+        ),
+        Some(AgentState::Completed)
+    );
+}
+
+#[test]
+fn opencode_v2_execution_and_form_events_map_and_cancel_cleanly() {
+    use terminator_core::remote_relay::PromptSignal;
+    let cases = [
+        ("session.execution.started", AgentState::Running),
+        ("session.execution.succeeded", AgentState::Completed),
+        ("session.execution.failed", AgentState::Failed),
+        ("session.execution.interrupted", AgentState::Unknown),
+        ("form.created", AgentState::WaitingInput),
+        ("form.replied", AgentState::Running),
+        ("form.cancelled", AgentState::Running),
+        ("question.v2.cancelled", AgentState::Running),
+    ];
+    for (name, expected) in cases {
+        assert_eq!(
+            normalized_state(
+                "opencode",
+                json!({"type": name, "properties": {"sessionID": "x"}})
+            ),
+            Some(expected),
+            "{name}"
+        );
+    }
+    let interrupted = normalize(NormalizeInput {
+        kind: "opencode",
+        session: "s",
+        parent: "p",
+        payload: &json!({"type": "session.execution.interrupted", "properties": {"sessionID": "x"}}),
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(interrupted.prompt, Some(PromptSignal::ClearAll));
+    let failed = normalize(NormalizeInput {
+        kind: "opencode",
+        session: "s",
+        parent: "p",
+        payload: &json!({"type": "session.execution.failed", "properties": {"sessionID": "x"}}),
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(failed.state, AgentState::Failed);
+}
+
+#[test]
+fn opencode_form_payloads_read_nested_session_and_form_id() {
+    let created = normalize(NormalizeInput {
+        kind: "opencode",
+        session: "s",
+        parent: "p",
+        payload: &json!({
+            "type": "form.created",
+            "data": {"form": {"id": "form-1", "sessionID": "oc-session"}}
+        }),
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(created.state, AgentState::WaitingInput);
+    assert_eq!(created.provider_session_id.as_deref(), Some("oc-session"));
+    assert_eq!(created.request_id.as_deref(), Some("form-1"));
+    assert!(!created.question_resolved);
+    let cancelled = normalize(NormalizeInput {
+        kind: "opencode",
+        session: "s",
+        parent: "p",
+        payload: &json!({
+            "type": "form.cancelled",
+            "data": {"form": {"id": "form-1", "sessionID": "oc-session"}}
+        }),
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(cancelled.state, AgentState::Running);
+    assert!(cancelled.question_resolved);
+    let codex = normalize(NormalizeInput {
+        kind: "codex",
+        session: "s",
+        parent: "p",
+        payload: &json!({
+            "hook_event_name": "PermissionRequest",
+            "session_id": "codex-session",
+            "turn_id": "turn-7",
+            "tool_name": "Bash",
+            "tool_input": {"command": "ls"}
+        }),
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(codex.turn_id.as_deref(), Some("turn-7"));
+    assert_eq!(codex.request_id, None);
+}
