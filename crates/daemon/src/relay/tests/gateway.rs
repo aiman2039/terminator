@@ -297,10 +297,7 @@ fn the_gateway_routes_notices_streams_and_input_to_the_old_owner() {
     assert!(closed.response.unwrap().ok);
 }
 
-#[test]
-fn relay_turn_off_clears_streams_of_draining_generations() {
-    let f = fixture();
-    let active = &f.active.shared;
+fn open_old_stream(f: &Fixture) -> u32 {
     let caller = crate::relay::terminal::Caller {
         peer: keys::unb64_array::<16>(&f.device).unwrap(),
         device: &f.device,
@@ -314,7 +311,7 @@ fn relay_turn_off_clears_streams_of_draining_generations() {
     };
     let sig = auth.sign(&f.signer, &f.room, b"fixture-handshake").unwrap();
     let reply = gateway::terminal_op(
-        active,
+        &f.active.shared,
         caller,
         (false, true, &f.room, 1),
         (
@@ -329,7 +326,16 @@ fn relay_turn_off_clears_streams_of_draining_generations() {
         ),
     )
     .unwrap();
-    assert!(reply.response.unwrap().ok);
+    let response = reply.response.unwrap();
+    assert!(response.ok);
+    response.opened.unwrap().stream
+}
+
+#[test]
+fn relay_turn_off_clears_streams_of_draining_generations() {
+    let f = fixture();
+    let active = &f.active.shared;
+    open_old_stream(&f);
     gateway::tick(active, (false, true, &f.room, 1));
     assert_eq!(f.old.shared.remote_relay.status().attached.len(), 1);
     socket::cleanup_streams(active);
@@ -337,6 +343,19 @@ fn relay_turn_off_clears_streams_of_draining_generations() {
         f.old.shared.remote_relay.status().attached.is_empty(),
         "AllGone publishes cleared attachments without another tick"
     );
+}
+
+#[test]
+fn draining_generation_relay_loss_publishes_cleared_attachments() {
+    let f = fixture();
+    let active = &f.active.shared;
+    open_old_stream(&f);
+    gateway::tick(active, (false, true, &f.room, 1));
+    assert_eq!(f.old.shared.remote_relay.status().attached.len(), 1);
+    assert!(!relock(&f.old.shared.state).phone_attachments.is_empty());
+    socket::cleanup_streams(&f.old.shared);
+    assert!(f.old.shared.remote_relay.status().attached.is_empty());
+    assert!(relock(&f.old.shared.state).phone_attachments.is_empty());
 }
 
 #[test]

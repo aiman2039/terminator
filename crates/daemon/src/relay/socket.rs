@@ -154,8 +154,18 @@ pub(super) fn cleanup_streams(shared: &Arc<Shared>) {
     } else {
         // Only this draining generation lost its socket; another active
         // generation's streams must stay live.
-        let mut hub = relock(&shared.remote_relay.hub);
-        hub.all_gone(shared, now_ms());
+        let now = now_ms();
+        let service = &shared.remote_relay;
+        let env = super::terminal::Env {
+            shared,
+            service,
+            enabled: false,
+            room: "",
+            now_ms: now,
+        };
+        let mut hub = relock(&service.hub);
+        hub.all_gone(shared, now);
+        hub.publish(&env);
     }
 }
 
