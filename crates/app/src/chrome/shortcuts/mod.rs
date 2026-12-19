@@ -156,6 +156,8 @@ actions! {
     // `.terminator/flows/NAME.toml`: runs only on the Run click, after the
     // trust answer.
     RunFlow => "run_flow", "Run flow…", "Workflow";
+    // Agent Swarm Board workspace tab.
+    OpenSwarm => "open_swarm", "Agent swarm…", "AgentMultiple";
     // Flow editor canvas keys: only while its canvas has the keyboard.
     FlowRemove => "flow_remove", "Flow: Remove selected cards", "Trash";
     FlowDuplicate => "flow_duplicate", "Flow: Duplicate card", "Copy";

@@ -321,7 +321,7 @@ mod tests {
     fn unsupported_layout_version_is_rejected() {
         let mut saved =
             terminator_core::sanitize_layout(serde_json::to_value(Workspace::empty()).unwrap());
-        saved["version"] = serde_json::json!(18);
+        saved["version"] = serde_json::json!(19);
         assert!(
             Workspace::load(saved)
                 .unwrap_err()
@@ -378,7 +378,27 @@ mod tests {
         assert!(restored.contains(&Tab::Terminal("shell".into())));
         // A layout from a newer GUI is not loaded, so it is not overwritten.
         let mut newer = saved;
-        newer["version"] = serde_json::json!(18);
+        newer["version"] = serde_json::json!(19);
+        assert!(Workspace::load(newer).is_err());
+    }
+
+    #[test]
+    fn swarm_tab_layout_v18_round_trips_and_newer_versions_stay_rejected() {
+        let swarm = Tab::Document {
+            path: "/repo".into(),
+            kind: crate::document_view::DocumentKind::Swarm,
+        };
+        assert_eq!(swarm.layout_version(), 18);
+        let mut workspace = Workspace::empty();
+        workspace.add("shell".into(), Tab::Terminal("shell".into()));
+        workspace.add("swarm".into(), swarm.clone());
+        assert_eq!(workspace.version, 18);
+        let saved = terminator_core::sanitize_layout(serde_json::to_value(&workspace).unwrap());
+        let restored = Workspace::load(saved.clone()).unwrap();
+        assert_eq!(restored.version, 18);
+        assert!(restored.contains(&swarm));
+        let mut newer = saved;
+        newer["version"] = serde_json::json!(19);
         assert!(Workspace::load(newer).is_err());
     }
 

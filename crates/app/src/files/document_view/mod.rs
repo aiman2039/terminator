@@ -43,6 +43,8 @@ pub enum DocumentKind {
     Run,
     /// A read-only PDF (layout v17); see `pdf`.
     Pdf,
+    /// Agent Swarm Board workspace tab (layout v18); `path` is the project folder.
+    Swarm,
 }
 
 impl DocumentKind {

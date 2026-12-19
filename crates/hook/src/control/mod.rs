@@ -10,6 +10,7 @@ pub(crate) mod relay;
 pub(crate) mod remote;
 mod sessions;
 mod spawn;
+pub(crate) mod swarm;
 
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand};

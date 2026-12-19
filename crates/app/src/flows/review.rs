@@ -144,10 +144,6 @@ pub(super) fn flows_header(ui: &mut egui::Ui, can_clear: bool, act: &mut Option<
             if appearance::sidebar_action(ui, "Play", "Run flow…").clicked() {
                 *act = Some(Act::RunFlow);
             }
-            let tip = "Agent track: the agents of the flow runs, one lane each";
-            if appearance::sidebar_action(ui, "Gauge", tip).clicked() {
-                *act = Some(Act::Track);
-            }
         });
     });
 }

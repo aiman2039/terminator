@@ -29,7 +29,7 @@ impl Default for UiPreferences {
             left_agents: false,
             left_tool: None,
             right_projects: false,
-            left_tool_pins: ["Projects", "Explorer", "Agents", "Git", "Track"]
+            left_tool_pins: ["Projects", "Explorer", "Agents", "Git", "Swarm"]
                 .map(str::to_owned)
                 .to_vec(),
             right_tool_pins: super::DEFAULT_RIGHT_PINS.map(str::to_owned).to_vec(),
@@ -103,6 +103,26 @@ impl Default for UiPreferences {
             editor_states: crate::preferences::EditorStates::default(),
             prompt_history: std::collections::BTreeMap::new(),
             ide_strip_docks: StripDocks::default(),
+        }
+    }
+}
+
+impl UiPreferences {
+    /// Migrates legacy `Track` stripe pins to `Swarm` and adds the `Swarm` pin once.
+    pub(super) fn migrate_swarm_pin(&mut self) {
+        for pin in self
+            .left_tool_pins
+            .iter_mut()
+            .chain(&mut self.right_tool_pins)
+        {
+            if pin == "Track" {
+                "Swarm".clone_into(pin);
+            }
+        }
+        if !std::mem::replace(&mut self.track_pin_migrated, true)
+            && !self.left_tool_pins.iter().any(|pin| pin == "Swarm")
+        {
+            self.left_tool_pins.push("Swarm".to_owned());
         }
     }
 }

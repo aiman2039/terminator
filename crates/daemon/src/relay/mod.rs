@@ -21,6 +21,7 @@ mod review;
 mod socket;
 mod store;
 mod stream;
+mod swarm;
 pub(crate) mod terminal;
 #[cfg(test)]
 mod tests;

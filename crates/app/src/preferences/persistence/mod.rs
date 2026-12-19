@@ -400,11 +400,7 @@ impl UiPreferences {
             }
             prefs.right_pins_migrated = true;
         }
-        if !std::mem::replace(&mut prefs.track_pin_migrated, true)
-            && !prefs.left_tool_pins.iter().any(|pin| pin == "Track")
-        {
-            prefs.left_tool_pins.push("Track".to_owned());
-        }
+        prefs.migrate_swarm_pin();
         prefs.width = clamp_sidebar_width(prefs.width);
         prefs.player_volume = if prefs.player_volume.is_finite() {
             prefs.player_volume.clamp(0.0, 1.0)

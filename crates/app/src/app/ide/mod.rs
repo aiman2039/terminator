@@ -18,7 +18,7 @@ pub(crate) use tool_windows::{ToolPlace, ToolStep};
 pub(crate) enum StripeTool {
     Projects,
     Tool(SidebarTool),
-    Track,
+    Swarm,
 }
 
 impl App {

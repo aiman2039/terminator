@@ -274,6 +274,7 @@ impl App {
             installed_agents: Vec::new(),
             tasks: crate::tasks::TaskState::default(),
             flows: crate::flows::FlowsState::default(),
+            swarm: crate::swarm::SwarmState::default(),
             onboarding: crate::onboarding::Onboarding::default(),
             tool_probes: crate::workspace_ui::ToolProbes::default(),
             theme_import: crate::settings_ui::ThemeImport::default(),
