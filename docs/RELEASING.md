@@ -39,7 +39,7 @@ Native builds retain their existing runner/architecture-specific Swatinem
 registry cache keys. Compiled Rust and supported C/C++ outputs come from kache
 on Cloudflare R2 (`.github/actions/kache`), under the `terminator` prefix with a
 separate manifest and shard namespace per job variant. The existing
-`SCCACHE_BUCKET`, `SCCACHE_ENDPOINT`, and `R2_*` secret names are reused. R2
+`KACHE_BUCKET`, `KACHE_ENDPOINT`, and `R2_*` secret names are reused. R2
 credentials are passed only to the kache setup/save steps and container build
 steps, not to the whole job environment; reusable workflows declare and receive
 only the secrets they use. The release helper dispatches on `master` with the
@@ -86,7 +86,7 @@ The iOS pull request/CI workflow (`.github/workflows/ios.yml`) uses the shared
 R2 bucket under prefix and manifest namespace `ios-ci`, separate from the
 release `terminator` prefix. No new bucket is required. Release secrets live
 only in the `production-release` environment, so `ios.yml` uses its repository
-secrets `IOS_SCCACHE_BUCKET`, `IOS_SCCACHE_ENDPOINT`,
+secrets `IOS_KACHE_BUCKET`, `IOS_KACHE_ENDPOINT`,
 `IOS_R2_ACCESS_KEY_ID`, and `IOS_R2_SECRET_ACCESS_KEY` (use a read-only key or
 separate bucket) or falls back to the Rust registry/workspace cache, the
 hash-keyed RelayCore cache, and the SwiftPM cache. If no credentials are
@@ -166,8 +166,8 @@ Move these secrets to `production-release`:
 - `SPARKLE_PRIVATE_ED_KEY`
 - `R2_ACCESS_KEY_ID`
 - `R2_SECRET_ACCESS_KEY`
-- `SCCACHE_BUCKET`
-- `SCCACHE_ENDPOINT`
+- `KACHE_BUCKET`
+- `KACHE_ENDPOINT`
 - `HOMEBREW_TAP_TOKEN`
 - optional scanner secrets `SNYK_TOKEN`, `SOCKET_SECURITY_API_KEY`, `NVD_API_KEY`
 - optional TestFlight secrets `APP_STORE_CONNECT_KEY_P8`,
@@ -181,7 +181,7 @@ gh secret delete NAME
 ```
 
 Keep only the read-only iOS cache tokens
-(`IOS_SCCACHE_BUCKET`, `IOS_SCCACHE_ENDPOINT`,
+(`IOS_KACHE_BUCKET`, `IOS_KACHE_ENDPOINT`,
 `IOS_R2_ACCESS_KEY_ID`, `IOS_R2_SECRET_ACCESS_KEY`) as repository secrets.
 
 In GitHub repository settings, open **Environments → production-release** and:

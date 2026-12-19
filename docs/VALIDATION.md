@@ -42,8 +42,8 @@
   longer has job-level App Store Connect env, writes the `.p8` key only for the
   archive step, removes it afterward, and saves kache only on trusted refs.
 - iOS CI kache uses prefix/namespace `ios-ci` in the shared R2 bucket. Trusted
-  `master` pushes may fall back to shared `SCCACHE_*`/`R2_*` secrets; pull
-  request jobs use only optional `IOS_SCCACHE_*`/`IOS_R2_*` secrets (read-only
+  `master` pushes may fall back to shared `KACHE_*`/`R2_*` secrets; pull
+  request jobs use only optional `IOS_KACHE_*`/`IOS_R2_*` secrets (read-only
   key recommended) and otherwise skip kache and keep the rust-cache fallback.
   Owner-authored PRs run read-only; only trusted `master` push saves. External
   PR jobs stay guarded by the repository owner check.
@@ -97,8 +97,8 @@
 ## Kache migration with trusted release write override — 2026-12-18
 
 - Replaced sccache with kache v2.5.1 via `.github/actions/kache` and
-  `.github/actions/kache-save`, keeping the existing `SCCACHE_BUCKET`,
-  `SCCACHE_ENDPOINT`, and `R2_*` secret names. Remote objects use the
+  `.github/actions/kache-save`, keeping the existing `KACHE_BUCKET`,
+  `KACHE_ENDPOINT`, and `R2_*` secret names. Remote objects use the
   `terminator` prefix and one manifest/shard namespace per job variant.
 - Kache's GitHub policy treats `workflow_dispatch` as read-only. GitHub's runner
   ignores workflow/env overrides of reserved `GITHUB_*` variables, so the
