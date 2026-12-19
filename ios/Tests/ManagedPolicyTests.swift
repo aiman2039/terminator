@@ -90,6 +90,32 @@ struct ManagedPolicyTests {
         #expect(message == "The relay is disabled by your organization.")
     }
 
+    @Test func onlyManagedAppConfigurationIsTrusted() throws {
+        let defaults = UserDefaults(suiteName: "managed-config-\(UUID().uuidString)")!
+        defaults.set(["version": 1, "disable_notice_text": true], forKey: "TerminatorManagedPolicy")
+        #expect(!ManagedPolicy.load(defaults: defaults).managed, "top-level key is app-writable and ignored")
+        defaults.set(["version": 1, "disable_notice_text": true], forKey: ManagedPolicy.userDefaultsKey)
+        let policy = ManagedPolicy.load(defaults: defaults)
+        #expect(policy.managed && policy.failure == nil && policy.disableNoticeText)
+        let bad = UserDefaults(suiteName: "managed-config-bad-\(UUID().uuidString)")!
+        bad.set("not a dictionary", forKey: ManagedPolicy.userDefaultsKey)
+        let rejected = ManagedPolicy.load(defaults: bad)
+        #expect(rejected.managed && rejected.failure != nil && !rejected.allowsNoticeText)
+        let wrapped = UserDefaults(suiteName: "managed-config-wrap-\(UUID().uuidString)")!
+        wrapped.set(
+            ["TerminatorManagedPolicy": ["version": 1, "disable_notice_text": true]],
+            forKey: ManagedPolicy.userDefaultsKey
+        )
+        #expect(ManagedPolicy.load(defaults: wrapped).disableNoticeText)
+        let mixed = UserDefaults(suiteName: "managed-config-mixed-\(UUID().uuidString)")!
+        mixed.set(
+            ["TerminatorManagedPolicy": ["version": 1], "other": true],
+            forKey: ManagedPolicy.userDefaultsKey
+        )
+        let mixedPolicy = ManagedPolicy.load(defaults: mixed)
+        #expect(mixedPolicy.managed && mixedPolicy.failure != nil && !mixedPolicy.allowsNoticeText)
+    }
+
     @Test func managedDictionaryFromUserDefaultsIsRead() throws {
         let defaults = UserDefaults(suiteName: "managed-\(UUID().uuidString)")!
         defaults.set(["version": 1, "disable_notice_text": true], forKey: ManagedPolicy.userDefaultsKey)

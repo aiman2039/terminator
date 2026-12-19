@@ -4,6 +4,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use super::{ENV_POLICY_FILE, EffectivePolicy, Policy, PolicyError, REFRESH_EVERY};
+#[cfg(windows)]
+use std::os::windows::fs::MetadataExt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Trust {
@@ -34,33 +36,161 @@ fn fail_closed(path: &Path, error: String) -> EffectivePolicy {
 }
 
 pub(super) fn read_checked(path: &Path, trust: Trust) -> Result<Option<Policy>, PolicyError> {
-    let meta = match std::fs::symlink_metadata(path) {
-        Ok(meta) => meta,
+    let file = match open_policy_file(path) {
+        Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if is_no_follow_error(&error) => return Err(symlink_problem(path)),
         Err(_) => return Err(PolicyError::Read),
     };
+    let meta = file.metadata().map_err(|_| PolicyError::Read)?;
     if meta.file_type().is_symlink() {
-        return Err(if std::fs::metadata(path).is_err() {
-            PolicyError::BrokenSymlink
-        } else {
-            PolicyError::Symlink
-        });
+        return Err(symlink_problem(path));
+    }
+    #[cfg(windows)]
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(symlink_problem(path));
     }
     if !meta.file_type().is_file() {
         return Err(PolicyError::NotRegular);
     }
-    #[cfg(unix)]
     if matches!(trust, Trust::Strict) {
+        check_parent_dir(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            check_file_attrs(FileAttrs {
+                uid: meta.uid(),
+                mode: meta.mode(),
+            })?;
+        }
+        #[cfg(windows)]
+        check_windows_file_trust(&file)?;
+    }
+    let _ = trust;
+    let mut bytes = Vec::new();
+    {
+        use std::io::Read;
+        file.take(
+            u64::try_from(POLICY_BYTES_LIMIT)
+                .unwrap_or(u64::MAX)
+                .saturating_add(1),
+        )
+        .read_to_end(&mut bytes)
+        .map_err(|_| PolicyError::Read)?;
+    }
+    if bytes.len() > POLICY_BYTES_LIMIT {
+        return Err(PolicyError::Read);
+    }
+    let text = String::from_utf8(bytes).map_err(|_| PolicyError::Utf8)?;
+    Policy::parse(&text).map(Some)
+}
+
+const POLICY_BYTES_LIMIT: usize = 1024 * 1024;
+
+fn symlink_problem(path: &Path) -> PolicyError {
+    if std::fs::metadata(path).is_err() {
+        PolicyError::BrokenSymlink
+    } else {
+        PolicyError::Symlink
+    }
+}
+
+#[cfg(unix)]
+fn open_policy_file(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+}
+
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+#[cfg(windows)]
+const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+
+#[cfg(windows)]
+fn open_policy_file(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn open_policy_file(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
+
+#[cfg(unix)]
+fn is_no_follow_error(error: &std::io::Error) -> bool {
+    error.raw_os_error() == Some(libc::ELOOP)
+}
+
+#[cfg(not(unix))]
+fn is_no_follow_error(_error: &std::io::Error) -> bool {
+    false
+}
+
+fn check_parent_dir(path: &Path) -> Result<(), PolicyError> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or(PolicyError::ParentDirectory)?;
+    let meta = std::fs::symlink_metadata(parent).map_err(|_| PolicyError::ParentDirectory)?;
+    if !meta.file_type().is_dir() {
+        return Err(PolicyError::ParentDirectory);
+    }
+    #[cfg(unix)]
+    {
         use std::os::unix::fs::MetadataExt;
-        check_file_attrs(FileAttrs {
+        check_dir_attrs(DirAttrs {
             uid: meta.uid(),
             mode: meta.mode(),
         })?;
     }
-    let _ = trust;
-    let bytes = std::fs::read(path).map_err(|_| PolicyError::Read)?;
-    let text = String::from_utf8(bytes).map_err(|_| PolicyError::Utf8)?;
-    Policy::parse(&text).map(Some)
+    #[cfg(windows)]
+    match terminator_sys::policy_path_trust(parent) {
+        Ok(()) => {}
+        Err(terminator_sys::PolicyTrustError::Owner) => return Err(PolicyError::ParentOwner),
+        Err(terminator_sys::PolicyTrustError::Writable) => return Err(PolicyError::ParentWritable),
+        Err(terminator_sys::PolicyTrustError::Unreadable) => {
+            return Err(PolicyError::ParentDirectory);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug)]
+pub(super) struct DirAttrs {
+    pub(super) uid: u32,
+    pub(super) mode: u32,
+}
+
+#[cfg(unix)]
+pub(super) fn check_dir_attrs(attrs: DirAttrs) -> Result<(), PolicyError> {
+    if attrs.uid != 0 {
+        return Err(PolicyError::ParentOwner);
+    }
+    if attrs.mode & 0o022 != 0 {
+        return Err(PolicyError::ParentWritable);
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn check_windows_file_trust(file: &std::fs::File) -> Result<(), PolicyError> {
+    use std::os::windows::io::AsRawHandle;
+    match terminator_sys::policy_file_trust(file.as_raw_handle()) {
+        Ok(()) => Ok(()),
+        Err(terminator_sys::PolicyTrustError::Owner) => Err(PolicyError::Owner),
+        Err(terminator_sys::PolicyTrustError::Writable) => Err(PolicyError::Writable),
+        Err(terminator_sys::PolicyTrustError::Unreadable) => Err(PolicyError::Read),
+    }
 }
 
 #[cfg(unix)]
@@ -93,12 +223,16 @@ struct FileStamp {
     uid: u32,
     #[cfg(unix)]
     mode: u32,
+    #[cfg(windows)]
+    attributes: u32,
 }
 
 impl FileStamp {
     fn of(meta: &std::fs::Metadata) -> Self {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
+        #[cfg(windows)]
+        use std::os::windows::fs::MetadataExt;
         Self {
             len: meta.len(),
             modified: meta.modified().ok(),
@@ -110,6 +244,8 @@ impl FileStamp {
             uid: meta.uid(),
             #[cfg(unix)]
             mode: meta.mode(),
+            #[cfg(windows)]
+            attributes: meta.file_attributes(),
         }
     }
 }
@@ -117,16 +253,25 @@ impl FileStamp {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PathStamp {
     Missing,
-    Present(FileStamp),
+    Present {
+        file: FileStamp,
+        parent: Option<FileStamp>,
+    },
     Unreadable,
 }
 
 fn path_stamp(path: &Path) -> PathStamp {
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) => PathStamp::Present(FileStamp::of(&meta)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => PathStamp::Missing,
-        Err(_) => PathStamp::Unreadable,
-    }
+    let file = match std::fs::symlink_metadata(path) {
+        Ok(meta) => FileStamp::of(&meta),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return PathStamp::Missing,
+        Err(_) => return PathStamp::Unreadable,
+    };
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .and_then(|parent| std::fs::symlink_metadata(parent).ok())
+        .map(|meta| FileStamp::of(&meta));
+    PathStamp::Present { file, parent }
 }
 
 struct CacheEntry {

@@ -21,9 +21,11 @@ enum ManagedPolicyError: Error, Equatable {
 
 /// Managed enterprise policy for the iPhone app (`managed-policy-v1`).
 ///
-/// MDM or an administrator sets the `TerminatorManagedPolicy` UserDefaults
-/// key to a dictionary (or a JSON string / data) with the same schema as the
-/// desktop `policy.toml`:
+/// MDM delivers the managed app configuration dictionary under the
+/// `com.apple.configuration.managed` UserDefaults key. Its keys use the same
+/// schema as the desktop `policy.toml` (a single `TerminatorManagedPolicy`
+/// wrapper value containing that dictionary, JSON string or data is also
+/// accepted). Top-level app-writable keys are never read as policy:
 ///
 ///     {
 ///       "version": 1,
@@ -50,7 +52,8 @@ struct ManagedPolicy: Equatable {
         var denyHosts: [String] = []
     }
 
-    static let userDefaultsKey = "TerminatorManagedPolicy"
+    /// UserDefaults key for the MDM-managed app configuration dictionary.
+    static let userDefaultsKey = "com.apple.configuration.managed"
 
     var relay = Relay()
     var disablePhonePage = false
@@ -79,13 +82,21 @@ struct ManagedPolicy: Equatable {
         return policy
     }
 
-    /// Reads the managed UserDefaults key. Absent means an unmanaged install.
+    /// Reads the MDM managed app configuration dictionary. Absent means an
+    /// unmanaged install; a non-dictionary or invalid value fails closed.
     static func load(defaults: UserDefaults = .standard) -> ManagedPolicy {
-        guard let value = defaults.object(forKey: userDefaultsKey) else {
+        guard let raw = defaults.object(forKey: userDefaultsKey) else {
             return .unmanaged
         }
+        guard let dictionary = raw as? [String: Any] else {
+            return failClosed("Managed app configuration is not a dictionary.")
+        }
         do {
-            return try parse(value)
+            if let wrapped = dictionary["TerminatorManagedPolicy"] {
+                try checkKeys(dictionary, allowed: ["TerminatorManagedPolicy"], prefix: "managedConfiguration.")
+                return try parse(wrapped)
+            }
+            return try parse(dictionary)
         } catch {
             return failClosed(describe(error))
         }

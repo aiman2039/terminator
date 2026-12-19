@@ -1,5 +1,5 @@
 #[cfg(unix)]
-use super::file::{FileAttrs, check_file_attrs};
+use super::file::{DirAttrs, FileAttrs, check_dir_attrs, check_file_attrs};
 use super::file::{PolicyCache, SourceSpec, read_checked};
 use super::*;
 use crate::remote_relay::Options as RelayOptions;
@@ -27,6 +27,7 @@ fn unknown_keys_and_bad_values_are_rejected() {
         "[relay]\ndisabled = true\nbogus = 1\n",
         "[relay]\nrequire_managed = true\n",
         "[relay]\nmanaged_url = \"http://relay.test\"\n",
+        "[relay]\nmanaged_url = \"ws://relay.test\"\n",
         "[relay]\nallow_hosts = [\"bad host\"]\n",
         "[relay]\nmanaged_url = \"wss://a.test\"\ndeny_hosts = [\"a.test\"]\n",
         "[dialer]\nmode = \"proxy\"\nproxy = \"http://user:pw@proxy.test:3128\"\n",
@@ -217,6 +218,25 @@ fn relay_rules_use_canonical_url_and_host_comparison() {
 }
 
 #[test]
+fn plain_websocket_relays_never_match_policy_rules() {
+    let allowed = managed(
+        "version = 1\n[relay]\nallow_hosts = [\"relay.corp.test\"]\ndeny_hosts = [\"blocked.corp.test\"]\n",
+    );
+    assert!(allowed.relay_allowed("wss://relay.corp.test/base"));
+    for plain in [
+        "ws://relay.corp.test/base",
+        "ws://relay.corp.test:443/base",
+        "ws://blocked.corp.test/",
+        "WS://relay.corp.test",
+    ] {
+        assert!(!allowed.relay_allowed(plain), "{plain}");
+    }
+    let denied = managed("version = 1\n[relay]\ndeny_hosts = [\"blocked.corp.test\"]\n");
+    assert!(!denied.relay_allowed("ws://blocked.corp.test"));
+    assert!(!denied.relay_allowed("ws://other.corp.test"));
+}
+
+#[test]
 fn policy_file_checks_reject_symlinks_and_non_regular_files() {
     let dir = tempfile::tempdir().unwrap();
     let policy = dir.path().join("policy.toml");
@@ -249,6 +269,39 @@ fn policy_file_checks_reject_symlinks_and_non_regular_files() {
                 .is_some_and(|e| e.contains("symlink"))
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn policy_folder_ownership_and_mode_checks() {
+    assert!(matches!(
+        check_dir_attrs(DirAttrs {
+            uid: 1000,
+            mode: 0o755
+        }),
+        Err(PolicyError::ParentOwner)
+    ));
+    assert!(matches!(
+        check_dir_attrs(DirAttrs {
+            uid: 0,
+            mode: 0o775
+        }),
+        Err(PolicyError::ParentWritable)
+    ));
+    assert!(matches!(
+        check_dir_attrs(DirAttrs {
+            uid: 0,
+            mode: 0o757
+        }),
+        Err(PolicyError::ParentWritable)
+    ));
+    assert!(
+        check_dir_attrs(DirAttrs {
+            uid: 0,
+            mode: 0o755
+        })
+        .is_ok()
+    );
 }
 
 #[cfg(unix)]

@@ -22,7 +22,7 @@ Place one strict TOML file at the platform path:
 | Linux | `/etc/terminator/policy.toml` |
 | Windows | `%ProgramData%\Terminator\policy.toml` |
 
-`TERMINATOR_POLICY_FILE` overrides the path. When this variable is set, a missing file also fails closed. On Unix, the policy file must be a regular file owned by root (`uid 0`) with no group or other write bits (`chmod 0644`). Symlinks, broken symlinks, non-regular files, user-owned files and group/other writable files fail closed. The daemon and GUI cache the parsed policy and refresh it from file metadata at most once per second; opening Settings refreshes it off the paint path.
+`TERMINATOR_POLICY_FILE` overrides the path. When this variable is set, a missing file also fails closed. On Unix, the policy file must be a regular file owned by root (`uid 0`) with no group or other write bits (`chmod 0644`); its parent folder must also be a root-owned directory with no group or other write bits. The file is opened with `O_NOFOLLOW` and its attributes are read from the open descriptor to prevent replacement races. On Windows, the file and its parent folder must be owned by Administrators or SYSTEM and their DACLs must grant no write access to other principals. Symlinks, broken symlinks, reparse points, non-regular files, wrong ownership and group/other writable files or folders fail closed. The dialer command from a managed policy is checked with the same ownership and write rules. The daemon and GUI cache the parsed policy and refresh it from file metadata at most once per second; opening Settings refreshes it off the paint path.
 
 Example:
 
@@ -68,7 +68,7 @@ When no policy file exists, shipping defaults do not change.
 
 ## Managed policy (iPhone)
 
-Use MDM to set the `TerminatorManagedPolicy` UserDefaults key for the app bundle. The value can be a dictionary, a JSON string, or JSON/plist data. Use the same schema as the desktop file:
+Use MDM to deliver the Managed App Configuration dictionary (`com.apple.configuration.managed`) for the app bundle. The dictionary values use the same schema as the desktop file (a single `TerminatorManagedPolicy` key containing the dictionary or JSON is also accepted). Top-level app-writable UserDefaults keys are ignored. A non-dictionary or invalid managed configuration fails closed. Example managed configuration:
 
 ```json
 {

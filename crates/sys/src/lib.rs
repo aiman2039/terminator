@@ -12,6 +12,8 @@ mod local_time;
 mod pressure;
 mod session;
 mod shm;
+#[cfg(windows)]
+mod windows_acl;
 
 #[cfg(unix)]
 pub use local_time::seconds_until_tomorrow_at;
@@ -26,6 +28,8 @@ pub use handle::socket_into_handle;
 pub use pressure::{MemoryPressure, PressureLevel, memory_pressure};
 pub use session::{detach_session, double_fork_setsid};
 pub use shm::{FrameRect, SharedFrameReader, SharedFrameWriter};
+#[cfg(windows)]
+pub use windows_acl::{PolicyTrustError, policy_file_trust, policy_path_trust};
 
 #[cfg(target_os = "macos")]
 pub use threads::all_threads_waiting;

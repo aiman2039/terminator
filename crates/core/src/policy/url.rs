@@ -18,7 +18,7 @@ impl RelayKey {
 pub(super) fn relay_key(url: &str) -> Option<RelayKey> {
     let parsed = url::Url::parse(url).ok()?;
     let scheme = parsed.scheme().to_ascii_lowercase();
-    if !matches!(scheme.as_str(), "wss" | "ws") {
+    if scheme != "wss" {
         return None;
     }
     if !parsed.username().is_empty()

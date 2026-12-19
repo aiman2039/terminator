@@ -54,10 +54,16 @@ pub enum PolicyError {
     BrokenSymlink,
     #[error("Managed policy file must not be a symlink")]
     Symlink,
-    #[error("Managed policy file must be owned by root")]
+    #[error("Managed policy file must be owned by root or an administrator")]
     Owner,
     #[error("Managed policy file must not be group or other writable")]
     Writable,
+    #[error("Managed policy folder must be a readable directory")]
+    ParentDirectory,
+    #[error("Managed policy folder must be owned by root or an administrator")]
+    ParentOwner,
+    #[error("Managed policy folder must not be group or other writable")]
+    ParentWritable,
     #[error("relay.require_managed needs relay.managed_url")]
     RequireManagedWithoutUrl,
     #[error("Managed policy relay URL is not a valid wss:// URL")]
