@@ -409,6 +409,9 @@ pub struct Response {
     /// `term_open`, `chat_open` and `resume` result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened: Option<Box<Opened>>,
+    /// Internal gateway marker: the final response follows from the writer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deferred: Option<bool>,
     /// `remote-review-v1` result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<Box<ReviewPayload>>,
@@ -428,6 +431,7 @@ impl Response {
             capabilities: None,
             hosts: None,
             opened: None,
+            deferred: None,
             review: None,
             message: None,
         }

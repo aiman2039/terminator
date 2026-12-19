@@ -252,12 +252,8 @@ impl Engine {
         match frame.kind {
             FrameKind::PeerState => match frame.peer_online() {
                 Some(false) => self.peer_gone(frame.peer, ctx),
-                // A new socket for this peer replaces any stale Noise
-                // session. Its handshake must not be dropped as data.
-                Some(true) if self.peers.contains_key(&frame.peer) => {
-                    self.peer_gone(frame.peer, ctx);
-                }
-                _ => {}
+                Some(true) => self.peer_online(frame.peer, ctx),
+                None => {}
             },
             FrameKind::Data => self.on_data(frame.peer, &frame.body, ctx),
         }
@@ -270,6 +266,14 @@ impl Engine {
         if pairing_peer == Some(peer) {
             self.fail_pairing(ctx.service, "The iPhone went offline");
             self.close_slot(ctx.service);
+        }
+    }
+
+    /// The relay says this peer connected again: an older Noise session of
+    /// the same id is stale and the streams of it wait for `resume`.
+    fn peer_online(&mut self, peer: [u8; 16], ctx: &Ctx<'_>) {
+        if self.peers.remove(&peer).is_some() {
+            super::gateway::peer_gone(ctx.host.shared(), peer, super::now_ms());
         }
     }
 
@@ -392,21 +396,15 @@ impl Engine {
         let Some(plain) = self.terminal_message(msg.peer, (transport, device), (plain, ctx)) else {
             return true;
         };
-        match PhoneRequest::decode(&plain) {
-            Err(_) => {
-                let response = Response::error(request_id(&plain), error_code::INVALID);
-                self.send_message(msg.peer, transport, &DaemonMessage::Response(response));
-            }
+        let response = match PhoneRequest::decode(&plain) {
+            Err(_) => Response::error(request_id(&plain), error_code::INVALID),
             Ok(PhoneRequest {
                 id,
                 op: PhoneOp::Apns { token },
-            }) => {
-                let response = match relock(&ctx.service.store).set_apns(device, &token) {
-                    Ok(()) => Response::ok(id),
-                    Err(_) => Response::error(id, error_code::NOT_FOUND),
-                };
-                self.send_message(msg.peer, transport, &DaemonMessage::Response(response));
-            }
+            }) => match relock(&ctx.service.store).set_apns(device, &token) {
+                Ok(()) => Response::ok(id),
+                Err(_) => Response::error(id, error_code::NOT_FOUND),
+            },
             Ok(PhoneRequest { id, op }) => {
                 let name = stored.name;
                 let h = transport.handshake_hash().to_vec();
@@ -429,7 +427,7 @@ impl Engine {
                 let response = if notice_op.is_some() && lease.is_none() {
                     Response::error(id, error_code::LIMIT)
                 } else {
-                    ops::answer(
+                    ops::answer_from(
                         ctx.host,
                         (id, op.clone()),
                         (ctx.include_text, ctx.terminal),
@@ -457,8 +455,11 @@ impl Engine {
                         &detail,
                     ));
                 }
-                self.send_message(msg.peer, transport, &DaemonMessage::Response(response));
+                response
             }
+        };
+        if response.deferred != Some(true) {
+            self.send_message(msg.peer, transport, &DaemonMessage::Response(response));
         }
         true
     }

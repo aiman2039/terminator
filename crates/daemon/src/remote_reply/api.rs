@@ -20,7 +20,7 @@ pub(crate) struct NoticeView {
     pub project_id: String,
     pub created: u64,
     pub snoozed: bool,
-    /// A reply can be typed: the agent still waits on this notice.
+    /// A reply can be typed: the agent waits for input, not permission.
     pub replyable: bool,
     /// Only with Settings → Phone page → Notice text.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -85,20 +85,14 @@ pub(crate) fn peek_session(state: &State, id: &str) -> Result<String, Refusal> {
 
 /// The session a reply to notice `id` goes to. The phone sends the state
 /// it showed (`seen`); the reply is refused unless the notice is still
-/// open in that state and its agent still waits for input or permission.
+/// open in that state and its agent waits for input. A permission notice
+/// never takes a free text reply: only the permission gate may answer it.
 pub(crate) fn reply_session(state: &State, id: &str, seen: AgentState) -> Result<String, Refusal> {
     let notice = state
         .notifications
         .iter()
         .find(|n| n.id == id)
         .ok_or(Refusal::NotFound)?;
-    let waiting = match notice.state {
-        AgentState::WaitingInput => true,
-        // Passive permission alerts open no phone answer. Older persisted
-        // permission notices predate the flag and stay replyable.
-        AgentState::WaitingPermission => !notice.passive,
-        _ => false,
-    };
     let agent_waits = state
         .agents
         .iter()
@@ -108,8 +102,34 @@ pub(crate) fn reply_session(state: &State, id: &str, seen: AgentState) -> Result
         || notice.resolved
         || notice.uncertain
         || notice.snoozed_until > terminator_core::now()
+        || notice.state != AgentState::WaitingInput
         || notice.state != seen
-        || !waiting
+        || !agent_waits
+    {
+        return Err(Refusal::Stale);
+    }
+    live_session(state, &notice.session_id).map_err(|_| Refusal::Stale)
+}
+
+/// The session a permission answer to notice `id` goes to. The notice must
+/// be open in `WaitingPermission` and its agent must still wait for that.
+pub(crate) fn permission_session(state: &State, id: &str) -> Result<String, Refusal> {
+    let notice = state
+        .notifications
+        .iter()
+        .find(|n| n.id == id)
+        .ok_or(Refusal::NotFound)?;
+    let agent_waits = state
+        .agents
+        .iter()
+        .find(|a| a.invocation_id == notice.invocation_id)
+        .is_some_and(|a| a.state == AgentState::WaitingPermission);
+    if notice.dismissed
+        || notice.resolved
+        || notice.uncertain
+        || notice.snoozed_until > terminator_core::now()
+        || notice.state != AgentState::WaitingPermission
+        || notice.passive
         || !agent_waits
     {
         return Err(Refusal::Stale);

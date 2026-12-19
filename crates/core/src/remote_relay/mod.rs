@@ -111,56 +111,66 @@ pub(crate) fn valid_loopback_url(url: &str) -> bool {
     url.starts_with(DEV_LOOPBACK_PREFIX) && loopback_problem(url).is_none()
 }
 
+/// Validates the wss:// URL part of relay options.
+fn wss_problem(relay_url: &str, allow_local_host: bool) -> Option<&'static str> {
+    if relay_url.len() > MAX_URL {
+        return Some("Relay URL is too long");
+    }
+    let raw_path = relay_url
+        .split_once("://")
+        .and_then(|(_, rest)| rest.split_once('/').map(|(_, path)| path))
+        .unwrap_or_default();
+    if raw_path
+        .split('/')
+        .any(|part| part == ".." || part.eq_ignore_ascii_case("%2e%2e"))
+    {
+        return Some("Relay URL must be wss://HOST[:PORT][/PATH]");
+    }
+    let Ok(url) = url::Url::parse(relay_url) else {
+        return Some("Relay URL must be wss://HOST[:PORT][/PATH]");
+    };
+    if url.scheme() != "wss" {
+        return Some("Relay URL must be wss://HOST[:PORT][/PATH]");
+    }
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.port() == Some(0)
+    {
+        return Some("Relay URL must be wss://HOST[:PORT][/PATH]");
+    }
+    let Some(host) = url.host() else {
+        return Some("Relay URL must be wss://HOST[:PORT][/PATH]");
+    };
+    if !allow_local_host && host_blocked(&host) {
+        return Some("Relay URL must use a public host");
+    }
+    if url
+        .path()
+        .split('/')
+        .any(|part| part == ".." || part.eq_ignore_ascii_case("%2e%2e"))
+        || !relay_url.bytes().all(|b| b.is_ascii_graphic())
+        || relay_url.contains('\\')
+    {
+        return Some("Relay URL must be wss://HOST[:PORT][/PATH]");
+    }
+    None
+}
+
+/// Managed policy rules may name loopback hosts so they can match the exact
+/// debug loopback form. The dialer still refuses a non-public connection.
+pub(crate) fn policy_relay_url_problem(relay_url: &str) -> Option<&'static str> {
+    wss_problem(relay_url, true)
+}
+
 impl Options {
     /// Why these options cannot be saved, if they cannot.
     pub fn problem(&self) -> Option<&'static str> {
-        if self.relay_url.len() > MAX_URL {
-            return Some("Relay URL is too long");
-        }
         if self.relay_url.starts_with(DEV_LOOPBACK_PREFIX) && dev_loopback() {
             return loopback_problem(&self.relay_url);
         }
-        let raw_path = self
-            .relay_url
-            .split_once("://")
-            .and_then(|(_, rest)| rest.split_once('/').map(|(_, path)| path))
-            .unwrap_or_default();
-        if raw_path
-            .split('/')
-            .any(|part| part == ".." || part.eq_ignore_ascii_case("%2e%2e"))
-        {
-            return Some("Relay URL must be wss://HOST[:PORT][/PATH]");
-        }
-        let Ok(url) = url::Url::parse(&self.relay_url) else {
-            return Some("Relay URL must be wss://HOST[:PORT][/PATH]");
-        };
-        if url.scheme() != "wss" {
-            return Some("Relay URL must be wss://HOST[:PORT][/PATH]");
-        }
-        if !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || url.port() == Some(0)
-        {
-            return Some("Relay URL must be wss://HOST[:PORT][/PATH]");
-        }
-        let Some(host) = url.host() else {
-            return Some("Relay URL must be wss://HOST[:PORT][/PATH]");
-        };
-        if host_blocked(&host) {
-            return Some("Relay URL must use a public host");
-        }
-        if url
-            .path()
-            .split('/')
-            .any(|part| part == ".." || part.eq_ignore_ascii_case("%2e%2e"))
-            || !self.relay_url.bytes().all(|b| b.is_ascii_graphic())
-            || self.relay_url.contains('\\')
-        {
-            return Some("Relay URL must be wss://HOST[:PORT][/PATH]");
-        }
-        None
+        wss_problem(&self.relay_url, false)
     }
 }
 

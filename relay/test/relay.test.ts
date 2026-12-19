@@ -142,6 +142,37 @@ describe("device hello", () => {
     expect(await d.binary()).toEqual(peerState(idBytes(device.id), true));
   });
 
+  it("tells the daemon the old device went offline before the new one", async () => {
+    const { daemon, device, d, p } = await roomWithDevice();
+    const { c: next, reply } = await hello("device", daemon.id, device);
+    expect(reply).toEqual({ t: "ok", peer_online: true });
+    expect((await p.closed).code).toBe(4000);
+    expect(await d.binary()).toEqual(peerState(idBytes(device.id), false));
+    expect(await d.binary()).toEqual(peerState(idBytes(device.id), true));
+    next.close();
+  });
+
+  it("accepts only one of two concurrent hellos on one socket", async () => {
+    const daemon = await newKey();
+    const device = await newKey();
+    const { c: d } = await hello("daemon", daemon.id, daemon);
+    d.send(await control(daemon, "devices", deviceList(1, [device])));
+    await sync(d);
+    const { c, nonce } = await connect(daemon.id);
+    const sig = await sign(device, ctx("auth", daemon.id, nonce));
+    const frame = JSON.stringify({
+      t: "hello",
+      role: "device",
+      pub: device.pubB64,
+      sig: b64urlEncode(sig),
+    });
+    c.send(frame);
+    c.send(frame);
+    expect(await c.json()).toEqual({ t: "ok", peer_online: true });
+    expect(await c.json()).toEqual({ t: "error", code: "bad_frame" });
+    expect((await c.closed).code).toBe(1008);
+  });
+
   it("refuses a bad device signature", async () => {
     const daemon = await newKey();
     const device = await newKey();
@@ -240,6 +271,19 @@ describe("pairing", () => {
     // Single use.
     const again = await helloPairing(daemon.id, token);
     expect(again.reply).toEqual({ t: "error", code: "pairing_closed" });
+  });
+
+  it("lets a token in once when two hellos race", async () => {
+    const { daemon, token } = await openSlot();
+    const [a, b] = await Promise.all([
+      helloPairing(daemon.id, token),
+      helloPairing(daemon.id, token),
+    ]);
+    const replies = [a.reply, b.reply];
+    expect(replies.filter((r) => r.t === "ok")).toHaveLength(1);
+    expect(replies.filter((r) => r.t === "error" && r.code === "pairing_closed")).toHaveLength(1);
+    a.c.close();
+    b.c.close();
   });
 
   it("closes after five wrong tokens", async () => {
@@ -372,6 +416,23 @@ describe("limits per IP", () => {
     }
     expect((await open(key.id, ip)).status).toBe(429);
     expect((await open(key.id, freshIp())).status).toBe(101);
+  });
+
+  it("counts concurrent socket attempts without losing any", async () => {
+    const ip = freshIp();
+    const key = await newKey();
+    const results = await Promise.all(
+      Array.from({ length: 25 }, () => open(key.id, ip)),
+    );
+    const allowed = results.filter((r) => r.status === 101);
+    expect(allowed).toHaveLength(20);
+    for (const r of allowed) {
+      r.webSocket!.accept();
+      r.webSocket!.close(1000);
+    }
+    for (const r of results) {
+      if (r.status !== 101) expect(r.status).toBe(429);
+    }
   });
 
   it("allows 10 new rooms per day", async () => {

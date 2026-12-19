@@ -430,13 +430,13 @@ impl Hub {
         let Some((device, session, last_resync)) = self.streams.get(&id).map(|stream| {
             let last = match &stream.body {
                 Body::Term(term) => term.last_resync_ms,
-                Body::Chat(_) => None,
+                Body::Chat(_) => 0,
             };
             (stream.device.clone(), stream.session.clone(), last)
         }) else {
             return Ok(());
         };
-        if last_resync.is_some_and(|at| env.now_ms.saturating_sub(at) < RESYNC_COOLDOWN_MS) {
+        if last_resync != 0 && env.now_ms.saturating_sub(last_resync) < RESYNC_COOLDOWN_MS {
             return Err(term_code::LIMIT);
         }
         let Some(runtime) = host::live_runtime(env.shared, &session) else {
@@ -455,16 +455,12 @@ impl Hub {
         let (Some(peer), Body::Term(term)) = (stream.peer, &mut stream.body) else {
             return Ok(());
         };
-        term.last_resync_ms = Some(env.now_ms);
+        term.last_resync_ms = env.now_ms.max(1);
         let register = term.tap.is_none();
         let tap = Arc::clone(term.tap.get_or_insert_with(Arc::default));
         term.pending.clear();
         term.pending_since = None;
-        // A fresh snapshot replaces every unacknowledged frame: clear the
-        // old replay and move the ack floor to the current offset BEFORE
-        // adding the new snapshot frames, so replay stays within one window.
-        term.replay.clear();
-        term.acked = term.sent;
+        term.reset_replay();
         let snapshot = snapshot_limit(host::snapshot(&runtime, &tap, register));
         let flags = (flags::SNAPSHOT_START | flags::RESYNC, flags::SNAPSHOT_END);
         for frame in term.frames(id, &snapshot, flags) {
@@ -480,7 +476,21 @@ impl Hub {
         stream: u32,
     ) -> Result<(), &'static str> {
         self.owned(caller, stream)?;
-        self.resync(env, stream)
+        let paused = match self.streams.get_mut(&stream).map(|s| &mut s.body) {
+            Some(Body::Term(term)) => {
+                term.toggle(env.now_ms)?;
+                if term.tap.is_some() {
+                    return Ok(());
+                }
+                term.epoch = term.epoch.saturating_add(1);
+                true
+            }
+            _ => false,
+        };
+        if paused {
+            self.resync(env, stream)?;
+        }
+        Ok(())
     }
 }
 

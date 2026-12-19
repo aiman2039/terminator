@@ -80,7 +80,9 @@ is queued. The daemon's peer id, as devices see it, is 16 zero bytes.
 
 Close codes: `4000` another socket of the same key replaced this one (reconnect on next
 foreground); `4001` the device was revoked (the app stops and shows "This iPhone was
-removed").
+removed"). When a new device socket replaces an old one, the relay tells the daemon that
+the old peer went offline before it sends the new peer online; the daemon drops the stale
+Noise session on either signal.
 
 Limits in the relay: 20 new sockets per IP per minute; per 10 s, the daemon socket may
 send 2400 data frames and 16 MiB, a device socket 600 data frames and 2 MiB, and the
@@ -168,14 +170,18 @@ allow `1`, deny ESC. It never sends Enter, `2`, or an "always" key. Another agen
   terminal query replies do not count), because a local Esc fires no hook;
 - no phone answered this notice before.
 
-Else the answer is `stale` and nothing is typed. After the key, the daemon resolves the
-notice (a deny fires no hook) and adds "Answered from iPhone NAME: Allow once|Deny" to its
-details. A spooled `PermissionRequest` (see `docs/INTEGRATIONS.md`) older than 60 s never
+Else the answer is `stale` and nothing is typed. A queued answer gets its final `ok` or
+`stale` response after the writer checks and writes the key; the check runs under the
+PTY writer lock, the session commit lock and the device authorization lock. A blocked
+write stalls only that session and device, not other hooks or authorization changes.
+After the key, the daemon resolves the notice (a deny fires no hook) and adds
+"Answered from iPhone NAME: Allow once|Deny" to its details. A spooled `PermissionRequest` (see `docs/INTEGRATIONS.md`) older than 60 s never
 offers Allow. Prompt state is memory only.
 
 Rules kept from the phone page: allowlist only; reply is one line, at most 2 KiB, control
 characters removed, typed without Enter; reply is bound to notice id and state (stale →
-error, nothing typed); notice text only with the opt-in; no attach, spawn, shutdown, Enter.
+error, nothing typed); a WaitingPermission notice refuses a text reply (only Allow and Deny
+can answer it); notice text only with the opt-in; no attach, spawn, shutdown, Enter.
 Allow and deny send only the fixed keys above.
 
 ### Terminal and chat (`remote-terminal-v1`)
@@ -209,8 +215,10 @@ Phone → daemon (JSON, `id` as above):
   replays from `last_off` when the daemon still has it, else a resync snapshot. It never
   raises the mode; a lowered scope ends the stream.
 - `term_ack {stream, off}` at least every 64 KiB or 250 ms; the daemon sends at most
-  256 KiB ahead of the last ack. `term_pause` / `term_unpause` (a hidden screen; unpause
-  resyncs) and `term_close`.
+  256 KiB ahead of the last ack. The replay buffer keeps at most this window and drops
+  its oldest frames; a resume from a dropped offset gets a resync snapshot. `term_pause`
+  / `term_unpause` (a hidden screen; unpause resyncs, unpause on a live stream is
+  ignored; at most 10 toggles per second) and `term_close`.
 - `term_resize {stream, rows, cols}` (Full control, `remote-terminal-reflow-v1`): reflows
   the PTY to the phone even while a desktop pane is attached. The daemon saves the
   desktop size once, reports `size_owner: "phone"`, and restores the desktop size when
@@ -240,8 +248,10 @@ previews to 4 KiB), `chat_end {chat,reason}`, `term_created`. Notice items carry
 `session` while the switch is on.
 
 Limits per device: 4 streams and chats, 10 opens per minute, 50 input frames per second
-per stream, 256 KiB of paste per minute; 8 streams per daemon. Error codes: `forbidden`,
-`auth`, `busy`, `limit`, `size_owned`, `no_chat`, `not_found`, `invalid`.
+per stream, 256 KiB of paste per minute, 5 new terminals per minute (10 per daemon), at
+most 2 pending new terminals (4 per daemon) in an 8-entry queue; 8 streams per daemon.
+Error codes: `forbidden`, `auth`, `busy`, `limit`, `size_owned`, `no_chat`, `not_found`,
+`invalid`.
 
 ### Project review (`remote-review-v1`)
 
@@ -333,11 +343,17 @@ once after a phone key. `relay-audit.log` (0600, 1 MiB, two files) records opens
 takes, creates, scope changes, stops, revokes and refusals, and the byte count of a chat
 send, never typed or chat text.
 
-Typed keys, pastes and chat sends go to a per-session writer thread (256 queued writes),
-never from the relay worker. A chat send is written only if the agent state is still the
-one the phone saw when the write runs. The desktop shows "iPhone attached (N)" in the
-header with Stop, and a PHONE chip on each pane an iPhone shows. The desktop keyboard
-always works.
+Typed keys, pastes, chat sends, notice replies and permission keys go to a per-session
+writer thread (256 queued writes), never from the relay worker. Before each PTY write the
+writer checks the device, its scope, the stream lifetime and pause state, the agent state
+and the desktop Stop epoch; a queued write does not run after revoke, a scope drop, a
+stream pause or close, or Stop. A queued permission key is bound to its prompt and run;
+a queued reply is bound to its notice; a failed queue or a cancelled permission reservation
+restores the prompt. A chat send is written only if the agent state is still
+the one the phone saw, checked before the text and before Enter. A queued `term_create`
+rechecks device scope, the computer switch, the project and Stop before it runs. The desktop shows
+"iPhone attached (N)" in the header with Stop, and a PHONE chip on each pane an iPhone
+shows. The desktop keyboard always works.
 
 ## Pairing
 

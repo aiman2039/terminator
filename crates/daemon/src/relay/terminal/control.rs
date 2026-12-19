@@ -2,85 +2,80 @@
 //! per-session writer thread. The relay worker never writes to a PTY: a
 //! full PTY input buffer must not stall output to the phones.
 use std::collections::VecDeque;
-use std::sync::mpsc::{self, SyncSender};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::Arc;
 use terminator_core::AgentState;
-use terminator_relay_proto::app::DaemonEvent;
+use terminator_core::remote_relay::Scope;
+use terminator_relay_proto::app::{DaemonEvent, error_code};
 use terminator_relay_proto::term::binary::Input;
 use terminator_relay_proto::term::{Mode, error_code as term_code};
 
 use super::stream::Body;
+use super::writer::Writer;
 use super::{Caller, Env, Hub, allowed, host};
-use crate::server::{Runtime, Shared, relock};
-use terminator_core::remote_relay::Scope;
+use crate::relay::gate::Ticket;
+use crate::server::Shared;
 
 /// Typed-key frames per stream per second.
 const INPUTS_PER_SECOND: usize = 50;
 const SECOND_MS: u64 = 1000;
-/// Writes waiting per session; more are dropped.
-const QUEUE: usize = 256;
 
-/// One write: its bytes (already combined into one operation), and the
-/// agent state it needs.
-pub(super) struct Job {
-    pub bytes: Vec<u8>,
-    /// `Some((session, state))`: written only while the newest hook state
-    /// of `session` is still `state` (a chat send bound to what it saw).
-    pub expect: Option<(String, AgentState)>,
-    /// The device that asked for the write. Its scope and managed policy
-    /// are checked again at write time.
+/// What a queued write is bound to.
+pub(crate) enum Origin {
+    /// Keys or paste on a controlling terminal stream.
+    Term { stream: u32, epoch: u64 },
+    /// Chat composer text on a chat stream.
+    Chat { stream: u32 },
+    /// A free text reply to one waiting notice.
+    Reply { notice: String },
+    /// An allow or deny key that the permission gate already reserved.
+    Permission,
+}
+
+/// One permission key reservation, with what an undo needs.
+pub(crate) struct PermissionJob {
+    pub notice: String,
+    pub invocation: String,
+    pub allow: bool,
+    pub device_name: String,
+    pub run_last: u64,
+    pub tick: u64,
+    pub previous_input: u64,
+    pub ticket: Ticket,
+    /// The relay peer and request id that wait for the final response.
+    pub peer: [u8; 16],
+    pub request: u64,
+    /// Test callers wait for the final result on this channel.
+    pub done: Option<std::sync::mpsc::SyncSender<Result<(), ()>>>,
+}
+
+/// A write for the session writer queue.
+pub(crate) struct Pending {
+    pub parts: Vec<Vec<u8>>,
+    /// The paired device that asked for the write; empty in unit fixtures.
     pub device: String,
+    pub session: String,
+    /// `Some(state)`: written only while the newest hook state of
+    /// `session` is still `state`.
+    pub expect: Option<AgentState>,
+    pub origin: Origin,
+    /// The caller already counted this write in `inputs_in_flight`.
+    pub reserved: bool,
+    /// The permission gate reservation of a permission key.
+    pub permission: Option<PermissionJob>,
 }
 
-/// The writer thread of one session.
-pub(super) struct Writer {
-    tx: SyncSender<Job>,
-}
-
-impl Writer {
-    pub(super) fn spawn(shared: &Arc<Shared>, runtime: &Arc<Mutex<Runtime>>) -> Option<Self> {
-        let (tx, rx) = mpsc::sync_channel::<Job>(QUEUE);
-        let shared = Arc::downgrade(shared);
-        let runtime = Arc::downgrade(runtime);
-        std::thread::Builder::new()
-            .name("relay-input".into())
-            .spawn(move || {
-                while let Ok(job) = rx.recv() {
-                    if !write(&shared, &runtime, job) {
-                        break;
-                    }
-                }
-            })
-            .ok()?;
-        Some(Self { tx })
-    }
-
-    /// Queues `job`; `false` when the queue is full or the thread ended.
-    pub(super) fn send(&self, job: Job) -> bool {
-        self.tx.try_send(job).is_ok()
-    }
-}
-
-/// Writes one job; `false` ends the thread (session gone). The state check,
-/// input reservation and PTY write share one `terminal_operations` section
-/// (inside `forward_remote_input`) so a hook event cannot change the state
-/// between the check and the write.
-fn write(shared: &Weak<Shared>, runtime: &Weak<Mutex<Runtime>>, job: Job) -> bool {
-    let (Some(shared), Some(runtime)) = (shared.upgrade(), runtime.upgrade()) else {
-        return false;
-    };
-    if shared.remote_relay.policy_blocks_terminal()
-        || relock(&shared.remote_relay.store).scope(&job.device) < Scope::Control
-    {
-        return false;
-    }
-    let expect = job
-        .expect
-        .as_ref()
-        .map(|(session, state)| (session.as_str(), *state));
-    shared
-        .forward_remote_input(&runtime, &job.bytes, expect)
-        .is_ok()
+/// One queued write: its byte runs in order, and the checks it needs before
+/// each PTY write.
+pub(crate) struct Job {
+    pub parts: Vec<Vec<u8>>,
+    pub device: String,
+    pub session: String,
+    pub expect: Option<AgentState>,
+    pub origin: Origin,
+    /// `(all_stops, device_stops)` at queue time; a Stop cancels the job.
+    pub stop: (u64, u64),
+    pub reserved: bool,
+    pub permission: Option<PermissionJob>,
 }
 
 impl Hub {
@@ -105,6 +100,7 @@ impl Hub {
         let mut sized = false;
         if let Body::Term(term) = &mut stream.body {
             term.mode = Mode::View;
+            term.epoch = term.epoch.saturating_add(1);
             sized = term.phone_sized;
             term.phone_sized = false;
         }
@@ -124,13 +120,51 @@ impl Hub {
     }
 
     /// The writer of `session`, started on first use.
-    pub(super) fn writer(&mut self, env: &Env<'_>, session: &str) -> Option<&Writer> {
+    pub(super) fn writer(&mut self, shared: &Arc<Shared>, session: &str) -> Option<&Writer> {
+        if self
+            .writers
+            .get(session)
+            .is_some_and(|writer| !writer.is_alive())
+        {
+            self.writers.remove(session);
+        }
         if !self.writers.contains_key(session) {
-            let runtime = host::live_runtime(env.shared, session)?;
-            let writer = Writer::spawn(env.shared, &runtime)?;
+            let runtime = host::live_runtime(shared, session)?;
+            let id = self.next_writer.saturating_add(1);
+            let writer = Writer::spawn(shared, &runtime, session.to_owned(), id)?;
+            self.next_writer = id;
             self.writers.insert(session.to_owned(), writer);
         }
         self.writers.get(session)
+    }
+
+    /// Queues one write on the session writer thread, never on the relay
+    /// worker.
+    pub(crate) fn enqueue(
+        &mut self,
+        shared: &Arc<Shared>,
+        pending: Pending,
+    ) -> Result<(), &'static str> {
+        let stop = (
+            self.all_stops,
+            self.stops.get(&pending.device).copied().unwrap_or(0),
+        );
+        let session = pending.session.clone();
+        let job = Job {
+            parts: pending.parts,
+            device: pending.device,
+            session: pending.session,
+            expect: pending.expect,
+            origin: pending.origin,
+            stop,
+            reserved: pending.reserved,
+            permission: pending.permission,
+        };
+        match self.writer(shared, &session) {
+            Some(writer) if writer.send(job) => Ok(()),
+            Some(_) => Err(term_code::LIMIT),
+            None => Err(error_code::NOT_FOUND),
+        }
     }
 
     /// Typed keys of a controlling stream. Anything else is dropped: a
@@ -150,7 +184,10 @@ impl Hub {
         let Body::Term(term) = &mut stream.body else {
             return;
         };
-        if term.mode != Mode::Control || term.seq.is_some_and(|last| input.seq <= last) {
+        if term.mode != Mode::Control
+            || term.tap.is_none()
+            || term.seq.is_some_and(|last| input.seq <= last)
+        {
             return;
         }
         term.seq = Some(input.seq);
@@ -160,12 +197,23 @@ impl Hub {
         }
         term.last_key = Some(std::time::Instant::now());
         let session = stream.session.clone();
-        let job = Job {
-            bytes: input.bytes,
-            expect: None,
-            device: caller.device.to_owned(),
-        };
-        if !self.writer(env, &session).is_some_and(|w| w.send(job)) {
+        let epoch = term.epoch;
+        let queued = self.enqueue(
+            env.shared,
+            Pending {
+                parts: vec![input.bytes],
+                device: caller.device.to_owned(),
+                session: session.clone(),
+                expect: None,
+                origin: Origin::Term {
+                    stream: input.stream,
+                    epoch,
+                },
+                reserved: false,
+                permission: None,
+            },
+        );
+        if queued.is_err() {
             self.audit(env, caller.device, ("refused", &session, term_code::LIMIT));
         }
     }
@@ -175,6 +223,11 @@ impl Hub {
         if !self.streams.values().any(|s| s.session == session) {
             self.writers.remove(session);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn writer_count(&self) -> usize {
+        self.writers.len()
     }
 }
 

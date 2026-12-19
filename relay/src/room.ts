@@ -110,10 +110,27 @@ function peerStateFrame(peer: Uint8Array, online: boolean): Uint8Array {
 }
 
 export class Room extends DurableObject<Env> {
+  private tail: Promise<void> = Promise.resolve();
+
   constructor(state: DurableObjectState, env: Env) {
     super(state, env);
     // Answered by the runtime without waking the object.
     state.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
+  /** Runs state changes one at a time: reads and writes never interleave. */
+  private async locked<T>(run: () => Promise<T>): Promise<T> {
+    const previous = this.tail;
+    let release!: () => void;
+    this.tail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      return await run();
+    } finally {
+      release();
+    }
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -165,7 +182,7 @@ export class Room extends DurableObject<Env> {
         ) {
           throw new FrameError("bad_frame", true);
         }
-        await this.hello(ws, att, message);
+        await this.hello(ws, message);
         return;
       }
       const now = Date.now();
@@ -269,7 +286,16 @@ export class Room extends DurableObject<Env> {
 
   // ---- hello ----
 
-  private async hello(ws: WebSocket, att: Attachment, text: string): Promise<void> {
+  private async hello(ws: WebSocket, text: string): Promise<void> {
+    await this.locked(() => this.helloLocked(ws, text));
+  }
+
+  private async helloLocked(ws: WebSocket, text: string): Promise<void> {
+    // Another event can finish a hello while this one waits for the lock.
+    const att = ws.deserializeAttachment() as Attachment | null;
+    if (!att || att.role !== undefined || !att.nonce) {
+      throw new FrameError("bad_frame", true);
+    }
     const f = parseJson(text);
     if (f.t !== "hello") throw new FrameError("bad_frame", true);
     const nonce = b64urlDecode(att.nonce)!;
@@ -327,8 +353,9 @@ export class Room extends DurableObject<Env> {
     const role = f.role as Role;
     const peerId = b64urlEncode(peer);
     // One socket per daemon and per device: a new hello replaces the old socket.
+    const replaced: WebSocket[] = role === "pairing" ? [] : this.sockets(role, peerId);
     if (role !== "pairing") {
-      const old = this.sockets(role, peerId).filter((other) => other !== ws);
+      const old = replaced.filter((other) => other !== ws);
       if (old.length > 0) {
         // A replaced device socket leaves the daemon's old Noise session
         // stale. Tell the daemon it went offline BEFORE clearing the old
@@ -397,6 +424,10 @@ export class Room extends DurableObject<Env> {
   }
 
   private async setDevices(o: Record<string, unknown>): Promise<void> {
+    await this.locked(() => this.setDevicesLocked(o));
+  }
+
+  private async setDevicesLocked(o: Record<string, unknown>): Promise<void> {
     const version = o.version;
     const devices = o.devices;
     if (
@@ -460,6 +491,10 @@ export class Room extends DurableObject<Env> {
   }
 
   private async setPairing(o: Record<string, unknown>): Promise<void> {
+    await this.locked(() => this.setPairingLocked(o));
+  }
+
+  private async setPairingLocked(o: Record<string, unknown>): Promise<void> {
     const hasVersion = Object.prototype.hasOwnProperty.call(o, "version");
     let version: number | undefined;
     if (hasVersion) {
@@ -514,12 +549,16 @@ export class Room extends DurableObject<Env> {
     ) {
       throw new FrameError("bad_frame", false);
     }
-    const list = await this.ctx.storage.get<DeviceList>(K_DEVICES);
-    if (!list || !list.ids[device]) throw new FrameError("unknown_device", false);
     // A signed request is sent at most once: seq must grow per device.
-    const last = await this.ctx.storage.get<number>(seqKey(device));
-    if (last !== undefined && seq <= last) throw new FrameError("bad_frame", false);
-    await this.ctx.storage.put(seqKey(device), seq);
+    const refused = await this.locked(async () => {
+      const list = await this.ctx.storage.get<DeviceList>(K_DEVICES);
+      if (!list || !list.ids[device]) return "unknown_device" as const;
+      const last = await this.ctx.storage.get<number>(seqKey(device));
+      if (last !== undefined && seq <= last) return "bad_frame" as const;
+      await this.ctx.storage.put(seqKey(device), seq);
+      return null;
+    });
+    if (refused !== null) throw new FrameError(refused, false);
     if (!apnsConfigured(this.env)) {
       ws.send(JSON.stringify({ t: "error", code: "push_failed", seq, status: 0 }));
       return;

@@ -34,11 +34,27 @@ struct Open {
     seq: u64,
 }
 
+/// What `take` changed, for an undo when the key cannot be queued.
+#[derive(Clone)]
+pub(crate) struct Ticket {
+    open: Vec<Open>,
+    removed: Option<String>,
+    last: u64,
+}
+
+impl Ticket {
+    pub(crate) fn last(&self) -> u64 {
+        self.last
+    }
+}
+
 #[derive(Default, Debug)]
 struct Run {
     /// Tick of the newest hook event of this run that counts.
     last: u64,
     open: Vec<Open>,
+    /// The prompt tick whose key is reserved for a queued writer.
+    reserved: Option<u64>,
     /// Request IDs seen in this run and the identity they carried.
     seen_requests: HashMap<String, (String, String)>,
     /// Insertion order for bounded eviction of `seen_requests`.
@@ -114,6 +130,7 @@ impl Gate {
             .entry((mark.session.to_owned(), mark.invocation.to_owned()))
             .or_default();
         run.last = tick;
+        run.reserved = None;
         match mark.signal {
             Some(PromptSignal::Open {
                 key,
@@ -183,7 +200,8 @@ impl Gate {
         if self.runs.len() <= RUNS {
             return;
         }
-        self.runs.retain(|_, run| !run.open.is_empty());
+        self.runs
+            .retain(|_, run| run.reserved.is_some() || !run.open.is_empty());
     }
 
     #[cfg(test)]
@@ -233,7 +251,7 @@ impl Gate {
         notice: &str,
         run: (&str, &str),
         (event_seq, last_input, allow): (u64, u64, bool),
-    ) -> Result<(), Closed> {
+    ) -> Result<Ticket, Closed> {
         let shown = self
             .permission(notice, run, last_input)
             .ok_or(Closed::Stale)?;
@@ -243,15 +261,66 @@ impl Gate {
         if allow && shown.truncated {
             return Err(Closed::Truncated);
         }
-        if let Some(entry) = self.runs.get_mut(&(run.0.to_owned(), run.1.to_owned())) {
-            entry.open.clear();
-            entry.conflict = false;
-        }
+        let Some(entry) = self.runs.get_mut(&(run.0.to_owned(), run.1.to_owned())) else {
+            return Err(Closed::Stale);
+        };
+        let open = std::mem::take(&mut entry.open);
+        let last = entry.last;
+        entry.reserved = Some(last);
+        entry.conflict = false;
+        let removed = if self.used.len() >= USED {
+            self.used.pop_front()
+        } else {
+            None
+        };
         self.used.push_back(notice.to_owned());
-        while self.used.len() > USED {
-            self.used.pop_front();
+        Ok(Ticket {
+            open,
+            removed,
+            last,
+        })
+    }
+
+    /// Restores what `take` changed when its key is not written.
+    pub(crate) fn rollback(&mut self, notice: &str, run: (&str, &str), ticket: Ticket) {
+        if let Some(entry) = self.runs.get_mut(&(run.0.to_owned(), run.1.to_owned()))
+            && entry.reserved == Some(ticket.last)
+        {
+            if entry.open.is_empty() {
+                entry.open = ticket.open;
+            }
+            entry.reserved = None;
         }
-        Ok(())
+        let mut removed = false;
+        if let Some(position) = self.used.iter().position(|n| n == notice) {
+            self.used.remove(position);
+            removed = true;
+        }
+        if removed && let Some(evicted) = ticket.removed {
+            self.used.push_front(evicted);
+            while self.used.len() > USED {
+                self.used.pop_back();
+            }
+        }
+    }
+
+    /// True when no newer hook event of `run` changed the prompt it reserved.
+    pub(crate) fn reserved(&self, run: (&str, &str), last: u64) -> bool {
+        self.runs
+            .get(&(run.0.to_owned(), run.1.to_owned()))
+            .is_some_and(|entry| {
+                entry.last == last && entry.open.is_empty() && entry.reserved == Some(last)
+            })
+    }
+
+    /// Ends a reservation after its key write succeeded or failed.
+    pub(crate) fn finish(&mut self, run: (&str, &str), last: u64) {
+        if let Some(entry) = self.runs.get_mut(&(run.0.to_owned(), run.1.to_owned()))
+            && entry.reserved == Some(last)
+        {
+            entry.reserved = None;
+            self.trim();
+        }
     }
 }
 

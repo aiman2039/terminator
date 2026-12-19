@@ -4,6 +4,7 @@
 //! random bits; the device file keeps only its SHA-256, mode 0600. Codes
 //! and tokens are [`Secret`]s: never in argv, URLs, logs or debug output.
 use anyhow::Result;
+use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -17,6 +18,7 @@ use terminator_core::remote_reply::{CODE_TTL_SECS, Device, Secret};
 const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CODE_LEN: usize = 8;
 const DEVICE_FILE: &str = "remote-reply-devices.json";
+const DEVICE_LOCK: &str = "remote-reply-devices.lock";
 const MAX_DEVICES: usize = 16;
 
 /// Too many failures inside `window` seconds lock the check for `lockout`.
@@ -84,25 +86,54 @@ struct StoredDevice {
 /// Pairing state of one daemon. Devices live in the shared data directory.
 pub(super) struct Pairing {
     file: PathBuf,
+    lock_file: PathBuf,
     code: Option<(Secret, u64)>,
     devices: Option<Vec<StoredDevice>>,
+    hash: Option<[u8; 32]>,
     last_seen: HashMap<String, u64>,
     pair_limit: Limiter,
     token_limit: Limiter,
+}
+
+struct FileLock(std::fs::File);
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.0);
+    }
 }
 
 impl Pairing {
     pub(super) fn new(data: &Path) -> Self {
         Self {
             file: data.join(DEVICE_FILE),
+            lock_file: data.join(DEVICE_LOCK),
             code: None,
             devices: None,
+            hash: None,
             last_seen: HashMap::new(),
             // 5 wrong codes in 5 minutes burn the code and lock pairing.
             pair_limit: Limiter::new(5, 300, 300),
             // 20 unknown tokens in a minute lock the API for a minute.
             token_limit: Limiter::new(20, 60, 60),
         }
+    }
+
+    /// Takes the cross-process lock of the shared device file.
+    fn lock(&self) -> Result<FileLock> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&self.lock_file)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&self.lock_file, std::fs::Permissions::from_mode(0o600))?;
+        }
+        file.lock_exclusive()?;
+        Ok(FileLock(file))
     }
 
     /// A new one-time code; it replaces an unused earlier one.
@@ -155,7 +186,8 @@ impl Pairing {
             "" => "Phone".to_owned(),
             name => name.to_owned(),
         };
-        let mut devices = self.load();
+        let _lock = self.lock()?;
+        let mut devices = self.load_locked();
         devices.push(StoredDevice {
             id: terminator_core::id(),
             name,
@@ -165,7 +197,7 @@ impl Pairing {
         // The oldest pairing goes first when the list is full.
         let extra = devices.len().saturating_sub(MAX_DEVICES);
         devices.drain(..extra);
-        self.save(devices)?;
+        self.save_locked(devices)?;
         Ok(token)
     }
 
@@ -175,9 +207,12 @@ impl Pairing {
         if self.token_limit.locked(now) {
             return Err(Refused::Locked);
         }
+        let Ok(_lock) = self.lock() else {
+            return Err(Refused::Invalid);
+        };
         let hash = digest(token);
         let mut found = None;
-        for device in self.load() {
+        for device in self.load_locked() {
             if bool::from(device.hash.as_bytes().ct_eq(hash.as_bytes())) {
                 found = Some(device.id);
             }
@@ -191,14 +226,18 @@ impl Pairing {
     }
 
     pub(super) fn revoke(&mut self, id: &str) -> Result<()> {
-        let mut devices = self.load();
+        let _lock = self.lock()?;
+        let mut devices = self.load_locked();
         devices.retain(|d| d.id != id);
         self.last_seen.remove(id);
-        self.save(devices)
+        self.save_locked(devices)
     }
 
     pub(super) fn devices(&mut self) -> Vec<Device> {
-        self.load()
+        let Ok(_lock) = self.lock() else {
+            return Vec::new();
+        };
+        self.load_locked()
             .into_iter()
             .map(|d| Device {
                 last_seen: self.last_seen.get(&d.id).copied(),
@@ -209,20 +248,21 @@ impl Pairing {
             .collect()
     }
 
-    /// The saved devices, read once. A missing or unreadable file means
-    /// no devices: a damaged file never grants access.
-    fn load(&mut self) -> Vec<StoredDevice> {
-        self.devices
-            .get_or_insert_with(|| {
-                std::fs::read(&self.file)
-                    .ok()
-                    .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-                    .unwrap_or_default()
-            })
-            .clone()
+    /// The saved devices, reloaded when the file content changed. The
+    /// caller holds the file lock. A missing or unreadable file means no
+    /// devices: a damaged file never grants access.
+    fn load_locked(&mut self) -> Vec<StoredDevice> {
+        let bytes = std::fs::read(&self.file).unwrap_or_default();
+        let hash: [u8; 32] = Sha256::digest(&bytes).into();
+        if self.devices.is_none() || self.hash != Some(hash) {
+            let devices = serde_json::from_slice(&bytes).unwrap_or_default();
+            self.devices = Some(devices);
+            self.hash = Some(hash);
+        }
+        self.devices.clone().unwrap_or_default()
     }
 
-    fn save(&mut self, devices: Vec<StoredDevice>) -> Result<()> {
+    fn save_locked(&mut self, devices: Vec<StoredDevice>) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(&devices)?;
         terminator_core::atomic_write(&self.file, &bytes)?;
         #[cfg(unix)]
@@ -231,6 +271,7 @@ impl Pairing {
             std::fs::set_permissions(&self.file, std::fs::Permissions::from_mode(0o600))?;
         }
         self.devices = Some(devices);
+        self.hash = Some(Sha256::digest(&bytes).into());
         Ok(())
     }
 }

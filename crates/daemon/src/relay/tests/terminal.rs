@@ -641,25 +641,28 @@ fn unpause_resync_is_bounded_and_rate_limited() {
     let mut r = rig(Scope::View, true);
     let opened = r.open(Mode::View);
     let open = response(&opened).opened.clone().unwrap();
-    let before = r.tick(0);
-    let _ = before;
     let old_sent = relock(&r.f.shared.remote_relay.hub)
         .replay_state(open.stream)
         .unwrap()
         .0;
+    let paused = r.ask(PhoneOp::TermPause {
+        stream: open.stream,
+    });
+    assert!(response(&paused).ok, "{:?}", error(&paused));
     let first = r.ask(PhoneOp::TermUnpause {
         stream: open.stream,
     });
-    assert!(response(&first).ok);
+    assert!(response(&first).ok, "{:?}", error(&first));
     let (sent, acked, replay_bytes) = relock(&r.f.shared.remote_relay.hub)
         .replay_state(open.stream)
         .unwrap();
-    assert_eq!(
-        acked, old_sent,
-        "old replay was cleared before the new snapshot"
-    );
-    assert_eq!(sent, acked.saturating_add(replay_bytes as u64));
+    assert!(acked <= old_sent, "a resync must not fake a phone ack");
+    assert_eq!(sent, old_sent.saturating_add(replay_bytes as u64));
     assert!(replay_bytes as u64 <= terminator_relay_proto::term::ACK_WINDOW);
+    let paused = r.ask(PhoneOp::TermPause {
+        stream: open.stream,
+    });
+    assert!(response(&paused).ok);
     let immediate = r.ask(PhoneOp::TermUnpause {
         stream: open.stream,
     });
@@ -670,7 +673,7 @@ fn unpause_resync_is_bounded_and_rate_limited() {
         },
         600,
     );
-    assert!(response(&later).ok);
+    assert!(response(&later).ok, "{:?}", error(&later));
 }
 
 #[test]
@@ -770,4 +773,34 @@ fn initial_snapshot_and_output_queue_stay_bounded() {
     let snapshot_bytes: usize = outputs(&opened).iter().map(|o| o.bytes.len()).sum();
     assert!(snapshot_bytes as u64 <= terminator_relay_proto::term::ACK_WINDOW);
     let _ = open;
+}
+
+#[test]
+fn an_online_peer_state_clears_a_stale_noise_session() {
+    let mut r = rig(Scope::View, true);
+    r.open(Mode::View);
+    let peer = r.relay.conns[r.phone.conn].peer;
+    let online = DataFrame {
+        kind: FrameKind::PeerState,
+        peer,
+        body: vec![1],
+    };
+    {
+        let ctx = ctx_of(&r.f, &r.host, r.terminal, 0);
+        r.engine.on_binary(&online.encode().unwrap(), &ctx);
+    }
+    r.tick(0);
+    assert_eq!(
+        r.f.shared.remote_relay.status().attached.len(),
+        0,
+        "the stale peer is parked"
+    );
+    r.relay.conns[r.phone.conn].open = false;
+    let conn = r.relay.connect_device(&r.key).unwrap();
+    let ctx = ctx_of(&r.f, &r.host, r.terminal, 0);
+    r.phone = handshake(&mut r.relay, (&mut r.engine, &ctx), (conn, &r.key), None).unwrap();
+    assert!(
+        !r.phone.messages(&mut r.relay).is_empty(),
+        "a new Noise session starts without an offline frame"
+    );
 }

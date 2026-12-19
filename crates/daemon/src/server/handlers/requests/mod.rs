@@ -43,6 +43,13 @@ impl Shared {
             return Ok(Response::Ok);
         }
         self.vnc_keychain_unlocked(&mut request)?;
+        // A settings change that turns terminal access off must not interleave
+        // with a queued phone `term_create` authorization check.
+        let _settings_authorization = if matches!(&request, Request::Settings(_)) {
+            Some(self.remote_relay.lock_authorization()?)
+        } else {
+            None
+        };
         let prepared = self.prepare_request(&request)?;
         if let Some(response) = prepared.early {
             return Ok(response);

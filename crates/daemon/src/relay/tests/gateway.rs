@@ -202,6 +202,7 @@ fn the_gateway_routes_notices_streams_and_input_to_the_old_owner() {
             h: &H,
             room: &f.room,
             name: "Test iPhone",
+            request: 0,
         }),
     )
     .unwrap();

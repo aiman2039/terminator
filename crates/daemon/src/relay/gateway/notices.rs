@@ -2,6 +2,7 @@
 use std::sync::Arc;
 
 use terminator_core::Request;
+use terminator_core::remote_relay::GatewayCaller;
 use terminator_relay_proto::app::{NoticeItem, PhoneOp, Response as PhoneResponse, error_code};
 
 use super::{Target, base_call, call_target, live_targets, local_target, target_from_paths};
@@ -14,21 +15,23 @@ const NOTICE_CAP: usize = 50;
 /// The caller context forwarded across generations.
 #[derive(Clone, Copy)]
 pub(crate) struct NoticeCaller<'a> {
-    pub peer: [u8; 16],
     pub device: &'a str,
+    pub name: &'a str,
+    pub peer: [u8; 16],
+    pub request: u64,
     pub h: &'a [u8],
     pub room: &'a str,
-    pub name: &'a str,
 }
 
-impl<'a> From<&'a OpsCaller<'a>> for NoticeCaller<'a> {
-    fn from(caller: &'a OpsCaller<'a>) -> Self {
+impl<'a, 'b: 'a> From<&'a OpsCaller<'b>> for NoticeCaller<'a> {
+    fn from(caller: &'a OpsCaller<'b>) -> Self {
         Self {
-            peer: caller.peer,
             device: caller.device,
+            name: caller.name,
+            peer: caller.peer,
+            request: 0,
             h: caller.h,
             room: caller.room,
-            name: caller.name,
         }
     }
 }
@@ -56,7 +59,7 @@ pub(crate) fn all_notices(
         call.room.clone_from(&room);
         call.now_ms = now;
         if let Some(caller) = caller {
-            call.caller = terminator_core::remote_relay::GatewayCaller {
+            call.caller = GatewayCaller {
                 peer: caller.peer,
                 device: caller.device.to_owned(),
                 h: caller.h.to_vec(),
@@ -126,13 +129,13 @@ pub(crate) fn notice_op(
     let mut not_found = None;
     for target in targets {
         let mut call = base_call(terminator_core::remote_relay::GatewayOp::Phone {
-            id: 0,
+            id: caller.map_or(0, |c| c.request),
             op: op.clone(),
         });
         call.room.clone_from(&room);
         call.now_ms = now;
-        if let Some(caller) = &caller {
-            call.caller = terminator_core::remote_relay::GatewayCaller {
+        if let Some(caller) = caller {
+            call.caller = GatewayCaller {
                 peer: caller.peer,
                 device: caller.device.to_owned(),
                 h: caller.h.to_vec(),
