@@ -60,6 +60,8 @@ final class HostClient: ObservableObject, Identifiable {
     /// A `term_create` request waits for its `term_created` event.
     @Published var createPending = false
     var createRequest: Int?
+    /// Ask agent text for the next chat composer (never sent automatically).
+    @Published var pendingComposerDraft: String?
 
     nonisolated let id: String
     private let engine: RelayEngine
@@ -339,7 +341,8 @@ final class HostClient: ObservableObject, Identifiable {
         guard item.text != nil else { return item }
         return Notice(
             id: item.id, agent: item.agent, project: item.project, state: item.state,
-            createdMs: item.createdMs, text: nil, permission: item.permission, session: item.session
+            createdMs: item.createdMs, text: nil, permission: item.permission, session: item.session,
+            projectId: item.projectId
         )
     }
 
@@ -443,6 +446,7 @@ final class HostClient: ObservableObject, Identifiable {
         createRequest = nil
         createdSession = nil
         createdError = nil
+        pendingComposerDraft = nil
         store.forget(pairing.roomId)
         notices = []
     }

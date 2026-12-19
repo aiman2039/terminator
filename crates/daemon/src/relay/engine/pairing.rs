@@ -54,6 +54,10 @@ impl Engine {
                 self.close_slot();
             }
             Command::Stop { device } => self.stop_streams(device.as_deref(), ctx),
+            Command::CancelReviewDevice { device } => {
+                ctx.service.review.cancel_device(&device);
+                crate::relay::gateway::cancel_device_reviews(ctx.host.shared(), &device);
+            }
             Command::Note(entry) => relock(&ctx.service.audit).record(entry),
         }
     }

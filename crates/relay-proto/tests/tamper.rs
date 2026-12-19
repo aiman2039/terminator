@@ -338,6 +338,7 @@ fn allow_and_deny_carry_the_notice_and_event_seq() {
         id: "n".into(),
         agent: "claude".into(),
         project: "p".into(),
+        project_id: None,
         state: "waiting_permission".into(),
         created_ms: 0,
         text: None,

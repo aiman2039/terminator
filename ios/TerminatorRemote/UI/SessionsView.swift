@@ -1,15 +1,24 @@
 import SwiftUI
 import UIKit
 
+/// A pushed project screen, optionally with a tab, file and line.
+struct ProjectRoute: Hashable {
+    let projectId: String
+    let tab: AppTab?
+    let path: String?
+    let line: Int?
+}
+
 /// The Projects tab: a computer switcher, then that computer's projects.
 struct ProjectsView: View {
     @EnvironmentObject private var hosts: HostsModel
+    @State private var path: [ProjectRoute] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
                 if let host = hosts.host(hosts.selected) ?? hosts.hosts.first {
-                    ProjectHostScreen(host: host).id(host.id)
+                    ProjectHostScreen(host: host, path: $path).id(host.id)
                 } else {
                     EmptyStateView(
                         icon: "desktopcomputer",
@@ -20,6 +29,23 @@ struct ProjectsView: View {
                     .background(Theme.groupedBackground)
                 }
             }
+            .navigationDestination(for: ProjectRoute.self) { route in
+                if let host = hosts.host(hosts.selected) ?? hosts.hosts.first,
+                   let info = host.hostsInfo,
+                   let project = info.projects.first(where: { $0.id == route.projectId }) {
+                    ProjectScreen(
+                        host: host,
+                        project: project,
+                        initialTab: route.tab ?? .sessions,
+                        initialPath: route.path,
+                        initialLine: route.line
+                    )
+                } else {
+                    Text("This project is not on the computer.")
+                        .foregroundStyle(.secondary)
+                        .padding()
+                }
+            }
         }
     }
 }
@@ -27,12 +53,13 @@ struct ProjectsView: View {
 /// Observes one host so a block or host change rebuilds only this tab.
 private struct ProjectHostScreen: View {
     @ObservedObject var host: HostClient
+    @Binding var path: [ProjectRoute]
 
     var body: some View {
         if let block = host.pairing.blocked {
             BlockedView(host: host, block: block)
         } else {
-            ProjectListView(host: host)
+            ProjectListView(host: host, path: $path)
         }
     }
 }
@@ -40,7 +67,9 @@ private struct ProjectHostScreen: View {
 /// Projects of one computer, from `hosts_info`.
 private struct ProjectListView: View {
     @ObservedObject var host: HostClient
+    @Binding var path: [ProjectRoute]
     @EnvironmentObject private var hosts: HostsModel
+    @EnvironmentObject private var links: LinkCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var pinned: Set<String> = []
@@ -208,6 +237,8 @@ private struct ProjectListView: View {
         .task { pinned = pins.all() }
         .task(id: host.status) { if host.status == .online { await load() } }
         .task(id: host.terminalAccess) { if host.status == .online { await load() } }
+        .task(id: hosts.pendingLinkRoute) { await handlePendingRoute() }
+        .onChange(of: host.hostsInfo) { _, _ in takePendingRoute() }
         .toolbar {
             if hosts.hosts.count > 1 {
                 ToolbarItem(placement: .principal) {
@@ -247,6 +278,7 @@ private struct ProjectListView: View {
         .sheet(isPresented: $showSettings) {
             SettingsView()
                 .environmentObject(hosts)
+                .environmentObject(links)
         }
     }
 
@@ -282,9 +314,7 @@ private struct ProjectListView: View {
     private func projectRow(_ project: ProjectInfo, info: HostsInfo) -> some View {
         let sessions = host.liveSessions(project: project.id)
         HStack(spacing: 4) {
-            NavigationLink {
-                ProjectScreen(host: host, project: project)
-            } label: {
+            NavigationLink(value: ProjectRoute(projectId: project.id, tab: nil, path: nil, line: nil)) {
                 ProjectCard(project: project, sessions: sessions)
             }
             .buttonStyle(.plain)
@@ -360,6 +390,38 @@ private struct ProjectListView: View {
         } catch {
             self.error = RemoteError.describe(error)
         }
+    }
+
+    /// A `terminator://project` or `file` link switches host, then pushes.
+    private func handlePendingRoute() async {
+        guard let route = hosts.pendingLinkRoute,
+              case .project = route.destination
+        else { return }
+        if host.terminalAccess && host.hostsInfo == nil {
+            do {
+                try await host.loadHosts()
+            } catch {
+                hosts.pendingLinkRoute = nil
+                hosts.routeError = RemoteError.describe(error)
+                return
+            }
+        }
+        takePendingRoute()
+    }
+
+    private func takePendingRoute() {
+        guard let route = hosts.pendingLinkRoute,
+              case let .project(id, tab, filePath, line) = route.destination
+        else { return }
+        guard route.room == nil || route.room == host.id else { return }
+        guard let info = host.hostsInfo else { return }
+        guard info.projects.contains(where: { $0.id == id }) else {
+            hosts.pendingLinkRoute = nil
+            hosts.routeError = "This project is not on the computer."
+            return
+        }
+        hosts.pendingLinkRoute = nil
+        path = [ProjectRoute(projectId: id, tab: tab, path: filePath, line: line)]
     }
 }
 
@@ -490,14 +552,36 @@ private struct ProjectIcon: View {
     }
 }
 
-/// All open terminals of one project, plus the New Terminal action.
+private struct InitialFileTarget: Identifiable, Hashable {
+    let id = UUID()
+    let path: String
+    let line: Int?
+}
+
+/// All open terminals of one project, plus the New Terminal action, and the
+/// review Changes and Files tabs when the computer supports `remote-review-v1`.
 private struct ProjectScreen: View {
     @ObservedObject var host: HostClient
     let project: ProjectInfo
+    @State private var tab: AppTab
+    @State private var initialFile: InitialFileTarget?
     @State private var opened: OpenedScreen?
     @State private var createError: String?
     @State private var loadError: String?
     @State private var showErrorDismissed = false
+
+    init(
+        host: HostClient,
+        project: ProjectInfo,
+        initialTab: AppTab = .sessions,
+        initialPath: String? = nil,
+        initialLine: Int? = nil
+    ) {
+        self.host = host
+        self.project = project
+        _tab = State(initialValue: initialTab)
+        _initialFile = State(initialValue: initialPath.map { InitialFileTarget(path: $0, line: initialLine) })
+    }
 
     /// The button stays busy until `term_created` arrives or the request fails.
     private var creating: Bool { host.createPending }
@@ -515,6 +599,71 @@ private struct ProjectScreen: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            if host.reviewCapability {
+                Picker("Project view", selection: $tab) {
+                    Text("Sessions").tag(AppTab.sessions)
+                    Text("Changes").tag(AppTab.changes)
+                    Text("Files").tag(AppTab.files)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, Theme.Spacing.large)
+                .padding(.vertical, 8)
+                .background(Theme.groupedBackground)
+            }
+            switch tab {
+            case .sessions:
+                sessionsContent
+            case .changes:
+                ScrollView {
+                    ReviewChangesView(host: host, project: project)
+                        .padding(.horizontal, Theme.Spacing.large)
+                        .padding(.vertical, 10)
+                }
+                .background(Theme.groupedBackground)
+            case .files:
+                ScrollView {
+                    ReviewFilesView(host: host, project: project)
+                        .padding(.horizontal, Theme.Spacing.large)
+                        .padding(.vertical, 10)
+                }
+                .background(Theme.groupedBackground)
+            }
+        }
+        .background(Theme.groupedBackground)
+        .navigationTitle(project.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .task { openCreated() }
+        .task(id: host.status) {
+            if host.status == .online { await load() }
+            openCreated()
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                StatusBadge(
+                    text: canControl ? "Full control" : "View only",
+                    icon: canControl ? "lock.open.fill" : "eye",
+                    tone: canControl ? .success : .neutral
+                )
+            }
+        }
+        .fullScreenCover(item: $opened) { screen in
+            SessionScreen(host: host, opened: screen)
+        }
+        .navigationDestination(item: $initialFile) { target in
+            ReviewFileScreen(
+                host: host,
+                project: project,
+                path: target.path,
+                line: target.line,
+                initialMode: .file
+            )
+        }
+        .onChange(of: host.createdSession) { _, _ in openCreated() }
+        .onChange(of: host.hostsInfo) { _, _ in openCreated() }
+    }
+
+    private var sessionsContent: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
                 if host.status != .online && host.status != .idle {
@@ -629,29 +778,7 @@ private struct ProjectScreen: View {
             .padding(.horizontal, Theme.Spacing.large)
             .padding(.vertical, 10)
         }
-        .background(Theme.groupedBackground)
-        .navigationTitle(project.name)
-        .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
-        .task { openCreated() }
-        .task(id: host.status) {
-            if host.status == .online { await load() }
-            openCreated()
-        }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                StatusBadge(
-                    text: canControl ? "Full control" : "View only",
-                    icon: canControl ? "lock.open.fill" : "eye",
-                    tone: canControl ? .success : .neutral
-                )
-            }
-        }
-        .fullScreenCover(item: $opened) { screen in
-            SessionScreen(host: host, opened: screen)
-        }
-        .onChange(of: host.createdSession) { _, _ in openCreated() }
-        .onChange(of: host.hostsInfo) { _, _ in openCreated() }
     }
 
     @ViewBuilder
@@ -809,10 +936,4 @@ private struct SessionCard: View {
     }
 }
 
-/// What the full-screen session view opens.
-struct OpenedScreen: Identifiable {
-    let session: SessionInfo
-    let control: Bool
 
-    var id: String { session.id }
-}

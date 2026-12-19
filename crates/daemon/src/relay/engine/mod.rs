@@ -369,7 +369,18 @@ impl Engine {
             self.notices_at = ctx.now_ms;
             self.check_notices(ctx);
         }
+        let review_switches = {
+            let options = relock(&ctx.host.shared().state)
+                .settings
+                .remote_relay
+                .clone();
+            options.enabled && options.terminal && !ctx.service.policy_blocks_terminal()
+        };
+        if !review_switches && ctx.service.review.busy() && ctx.service.review.cancel_all() {
+            super::gateway::cancel_all_reviews(ctx.host.shared());
+        }
         self.tick_terminal(ctx);
+        self.tick_review(ctx);
     }
 
     /// A managed policy change ends active streams and replaces cached

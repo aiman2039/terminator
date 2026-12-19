@@ -257,6 +257,7 @@ fn notice_text_is_hidden_unless_the_user_opts_in() {
     assert!(body.contains("\"agent\":\"codex\""), "{body}");
     assert!(body.contains("\"replyable\":true"), "{body}");
     assert!(!body.contains("private question"), "{body}");
+    assert!(!body.contains("project_id"), "{body}");
     let f = fixture(true);
     let token = f.paired();
     assert!(

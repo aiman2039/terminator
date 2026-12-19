@@ -24,6 +24,23 @@ extension Pairing: Identifiable {
     }
 }
 
+enum RootTab: Hashable {
+    case inbox
+    case projects
+}
+
+enum FileRouteFailure: Error, Equatable {
+    case missingProject
+    case unknownProject
+}
+
+/// A session opened from outside (deep link or Ask agent).
+struct PresentedSession: Identifiable {
+    let id = UUID()
+    let host: HostClient
+    let screen: OpenedScreen
+}
+
 /// All paired computers, the pairing flow and the unified inbox.
 @MainActor
 final class HostsModel: ObservableObject {
@@ -39,6 +56,12 @@ final class HostsModel: ObservableObject {
     /// The app could not publish its managed policy to the shared keychain;
     /// notice text stays off in the notification extension.
     @Published private(set) var policySyncFailed = false
+    @Published var selectedTab: RootTab = .inbox
+    /// A deep link waiting for its screen to push it.
+    @Published var pendingLinkRoute: AppRoute?
+    /// A link or missing route error shown as its own screen.
+    @Published var routeError: String?
+    @Published var presentedSession: PresentedSession?
 
     /// Cached derived lists, rebuilt only when notices or capabilities change.
     @Published private(set) var inbox: [InboxItem] = []
@@ -204,6 +227,130 @@ final class HostsModel: ObservableObject {
         snapshots[client.id] = client.noticeSnapshot
         rewatch()
         rebuildInbox()
+    }
+
+    /// Routes one `terminator://` link or pressed notification.
+    func route(_ route: AppRoute) {
+        guard let host = hostForRoute(route.room) else {
+            routeError = route.room == nil
+                ? "Pair a computer before you open this link."
+                : "This link is for a computer that is not paired with this iPhone."
+            return
+        }
+        selected = host.id
+        switch route.destination {
+        case let .pair(link):
+            openedLink = link
+            selectedTab = .inbox
+        case let .session(id):
+            selectedTab = .projects
+            Task { await openSession(host: host, sessionID: id) }
+        case let .notice(id):
+            selectedTab = .inbox
+            inboxNotice = nil
+            pendingRoute = NoticeRoute(hostId: host.id, noticeId: id)
+        case let .project(id, tab, path, line):
+            selectedTab = .projects
+            pendingLinkRoute = AppRoute(
+                room: route.room,
+                destination: .project(id: id, tab: tab, path: path, line: line)
+            )
+        case let .file(project, path, line, column):
+            selectedTab = .projects
+            switch Self.fileRoute(
+                room: route.room,
+                project: project,
+                path: path,
+                line: line,
+                column: column,
+                projects: host.hostsInfo?.projects
+            ) {
+            case let .success(resolved):
+                pendingLinkRoute = resolved
+            case .failure(.missingProject):
+                routeError = "This file link needs a project. Open the project in Review first."
+            case .failure(.unknownProject):
+                routeError = "This project is not on the computer."
+            }
+        }
+    }
+
+    /// Resolves a `terminator://file` link to a project route. When the
+    /// link omits `project`, it is valid only if the computer has one
+    /// usable project. A column is never treated as a line number.
+    nonisolated static func fileRoute(
+        room: String?,
+        project: String?,
+        path: String,
+        line: Int?,
+        column: Int?,
+        projects: [ProjectInfo]?
+    ) -> Result<AppRoute, FileRouteFailure> {
+        let resolved: String
+        if let project {
+            if let projects, !projects.contains(where: { $0.id == project }) {
+                return .failure(.unknownProject)
+            }
+            resolved = project
+        } else {
+            let usable = (projects ?? []).filter { !$0.missing }
+            guard usable.count == 1, let only = usable.first else {
+                return .failure(.missingProject)
+            }
+            resolved = only.id
+        }
+        _ = column
+        return .success(AppRoute(
+            room: room,
+            destination: .project(id: resolved, tab: .files, path: path, line: line)
+        ))
+    }
+
+    /// A notification tap routes by room and notice, after a refresh.
+    func openNotification(room: String?, notice: String?) {
+        guard let notice, !notice.isEmpty else { return }
+        route(AppRoute(room: room, destination: .notice(notice)))
+    }
+
+    private func hostForRoute(_ room: String?) -> HostClient? {
+        if let room {
+            return host(room)
+        }
+        if hosts.count == 1 { return hosts.first }
+        return host(selected) ?? hosts.first
+    }
+
+    private func openSession(host: HostClient, sessionID: String) async {
+        if host.terminalAccess && host.hostsInfo == nil {
+            try? await host.loadHosts()
+        }
+        guard let info = host.hostsInfo,
+              let session = info.sessions.first(where: { $0.id == sessionID })
+        else {
+            routeError = "This session is not open on the computer."
+            return
+        }
+        presentedSession = PresentedSession(
+            host: host,
+            screen: OpenedScreen(session: session, control: info.canControl)
+        )
+    }
+
+    /// Ask agent pre-fills a live chat composer; it never sends.
+    /// Returns false when there is no controlled chat session to open.
+    @discardableResult
+    func askAgent(host: HostClient, projectID: String, prompt: String) -> Bool {
+        guard let info = host.hostsInfo, info.canControl,
+              let session = info.sessions.first(where: {
+                  $0.project == projectID && $0.kind == "agent" && $0.chat && $0.live
+              })
+        else { return false }
+        host.pendingComposerDraft = prompt
+        presentedSession = PresentedSession(
+            host: host,
+            screen: OpenedScreen(session: session, control: true)
+        )
+        return true
     }
 
     /// A change in any computer redraws the views; notice changes rebuild the

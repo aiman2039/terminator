@@ -3,6 +3,7 @@ mod control;
 mod fake;
 mod gateway;
 mod permission;
+mod review;
 mod terminal;
 
 use super::engine::{Ctx, Engine};
@@ -587,6 +588,7 @@ fn a_paired_iphone_lists_replies_dismisses_gets_pushes_and_revoke_kicks_it() {
             id: "dismissed-early".into(),
             agent: "claude".into(),
             project: "demo".into(),
+            project_id: None,
             state: "waiting_input".into(),
             created_ms: 0,
             text: Some("private question".into()),

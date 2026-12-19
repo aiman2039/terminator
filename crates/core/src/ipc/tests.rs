@@ -19,6 +19,35 @@ fn worktree_requests_outlast_their_git_timeout() {
         Request::Snapshot.response_deadline(),
         Duration::from_secs(3)
     );
+    let review = Request::RelayGateway(Box::new(crate::remote_relay::GatewayCall {
+        caller: crate::remote_relay::GatewayCaller::default(),
+        include_text: false,
+        terminal: true,
+        room: "room".into(),
+        now_ms: 1,
+        deadline_ms: 8_001,
+        preferred_stream: None,
+        op: crate::remote_relay::GatewayOp::Phone {
+            id: 1,
+            op: terminator_relay_proto::app::PhoneOp::ReviewSummary {
+                project: "p".into(),
+            },
+        },
+    }));
+    assert!(review.response_deadline() > Duration::from_secs(8));
+    let gateway = Request::RelayGateway(Box::new(crate::remote_relay::GatewayCall {
+        caller: crate::remote_relay::GatewayCaller::default(),
+        include_text: false,
+        terminal: true,
+        room: "room".into(),
+        now_ms: 1,
+        deadline_ms: 0,
+        preferred_stream: None,
+        op: crate::remote_relay::GatewayOp::HasProject {
+            project: "p".into(),
+        },
+    }));
+    assert_eq!(gateway.response_deadline(), Duration::from_secs(3));
 }
 
 #[test]

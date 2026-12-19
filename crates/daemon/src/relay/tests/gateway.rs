@@ -366,6 +366,168 @@ fn only_the_catalog_owner_may_hold_the_relay_room() {
 }
 
 #[test]
+fn review_routes_to_the_generation_that_owns_the_project() {
+    use std::process::Command;
+    let f = fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.email", "fixture@example.invalid"]);
+    git(&["config", "user.name", "Fixture"]);
+    std::fs::write(dir.path().join("a.txt"), "old owner\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "base"]);
+    relock(&f.active.shared.state)
+        .projects
+        .retain(|project| project.id != "p1");
+    if let Some(project) = relock(&f.old.shared.state)
+        .projects
+        .iter_mut()
+        .find(|project| project.id == "p1")
+    {
+        project.path = dir.path().to_path_buf();
+    }
+    let entry = DeviceEntry::new(&f.signer.public_key_bytes(), "Test iPhone").unwrap();
+    {
+        let mut store = relock(&f.old.shared.remote_relay.store);
+        if store.find(&f.device).is_none() {
+            store.add(entry, 1, &[7; 32]).unwrap();
+        }
+        store.set_scope(&f.device, Scope::Control).unwrap();
+    }
+    let caller = crate::relay::terminal::Caller {
+        peer: keys::unb64_array::<16>(&f.device).unwrap(),
+        device: &f.device,
+        h: b"fixture-handshake",
+    };
+    let reply = gateway::terminal_op(
+        &f.active.shared,
+        caller,
+        (false, true, &f.room, 1),
+        (
+            31,
+            PhoneOp::ReviewSummary {
+                project: "p1".into(),
+            },
+        ),
+    )
+    .unwrap();
+    let response = reply.response.unwrap();
+    assert!(response.ok, "{response:?}");
+    assert!(
+        response.review.is_some(),
+        "review did not route to old owner"
+    );
+}
+
+#[test]
+fn older_generation_without_has_project_answers_unsupported() {
+    let mut f = fixture();
+    relock(&f.active.shared.state)
+        .projects
+        .retain(|project| project.id != "p1");
+    f.stop.store(true, Ordering::Release);
+    if let Some(server) = f.server.take() {
+        let _ = server.join();
+    }
+    let caller = crate::relay::terminal::Caller {
+        peer: keys::unb64_array::<16>(&f.device).unwrap(),
+        device: &f.device,
+        h: b"fixture-handshake",
+    };
+    let reply = gateway::terminal_op(
+        &f.active.shared,
+        caller,
+        (false, true, &f.room, 1),
+        (
+            41,
+            PhoneOp::ReviewSummary {
+                project: "p1".into(),
+            },
+        ),
+    )
+    .unwrap();
+    let response = reply.response.unwrap();
+    assert_eq!(response.error.as_deref(), Some("unsupported"));
+    assert!(response.review.is_none());
+    assert!(
+        f.active
+            .shared
+            .remote_relay
+            .status()
+            .activity
+            .iter()
+            .any(|entry| entry.event == "refused" && entry.detail == "unsupported")
+    );
+}
+
+fn target_job(
+    shared: &Arc<Shared>,
+    device: &str,
+    id: u64,
+    now_ms: u64,
+) -> crate::relay::review::worker::Job {
+    crate::relay::review::worker::Job {
+        shared: Arc::downgrade(shared),
+        peer: keys::unb64_array::<16>(device).unwrap(),
+        device: device.to_owned(),
+        h: b"fixture-handshake".to_vec(),
+        include_text: false,
+        terminal: true,
+        cross_generation: true,
+        room: "room".into(),
+        now_ms,
+        deadline_ms: crate::relay::review::worker::deadline_from(now_ms),
+        id,
+        op: PhoneOp::ReviewSummary {
+            project: "p1".into(),
+        },
+        cancel: Arc::new(AtomicBool::new(false)),
+    }
+}
+
+#[test]
+fn cancel_device_gateway_op_cancels_a_late_target_job() {
+    let f = fixture();
+    let now = crate::relay::now_ms();
+    let job = target_job(&f.old.shared, &f.device, 77, now.saturating_sub(1_000));
+    gateway::cancel_device_reviews(&f.active.shared, &f.device);
+    let response = f.old.shared.remote_relay.review.execute_sync(job);
+    assert!(!response.ok);
+    assert!(
+        response
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("canceled"))
+    );
+}
+
+#[test]
+fn review_cancel_gateway_op_is_tracked_for_a_late_target_job() {
+    let f = fixture();
+    let peer = keys::unb64_array::<16>(&f.device).unwrap();
+    let now = crate::relay::now_ms();
+    gateway::review_cancel(&f.active.shared, peer, b"fixture-handshake", 88);
+    let job = target_job(&f.old.shared, &f.device, 88, now);
+    let response = f.old.shared.remote_relay.review.execute_sync(job);
+    assert!(!response.ok);
+    assert!(
+        response
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("canceled"))
+    );
+}
+
+#[test]
 fn an_old_notice_answer_is_refused_after_the_owner_gate_refuses_it() {
     let f = fixture();
     let response = ops::answer(

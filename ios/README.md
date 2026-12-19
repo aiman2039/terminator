@@ -56,11 +56,33 @@ key id, team id and topic (= bundle id) are Worker secrets of the relay.
 - `TerminatorRemote/Core/TermWire.swift`, `TerminalStream.swift`, `ChatStore.swift`,
   `TerminalModel.swift`: terminal and chat streams (`remote-terminal-v1`). Each open
   signs a fresh Face ID signature over `h` and a growing `open_ctr`.
+- `TerminatorRemote/Core/ReviewModels.swift`, `HostClient+Review.swift`, `DiffParser.swift`:
+  read-only project review (`remote-review-v1`): Changes, Files, Diff, History, Blame
+  and commit views. The daemon enforces the computer switch and View scope.
+- `TerminatorRemote/Core/LinkRouter.swift`, `LinkText.swift` and `UI/LinkHandling.swift`:
+  typed `terminator://` routes (pair, session, notice, project, file), `path:line` and
+  `file://` review links, loopback addresses that never open Safari, and the Trusted
+  links confirmation sheet for other schemes. Settings manages trusted schemes.
+- `TerminatorRemote/UI/ReviewProjectViews.swift`, `ReviewDiffViews.swift`,
+  `ReviewFileViews.swift`: project Sessions | Changes | Files tabs, unified diff with
+  folded context and a file pager, native file preview, history, blame and commit views;
+  Ask agent pre-fills the composer and never sends.
 - `TerminatorRemote/UI/`, `TerminatorRemote/App/`: SwiftUI and UIKit. `TerminalHost.swift`
   wraps SwiftTerm (Swift package, see `project.yml`).
 - `NotificationService/`: decrypts the `c` field of a push; anything wrong shows the
   generic "New notice".
 - `Tests/`: Swift Testing unit tests for the UI-free logic.
+
+## Deep links
+
+`terminator://pair?…` pairs a computer. `terminator://session?room=&session=`,
+`notice?room=&id=`, `project?room=&id=&tab=changes|files&path=&line=` and
+`file?room=&project=&path=&line=&column=` switch to the computer first, then push the
+screen. A missing computer or item shows a Link Not Available screen. A link never
+allows or denies a permission prompt and never sends text. `http(s)` links use the
+system browser; localhost/127.0.0.1/[::1]/0.0.0.0 never use Safari on the phone.
+Other schemes ask first unless listed under Settings → Links → trusted schemes.
+`terminator-mark:` shell-integration links are ignored.
 
 ## Checks without Xcode
 
