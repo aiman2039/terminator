@@ -19,4 +19,18 @@ struct ProjectPinsTests {
         #expect(a.all().isEmpty)
         #expect(b.toggle("p1") == ["p1"])
     }
+
+    @Test func sortingKeepsPinsFirstAndFallsBackToComputerOrder() {
+        let projects = [
+            ProjectInfo(id: "1", name: "beta"),
+            ProjectInfo(id: "2", name: "Alpha"),
+            ProjectInfo(id: "3", name: "gamma"),
+            ProjectInfo(id: "4", name: "delta"),
+            ProjectInfo(id: "5", name: "alpha"),
+        ]
+        #expect(ProjectSorting.sort(projects, pinned: [], by: .computerOrder).map(\.id) == ["1", "2", "3", "4", "5"])
+        #expect(ProjectSorting.sort(projects, pinned: [], by: .name).map(\.id) == ["2", "5", "1", "4", "3"])
+        #expect(ProjectSorting.sort(projects, pinned: ["3"], by: .name).map(\.id) == ["3", "2", "5", "1", "4"])
+        #expect(ProjectSorting.sort(projects, pinned: ["3"], by: .computerOrder).map(\.id) == ["3", "1", "2", "4", "5"])
+    }
 }

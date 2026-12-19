@@ -170,12 +170,14 @@ private struct ProjectListView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var pinned: Set<String> = []
+    @AppStorage(ProjectSort.defaultsKey) private var projectSortRaw = ProjectSort.computerOrder.rawValue
     @State private var error: String?
     @State private var showSettings = false
     @State private var showAddProject = false
     @State private var opened: OpenedScreen?
 
     private var pins: ProjectPins { ProjectPins(host: host.id) }
+    private var projectSort: ProjectSort { ProjectSort(rawValue: projectSortRaw) ?? .computerOrder }
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var info: HostsInfo? { host.hostsInfo }
 
@@ -394,6 +396,28 @@ private struct ProjectListView: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    ForEach(ProjectSort.allCases) { option in
+                        Button {
+                            projectSortRaw = option.rawValue
+                            Announce.say("Sorted by \(option.title).")
+                        } label: {
+                            if option == projectSort {
+                                Label(option.title, systemImage: "checkmark")
+                            } else {
+                                Text(option.title)
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
+                }
+                .accessibilityLabel("Sort projects")
+                .accessibilityValue(projectSort.title)
+                .accessibilityHint("Changes the project order.")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 if host.canAddProject {
                     Button { showAddProject = true } label: {
                         Image(systemName: "plus")
@@ -545,14 +569,7 @@ private struct ProjectListView: View {
         let filtered = trimmedQuery.isEmpty
             ? usable
             : usable.filter { $0.name.localizedCaseInsensitiveContains(trimmedQuery) }
-        return filtered.enumerated()
-            .sorted { left, right in
-                let leftPinned = pinned.contains(left.element.id)
-                let rightPinned = pinned.contains(right.element.id)
-                if leftPinned != rightPinned { return leftPinned }
-                return left.offset < right.offset
-            }
-            .map(\.element)
+        return ProjectSorting.sort(filtered, pinned: pinned, by: projectSort)
     }
 
     private func togglePin(_ project: ProjectInfo) {
