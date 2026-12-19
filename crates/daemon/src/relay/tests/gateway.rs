@@ -450,6 +450,64 @@ fn older_generation_without_has_project_answers_unsupported() {
     );
 }
 
+fn target_job(
+    shared: &Arc<Shared>,
+    device: &str,
+    id: u64,
+    now_ms: u64,
+) -> crate::relay::review::worker::Job {
+    crate::relay::review::worker::Job {
+        shared: Arc::downgrade(shared),
+        peer: keys::unb64_array::<16>(device).unwrap(),
+        device: device.to_owned(),
+        h: b"fixture-handshake".to_vec(),
+        include_text: false,
+        terminal: true,
+        cross_generation: true,
+        room: "room".into(),
+        now_ms,
+        deadline_ms: crate::relay::review::worker::deadline_from(now_ms),
+        id,
+        op: PhoneOp::ReviewSummary {
+            project: "p1".into(),
+        },
+        cancel: Arc::new(AtomicBool::new(false)),
+    }
+}
+
+#[test]
+fn cancel_device_gateway_op_cancels_a_late_target_job() {
+    let f = fixture();
+    let now = crate::relay::now_ms();
+    let job = target_job(&f.old.shared, &f.device, 77, now.saturating_sub(1_000));
+    gateway::cancel_device_reviews(&f.active.shared, &f.device);
+    let response = f.old.shared.remote_relay.review.execute_sync(job);
+    assert!(!response.ok);
+    assert!(
+        response
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("canceled"))
+    );
+}
+
+#[test]
+fn review_cancel_gateway_op_is_tracked_for_a_late_target_job() {
+    let f = fixture();
+    let peer = keys::unb64_array::<16>(&f.device).unwrap();
+    let now = crate::relay::now_ms();
+    gateway::review_cancel(&f.active.shared, peer, b"fixture-handshake", 88);
+    let job = target_job(&f.old.shared, &f.device, 88, now);
+    let response = f.old.shared.remote_relay.review.execute_sync(job);
+    assert!(!response.ok);
+    assert!(
+        response
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("canceled"))
+    );
+}
+
 #[test]
 fn an_old_notice_answer_is_refused_after_the_owner_gate_refuses_it() {
     let f = fixture();

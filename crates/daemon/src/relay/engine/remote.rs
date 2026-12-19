@@ -99,7 +99,6 @@ impl Engine {
         } else {
             ctx.now_ms
         };
-        let audit_device = device.clone();
         let job = crate::relay::review::worker::Job {
             shared: std::sync::Arc::downgrade(ctx.host.shared()),
             peer,
@@ -118,7 +117,6 @@ impl Engine {
         match ctx.service.review.submit(job, now) {
             Ok(()) => self.busy = true,
             Err(code) => {
-                crate::relay::review::record_refusal(ctx.host.shared(), &audit_device, code);
                 let message =
                     DaemonMessage::Response(terminator_relay_proto::app::Response::error(id, code));
                 self.send_message(peer, transport, &message);

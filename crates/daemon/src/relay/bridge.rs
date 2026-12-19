@@ -56,12 +56,17 @@ fn dispatch(ctx: &BridgeCtx<'_>, op: GatewayOp, reply: &mut GatewayReply) {
     let service = ctx.service;
     match op {
         GatewayOp::Phone { id, op } => {
-            if crate::relay::review::is_review(&op)
-                && !shared
-                    .relay_owner
-                    .load(std::sync::atomic::Ordering::Acquire)
-            {
-                reply.response = Some(cross_generation_review(ctx, id, op));
+            if crate::relay::review::is_review(&op) {
+                reply.response = Some(
+                    if shared
+                        .relay_owner
+                        .load(std::sync::atomic::Ordering::Acquire)
+                    {
+                        super::terminal::review_handle(&ctx.env, ctx.caller, (id, op))
+                    } else {
+                        cross_generation_review(ctx, id, op)
+                    },
+                );
             } else {
                 ctx.phone(id, op, reply);
             }
@@ -71,6 +76,9 @@ fn dispatch(ctx: &BridgeCtx<'_>, op: GatewayOp, reply: &mut GatewayReply) {
         }
         GatewayOp::ReviewCancelAll => {
             service.review.cancel_all();
+        }
+        GatewayOp::ReviewCancelDevice { device } => {
+            service.review.cancel_device(&device);
         }
         GatewayOp::HasProject { project } => {
             let state = relock(&shared.state);

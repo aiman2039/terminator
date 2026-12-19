@@ -53,6 +53,10 @@ pub(crate) enum Command {
     Stop {
         device: Option<String>,
     },
+    /// Cancels one device's review jobs in every live generation.
+    CancelReviewDevice {
+        device: String,
+    },
     /// An audit line from IPC; only the worker writes the log.
     Note(terminator_core::remote_relay::AuditEntry),
 }
@@ -175,11 +179,13 @@ impl Service {
                 ensure!(removed, "No paired iPhone with this ID");
                 self.review.cancel_device(&id);
                 self.queue(Command::Note(audit::entry(&id, "revoke", "", "")));
+                self.queue(Command::CancelReviewDevice { device: id });
             }
             Control::SetScope { id, scope } => {
                 relock(&self.store).set_scope(&id, scope)?;
                 self.review.cancel_device(&id);
                 self.queue(Command::Note(audit::entry(&id, "scope", "", scope.wire())));
+                self.queue(Command::CancelReviewDevice { device: id });
             }
             Control::StopRemote { device } => self.queue(Command::Stop { device }),
         }

@@ -197,24 +197,38 @@ pub(super) fn forget_stream(shared: &Arc<Shared>, stream: u32) {
     relock(&shared.remote_relay.stream_owners).remove(&stream);
 }
 
-/// Cancels one review request in every live generation's worker.
-pub(crate) fn review_cancel(shared: &Arc<Shared>, peer: [u8; 16], h: &[u8], request: u64) {
+fn broadcast_review_op(shared: &Arc<Shared>, op: GatewayOp) {
     for target in live_targets(shared) {
-        let call = base_call(GatewayOp::ReviewCancel {
-            peer,
-            h: h.to_vec(),
-            request,
-        });
+        let call = base_call(op.clone());
         let _ = call_target(shared, &target, call);
     }
 }
 
+/// Cancels one review request in every live generation's worker.
+pub(crate) fn review_cancel(shared: &Arc<Shared>, peer: [u8; 16], h: &[u8], request: u64) {
+    broadcast_review_op(
+        shared,
+        GatewayOp::ReviewCancel {
+            peer,
+            h: h.to_vec(),
+            request,
+        },
+    );
+}
+
 /// Cancels every review job in every live generation.
 pub(crate) fn cancel_all_reviews(shared: &Arc<Shared>) {
-    for target in live_targets(shared) {
-        let call = base_call(GatewayOp::ReviewCancelAll);
-        let _ = call_target(shared, &target, call);
-    }
+    broadcast_review_op(shared, GatewayOp::ReviewCancelAll);
+}
+
+/// Cancels one device's review jobs in every live generation.
+pub(crate) fn cancel_device_reviews(shared: &Arc<Shared>, device: &str) {
+    broadcast_review_op(
+        shared,
+        GatewayOp::ReviewCancelDevice {
+            device: device.to_owned(),
+        },
+    );
 }
 
 pub(super) fn target_for_stream(shared: &Arc<Shared>, stream: u32) -> Option<Target> {

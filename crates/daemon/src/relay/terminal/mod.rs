@@ -189,7 +189,6 @@ impl Hub {
             | PhoneOp::TermClose { .. }
             | PhoneOp::ChatOpen { .. }
             | PhoneOp::ChatClose { .. } => Scope::View,
-            op if super::review::is_review(op) => Scope::View,
             _ => return None,
         };
         if let Err(code) = allowed(env, caller.device, need) {
@@ -205,15 +204,6 @@ impl Hub {
         caller: Caller<'_>,
         (id, op): (u64, PhoneOp),
     ) -> Response {
-        if super::review::is_review(&op) {
-            let response = super::review::handle(env.shared, id, &op, env.deadline_ms)
-                .unwrap_or_else(|| Response::error(id, error_code::UNSUPPORTED));
-            if !response.ok {
-                let code = response.error.as_deref().unwrap_or(error_code::FAILED);
-                super::review::record_refusal(env.shared, caller.device, code);
-            }
-            return response;
-        }
         let result = match op {
             PhoneOp::HostsInfo => {
                 let mut response = Response::ok(id);
@@ -378,6 +368,21 @@ impl Hub {
     fn audit(&self, env: &Env<'_>, device: &str, (event, session, detail): (&str, &str, &str)) {
         relock(&env.service.audit).record(audit::entry(device, event, session, detail));
     }
+}
+
+/// Runs one review operation off the hub mutex with the current access
+/// policy. Only policy denials are audited as refused.
+pub(crate) fn review_handle(
+    env: &Env<'_>,
+    caller: Caller<'_>,
+    (id, op): (u64, PhoneOp),
+) -> Response {
+    if let Err(code) = allowed(env, caller.device, Scope::View) {
+        relock(&env.service.audit).record(audit::entry(caller.device, "refused", "", code));
+        return Response::error(id, code);
+    }
+    super::review::handle(env.shared, id, &op, env.deadline_ms)
+        .unwrap_or_else(|| Response::error(id, error_code::UNSUPPORTED))
 }
 
 /// The computer switch and the device scope allow `need`.

@@ -65,6 +65,10 @@ pub enum GatewayOp {
     },
     /// Cancels every queued and running review job of this generation.
     ReviewCancelAll,
+    /// Cancels queued and running review jobs of one device.
+    ReviewCancelDevice {
+        device: String,
+    },
 }
 
 /// One plaintext for a phone, before the active generation encrypts it.

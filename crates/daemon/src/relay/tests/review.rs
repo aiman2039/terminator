@@ -1,9 +1,11 @@
 //! Read-only project review (`remote-review-v1`): permissions, bounds and
 //! every local operation through the real relay request path.
 use super::terminal::{Msg, response, rig};
-use crate::server::relock;
+use crate::server::{Shared, relock};
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use terminator_core::remote_relay::Scope;
 use terminator_relay_proto::app::{DaemonMessage, PhoneOp, Response};
 use terminator_relay_proto::review::{Payload, Scope as ReviewScope};
@@ -95,6 +97,56 @@ fn register(r: &mut crate::relay::tests::terminal::Rig, repo: &Path) {
             layout: serde_json::Value::Null,
         });
     }
+}
+
+fn worker_job(
+    shared: &Arc<Shared>,
+    device: &str,
+    id: u64,
+    op: PhoneOp,
+) -> crate::relay::review::worker::Job {
+    let now = crate::relay::now_ms();
+    crate::relay::review::worker::Job {
+        shared: Arc::downgrade(shared),
+        peer: [0; 16],
+        device: device.into(),
+        h: vec![1, 2, 3],
+        include_text: false,
+        terminal: true,
+        cross_generation: false,
+        room: "room".into(),
+        now_ms: now,
+        deadline_ms: crate::relay::review::worker::deadline_from(now),
+        id,
+        op,
+        cancel: Arc::new(AtomicBool::new(false)),
+    }
+}
+
+#[test]
+fn review_holds_no_hub_mutex_while_running() {
+    let dir = repo();
+    let mut r = rig(Scope::View, true);
+    register(&mut r, dir.path());
+    let shared = Arc::clone(&r.f.shared);
+    let guard = relock(&shared.remote_relay.hub);
+    r.ask(PhoneOp::ReviewSummary {
+        project: "p1".into(),
+    });
+    let deadline = std::time::Instant::now()
+        .checked_add(std::time::Duration::from_secs(5))
+        .unwrap();
+    let mut done = None;
+    while std::time::Instant::now() < deadline {
+        if let Some(item) = shared.remote_relay.review.take_done().into_iter().next() {
+            done = Some(item);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let item = done.expect("review blocked on the hub mutex");
+    assert!(item.response.ok, "{:?}", item.response);
+    drop(guard);
 }
 
 #[test]
@@ -473,6 +525,94 @@ fn review_reports_bad_paths_missing_projects_and_ssh_limits() {
     assert_eq!(
         review_response(&unsupported).error.as_deref(),
         Some("unsupported")
+    );
+    assert!(
+        !r.f.shared
+            .remote_relay
+            .status()
+            .activity
+            .iter()
+            .any(|entry| entry.event == "refused"),
+        "ordinary review errors must not be recorded as refused"
+    );
+}
+
+#[test]
+fn cross_generation_access_refusals_use_the_right_message() {
+    let dir = repo();
+    let mut r = rig(Scope::Notices, true);
+    register(&mut r, dir.path());
+    let mut job = worker_job(
+        &r.f.shared,
+        &r.device,
+        601,
+        PhoneOp::ReviewSummary {
+            project: "p1".into(),
+        },
+    );
+    job.cross_generation = true;
+    let forbidden = crate::relay::review::worker::execute_for(&r.f.shared, &job);
+    assert_eq!(forbidden.error.as_deref(), Some("forbidden"));
+    assert_eq!(
+        forbidden.message.as_deref(),
+        Some("Review is not allowed on the computer.")
+    );
+    job.id = 602;
+    job.device = "gone".into();
+    let missing = crate::relay::review::worker::execute_for(&r.f.shared, &job);
+    assert_eq!(missing.error.as_deref(), Some("not_found"));
+    assert_eq!(
+        missing.message.as_deref(),
+        Some("The paired device is gone.")
+    );
+}
+
+#[test]
+fn a_full_review_queue_is_refused_and_audited() {
+    let dir = repo();
+    for index in 0..400 {
+        std::fs::write(dir.path().join(format!("many-{index}.txt")), "x").unwrap();
+    }
+    let mut r = rig(Scope::View, true);
+    register(&mut r, dir.path());
+    let mut error = None;
+    let mut accepted = 0usize;
+    for id in 1..=12u64 {
+        let job = worker_job(
+            &r.f.shared,
+            &r.device,
+            id,
+            PhoneOp::ReviewSummary {
+                project: "p1".into(),
+            },
+        );
+        let now = crate::relay::now_ms();
+        match r.f.shared.remote_relay.review.submit(job, now) {
+            Ok(()) => accepted = accepted.saturating_add(1),
+            Err(code) => {
+                error = Some(code);
+                break;
+            }
+        }
+    }
+    assert_eq!(error, Some("limit"), "queue did not fill");
+    let deadline = std::time::Instant::now()
+        .checked_add(std::time::Duration::from_secs(5))
+        .unwrap();
+    let mut done = 0usize;
+    while done < accepted && std::time::Instant::now() < deadline {
+        done = done.saturating_add(r.f.shared.remote_relay.review.take_done().len());
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(done, accepted);
+    assert!(
+        r.f.shared
+            .remote_relay
+            .status()
+            .activity
+            .iter()
+            .any(|entry| entry.event == "refused" && entry.detail == "limit"),
+        "queue-full review was not audited"
     );
 }
 

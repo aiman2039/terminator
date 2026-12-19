@@ -79,9 +79,117 @@ fn cancel_all_and_device_clear_running_and_queued_jobs() {
     worker.cancel_device("a");
     assert!(relock(&worker.inner.queue).jobs.is_empty());
     assert!(!running.cancel.load(Ordering::Acquire));
+    let done = worker.take_done();
+    assert_eq!(done.len(), 1, "canceled queued job must answer the phone");
+    assert_eq!(done[0].peer, [3; 16]);
+    assert!(!done[0].response.ok);
+    assert!(
+        done[0]
+            .response
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("canceled"))
+    );
 
     worker.cancel_all();
     assert!(running.cancel.load(Ordering::Acquire));
+}
+
+#[test]
+fn canceled_running_job_sends_a_failure_response() {
+    let worker = Worker::new();
+    let running = job(12, [6; 16], "d");
+    running.cancel.store(true, Ordering::Release);
+    let key = JobKey::of(&running);
+    relock(&worker.inner.running).insert(
+        key,
+        Running {
+            device: "d".into(),
+            flag: Arc::clone(&running.cancel),
+        },
+    );
+    {
+        let mut queue = relock(&worker.inner.queue);
+        queue.jobs.push_back(running);
+        queue.pending = 1;
+    }
+    assert!(worker.ensure_threads());
+    let deadline = std::time::Instant::now()
+        .checked_add(Duration::from_secs(2))
+        .unwrap();
+    loop {
+        let done = worker.take_done();
+        if let Some(item) = done.into_iter().next() {
+            assert_eq!(item.peer, [6; 16]);
+            assert!(!item.response.ok);
+            assert!(
+                item.response
+                    .message
+                    .as_deref()
+                    .is_some_and(|m| m.contains("canceled"))
+            );
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "no canceled response");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn cancel_before_a_target_job_arrives_is_remembered() {
+    let worker = Worker::new();
+    let target = job(13, [7; 16], "d");
+    worker.cancel(target.peer, &target.h, target.id);
+    let response = worker.execute_sync(target);
+    assert!(!response.ok);
+    assert!(
+        response
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("canceled"))
+    );
+}
+
+#[test]
+fn device_and_all_cancels_reach_late_target_jobs() {
+    let worker = Worker::new();
+    let mut target = job(14, [8; 16], "d");
+    target.cross_generation = true;
+    target.now_ms = crate::relay::now_ms().saturating_sub(1_000);
+    worker.cancel_device("d");
+    let response = worker.execute_sync(target);
+    assert!(!response.ok);
+    assert!(
+        response
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("canceled"))
+    );
+
+    let all = Worker::new();
+    let mut target = job(15, [9; 16], "e");
+    target.cross_generation = true;
+    target.now_ms = crate::relay::now_ms().saturating_sub(1_000);
+    all.cancel_all();
+    let response = all.execute_sync(target);
+    assert!(!response.ok);
+    assert!(
+        response
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("canceled"))
+    );
+}
+
+#[test]
+fn execute_sync_with_a_full_queue_is_limited() {
+    let worker = Worker::new();
+    relock(&worker.inner.queue).pending = MAX_PENDING;
+    let mut target = job(16, [10; 16], "d");
+    target.cross_generation = true;
+    let response = worker.execute_sync(target);
+    assert!(!response.ok);
+    assert_eq!(response.error.as_deref(), Some("limit"));
 }
 
 #[test]
