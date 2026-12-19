@@ -31,7 +31,7 @@ const STRIPE_TOOLS: [(StripeTool, &str, &str); 15] = [
         "Smartphone",
         "Devices",
     ),
-    (StripeTool::Track, "AgentMultiple", "Track"),
+    (StripeTool::Swarm, "AgentMultiple", "Swarm"),
 ];
 
 #[cfg(feature = "test-support")]
@@ -234,7 +234,7 @@ impl App {
             StripeTool::Tool(SidebarTool::Git) => self.tool_tip("Git / Perforce", SidebarTool::Git),
             StripeTool::Tool(tool) => self.tool_tip(label, tool),
             StripeTool::Projects => label.to_owned(),
-            StripeTool::Track => "Agent track".to_owned(),
+            StripeTool::Swarm => "Agent swarm".to_owned(),
         }
     }
 
@@ -314,8 +314,8 @@ impl App {
     }
 
     fn stripe_selected(&self, right: bool, tool: StripeTool) -> bool {
-        if tool == StripeTool::Track {
-            // The Agent track is a workspace tab: it belongs to no side.
+        if tool == StripeTool::Swarm {
+            // The Agent swarm board is a workspace tab: it belongs to no side.
             return false;
         }
         if right {
@@ -325,7 +325,7 @@ impl App {
                     StripeTool::Tool(tool) => {
                         !self.preferences.right_projects && self.preferences.tool == tool
                     }
-                    StripeTool::Track => false,
+                    StripeTool::Swarm => false,
                 }
         } else {
             self.preferences.left_visible
@@ -336,15 +336,15 @@ impl App {
                     StripeTool::Tool(tool) => {
                         self.preferences.left_content() == LeftContent::of_tool(tool)
                     }
-                    StripeTool::Track => false,
+                    StripeTool::Swarm => false,
                 }
         }
     }
 
     pub(crate) fn stripe_activate(&mut self, right: bool, tool: StripeTool) {
-        if tool == StripeTool::Track {
-            // Opens or shows the Agent track tab; no sidebar changes.
-            self.open_agent_track();
+        if tool == StripeTool::Swarm {
+            // Opens or shows the Agent swarm tab; no sidebar changes.
+            self.open_swarm_board();
             return;
         }
         if self.stripe_selected(right, tool) {
@@ -368,7 +368,7 @@ impl App {
                     self.preferences.right_projects = false;
                     self.preferences.tool = tool;
                 }
-                StripeTool::Track => {}
+                StripeTool::Swarm => {}
             }
             self.preferences.visible = true;
         } else {
@@ -378,7 +378,7 @@ impl App {
                 StripeTool::Tool(tool) => {
                     self.preferences.set_left_content(LeftContent::Tool(tool))
                 }
-                StripeTool::Track => {}
+                StripeTool::Swarm => {}
             }
             self.preferences.left_visible = true;
         }

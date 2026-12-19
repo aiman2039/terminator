@@ -88,9 +88,11 @@ impl Viewer<'_> {
                     ..
                 } => crate::flows::FLOW_TAB_ICON,
                 Tab::Document {
-                    kind: crate::document_view::DocumentKind::Track,
+                    kind:
+                        crate::document_view::DocumentKind::Track
+                        | crate::document_view::DocumentKind::Swarm,
                     ..
-                } => crate::flows::TRACK_TAB_ICON,
+                } => crate::swarm::SWARM_TAB_ICON,
                 _ => icons::file_icon(path),
             },
             tint: appearance::icon_color(),

@@ -259,6 +259,7 @@ const TASK_ACTIONS: &[Action] = &[
     Action::RunTask,
     Action::RerunTask,
     Action::RunFlow,
+    Action::OpenSwarm,
     Action::ShowWelcome,
     Action::ShowWhatsNew,
 ];

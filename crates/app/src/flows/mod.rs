@@ -30,12 +30,6 @@ mod status;
 pub(crate) use status::chip;
 #[cfg(test)]
 mod tests;
-mod track;
-mod track_page;
-pub(crate) use track_page::{TRACK_TAB_ICON, TRACK_TAB_TITLE};
-mod track_paint;
-#[cfg(test)]
-mod track_tests;
 
 use crate::*;
 use std::collections::HashMap;
@@ -164,9 +158,6 @@ pub(crate) struct FlowsState {
     checks: checks::ChecksState,
     /// Steps checked off in the guided review checklist of ended runs (GUI memory only).
     review_checked: std::collections::HashSet<(PathBuf, String)>,
-    /// The newest events of the runs that did not end, for the Agent track
-    /// page; the worker thread that reads the runs fills them.
-    events: track_page::Events,
     /// The runners that Run started: a test starts no process.
     #[cfg(test)]
     launched: Vec<launch::Launch>,
@@ -313,14 +304,14 @@ impl App {
         }
         if appearance::menu_item(appearance::MenuItemInput {
             ui,
-            label: "Agent track",
-            icon: "Gauge",
+            label: "Agent swarm",
+            icon: "AgentMultiple",
             shortcut: "",
         })
-        .on_hover_text("Open the Agent track tab: the agents of the flow runs, one lane each")
+        .on_hover_text("Open the Agent Swarm board tab: shared task queue, leases, and worker pool")
         .clicked()
         {
-            self.open_agent_track();
+            self.open_swarm_board();
             ui.close();
         }
     }

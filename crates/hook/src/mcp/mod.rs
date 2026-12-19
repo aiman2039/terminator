@@ -4,6 +4,7 @@
 //! Every tool runs a `ctl` command line, with the same limits and refusals,
 //! except the `device_*` tools (see `devices`).
 mod devices;
+mod swarm_tools;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -27,6 +28,8 @@ Tools never start an agent. `send` presses Enter only when `enter` is true. \
 Agent state comes from hooks, never from terminal text. \
 The `flow_*` tools are for the agent of a flow step: context, report and ask. \
 No tool runs, approves, rejects, answers or cancels a flow. \
+The `swarm_*` tools coordinate tasks, leases, threads, and escalations on a local Agent Swarm board; \
+no tool starts, stops, limits, answers owner decisions, or removes a swarm. \
 The `device_*` tools work only when the user allowed agents to control devices in Settings; \
 they use running devices only and never boot, install or launch anything.";
 
@@ -177,6 +180,20 @@ impl Server {
                 .chain(argv.into_iter().skip(1))
                 .collect();
             let value = crate::control::flow::execute_args(&args)?;
+            return Ok(tool_result(
+                serde_json::to_string_pretty(&value)?,
+                Some(value),
+                false,
+            ));
+        }
+        if argv.first().is_some_and(|word| word == "swarm") {
+            let args: Vec<String> = self
+                .globals
+                .iter()
+                .cloned()
+                .chain(argv.into_iter().skip(1))
+                .collect();
+            let value = crate::control::swarm::execute_args(&args)?;
             return Ok(tool_result(
                 serde_json::to_string_pretty(&value)?,
                 Some(value),

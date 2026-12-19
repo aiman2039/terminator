@@ -63,6 +63,12 @@ impl Engine {
             self.review_request(transport, ctx, ask);
             return None;
         }
+        if let Some(response) =
+            crate::relay::swarm::handle(ctx.host.shared(), device, ctx.terminal, (id, &op))
+        {
+            let _ = self.send_message(peer, transport, &DaemonMessage::Response(response));
+            return None;
+        }
         let caller = Caller {
             peer,
             device: &device_name,

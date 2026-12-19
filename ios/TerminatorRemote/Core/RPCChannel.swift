@@ -101,6 +101,16 @@ actor RPCChannel {
         return try TermMessage.decode(result.raw)
     }
 
+    /// A Swarm board request (`remote-swarm-v1`).
+    func call(swarm request: SwarmRequest) async throws -> SwarmReply {
+        let result = try await exchange { id in
+            var object = request.object()
+            object["id"] = id
+            return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        }
+        return try SwarmReply.decode(result.raw)
+    }
+
     /// Sends a request without waiting for its answer (acks).
     func post(term request: TermRequest) async {
         guard !closed else { return }

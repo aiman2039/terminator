@@ -65,8 +65,6 @@ pub(super) enum Act {
     KeepRuns,
     /// Delete the folders of these ended runs.
     Clear,
-    /// Show the Agent track page.
-    Track,
     /// Set the most agents of this run at one time (`flow limit`).
     Limit(PathBuf, u32),
 }
@@ -189,7 +187,6 @@ impl App {
         let read_id = self.flows.read_gen;
         // A restored or historical run tab may predate the recent list.
         let older = self.flows.pages.open_dirs(&data);
-        let events = std::sync::Arc::clone(&self.flows.events);
         let (sender, receiver) = channel();
         let spawned = std::thread::Builder::new()
             .name("flow-runs".into())
@@ -206,7 +203,6 @@ impl App {
                         runs.push(Run::read(dir, state));
                     }
                 }
-                super::track_page::read_events(&runs, &events);
                 let _ = sender.send(runs);
             });
         if spawned.is_ok() {
@@ -412,7 +408,6 @@ impl App {
             Act::AskClear => self.prepare_clear_runs(),
             Act::KeepRuns => self.flows.confirm_clear = None,
             Act::Clear => self.delete_confirmed_runs(),
-            Act::Track => self.open_agent_track(),
             Act::Limit(dir, count) => {
                 self.flow_act(move || control::set_limit(&dir, count));
             }

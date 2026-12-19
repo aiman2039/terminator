@@ -14,9 +14,9 @@ impl App {
         match kind {
             DocumentKind::Table => self.table_view(ui, path),
             DocumentKind::Flow => self.flow_editor_view(ui, path),
-            DocumentKind::Track => self.agent_track_view(ui),
             DocumentKind::Run => self.flow_run_view(ui, path),
             DocumentKind::Pdf => self.pdf_view(ui, path),
+            DocumentKind::Track | DocumentKind::Swarm => self.swarm_board_view(ui),
         }
     }
 

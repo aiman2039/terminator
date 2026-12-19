@@ -676,14 +676,14 @@ fn a_focused_terminal_keeps_linux_alt_digits_but_not_alt_f12() {
 }
 
 #[test]
-fn track_stripe_button_opens_the_agent_track_and_changes_no_sidebar() {
+fn swarm_stripe_button_opens_the_agent_swarm_and_changes_no_sidebar() {
     let (mut app, _ctx, dir) = fixture();
     assert!(crate::icons::is_ui_icon("AgentMultiple"));
-    assert!(app.preferences.left_tool_pins.iter().any(|p| p == "Track"));
+    assert!(app.preferences.left_tool_pins.iter().any(|p| p == "Swarm"));
     let (left, right) = (app.preferences.left_visible, app.preferences.visible);
-    app.stripe_activate(false, StripeTool::Track);
+    app.stripe_activate(false, StripeTool::Swarm);
     assert_eq!(app.center, CenterPage::Workspace);
-    // The Agent track is a workspace tab: no sidebar opens or closes.
+    // The Agent swarm board is a workspace tab: no sidebar opens or closes.
     assert_eq!(
         (app.preferences.left_visible, app.preferences.visible),
         (left, right)
@@ -692,7 +692,7 @@ fn track_stripe_button_opens_the_agent_track_and_changes_no_sidebar() {
     let file = dir.path().join("ui-preferences.json");
     std::fs::write(&file, r#"{"version":2,"left_tool_pins":["Git"]}"#).unwrap();
     let mut old = UiPreferences::load(dir.path()).unwrap();
-    assert_eq!(old.left_tool_pins, ["Git", "Track"]);
+    assert_eq!(old.left_tool_pins, ["Git", "Swarm"]);
     old.left_tool_pins.clear();
     old.save(dir.path()).unwrap();
     let again = UiPreferences::load(dir.path()).unwrap();
@@ -723,7 +723,7 @@ fn stripe_header_and_palette_show_the_tool_window_keys() {
         "Agents"
     );
     assert_eq!(app.stripe_tip(StripeTool::Projects, "Projects"), "Projects");
-    assert_eq!(app.stripe_tip(StripeTool::Track, "Track"), "Agent track");
+    assert_eq!(app.stripe_tip(StripeTool::Swarm, "Swarm"), "Agent swarm");
     assert_eq!(app.tool_keys(SidebarTool::History), "");
     let items = app.palette_items();
     for action in TOOL_ACTIONS {

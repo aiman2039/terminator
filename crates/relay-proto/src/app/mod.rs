@@ -10,6 +10,7 @@
 use crate::chat::ChatTurn;
 use crate::control::validate_apns_token;
 use crate::review::{Payload as ReviewPayload, Scope as ReviewScope};
+use crate::swarm::{SwarmBoardDetail, SwarmBoardSummary, SwarmThread};
 use crate::term::{HostsInfo, Mode, Opened};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -279,6 +280,40 @@ pub enum PhoneOp {
     ReviewCancel {
         request: u64,
     },
+    /// `remote-swarm-v1`: list local Agent Swarm boards (View or Control scope).
+    SwarmList,
+    /// `remote-swarm-v1`: read one board's config and tasks (View or Control scope).
+    SwarmSnapshot {
+        board: String,
+    },
+    /// `remote-swarm-v1`: read one task and its thread (View or Control scope).
+    SwarmRead {
+        board: String,
+        task: String,
+    },
+    /// `remote-swarm-v1`: owner answers an escalated decision (Control scope only).
+    SwarmDecide {
+        board: String,
+        task: String,
+        answer: String,
+    },
+    /// `remote-swarm-v1`: owner posts a comment in a task thread (Control scope only).
+    SwarmPost {
+        board: String,
+        task: String,
+        text: String,
+    },
+    /// `remote-swarm-v1`: owner unblocks a blocked task (Control scope only).
+    SwarmUnblock {
+        board: String,
+        task: String,
+        #[serde(default)]
+        answer: Option<String>,
+    },
+    /// `remote-swarm-v1`: stop a running swarm pool safely (Control scope only; never starts).
+    SwarmStop {
+        board: String,
+    },
 }
 
 /// Removes control characters and invisible format/BiDi characters
@@ -331,6 +366,13 @@ impl PhoneRequest {
             // An empty token stops pushes to this device.
             PhoneOp::Apns { token } if token.is_empty() => {}
             PhoneOp::Apns { token } => validate_apns_token(token)?,
+            op @ (PhoneOp::SwarmList
+            | PhoneOp::SwarmSnapshot { .. }
+            | PhoneOp::SwarmRead { .. }
+            | PhoneOp::SwarmDecide { .. }
+            | PhoneOp::SwarmPost { .. }
+            | PhoneOp::SwarmUnblock { .. }
+            | PhoneOp::SwarmStop { .. }) => crate::swarm::validate(op)?,
             other => {
                 crate::review::validate(other)?;
                 crate::term::validate(other)?;
@@ -422,6 +464,15 @@ pub struct Response {
     /// Human-readable reason for a failed request, never typed text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// `swarm_list` result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swarm_boards: Option<Vec<SwarmBoardSummary>>,
+    /// `swarm_snapshot` result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swarm_board: Option<Box<SwarmBoardDetail>>,
+    /// `swarm_read` result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swarm_thread: Option<Box<SwarmThread>>,
 }
 
 impl Response {
@@ -438,6 +489,9 @@ impl Response {
             deferred: None,
             review: None,
             message: None,
+            swarm_boards: None,
+            swarm_board: None,
+            swarm_thread: None,
         }
     }
 

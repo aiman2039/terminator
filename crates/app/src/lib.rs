@@ -87,6 +87,7 @@ mod onboarding;
 mod perforce;
 mod plugins;
 mod scrollback_find;
+mod swarm;
 mod tasks;
 mod transcript;
 pub use app::app_state::App;
