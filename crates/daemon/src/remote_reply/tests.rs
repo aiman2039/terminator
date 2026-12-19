@@ -430,6 +430,30 @@ fn a_revoke_in_another_generation_reloads_the_device_cache() {
 }
 
 #[test]
+fn concurrent_pairing_writes_keep_every_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let barrier = Arc::new(std::sync::Barrier::new(4));
+    let mut threads = Vec::new();
+    for n in 0..4 {
+        let path = dir.path().to_path_buf();
+        let barrier = Arc::clone(&barrier);
+        threads.push(std::thread::spawn(move || {
+            let mut pairing = Pairing::new(&path);
+            let (code, _) = pairing.new_code(100 + n).unwrap();
+            barrier.wait();
+            pairing
+                .pair(code.expose(), &format!("phone{n}"), 200 + n)
+                .unwrap();
+        }));
+    }
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    let mut check = Pairing::new(dir.path());
+    assert_eq!(check.devices().len(), 4);
+}
+
+#[test]
 fn no_token_or_code_reaches_logs_or_debug_output() {
     let dir = tempfile::tempdir().unwrap();
     let service = Service::new(dir.path());

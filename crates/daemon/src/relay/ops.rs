@@ -8,7 +8,7 @@ use terminator_core::{AgentState, Dismissal, State, now};
 use terminator_relay_proto::app::{NoticeItem, PERMISSION_REPLY, PhoneOp, Response, error_code};
 
 use super::gate::{self, Closed};
-use super::terminal::{Origin, Pending};
+use super::terminal::{Origin, Pending, PermissionJob};
 use crate::remote_reply::api::{self, Refusal};
 use crate::server::{Shared, relock};
 
@@ -99,7 +99,7 @@ pub(super) fn answer(
         PhoneOp::Peek { notice } => match host.peek(&notice) {
             Ok(screen) => {
                 let mut response = Response::ok(id);
-                response.screen = Some(truncate(screen, MAX_SCREEN));
+                response.screen = Some(super::gateway::truncate_text(screen, MAX_SCREEN));
                 return response;
             }
             Err(refusal) => Err(refusal.into()),
@@ -166,17 +166,6 @@ fn state_name(state: AgentState) -> String {
         .unwrap_or_default()
 }
 
-fn truncate(mut text: String, max: usize) -> String {
-    if text.len() > max {
-        let mut end = max;
-        while !text.is_char_boundary(end) {
-            end = end.saturating_sub(1);
-        }
-        text.truncate(end);
-    }
-    text
-}
-
 /// The agent run of a permission notice: `(session, invocation, agent)`.
 /// Only the newest open WaitingPermission notice of a run answers for it.
 fn prompt_run(state: &State, notice: &str) -> Option<(String, String, String)> {
@@ -216,32 +205,28 @@ impl LocalHost {
         let last = relock(&runtime).last_input;
         Some(last)
     }
+}
 
-    /// Marks the notice resolved and records who answered: a deny fires no
-    /// hook, so nothing else would close it.
-    fn record_answer(&self, answer: &Answer<'_>) {
-        let mut state = relock(&self.0.state);
-        let dismiss = state.settings.dismissal == Dismissal::OnResolve;
-        if let Some(n) = state
-            .notifications
-            .iter_mut()
-            .find(|n| n.id == answer.notice)
-        {
-            n.resolved = true;
-            n.dismissed |= dismiss;
-            let verb = if answer.allow { "Allow once" } else { "Deny" };
-            let line = format!("Answered from iPhone {}: {verb}", answer.device);
-            if !n.details.is_empty() {
-                n.details.push('\n');
-            }
-            n.details.push_str(&line);
+/// Marks the notice resolved and records who answered: a deny fires no
+/// hook, so nothing else would close it.
+pub(crate) fn record_answer(shared: &Shared, notice: &str, allow: bool, device: &str) {
+    let mut state = relock(&shared.state);
+    let dismiss = state.settings.dismissal == Dismissal::OnResolve;
+    if let Some(n) = state.notifications.iter_mut().find(|n| n.id == notice) {
+        n.resolved = true;
+        n.dismissed |= dismiss;
+        let verb = if allow { "Allow once" } else { "Deny" };
+        let line = format!("Answered from iPhone {device}: {verb}");
+        if !n.details.is_empty() {
+            n.details.push('\n');
         }
-        state.revision = state.revision.saturating_add(1);
-        drop(state);
-        self.0
-            .persist_pending
-            .store(true, std::sync::atomic::Ordering::Release);
+        n.details.push_str(&line);
     }
+    state.revision = state.revision.saturating_add(1);
+    drop(state);
+    shared
+        .persist_pending
+        .store(true, std::sync::atomic::Ordering::Release);
 }
 
 impl Host for LocalHost {
@@ -309,9 +294,12 @@ impl Host for LocalHost {
                 parts: vec![reply.text.as_bytes().to_vec()],
                 device: reply.device.to_owned(),
                 session,
-                expect: Some(AgentState::WaitingInput),
-                origin: Origin::Reply,
+                expect: None,
+                origin: Origin::Reply {
+                    notice: reply.notice.to_owned(),
+                },
                 reserved: false,
+                permission: None,
             },
         )
         .map_err(|_| Refusal::Stale)
@@ -340,18 +328,34 @@ impl Host for LocalHost {
         };
         let key = gate::key_for(&agent, answer.allow).ok_or(PromptRefusal::UnsupportedAgent)?;
         let runtime = shared.runtime(&session).map_err(|_| PromptRefusal::Stale)?;
-        {
+        let (ticket, previous_input, tick) = {
             let mut gate = relock(&shared.remote_relay.gate);
             let mut rt = relock(&runtime);
             if rt.ended || rt.closing {
                 return Err(PromptRefusal::Stale);
             }
             let run = (session.as_str(), invocation.as_str());
-            gate.take(answer.notice, run, (answer.event_seq, rt.last_input))
+            let previous_input = rt.last_input;
+            let ticket = gate
+                .take(answer.notice, run, (answer.event_seq, rt.last_input))
                 .map_err(|Closed::Stale| PromptRefusal::Stale)?;
-            rt.last_input = gate.next_tick();
+            let tick = gate.next_tick();
+            rt.last_input = tick;
             rt.inputs_in_flight = rt.inputs_in_flight.saturating_add(1);
-        }
+            (ticket, previous_input, tick)
+        };
+        let rollback_ticket = ticket.clone();
+        let run_last = ticket.last();
+        let permission = PermissionJob {
+            notice: answer.notice.to_owned(),
+            invocation: invocation.clone(),
+            allow: answer.allow,
+            device_name: answer.device.to_owned(),
+            run_last,
+            tick,
+            previous_input,
+            ticket,
+        };
         let queued = {
             let mut hub = relock(&shared.remote_relay.hub);
             hub.enqueue(
@@ -359,20 +363,25 @@ impl Host for LocalHost {
                 Pending {
                     parts: vec![key.to_vec()],
                     device: answer.device_id.to_owned(),
-                    session,
+                    session: session.clone(),
                     expect: Some(AgentState::WaitingPermission),
                     origin: Origin::Permission,
                     reserved: true,
+                    permission: Some(permission),
                 },
             )
         };
         if queued.is_err() {
+            let mut gate = relock(&shared.remote_relay.gate);
+            gate.rollback(answer.notice, (&session, &invocation), rollback_ticket);
             let mut rt = relock(&runtime);
+            if rt.last_input == tick {
+                rt.last_input = previous_input;
+            }
             rt.inputs_in_flight = rt.inputs_in_flight.saturating_sub(1);
             return Err(PromptRefusal::Stale);
         }
         drop(operation);
-        self.record_answer(answer);
         Ok(())
     }
 }

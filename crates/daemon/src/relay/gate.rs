@@ -31,6 +31,20 @@ struct Open {
     seq: u64,
 }
 
+/// What `take` changed, for an undo when the key cannot be queued.
+#[derive(Clone)]
+pub(crate) struct Ticket {
+    open: Vec<Open>,
+    removed: Option<String>,
+    last: u64,
+}
+
+impl Ticket {
+    pub(crate) fn last(&self) -> u64 {
+        self.last
+    }
+}
+
 #[derive(Default, Debug)]
 struct Run {
     /// Tick of the newest hook event of this run that counts.
@@ -148,21 +162,49 @@ impl Gate {
         notice: &str,
         run: (&str, &str),
         (event_seq, last_input): (u64, u64),
-    ) -> Result<(), Closed> {
+    ) -> Result<Ticket, Closed> {
         let shown = self
             .permission(notice, run, last_input)
             .ok_or(Closed::Stale)?;
         if shown.event_seq != event_seq {
             return Err(Closed::Stale);
         }
-        if let Some(entry) = self.runs.get_mut(&(run.0.to_owned(), run.1.to_owned())) {
-            entry.open.clear();
-        }
+        let Some(entry) = self.runs.get_mut(&(run.0.to_owned(), run.1.to_owned())) else {
+            return Err(Closed::Stale);
+        };
+        let open = std::mem::take(&mut entry.open);
+        let last = entry.last;
+        let removed = if self.used.len() >= USED {
+            self.used.pop_front()
+        } else {
+            None
+        };
         self.used.push_back(notice.to_owned());
-        while self.used.len() > USED {
-            self.used.pop_front();
+        Ok(Ticket {
+            open,
+            removed,
+            last,
+        })
+    }
+
+    /// Restores what `take` changed when its key is not written.
+    pub(crate) fn rollback(&mut self, notice: &str, run: (&str, &str), ticket: Ticket) {
+        if let Some(entry) = self.runs.get_mut(&(run.0.to_owned(), run.1.to_owned())) {
+            entry.open = ticket.open;
         }
-        Ok(())
+        if self.used.back().is_some_and(|n| n == notice) {
+            self.used.pop_back();
+        }
+        if let Some(removed) = ticket.removed {
+            self.used.push_front(removed);
+        }
+    }
+
+    /// True when no newer hook event of `run` changed the prompt it reserved.
+    pub(crate) fn reserved(&self, run: (&str, &str), last: u64) -> bool {
+        self.runs
+            .get(&(run.0.to_owned(), run.1.to_owned()))
+            .is_some_and(|entry| entry.last == last && entry.open.is_empty())
     }
 }
 

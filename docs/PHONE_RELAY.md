@@ -237,8 +237,11 @@ Typed keys, pastes, chat sends, notice replies and permission keys go to a per-s
 writer thread (256 queued writes), never from the relay worker. Before each PTY write the
 writer checks the device, its scope, the stream lifetime and pause state, the agent state
 and the desktop Stop epoch; a queued write does not run after revoke, a scope drop, a
-stream pause or close, or Stop. A chat send is written only if the agent state is still
-the one the phone saw, checked before the text and before Enter. The desktop shows
+stream pause or close, or Stop. A queued permission key is bound to its prompt and run;
+a queued reply is bound to its notice; a failed queue or a cancelled permission reservation
+restores the prompt. A chat send is written only if the agent state is still
+the one the phone saw, checked before the text and before Enter. A queued `term_create`
+rechecks device scope, the computer switch, the project and Stop before it runs. The desktop shows
 "iPhone attached (N)" in the header with Stop, and a PHONE chip on each pane an iPhone
 shows. The desktop keyboard always works.
 

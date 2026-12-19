@@ -33,6 +33,8 @@ pub(super) struct Term {
     pub replay: VecDeque<Frame>,
     /// Bytes in `replay`, capped at `ACK_WINDOW`.
     replay_bytes: usize,
+    /// Oldest offset removed from `replay` or replaced by a resync.
+    replay_start: u64,
     /// Taken from the tap, not sent yet.
     pub pending: Vec<u8>,
     pub pending_since: Option<Instant>,
@@ -61,6 +63,7 @@ impl Term {
             acked: 0,
             replay: VecDeque::new(),
             replay_bytes: 0,
+            replay_start: 0,
             pending: Vec::new(),
             pending_since: None,
             size: None,
@@ -94,7 +97,7 @@ impl Term {
     pub(super) fn reset_replay(&mut self) {
         self.replay.clear();
         self.replay_bytes = 0;
-        self.acked = self.sent;
+        self.replay_start = self.sent;
     }
 
     /// Drops the oldest replay frames above `ACK_WINDOW`: a resume from a
@@ -107,7 +110,7 @@ impl Term {
                 break;
             };
             self.replay_bytes = self.replay_bytes.saturating_sub(front.bytes.len());
-            self.acked = self.acked.max(front.end());
+            self.replay_start = self.replay_start.max(front.end());
         }
     }
 
@@ -161,13 +164,14 @@ impl Term {
             let front = self.replay.pop_front();
             if let Some(front) = front {
                 self.replay_bytes = self.replay_bytes.saturating_sub(front.bytes.len());
+                self.replay_start = self.replay_start.max(front.end());
             }
         }
     }
 
     /// Frames from `last_off` on, for a resume; `None` when they are gone.
     pub(super) fn replay_from(&mut self, stream: u32, last_off: u64) -> Option<Vec<Vec<u8>>> {
-        if last_off > self.sent || last_off < self.acked {
+        if last_off > self.sent || last_off < self.acked || last_off < self.replay_start {
             return None;
         }
         self.ack(last_off);
@@ -249,11 +253,20 @@ mod tests {
             bytes <= usize::try_from(ACK_WINDOW).unwrap(),
             "{bytes} replay bytes"
         );
-        assert!(term.acked > 0, "dropped frames move the replay floor");
+        assert_eq!(term.acked, 0, "drop must not fake a phone ack");
+        assert!(
+            term.replay_start > 0,
+            "dropped frames move the replay floor"
+        );
+        assert!(
+            term.replay_from(1, 0).is_none(),
+            "a dropped offset needs a resync"
+        );
         let before = term.sent;
         term.reset_replay();
         assert!(term.replay.is_empty());
-        assert_eq!((term.acked, term.sent), (before, before));
+        assert_eq!((term.acked, term.sent), (0, before));
+        assert_eq!(term.replay_start, before);
         let snapshot = vec![b's'; MAX_OUTPUT_CHUNK * 2];
         term.frames(1, &snapshot, (0, 0));
         let bytes: usize = term.replay.iter().map(|frame| frame.bytes.len()).sum();
@@ -261,6 +274,7 @@ mod tests {
             bytes <= usize::try_from(ACK_WINDOW).unwrap(),
             "{bytes} replay bytes"
         );
+        assert!(term.replay_from(1, before).is_some());
     }
 
     #[test]

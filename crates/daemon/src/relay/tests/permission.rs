@@ -300,6 +300,125 @@ fn a_permission_answer_never_waits_on_a_full_pty() {
 }
 
 #[test]
+fn a_queued_permission_key_is_bound_to_its_prompt() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let (unblock, started) = blocking_writer(&f.shared, "s1", f.typed.clone());
+    let reply = PhoneOp::Reply {
+        notice: "n1".into(),
+        state: "waiting_input".into(),
+        text: "ok".into(),
+    };
+    assert!(ops::answer(&host, (1, reply), (false, false), ("", "iPhone")).ok);
+    started
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("first write started");
+    let mut claude = Agent::new(&f, "claude");
+    claude.ask_permission("k1");
+    let prompt = shown(&host).unwrap();
+    assert!(answer(&host, true, prompt).ok);
+    // A new prompt of the same run opens before the old key is written.
+    claude.hook(AgentState::WaitingPermission, Some(open("k2")));
+    unblock.open();
+    assert_eq!(f.wait_typed(2), b"ok");
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(f.typed(), b"ok", "the old key must not answer a new prompt");
+}
+
+#[test]
+fn a_full_writer_queue_rolls_back_a_permission_reservation() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let (unblock, started) = blocking_writer(&f.shared, "s1", f.typed.clone());
+    let reply = PhoneOp::Reply {
+        notice: "n1".into(),
+        state: "waiting_input".into(),
+        text: "ok".into(),
+    };
+    assert!(ops::answer(&host, (1, reply), (false, false), ("", "iPhone")).ok);
+    started
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("first write started");
+    let mut claude = Agent::new(&f, "claude");
+    claude.ask_permission("k1");
+    let prompt = shown(&host).unwrap();
+    for _ in 0..256 {
+        let job = crate::relay::terminal::Pending {
+            parts: vec![b"no".to_vec()],
+            device: "iPhone".into(),
+            session: "s1".into(),
+            expect: None,
+            origin: crate::relay::terminal::Origin::Reply {
+                notice: "stale".into(),
+            },
+            reserved: false,
+            permission: None,
+        };
+        assert!(
+            relock(&f.shared.remote_relay.hub)
+                .enqueue(&f.shared, job)
+                .is_ok(),
+            "queued job"
+        );
+    }
+    assert!(stale(&answer(&host, true, prompt.clone())));
+    let offered = shown(&host).expect("rollback offers the prompt again");
+    assert_eq!(offered, prompt);
+    unblock.open();
+    assert_eq!(f.wait_typed(2), b"ok");
+    let deadline = std::time::Instant::now()
+        .checked_add(std::time::Duration::from_secs(5))
+        .unwrap_or_else(std::time::Instant::now);
+    while relock(&f.shared.remote_relay.hub).writer_count() != 0 {
+        assert!(std::time::Instant::now() < deadline, "queue did not drain");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(f.typed(), b"ok", "rolled-back key is not typed");
+    assert!(answer(&host, true, prompt).ok);
+    assert_eq!(f.wait_typed(3), b"ok1");
+}
+
+#[test]
+fn a_stopped_queued_permission_key_rolls_back_its_prompt() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let (unblock, started) = blocking_writer(&f.shared, "s1", f.typed.clone());
+    let reply = PhoneOp::Reply {
+        notice: "n1".into(),
+        state: "waiting_input".into(),
+        text: "ok".into(),
+    };
+    assert!(ops::answer(&host, (1, reply), (false, false), ("", "iPhone")).ok);
+    started
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("first write started");
+    let mut claude = Agent::new(&f, "claude");
+    claude.ask_permission("k1");
+    let prompt = shown(&host).unwrap();
+    assert!(answer(&host, true, prompt.clone()).ok);
+    relock(&f.shared.remote_relay.hub).invalidate(None);
+    unblock.open();
+    assert_eq!(f.wait_typed(2), b"ok");
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(f.typed(), b"ok");
+    let offered = shown(&host).expect("stop rolls the prompt back");
+    assert_eq!(offered, prompt);
+}
+
+#[test]
+fn gate_take_rollback_restores_the_prompt() {
+    let mut gate = Gate::default();
+    let k1 = open("k1");
+    gate.on_hook(&mark(Some(&k1), true));
+    let prompt = gate.permission("n", ("s", "i"), 0).unwrap();
+    let ticket = gate.take("n", ("s", "i"), (prompt.event_seq, 0)).unwrap();
+    assert!(gate.permission("n", ("s", "i"), 0).is_none());
+    assert!(gate.reserved(("s", "i"), ticket.last()));
+    gate.rollback("n", ("s", "i"), ticket);
+    assert!(gate.permission("n", ("s", "i"), 0).is_some());
+}
+
+#[test]
 fn keys_are_fixed_per_agent_and_never_enter() {
     for agent in ["claude", "codex"] {
         assert_eq!(key_for(agent, true), Some(&b"1"[..]));

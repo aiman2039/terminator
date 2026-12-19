@@ -151,6 +151,27 @@ describe("device hello", () => {
     next.close();
   });
 
+  it("accepts only one of two concurrent hellos on one socket", async () => {
+    const daemon = await newKey();
+    const device = await newKey();
+    const { c: d } = await hello("daemon", daemon.id, daemon);
+    d.send(await control(daemon, "devices", deviceList(1, [device])));
+    await sync(d);
+    const { c, nonce } = await connect(daemon.id);
+    const sig = await sign(device, ctx("auth", daemon.id, nonce));
+    const frame = JSON.stringify({
+      t: "hello",
+      role: "device",
+      pub: device.pubB64,
+      sig: b64urlEncode(sig),
+    });
+    c.send(frame);
+    c.send(frame);
+    expect(await c.json()).toEqual({ t: "ok", peer_online: true });
+    expect(await c.json()).toEqual({ t: "error", code: "bad_frame" });
+    expect((await c.closed).code).toBe(1008);
+  });
+
   it("refuses a bad device signature", async () => {
     const daemon = await newKey();
     const device = await newKey();

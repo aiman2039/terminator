@@ -29,6 +29,12 @@ struct Fixture {
     typed: Capture,
 }
 
+/// The shared daemon of one fixture, for module unit tests.
+pub(crate) fn shared_fixture() -> (tempfile::TempDir, Arc<Shared>) {
+    let f = fixture();
+    (f._dir, f.shared)
+}
+
 /// A daemon with one live session whose Codex agent waits for input on
 /// notice `n1` (the phone page fixture).
 fn fixture() -> Fixture {
@@ -256,6 +262,50 @@ fn a_notice_reply_is_typed_off_the_relay_worker() {
     assert!(f.typed().is_empty(), "the reply waits in the writer queue");
     unblock.open();
     assert_eq!(f.wait_typed(10), b"yes please");
+}
+
+#[test]
+fn a_reply_is_bound_to_its_notice_when_it_runs() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let (unblock, started) = blocking_writer(&f.shared, "s1", f.typed.clone());
+    let reply = |text: &str| PhoneOp::Reply {
+        notice: "n1".into(),
+        state: "waiting_input".into(),
+        text: text.into(),
+    };
+    assert!(ops::answer(&host, (1, reply("ok")), (false, false), ("", "iPhone")).ok);
+    started
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("first write started");
+    assert!(ops::answer(&host, (2, reply("no")), (false, false), ("", "iPhone")).ok);
+    relock(&f.shared.state).notifications[0].dismissed = true;
+    unblock.open();
+    assert_eq!(f.wait_typed(2), b"ok");
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(f.typed(), b"ok", "a dismissed notice takes no queued reply");
+}
+
+#[test]
+fn an_idle_writer_without_streams_exits_and_respawns() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let reply = PhoneOp::Reply {
+        notice: "n1".into(),
+        state: "waiting_input".into(),
+        text: "ok".into(),
+    };
+    assert!(ops::answer(&host, (1, reply.clone()), (false, false), ("", "iPhone")).ok);
+    assert_eq!(f.wait_typed(2), b"ok");
+    let deadline = std::time::Instant::now()
+        .checked_add(std::time::Duration::from_secs(3))
+        .unwrap_or_else(std::time::Instant::now);
+    while relock(&f.shared.remote_relay.hub).writer_count() != 0 {
+        assert!(std::time::Instant::now() < deadline, "writer did not exit");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(ops::answer(&host, (2, reply), (false, false), ("", "iPhone")).ok);
+    assert_eq!(f.wait_typed(4), b"okok", "a new writer starts after exit");
 }
 
 #[test]

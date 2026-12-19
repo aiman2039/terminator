@@ -159,7 +159,7 @@ export class Room extends DurableObject<Env> {
       if (size > MAX_FRAME) throw new FrameError("too_large", true);
       if (!att.role) {
         if (!att.nonce || typeof message !== "string") throw new FrameError("bad_frame", true);
-        await this.hello(ws, att, message);
+        await this.hello(ws, message);
         return;
       }
       const now = Date.now();
@@ -220,11 +220,16 @@ export class Room extends DurableObject<Env> {
 
   // ---- hello ----
 
-  private async hello(ws: WebSocket, att: Attachment, text: string): Promise<void> {
-    await this.locked(() => this.helloLocked(ws, att, text));
+  private async hello(ws: WebSocket, text: string): Promise<void> {
+    await this.locked(() => this.helloLocked(ws, text));
   }
 
-  private async helloLocked(ws: WebSocket, att: Attachment, text: string): Promise<void> {
+  private async helloLocked(ws: WebSocket, text: string): Promise<void> {
+    // Another event can finish a hello while this one waits for the lock.
+    const att = ws.deserializeAttachment() as Attachment | null;
+    if (!att || att.role !== undefined || !att.nonce) {
+      throw new FrameError("bad_frame", true);
+    }
     const f = parseJson(text);
     if (f.t !== "hello") throw new FrameError("bad_frame", true);
     const nonce = b64urlDecode(att.nonce)!;

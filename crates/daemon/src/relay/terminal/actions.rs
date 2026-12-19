@@ -1,105 +1,17 @@
-//! Full control requests: paste, resize, a new terminal and a chat send.
+//! Full control requests: paste, resize and a chat send.
 //! Nothing here presses Enter, except a chat send with `submit`.
-use std::collections::{HashMap, VecDeque};
-use std::sync::mpsc::{self, SyncSender};
-use std::sync::{Arc, Mutex, Weak};
-use terminator_core::{AgentState, Request};
-use terminator_relay_proto::app::{DaemonEvent, error_code};
+use terminator_core::AgentState;
+use terminator_relay_proto::app::error_code;
 use terminator_relay_proto::term::{Mode, error_code as term_code};
 
 use super::control::{Origin, Pending};
 use super::stream::Body;
 use super::{Caller, Env, Hub, host};
-use crate::server::{Shared, relock};
+use crate::server::relock;
 
 /// Pasted and chat bytes per device per minute.
 const PASTE_BYTES_PER_MINUTE: usize = 256 * 1024;
 const MINUTE_MS: u64 = 60_000;
-/// New terminals per device and per daemon per minute.
-const CREATES_PER_DEVICE_PER_MINUTE: usize = 5;
-const CREATES_PER_DAEMON_PER_MINUTE: usize = 10;
-/// Running or queued new terminals per device and per daemon.
-const CREATE_PENDING_PER_DEVICE: usize = 2;
-const CREATE_PENDING_PER_DAEMON: usize = 4;
-/// Waiting requests of the one create worker.
-const CREATE_QUEUE: usize = 8;
-
-/// A `term_create` answer from its worker: peer, request id, device, result.
-pub(super) type Created = Arc<Mutex<Vec<([u8; 16], u64, String, Result<String, String>)>>>;
-
-struct CreateJob {
-    peer: [u8; 16],
-    request: u64,
-    device: String,
-    project: String,
-}
-
-/// One worker thread for new terminals, with a bounded queue.
-pub(super) struct Creator {
-    tx: SyncSender<CreateJob>,
-}
-
-#[derive(Default)]
-pub(super) struct CreateState {
-    creator: Option<Creator>,
-    times_device: HashMap<String, VecDeque<u64>>,
-    times_all: VecDeque<u64>,
-    pending_device: HashMap<String, usize>,
-    pending_all: usize,
-}
-
-impl CreateState {
-    fn prune(&mut self, now_ms: u64) {
-        for times in self.times_device.values_mut() {
-            while times
-                .front()
-                .is_some_and(|at| now_ms.saturating_sub(*at) >= MINUTE_MS)
-            {
-                times.pop_front();
-            }
-        }
-        while self
-            .times_all
-            .front()
-            .is_some_and(|at| now_ms.saturating_sub(*at) >= MINUTE_MS)
-        {
-            self.times_all.pop_front();
-        }
-    }
-
-    fn allow(&mut self, device: &str, now_ms: u64) -> Result<(), &'static str> {
-        self.prune(now_ms);
-        let device_times = self.times_device.get(device).map_or(0, VecDeque::len);
-        let device_pending = self.pending_device.get(device).copied().unwrap_or(0);
-        if device_times >= CREATES_PER_DEVICE_PER_MINUTE
-            || self.times_all.len() >= CREATES_PER_DAEMON_PER_MINUTE
-            || device_pending >= CREATE_PENDING_PER_DEVICE
-            || self.pending_all >= CREATE_PENDING_PER_DAEMON
-        {
-            return Err(term_code::LIMIT);
-        }
-        Ok(())
-    }
-
-    fn accepted(&mut self, device: &str, now_ms: u64) {
-        self.times_device
-            .entry(device.to_owned())
-            .or_default()
-            .push_back(now_ms);
-        self.times_all.push_back(now_ms);
-        let pending = self.pending_device.entry(device.to_owned()).or_default();
-        *pending = pending.saturating_add(1);
-        self.pending_all = self.pending_all.saturating_add(1);
-    }
-
-    fn finish(&mut self, device: &str) {
-        let left = self.pending_device.get_mut(device);
-        if let Some(count) = left {
-            *count = count.saturating_sub(1);
-        }
-        self.pending_all = self.pending_all.saturating_sub(1);
-    }
-}
 
 /// Terminal paste bytes: line breaks become CR like a desktop paste, and
 /// the markers wrap it when the program enabled bracketed paste. Trailing
@@ -189,6 +101,7 @@ impl Hub {
                 expect: None,
                 origin: Origin::Term { stream, epoch },
                 reserved: false,
+                permission: None,
             },
         )?;
         self.audit(
@@ -314,80 +227,6 @@ impl Hub {
         }
     }
 
-    /// A new local shell in `project`, made off the relay worker; the
-    /// answer comes as a `term_created` event.
-    pub(super) fn create(
-        &mut self,
-        env: &Env<'_>,
-        caller: Caller<'_>,
-        (id, project): (u64, &str),
-    ) -> Result<(), &'static str> {
-        let local = relock(&env.shared.state)
-            .projects
-            .iter()
-            .any(|p| p.id == project);
-        if !local {
-            return Err(error_code::NOT_FOUND);
-        }
-        self.creates.allow(caller.device, env.now_ms)?;
-        if self.creates.creator.is_none() {
-            let (tx, rx) = mpsc::sync_channel::<CreateJob>(CREATE_QUEUE);
-            let shared = Arc::downgrade(env.shared);
-            let created = Arc::clone(&self.created);
-            let spawned = std::thread::Builder::new()
-                .name("relay-create".into())
-                .spawn(move || create_worker(shared, rx, created));
-            if spawned.is_err() {
-                return Err(term_code::LIMIT);
-            }
-            self.creates.creator = Some(Creator { tx });
-        }
-        let job = CreateJob {
-            peer: caller.peer,
-            request: id,
-            device: caller.device.to_owned(),
-            project: project.to_owned(),
-        };
-        let sent = match self
-            .creates
-            .creator
-            .as_ref()
-            .map(|creator| creator.tx.try_send(job))
-        {
-            Some(Ok(())) => Ok(()),
-            Some(Err(mpsc::TrySendError::Full(_))) => Err(()),
-            Some(Err(mpsc::TrySendError::Disconnected(_))) => {
-                self.creates.creator = None;
-                Err(())
-            }
-            None => Err(()),
-        };
-        if sent.is_err() {
-            return Err(term_code::LIMIT);
-        }
-        self.creates.accepted(caller.device, env.now_ms);
-        self.audit(env, caller.device, ("term_create", "", project));
-        Ok(())
-    }
-
-    /// Sends finished `term_create` answers.
-    pub(super) fn tick_created(&mut self) {
-        let done = std::mem::take(&mut *relock(&self.created));
-        for (peer, request, device, result) in done {
-            self.creates.finish(&device);
-            let (session, error) = match result {
-                Ok(session) => (Some(session), None),
-                Err(error) => (None, Some(error)),
-            };
-            let event = DaemonEvent::TermCreated {
-                request,
-                session,
-                error,
-            };
-            self.event(peer, event);
-        }
-    }
-
     /// Types `text` into the chat's agent while its state is still
     /// `seen`; Enter follows only with `submit`, and only when the agent
     /// waits for input or has completed.
@@ -426,6 +265,7 @@ impl Hub {
                 expect: Some(state),
                 origin: Origin::Chat { stream: chat },
                 reserved: false,
+                permission: None,
             },
         )?;
         let detail = format!(
@@ -435,30 +275,5 @@ impl Hub {
         );
         self.audit(env, caller.device, ("chat_send", &session, &detail));
         Ok(())
-    }
-}
-
-/// Runs queued new terminals one at a time and keeps each answer.
-fn create_worker(shared: Weak<Shared>, rx: mpsc::Receiver<CreateJob>, created: Created) {
-    while let Ok(job) = rx.recv() {
-        let result = match shared.upgrade() {
-            Some(shared) => {
-                let request = Request::Create {
-                    project: job.project.clone(),
-                    cwd: None,
-                    file: None,
-                    line: None,
-                    column: None,
-                    editor: false,
-                };
-                match shared.handle(request) {
-                    Ok(terminator_core::Response::Created(session)) => Ok(session.id),
-                    Ok(_) => Err("unexpected answer".to_owned()),
-                    Err(error) => Err(error.to_string()),
-                }
-            }
-            None => Err("The daemon is closing".to_owned()),
-        };
-        relock(&created).push((job.peer, job.request, job.device, result));
     }
 }

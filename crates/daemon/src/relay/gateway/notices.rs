@@ -10,6 +10,18 @@ use crate::server::Shared;
 
 const NOTICE_CAP: usize = 50;
 
+/// Cuts `text` to at most `max` bytes on a character boundary.
+pub(crate) fn truncate_text(mut text: String, max: usize) -> String {
+    if text.len() > max {
+        let mut end = max;
+        while !text.is_char_boundary(end) {
+            end = end.saturating_sub(1);
+        }
+        text.truncate(end);
+    }
+    text
+}
+
 pub(crate) fn all_notices(shared: &Arc<Shared>, include_text: bool) -> Vec<NoticeItem> {
     let mut items = Vec::new();
     for target in live_targets(shared) {
