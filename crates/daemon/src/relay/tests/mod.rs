@@ -171,6 +171,20 @@ fn a_reply_is_typed_without_enter_and_a_stale_reply_types_nothing() {
 }
 
 #[test]
+fn ping_is_ok_without_notices_and_capabilities_include_it() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let pong = ops::answer(&host, (1, PhoneOp::Ping), (false, false), "");
+    assert!(pong.ok);
+    assert_eq!(pong.id, 1);
+    assert!(pong.items.is_none());
+    assert!(pong.capabilities.is_none());
+    let list = ops::answer(&host, (2, PhoneOp::List), (false, false), "");
+    let caps = list.capabilities.unwrap();
+    assert!(caps.iter().any(|c| c == "relay-ping-v1"));
+}
+
+#[test]
 fn notice_text_is_listed_only_with_the_opt_in() {
     let f = fixture();
     let host = SharedHost(Arc::clone(&f.shared));
