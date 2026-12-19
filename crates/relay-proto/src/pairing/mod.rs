@@ -8,8 +8,8 @@ use sha2::Sha256;
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// The 32-byte QR secret `S`.
-#[derive(Clone, PartialEq, Eq)]
+/// The 32-byte QR secret `S`, zeroized on drop.
+#[derive(Clone, PartialEq, Eq, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
 pub struct PairingSecret([u8; 32]);
 
 impl std::fmt::Debug for PairingSecret {
@@ -124,10 +124,16 @@ impl PairingUrl {
         let relay = field("r")?;
         let room_id = field("room")?;
         room_ws_url(&relay, &room_id)?;
+        let mut secret_text = field("s")?;
+        let secret_bytes = unb64_array::<32>(&secret_text);
+        {
+            use zeroize::Zeroize as _;
+            secret_text.zeroize();
+        }
         Ok(Self {
             relay,
             room_id,
-            secret: PairingSecret::from_bytes(unb64_array(&field("s")?)?),
+            secret: PairingSecret::from_bytes(secret_bytes?),
             fingerprint: unb64_array(&field("fp")?)?,
         })
     }

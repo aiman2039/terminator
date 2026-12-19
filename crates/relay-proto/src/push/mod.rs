@@ -91,6 +91,9 @@ pub fn open(target: PushTarget<'_>, payload: &str) -> Result<(u64, PushAlert)> {
         .split_first_chunk::<8>()
         .ok_or_else(|| Error::BadFrame("short push payload".into()))?;
     let seq = u64::from_be_bytes(*seq);
+    if seq == 0 {
+        return Err(Error::Invalid("push seq starts at 1".into()));
+    }
     let cipher = target.cipher();
     let aad = target.aad();
     let plaintext = cipher

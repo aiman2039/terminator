@@ -59,8 +59,12 @@ Daemon-only control frames (signed, so a relay breach cannot forge them):
   the list JSON is `{"version":N,"devices":[{"id":…,"pub":…,"name":…}]}`. The relay keeps
   only a strictly higher `version`, and closes sockets of removed devices at once.
 - `{"t":"pairing","slot":B64(JSON),"sig":…ctx("pairing",…)}`, slot JSON
-  `{"token_hash":B64,"expires_ms":N}`; `expires_ms` at most 10 minutes ahead. An empty
-  slot `{}` closes pairing.
+  `{"version":N,"token_hash":B64,"expires_ms":N}`; `expires_ms` at most 10 minutes ahead.
+  `version` grows for every signed opening and closing frame and the relay rejects a
+  version not above the last one. A slot `{}` or `{"version":N}`
+  closes pairing and closes open pairing sockets. Outbound push frames share the
+  60-per-10-s control budget: pushes stop at 45, queue one newest notice per device,
+  and device-list/pairing/close frames use the reserved headroom.
 - `{"t":"push","req":B64(JSON),"sig":…ctx("push",…)}`, req JSON
   `{"device":ID,"apns_token":HEX,"payload":B64,"seq":N}`. The relay sends APNs with
   `mutable-content: 1` and body `{"aps":{"alert":{"title":"Terminator","body":"New notice"},"mutable-content":1},"c":PAYLOAD}`.
@@ -122,9 +126,9 @@ Phone → daemon: `{"id":N,"op":"list"}`, `{"id":N,"op":"ping"}`,
 `{"id":N,"op":"reply","notice":ID,"state":STATE,"text":"…"}`,
 `{"id":N,"op":"dismiss","notice":ID}`, `{"id":N,"op":"snooze","notice":ID,"minutes":15}`,
 `{"id":N,"op":"apns","token":HEX}`,
-`{"id":N,"op":"allow","notice":ID,"event_seq":N}`, `{"id":N,"op":"deny","notice":ID,"event_seq":N}`.
+`{"id":N,"op":"allow","notice":ID,"event_seq":N,"auth":SIG}`, `{"id":N,"op":"deny","notice":ID,"event_seq":N,"auth":SIG}`.
 Daemon → phone: `{"id":N,"ok":true,…}` / `{"id":N,"ok":false,"error":"stale"|"…"}`, and
-unsolicited `{"op":"notices","items":[…],"capabilities":["permission-reply-v1","relay-ping-v1"]}`
+unsolicited `{"op":"notices","items":[…],"capabilities":["permission-reply-v2","relay-ping-v1"]}`
 when notices change. The `list` response carries the same `capabilities`.
 `ping` is the lightweight heartbeat: it answers `{"id":N,"ok":true}` with no
 items and is advertised as `relay-ping-v1`. The app sends it through the Noise
@@ -141,10 +145,17 @@ Notice item: `{"id":…,"agent":…,"project":…,"project_id":…?,"state":"wai
 only from the agent's hook input (tool name and a short line of the tool input), never
 from terminal text. `session` and `project_id` are present only with terminal access on.
 
-### Allow and deny (`permission-reply-v1`)
+### Allow and deny (`permission-reply-v2`)
 
-The phone shows Allow once / Deny only when the daemon sent the capability and the
-item has `permission`. The daemon answers with one key per agent: `claude` and `codex`
+The phone shows Allow once / Deny only when the daemon sent `permission-reply-v2` and
+the item has `permission`; the old unsigned `permission-reply-v1` is not advertised.
+`auth` is `base64url(SIG(ctx("permission", room_id, h || notice 0 || event_seq u64 BE || allow))))`
+made with a fresh device-key Face ID key, bound to the Noise session hash `h`, the
+room, the notice, the hook event and the choice. A missing or wrong signature,
+or a notice from no current paired device, is refused as `auth` with nothing typed.
+`permission.truncated` warns that the summary was cut at 160 chars (or the tool name at
+64 chars); Allow on such a prompt is refused as `truncated`, while Deny stays available.
+The daemon answers with one key per agent: `claude` and `codex`
 allow `1`, deny ESC. It never sends Enter, `2`, or an "always" key. Another agent gets
 `unsupported_agent` and nothing is typed. The key is sent only when all hold:
 

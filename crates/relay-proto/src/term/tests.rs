@@ -1,7 +1,7 @@
 use super::binary::{self, Input, Kind, Output, flags};
 use super::*;
 use crate::LocalSigner;
-use crate::app::{PhoneRequest, Response};
+use crate::app::{PermissionAuth, PhoneRequest, Response};
 use crate::session::MAX_PLAINTEXT;
 
 const ROOM: &str = "AAAAAAAAAAAAAAAAAAAAAA";
@@ -43,6 +43,46 @@ fn open_auth_verifies_only_for_the_same_key_session_hash_mode_and_counter() {
         ..signed
     };
     assert!(chat.verify(&key, (ROOM, &h), &sig).is_err(), "kind");
+}
+
+#[test]
+fn permission_auth_verifies_only_for_the_same_key_session_hash_notice_event_and_choice() {
+    let phone = LocalSigner::generate();
+    let other = LocalSigner::generate();
+    let h = [9u8; 32];
+    let auth = PermissionAuth {
+        notice: "n1",
+        event_seq: 7,
+        allow: true,
+    };
+    let sig = auth.sign(&phone, ROOM, &h).unwrap();
+    let key = phone.public_key_bytes();
+    assert!(auth.verify(&key, (ROOM, &h), &sig).is_ok());
+    assert!(auth.verify(&key, (ROOM, &[8u8; 32]), &sig).is_err(), "h");
+    assert!(
+        auth.verify(&other.public_key_bytes(), (ROOM, &h), &sig)
+            .is_err(),
+        "key"
+    );
+    for changed in [
+        PermissionAuth {
+            notice: "n2",
+            event_seq: 7,
+            allow: true,
+        },
+        PermissionAuth {
+            notice: "n1",
+            event_seq: 8,
+            allow: true,
+        },
+        PermissionAuth {
+            notice: "n1",
+            event_seq: 7,
+            allow: false,
+        },
+    ] {
+        assert!(changed.verify(&key, (ROOM, &h), &sig).is_err());
+    }
 }
 
 #[test]

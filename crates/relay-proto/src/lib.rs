@@ -15,6 +15,7 @@ pub mod push;
 pub mod review;
 pub mod session;
 pub mod term;
+pub mod text;
 pub mod vectors;
 
 #[cfg(feature = "uniffi")]

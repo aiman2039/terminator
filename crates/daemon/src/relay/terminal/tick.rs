@@ -90,7 +90,8 @@ impl Hub {
             if let Some(event) = size_event {
                 self.event(peer, event);
             }
-            return self.resync(env, id);
+            let _ = self.resync(env, id);
+            return;
         }
         let (waiting, since) = tap.waiting();
         let oldest = term.pending_since.or(since);
@@ -119,7 +120,7 @@ impl Hub {
             self.send(peer, frame);
         }
         if lost {
-            self.resync(env, id);
+            let _ = self.resync(env, id);
         }
     }
 

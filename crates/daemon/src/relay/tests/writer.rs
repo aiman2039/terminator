@@ -19,6 +19,7 @@ fn prompt(
         key: "k".into(),
         tool: "Bash".into(),
         summary: "cmd".into(),
+        truncated: false,
     };
     let mut gate = relock(&shared.remote_relay.gate);
     gate.on_hook(&HookMark {
@@ -32,7 +33,7 @@ fn prompt(
     });
     let shown = gate.permission(notice, ("s1", invocation), 0).unwrap();
     let ticket = gate
-        .take(notice, ("s1", invocation), (shown.event_seq, 0))
+        .take(notice, ("s1", invocation), (shown.event_seq, 0, true))
         .unwrap();
     (ticket.last(), ticket)
 }

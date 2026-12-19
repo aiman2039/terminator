@@ -167,7 +167,11 @@ impl Pairing {
         let mut bytes = [0u8; 32];
         random(&mut bytes)?;
         let token = Secret::new(hex::encode(bytes));
-        let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
+        let name: String = name
+            .chars()
+            .filter(|c| !c.is_control() && !terminator_relay_proto::text::is_invisible(*c))
+            .take(40)
+            .collect();
         let name = match name.trim() {
             "" => "Phone".to_owned(),
             name => name.to_owned(),

@@ -27,6 +27,9 @@ pub enum PromptSignal {
         key: String,
         tool: String,
         summary: String,
+        /// The tool name or summary was cut at its display limit.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        truncated: bool,
     },
     /// `PostToolUse` or `PostToolUseFailure`: this tool call ended.
     Close { key: String },
@@ -44,7 +47,9 @@ impl PromptSignal {
     #[must_use]
     pub fn too_large(&self) -> bool {
         match self {
-            Self::Open { key, tool, summary } => {
+            Self::Open {
+                key, tool, summary, ..
+            } => {
                 key.len() > KEY_LEN || tool.len() > MAX_TOOL * 4 || summary.len() > MAX_SUMMARY * 4
             }
             Self::Close { key } => key.len() > KEY_LEN,
@@ -72,9 +77,10 @@ pub fn tool_key(tool: &str, input: &Value) -> String {
 }
 
 /// The input field a person reads first (a command, a file, a URL), as one
-/// short line without control characters. Empty when there is none.
+/// short line without control, format or BiDi characters, and whether it was
+/// cut at [`MAX_SUMMARY`]. Empty when there is none.
 #[must_use]
-pub fn tool_summary(input: &Value) -> String {
+pub fn tool_summary(input: &Value) -> (String, bool) {
     const FIELDS: [&str; 7] = [
         "command",
         "file_path",
@@ -98,18 +104,15 @@ pub fn tool_summary(input: &Value) -> String {
             _ => None,
         })
         .unwrap_or_default();
-    one_line(&text, MAX_SUMMARY)
+    terminator_relay_proto::text::one_line(&text, MAX_SUMMARY)
 }
 
-/// `text` with control characters as spaces, trimmed, at most `max` chars.
+/// `text` with control characters as spaces and invisible format/BiDi
+/// characters removed, trimmed, at most `max` chars; returns whether visible
+/// characters were cut.
 #[must_use]
-pub fn one_line(text: &str, max: usize) -> String {
-    let line: String = text
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .take(max)
-        .collect();
-    line.trim().to_owned()
+pub fn one_line(text: &str, max: usize) -> (String, bool) {
+    terminator_relay_proto::text::one_line(text, max)
 }
 
 #[cfg(test)]
@@ -130,18 +133,22 @@ mod tests {
     fn summary_is_one_short_line_of_the_main_field() {
         assert_eq!(
             tool_summary(&json!({"command": "cargo test\n--all", "x": 1})),
-            "cargo test --all"
+            ("cargo test --all".to_owned(), false)
         );
         assert_eq!(
             tool_summary(&json!({"command": ["bash", "-lc", "ls"]})),
-            "bash -lc ls"
+            ("bash -lc ls".to_owned(), false)
         );
-        assert_eq!(tool_summary(&json!({"file_path": "/a/b.rs"})), "/a/b.rs");
-        assert_eq!(tool_summary(&json!({"other": 1})), "");
         assert_eq!(
-            tool_summary(&json!({"command": "x".repeat(500)})).len(),
-            MAX_SUMMARY
+            tool_summary(&json!({"file_path": "/a/b.rs"})),
+            ("/a/b.rs".to_owned(), false)
         );
+        assert_eq!(tool_summary(&json!({"other": 1})), (String::new(), false));
+        let (long, cut) = tool_summary(&json!({"command": "x".repeat(500)}));
+        assert_eq!((long.len(), cut), (MAX_SUMMARY, true));
+        let (hidden, hidden_cut) =
+            tool_summary(&json!({"command": "rm\u{202e} -rf /tmp/ok\u{2066}"}));
+        assert_eq!((hidden.as_str(), hidden_cut), ("rm -rf /tmp/ok", false));
     }
 
     #[test]
@@ -150,6 +157,7 @@ mod tests {
             key: "k".into(),
             tool: "Bash".into(),
             summary: "ls".into(),
+            truncated: false,
         };
         assert_eq!(
             serde_json::to_value(&open).unwrap(),

@@ -463,7 +463,10 @@ private struct TurnView: View, Equatable {
         } else {
             content.contextMenu {
                 Button {
-                    UIPasteboard.general.string = text
+                    UIPasteboard.general.setItems(
+                        [[UIPasteboard.typeAutomatic: text]],
+                        options: [UIPasteboard.OptionsKey.localOnly: true]
+                    )
                     Announce.say("Copied.")
                 } label: {
                     Label("Copy", systemImage: "doc.on.doc")
@@ -552,7 +555,10 @@ private struct ToolTurnView: View {
                     .background(Theme.codeBackground)
                     .contextMenu {
                         Button {
-                            UIPasteboard.general.string = text
+                            UIPasteboard.general.setItems(
+                                [[UIPasteboard.typeAutomatic: text]],
+                                options: [UIPasteboard.OptionsKey.localOnly: true]
+                            )
                             Announce.say("Copied.")
                         } label: {
                             Label("Copy details", systemImage: "doc.on.doc")

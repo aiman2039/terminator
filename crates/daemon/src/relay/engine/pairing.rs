@@ -8,6 +8,7 @@ use terminator_relay_proto::session::{DaemonHandshake, Expect};
 use super::{Command, Ctx, Engine, Msg, PairingRun, Peer};
 use crate::relay::Service;
 use crate::server::relock;
+use zeroize::Zeroizing;
 
 impl Engine {
     /// A pairing phone: it must prove the QR secret. It then waits for an
@@ -22,15 +23,18 @@ impl Engine {
         {
             let name = bind.name.unwrap_or_else(|| "iPhone".to_owned());
             run.phone = Some((bind.public_key, name.clone(), sas.clone()));
-            relock(&ctx.service.view).pairing = Pairing::Confirm {
+            let mut view = relock(&ctx.service.view);
+            view.pairing = Pairing::Confirm {
                 name,
-                sas,
                 expires: run.expires_ms / 1000,
             };
+            view.approve_sas = Some(sas);
+            view.approve_tries = 0;
+            drop(view);
             self.peers.insert(msg.peer, Peer::Pending(transport));
         } else {
             self.fail_pairing(ctx.service, "The iPhone did not prove the QR code");
-            self.close_slot();
+            self.close_slot(ctx.service);
         }
     }
 
@@ -44,14 +48,16 @@ impl Engine {
                     expires_ms,
                     peer: None,
                     phone: None,
+                    tries: 0,
                 });
-                self.send_slot(ctx.now_ms);
+                self.send_slot(ctx);
             }
             Command::Approve { code } => self.approve(&code, ctx),
             Command::Cancel => {
                 self.reject_pending();
                 self.pairing = None;
-                self.close_slot();
+                relock(&ctx.service.view).approve_sas = None;
+                self.close_slot(ctx.service);
             }
             Command::Stop { device } => self.stop_streams(device.as_deref(), ctx),
             Command::CancelReviewDevice { device } => {
@@ -63,14 +69,25 @@ impl Engine {
     }
 
     pub(super) fn approve(&mut self, code: &str, ctx: &Ctx<'_>) {
-        let Some(run) = self.pairing.take() else {
+        let Some(mut run) = self.pairing.take() else {
             return;
         };
-        let ready = run
-            .peer
-            .zip(run.phone.clone())
-            .filter(|(_, (_, _, sas))| sas == code);
-        let Some((peer, (public_key, name, _))) = ready else {
+        let matched = run
+            .phone
+            .as_ref()
+            .is_some_and(|(_, _, sas)| crate::relay::codes_match(sas, code.trim()))
+            && run.peer.is_some();
+        if !matched {
+            run.tries = run.tries.saturating_add(1);
+            if run.tries >= 3 {
+                self.fail_pairing(ctx.service, "Too many wrong approval codes");
+                self.close_slot(ctx.service);
+            } else {
+                self.pairing = Some(run);
+            }
+            return;
+        }
+        let Some((peer, (public_key, name, _))) = run.peer.zip(run.phone.clone()) else {
             self.pairing = Some(run);
             return;
         };
@@ -78,7 +95,7 @@ impl Engine {
             self.fail_pairing(ctx.service, "The iPhone went offline");
             return;
         };
-        let push_key = keys::random_bytes::<32>();
+        let push_key = Zeroizing::new(keys::random_bytes::<32>());
         let added = DeviceEntry::new(&public_key, &name)
             .map_err(anyhow::Error::from)
             .and_then(|entry| relock(&ctx.service.store).add(entry, ctx.now_ms / 1000, &push_key));
@@ -87,13 +104,17 @@ impl Engine {
             return;
         };
         self.sync_devices(ctx);
-        self.close_slot();
+        self.close_slot(ctx.service);
         let event = DaemonMessage::Event(DaemonEvent::Paired {
-            push_key: b64(&push_key),
+            push_key: b64(&push_key[..]),
         });
         let _ = self.send_message(peer, &mut transport, &event);
         self.peers.insert(peer, Peer::Session(transport, device));
-        relock(&ctx.service.view).pairing = Pairing::Done { name };
+        let mut view = relock(&ctx.service.view);
+        view.pairing = Pairing::Done { name };
+        view.approve_sas = None;
+        view.approve_tries = 0;
+        drop(view);
         self.publish_online(ctx.service);
     }
 
@@ -113,36 +134,49 @@ impl Engine {
     pub(super) fn fail_pairing(&mut self, service: &Service, reason: &str) {
         self.reject_pending();
         self.pairing = None;
-        relock(&service.view).pairing = Pairing::Failed {
+        let mut view = relock(&service.view);
+        view.pairing = Pairing::Failed {
             reason: reason.to_owned(),
         };
+        view.approve_sas = None;
+        view.approve_tries = 0;
     }
 
     /// The open slot, or the closed one.
-    pub(super) fn send_slot(&mut self, now_ms: u64) {
+    pub(super) fn send_slot(&mut self, ctx: &Ctx<'_>) {
         if !self.ready {
             return;
         }
-        let slot = match &self.pairing {
-            Some(run) if run.peer.is_none() => match run.secret.token() {
-                Ok(token) => PairingSlot::open(&token, run.expires_ms),
-                Err(_) => PairingSlot::closed(),
-            },
-            _ => PairingSlot::closed(),
+        let open = match &self.pairing {
+            Some(run) if run.peer.is_none() => run.secret.token().ok(),
+            _ => None,
         };
-        let frame = pairing_frame(&self.identity.signer, self.room(), &slot, now_ms);
-        self.send_control(frame);
+        let Ok(version) = relock(&ctx.service.store).next_pairing_version() else {
+            return;
+        };
+        let slot = match open {
+            Some(token) if self.pairing.is_some() => {
+                let token = Zeroizing::new(token);
+                PairingSlot::open(&token, self.pairing.as_ref().map_or(0, |r| r.expires_ms))
+                    .with_version(version)
+            }
+            _ => PairingSlot::closed().with_version(version),
+        };
+        let frame = pairing_frame(&self.identity.signer, self.room(), &slot, ctx.now_ms);
+        self.send_control(frame, true);
     }
 
-    pub(super) fn close_slot(&mut self) {
-        if self.ready {
+    pub(super) fn close_slot(&mut self, service: &Service) {
+        if self.ready
+            && let Ok(version) = relock(&service.store).next_pairing_version()
+        {
             let frame = pairing_frame(
                 &self.identity.signer,
                 self.room(),
-                &PairingSlot::closed(),
-                0,
+                &PairingSlot::closed().with_version(version),
+                crate::relay::now_ms(),
             );
-            self.send_control(frame);
+            self.send_control(frame, true);
         }
     }
 }

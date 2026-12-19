@@ -253,16 +253,15 @@ impl Hub {
         }
         let runtime = host::live_runtime(env.shared, &session).ok_or(error_code::STALE)?;
         let bracketed = relock(&runtime).parser.screen().bracketed_paste();
-        let bytes = chat_bytes(text, bracketed);
-        self.paste_budget(env, caller.device, bytes.len())?;
-        let mut parts = vec![bytes];
+        let mut bytes = chat_bytes(text, bracketed);
         if submit {
-            parts.push(b"\r".to_vec());
+            bytes.extend_from_slice(b"\r");
         }
+        self.paste_budget(env, caller.device, bytes.len())?;
         self.enqueue(
             env.shared,
             Pending {
-                parts,
+                parts: vec![bytes],
                 device: caller.device.to_owned(),
                 session: session.clone(),
                 expect: Some(state),

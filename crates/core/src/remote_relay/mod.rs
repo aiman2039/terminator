@@ -67,17 +67,101 @@ pub fn dev_loopback() -> bool {
 
 /// `ws://127.0.0.1:PORT[/PATH]` with a valid port: the debug loopback form.
 pub(crate) fn loopback_problem(url: &str) -> Option<&'static str> {
+    if url.len() > MAX_URL {
+        return Some("Relay URL is too long");
+    }
     let rest = url.strip_prefix(DEV_LOOPBACK_PREFIX)?;
     let (port, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
     let valid = port.parse::<u16>().is_ok_and(|p| p > 0)
         && path.bytes().all(|b| b.is_ascii_graphic())
-        && !path.contains(['?', '#', '@']);
+        && !path.contains(['?', '#', '@', '\\'])
+        && !path.split('/').any(|part| part == "..");
     (!valid).then_some("Relay URL must be ws://127.0.0.1:PORT[/PATH]")
+}
+
+/// True when `ip` is a local, link-local, unspecified or IPv4-mapped
+/// address the relay client must not connect to outside the debug loopback.
+#[must_use]
+pub fn blocked_resolved_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_link_local() || v4.is_unspecified(),
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.is_unspecified() || v6.to_ipv4().is_some() || {
+                let first = v6.segments().first().copied().unwrap_or_default();
+                first & 0xffc0 == 0xfe80
+            }
+        }
+    }
+}
+
+fn host_blocked(host: &url::Host<&str>) -> bool {
+    match host {
+        url::Host::Domain(name) => {
+            let lower = name.to_ascii_lowercase();
+            let lower = lower.trim_end_matches('.');
+            lower == "localhost" || lower.ends_with(".localhost")
+        }
+        url::Host::Ipv4(v4) => blocked_resolved_ip(std::net::IpAddr::V4(*v4)),
+        url::Host::Ipv6(v6) => blocked_resolved_ip(std::net::IpAddr::V6(*v6)),
+    }
 }
 
 /// True only for the exact debug loopback form (no env check here).
 pub(crate) fn valid_loopback_url(url: &str) -> bool {
     url.starts_with(DEV_LOOPBACK_PREFIX) && loopback_problem(url).is_none()
+}
+
+/// Validates the wss:// URL part of relay options.
+fn wss_problem(relay_url: &str, allow_local_host: bool) -> Option<&'static str> {
+    if relay_url.len() > MAX_URL {
+        return Some("Relay URL is too long");
+    }
+    let raw_path = relay_url
+        .split_once("://")
+        .and_then(|(_, rest)| rest.split_once('/').map(|(_, path)| path))
+        .unwrap_or_default();
+    if raw_path
+        .split('/')
+        .any(|part| part == ".." || part.eq_ignore_ascii_case("%2e%2e"))
+    {
+        return Some("Relay URL must be wss://HOST[:PORT][/PATH]");
+    }
+    let Ok(url) = url::Url::parse(relay_url) else {
+        return Some("Relay URL must be wss://HOST[:PORT][/PATH]");
+    };
+    if url.scheme() != "wss" {
+        return Some("Relay URL must be wss://HOST[:PORT][/PATH]");
+    }
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.port() == Some(0)
+    {
+        return Some("Relay URL must be wss://HOST[:PORT][/PATH]");
+    }
+    let Some(host) = url.host() else {
+        return Some("Relay URL must be wss://HOST[:PORT][/PATH]");
+    };
+    if !allow_local_host && host_blocked(&host) {
+        return Some("Relay URL must use a public host");
+    }
+    if url
+        .path()
+        .split('/')
+        .any(|part| part == ".." || part.eq_ignore_ascii_case("%2e%2e"))
+        || !relay_url.bytes().all(|b| b.is_ascii_graphic())
+        || relay_url.contains('\\')
+    {
+        return Some("Relay URL must be wss://HOST[:PORT][/PATH]");
+    }
+    None
+}
+
+/// Managed policy rules may name loopback hosts so they can match the exact
+/// debug loopback form. The dialer still refuses a non-public connection.
+pub(crate) fn policy_relay_url_problem(relay_url: &str) -> Option<&'static str> {
+    wss_problem(relay_url, true)
 }
 
 impl Options {
@@ -86,20 +170,7 @@ impl Options {
         if self.relay_url.starts_with(DEV_LOOPBACK_PREFIX) && dev_loopback() {
             return loopback_problem(&self.relay_url);
         }
-        let Some(rest) = self.relay_url.strip_prefix("wss://") else {
-            return Some("Relay URL must start with wss://");
-        };
-        let host = rest.split(['/', ':']).next().unwrap_or_default();
-        let valid_host = !host.is_empty()
-            && host
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
-        let valid_rest =
-            rest.bytes().all(|b| b.is_ascii_graphic()) && !rest.contains(['?', '#', '@']);
-        if self.relay_url.len() > MAX_URL || !valid_host || !valid_rest {
-            return Some("Relay URL must be wss://HOST[:PORT][/PATH]");
-        }
-        None
+        wss_problem(&self.relay_url, false)
     }
 }
 
@@ -166,10 +237,10 @@ pub enum Pairing {
         expires: u64,
     },
     /// A phone proved the QR secret. The desktop asks the user to type the
-    /// code the phone shows and approves only when it is `sas`.
+    /// 6-digit code the phone shows; `Control::Approve` checks it in the
+    /// daemon and never exposes the code in status.
     Confirm {
         name: String,
-        sas: String,
         expires: u64,
     },
     Done {

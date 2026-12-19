@@ -52,6 +52,13 @@ impl std::fmt::Debug for Secret {
     }
 }
 
+impl Drop for Secret {
+    fn drop(&mut self) {
+        use zeroize::Zeroize as _;
+        self.0.zeroize();
+    }
+}
+
 /// One line from `terminator-hook` to the daemon.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct AskpassQuestion {

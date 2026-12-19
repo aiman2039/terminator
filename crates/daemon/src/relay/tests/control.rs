@@ -4,6 +4,7 @@ use super::blocking_writer;
 use super::chat::{ID, codex_fixture, open_chat};
 use super::terminal::{Rig, events, outputs, response, rig};
 use crate::server::relock;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use terminator_core::remote_relay::{Control, Scope};
 use terminator_relay_proto::app::{DaemonEvent, PhoneOp, error_code};
@@ -400,11 +401,11 @@ fn unpause_without_pause_is_ignored_and_toggles_are_rate_limited() {
     let ignored = r.ask(PhoneOp::TermUnpause { stream });
     assert!(response(&ignored).ok);
     assert!(outputs(&ignored).is_empty(), "no resync when not paused");
-    for _ in 0..4 {
+    // Pausing again while already paused still counts as a toggle, so the
+    // per-second budget is spent without triggering resync cooldowns.
+    for _ in 0..9 {
         assert!(response(&r.ask(PhoneOp::TermPause { stream })).ok);
-        assert!(response(&r.ask(PhoneOp::TermUnpause { stream })).ok);
     }
-    assert!(response(&r.ask(PhoneOp::TermPause { stream })).ok);
     let limited = r.ask(PhoneOp::TermUnpause { stream });
     assert_eq!(error(&limited).as_deref(), Some(term_code::LIMIT));
 }
@@ -444,4 +445,31 @@ fn audit_never_contains_input_text() {
         "{log}"
     );
     assert!(!log.contains("secret"), "{log}");
+}
+
+#[test]
+fn chat_send_state_is_rechecked_atomically_with_the_pty_write() {
+    let mut r = rig(Scope::Control, true);
+    let (chat, _dir) = chat(&mut r);
+    // Simulate a hook event that wins the terminal_operations critical
+    // section after the chat send was queued but before the writer runs.
+    let shared = Arc::clone(&r.f.shared);
+    let guard = relock(&shared.terminal_operations);
+    let answer = r.ask(send(chat, "go", true, "waiting_input"));
+    assert!(response(&answer).ok);
+    relock(&shared.state).agents[0].state = terminator_core::AgentState::Running;
+    drop(guard);
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(
+        r.f.typed().is_empty(),
+        "no text or Enter after the state changed"
+    );
+}
+
+#[test]
+fn chat_send_submit_is_one_write_operation() {
+    let mut r = rig(Scope::Control, true);
+    let (chat, _dir) = chat(&mut r);
+    assert!(response(&r.ask(send(chat, "go", true, "waiting_input"))).ok);
+    assert_eq!(typed(&r, 3), b"go\r");
 }

@@ -47,6 +47,8 @@ pub(super) struct Term {
     pub seq: Option<u32>,
     /// Typed-key frame times (ms) in the last second.
     pub inputs: VecDeque<u64>,
+    /// Time (ms) of the newest resync snapshot of this stream; 0 is never.
+    pub last_resync_ms: u64,
     /// Bumped on pause, unpause and demotion; queued input of an older
     /// epoch is cancelled.
     pub epoch: u64,
@@ -71,6 +73,7 @@ impl Term {
             last_key: None,
             seq: None,
             inputs: VecDeque::new(),
+            last_resync_ms: 0,
             epoch: 0,
             toggles: VecDeque::new(),
         }

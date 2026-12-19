@@ -1,12 +1,23 @@
 //! Notice changes: an unsolicited `notices` event to every session and an
 //! encrypted push per device with an APNs token for each new notice.
+//!
+//! Push control frames share the relay's 60-frames-per-10-s control budget
+//! with device-list and pairing frames. They stop at 45, queue at most one
+//! newest notice per device, and merge older pending pushes.
 use terminator_relay_proto::app::{DaemonEvent, DaemonMessage, NoticeItem};
 use terminator_relay_proto::control::{self, PushRequest, push_frame};
 use terminator_relay_proto::keys::unb64_array;
 use terminator_relay_proto::push::{self, PushAlert, PushTarget};
+use zeroize::Zeroizing;
 
 use super::{Ctx, Engine, Peer};
 use crate::server::relock;
+
+enum PushOutcome {
+    Sent,
+    Gone,
+    NoBudget,
+}
 
 impl Engine {
     pub(super) fn check_notices(&mut self, ctx: &Ctx<'_>) {
@@ -15,8 +26,10 @@ impl Engine {
                 self.push(&item, ctx);
             }
         }
-        let items =
-            super::super::ops::with_sessions(ctx.host.notices(ctx.include_text), ctx.terminal);
+        let items = super::super::ops::with_sessions(
+            ctx.host.notices(ctx.include_text, ctx.terminal, None),
+            ctx.terminal,
+        );
         if self.notices.as_ref() == Some(&items) {
             return;
         }
@@ -59,8 +72,42 @@ impl Engine {
         true
     }
 
-    /// One encrypted push per device with an APNs token.
+    /// Queues `item` for every device with an APNs token. A newer notice
+    /// replaces the older pending push of that device.
     pub(super) fn push(&mut self, item: &NoticeItem, ctx: &Ctx<'_>) {
+        let devices: Vec<String> = relock(&ctx.service.store)
+            .devices()
+            .filter(|d| d.apns_token.is_some())
+            .map(|d| d.id.clone())
+            .collect();
+        for device in devices {
+            self.pending_pushes
+                .retain(|(pending, _)| *pending != device);
+            self.pending_pushes.push_back((device, item.clone()));
+        }
+    }
+
+    /// Sends queued pushes while the push share of the control budget
+    /// remains. The rest wait for a later tick; old pending pushes merge.
+    pub(super) fn drain_pushes(&mut self, ctx: &Ctx<'_>) {
+        if !self.ready {
+            return;
+        }
+        while self.can_send_push() {
+            let Some((device, item)) = self.pending_pushes.front().cloned() else {
+                return;
+            };
+            match self.push_one(&device, &item, ctx) {
+                PushOutcome::Sent | PushOutcome::Gone => {
+                    self.pending_pushes.pop_front();
+                }
+                PushOutcome::NoBudget => return,
+            }
+        }
+    }
+
+    /// One encrypted push per device with an APNs token.
+    fn push_one(&mut self, device: &str, item: &NoticeItem, ctx: &Ctx<'_>) -> PushOutcome {
         let alert = PushAlert {
             title: push_title(item),
             body: if ctx.include_text {
@@ -70,34 +117,42 @@ impl Engine {
             },
             notice: item.id.clone(),
         };
-        let mut store = relock(&ctx.service.store);
-        let targets: Vec<(String, String, String)> = store
-            .devices()
-            .filter_map(|d| Some((d.id.clone(), d.push_key.clone(), d.apns_token.clone()?)))
-            .collect();
-        for (device, push_key, apns_token) in targets {
-            let Ok(key) = unb64_array::<32>(&push_key) else {
-                continue;
+        let (key, apns_token) = {
+            let store = relock(&ctx.service.store);
+            let Some(found) = store.find(device) else {
+                return PushOutcome::Gone;
             };
-            let Ok(seq) = store.next_seq(&device) else {
-                continue;
+            let Some(token) = found.apns_token.clone() else {
+                return PushOutcome::Gone;
             };
-            let target = PushTarget {
-                key: &key,
-                room_id: self.room(),
-                device_id: &device,
-            };
-            let Ok(payload) = push::seal(target, seq, &alert) else {
-                continue;
-            };
-            let request = PushRequest {
-                device,
-                apns_token,
-                payload,
-                seq,
-            };
-            let frame = push_frame(&self.identity.signer, self.room(), &request);
-            self.send_control(frame);
+            (found.push_key.clone(), token)
+        };
+        let Ok(key) = unb64_array::<32>(&key) else {
+            return PushOutcome::Gone;
+        };
+        let key = Zeroizing::new(key);
+        let Ok(seq) = relock(&ctx.service.store).next_seq(device) else {
+            return PushOutcome::Gone;
+        };
+        let target = PushTarget {
+            key: &key,
+            room_id: self.room(),
+            device_id: device,
+        };
+        let Ok(payload) = push::seal(target, seq, &alert) else {
+            return PushOutcome::Gone;
+        };
+        let request = PushRequest {
+            device: device.to_owned(),
+            apns_token,
+            payload,
+            seq,
+        };
+        let frame = push_frame(&self.identity.signer, self.room(), &request);
+        if self.send_control(frame, false) {
+            PushOutcome::Sent
+        } else {
+            PushOutcome::NoBudget
         }
     }
 }

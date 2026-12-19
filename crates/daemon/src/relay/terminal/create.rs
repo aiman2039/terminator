@@ -79,12 +79,15 @@ impl CreateState {
         Ok(())
     }
 
-    fn accepted(&mut self, device: &str, now_ms: u64) {
+    fn attempt(&mut self, device: &str, now_ms: u64) {
         self.times_device
             .entry(device.to_owned())
             .or_default()
             .push_back(now_ms);
         self.times_all.push_back(now_ms);
+    }
+
+    fn accepted(&mut self, device: &str) {
         let pending = self.pending_device.entry(device.to_owned()).or_default();
         *pending = pending.saturating_add(1);
         self.pending_all = self.pending_all.saturating_add(1);
@@ -108,6 +111,10 @@ impl Hub {
         caller: Caller<'_>,
         (id, project): (u64, &str),
     ) -> Result<(), &'static str> {
+        // Count every attempt before any project lookup or helper thread, so
+        // an unknown project cannot be probed without hitting the budget.
+        self.creates.allow(caller.device, env.now_ms)?;
+        self.creates.attempt(caller.device, env.now_ms);
         let local = relock(&env.shared.state)
             .projects
             .iter()
@@ -115,7 +122,6 @@ impl Hub {
         if !local {
             return Err(error_code::NOT_FOUND);
         }
-        self.creates.allow(caller.device, env.now_ms)?;
         if self.creates.creator.is_none() {
             let (tx, rx) = mpsc::sync_channel::<CreateJob>(CREATE_QUEUE);
             let shared = Arc::downgrade(env.shared);
@@ -155,9 +161,37 @@ impl Hub {
         if sent.is_err() {
             return Err(term_code::LIMIT);
         }
-        self.creates.accepted(caller.device, env.now_ms);
+        self.creates.accepted(caller.device);
         self.audit(env, caller.device, ("term_create", "", project));
         Ok(())
+    }
+
+    /// Drops finished `term_create` answers for a disconnected peer.
+    pub(super) fn prune_created(&mut self, peer: [u8; 16]) {
+        let removed: Vec<String> = {
+            let mut done = relock(&self.created);
+            let mut keep = Vec::with_capacity(done.len());
+            let mut removed = Vec::new();
+            for entry in done.drain(..) {
+                if entry.0 == peer {
+                    removed.push(entry.2);
+                } else {
+                    keep.push(entry);
+                }
+            }
+            *done = keep;
+            removed
+        };
+        for device in removed {
+            self.creates.finish(&device);
+        }
+    }
+
+    pub(super) fn prune_created_all(&mut self) {
+        let removed = std::mem::take(&mut *relock(&self.created));
+        for (_, _, device, _) in removed {
+            self.creates.finish(&device);
+        }
     }
 
     /// Sends finished `term_create` answers.
@@ -176,6 +210,16 @@ impl Hub {
             };
             self.event(peer, event);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn created_pending(&self) -> usize {
+        relock(&self.created).len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn created_active(&self) -> usize {
+        self.creates.pending_all
     }
 }
 

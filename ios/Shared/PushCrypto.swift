@@ -64,8 +64,9 @@ struct ReplayWindow: Codable, Equatable {
     private(set) var highest: UInt64 = 0
     private(set) var seen: [UInt64] = []
 
-    /// Returns true and records `seq` when it is new.
+    /// Returns true and records `seq` when it is new. `seq` 0 is never valid.
     mutating func accept(_ seq: UInt64) -> Bool {
+        if seq == 0 { return false }
         if seen.contains(seq) { return false }
         if highest >= Self.size, seq <= highest - Self.size { return false }
         seen.append(seq)

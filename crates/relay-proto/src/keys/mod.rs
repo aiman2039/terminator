@@ -6,6 +6,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use sha2::{Digest as _, Sha256};
+use zeroize::Zeroizing;
 
 /// Compressed SEC1 P-256 public key length.
 pub const PUBLIC_KEY_LEN: usize = 33;
@@ -141,16 +142,17 @@ impl LocalSigner {
         }
     }
 
-    /// Loads the 32-byte secret scalar (big endian).
+    /// Loads the 32-byte secret scalar (big endian). The caller zeroizes its
+    /// buffer when it is a temporary.
     pub fn from_secret_bytes(secret: &[u8]) -> Result<Self> {
         SigningKey::from_slice(secret)
             .map(|key| Self { key })
             .map_err(|_| Error::BadKey)
     }
 
-    /// The 32-byte secret scalar, for the 0600 identity file.
-    pub fn secret_bytes(&self) -> [u8; 32] {
-        self.key.to_bytes().into()
+    /// The 32-byte secret scalar, zeroized on drop, for the 0600 identity file.
+    pub fn secret_bytes(&self) -> Zeroizing<[u8; 32]> {
+        Zeroizing::new(self.key.to_bytes().into())
     }
 
     /// 33-byte compressed public key.

@@ -10,11 +10,13 @@ struct RootView: View {
     @EnvironmentObject private var links: LinkCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tab: Tab = .inbox
+    @State private var linkSheet = false
 
     var body: some View {
         Group {
             if client.hosts.isEmpty {
                 PairView()
+                    .environmentObject(links)
             } else {
                 TabView(selection: tabBinding) {
                     NoticesView()
@@ -31,6 +33,7 @@ struct RootView: View {
         .onAppear {
             links.onRoute = { [weak client] route in client?.route(route) }
             routeToInboxIfNeeded()
+            if client.openedLink != nil, !client.hosts.isEmpty { linkSheet = true }
         }
         .onChange(of: client.pendingRoute) { _, _ in routeToInboxIfNeeded() }
         .onChange(of: client.inboxNotice) { _, _ in routeToInboxIfNeeded() }
@@ -39,18 +42,16 @@ struct RootView: View {
             let wanted: Tab = selected == .projects ? .projects : .inbox
             if tab != wanted { tab = wanted }
         }
-        .sheet(item: $links.prompt) { prompt in
-            LinkPromptView(prompt: prompt).environmentObject(links)
+        .onChange(of: client.openedLink) { _, link in
+            if link != nil, !client.hosts.isEmpty { linkSheet = true }
         }
-        .sheet(
-            isPresented: Binding(
-                get: { !client.hosts.isEmpty && client.openedLink != nil },
-                set: { if !$0 { client.openedLink = nil } }
-            )
-        ) {
+        .sheet(isPresented: $linkSheet, onDismiss: { client.openedLink = nil }) {
             PairView()
                 .environmentObject(client)
                 .environmentObject(links)
+        }
+        .sheet(item: $links.prompt) { prompt in
+            LinkPromptView(prompt: prompt).environmentObject(links)
         }
         .overlay(alignment: .top) {
             if let toast = links.toast {

@@ -44,6 +44,10 @@ fn only_loopback_and_tunnel_hosts_are_allowed() {
 #[test]
 fn reply_text_is_one_line_without_control_characters() {
     assert_eq!(clean_reply("yes\r\n\x1b[2~").as_deref(), Some("yes[2~"));
+    assert_eq!(
+        clean_reply("yes\u{202e}\u{2066}\u{200f} now\u{2028}").as_deref(),
+        Some("yes now")
+    );
     assert_eq!(clean_reply("\n\t"), None);
     assert_eq!(
         clean_reply(&"a".repeat(MAX_REPLY_BYTES)).map(|t| t.len()),

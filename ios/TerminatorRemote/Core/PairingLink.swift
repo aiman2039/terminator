@@ -23,6 +23,7 @@ struct PairingLink: Equatable, Hashable {
 
     init(parsing text: String) throws {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.utf8.count <= 512 else { throw Failure.invalid("link") }
         guard let parts = URLComponents(string: trimmed),
               parts.scheme?.lowercased() == "terminator",
               parts.host?.lowercased() == "pair"
@@ -66,8 +67,11 @@ struct PairingLink: Equatable, Hashable {
             .appendingPathComponent("ws")
     }
 
-    /// Accepts `wss://` or `https://` (made `wss://`); anything else is refused.
+    /// Accepts `wss://` or `https://` (made `wss://`); anything else,
+    /// userinfo, query, fragment, `..` path segments or local/link-local
+    /// hosts are refused.
     private static func relayURL(_ text: String) throws -> URL {
+        guard text.utf8.count <= 512 else { throw Failure.invalid("r") }
         guard var parts = URLComponents(string: text), let host = parts.host, !host.isEmpty else {
             throw Failure.invalid("r")
         }
@@ -75,10 +79,55 @@ struct PairingLink: Equatable, Hashable {
         case "wss", "https": parts.scheme = "wss"
         default: throw Failure.invalid("r")
         }
-        parts.query = nil
-        parts.fragment = nil
+        guard parts.user == nil, parts.password == nil,
+              parts.query == nil, parts.fragment == nil,
+              parts.port != 0 else { throw Failure.invalid("r") }
+        if blockedHost(host) { throw Failure.invalid("r") }
+        let decodedPath = parts.path.removingPercentEncoding ?? parts.path
+        if decodedPath.split(separator: "/").contains("..") { throw Failure.invalid("r") }
+        if parts.path.contains("\\") { throw Failure.invalid("r") }
         if parts.path.hasSuffix("/") { parts.path.removeLast() }
         guard let url = parts.url else { throw Failure.invalid("r") }
         return url
+    }
+
+    /// Hosts the app must not contact outside a pairing on the public relay.
+    static func blockedHost(_ host: String) -> Bool {
+        var lower = host.lowercased()
+        if lower.hasPrefix("[") && lower.hasSuffix("]") {
+            lower.removeFirst()
+            lower.removeLast()
+        }
+        while lower.hasSuffix(".") { lower.removeLast() }
+        if lower == "localhost" || lower.hasSuffix(".localhost") { return true }
+        // IPv4 numeric forms.
+        let octets = lower.split(separator: ".", omittingEmptySubsequences: false)
+        if octets.count == 4, octets.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }),
+           let a = Int(octets[0]), let b = Int(octets[1]),
+           (0...255).contains(a), (0...255).contains(b) {
+            if a == 127 || a == 0 { return true }
+            if a == 169 && b == 254 { return true }
+            return false
+        }
+        if lower.contains(":") {
+            if lower == "::1" || lower == "::" { return true }
+            if lower == "0:0:0:0:0:0:0:1" || lower == "0:0:0:0:0:0:0:0" { return true }
+            if lower.hasPrefix("fe8") || lower.hasPrefix("fe9")
+                || lower.hasPrefix("fea") || lower.hasPrefix("feb") { return true }
+            if lower.hasPrefix("::ffff:") || lower.hasPrefix("0:0:0:0:0:ffff:") {
+                let tail = lower.split(separator: ":").last.map(String.init) ?? ""
+                if tail.contains(".") { return true }
+                // Mapped hex forms such as ::ffff:7f00:1.
+                if let hex = UInt32(tail, radix: 16) {
+                    let high = (hex >> 16) & 0xff
+                    if high == 127 || high == 0 || (high == 169 && ((hex >> 8) & 0xff) == 254) {
+                        return true
+                    }
+                }
+                return true
+            }
+            return false
+        }
+        return false
     }
 }

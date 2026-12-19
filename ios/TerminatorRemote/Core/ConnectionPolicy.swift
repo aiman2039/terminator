@@ -4,7 +4,8 @@ import Foundation
 enum PairingBlock: String, Codable, Equatable {
     /// The computer's key does not match the pinned key: this can be an attack.
     case daemonKeyChanged
-    /// The computer removed this iPhone (relay close 4001 or `unknown_device`).
+    /// Saved by older versions for relay close 4001 or `unknown_device`;
+    /// kept only to decode old pairings. New relay refusals are recoverable.
     case revoked
 
     var title: String {
@@ -40,7 +41,11 @@ enum ConnectDecision: Equatable {
         case RelayEngineError.wrongDaemon:
             return .block(.daemonKeyChanged)
         case ChannelError.revoked, ChannelError.relay("unknown_device"):
-            return .block(.revoked)
+            // The relay is not the daemon: an unsigned 4001/unknown_device
+            // can be forged. Stop this attempt and offer recovery on the
+            // next foreground or retry; never persist a block or delete the
+            // push secrets on relay-only evidence.
+            return .stop(RemoteError.describe(error))
         case DeviceKeyError.authentication:
             return .locked
         case RelayEngineError.coreNotLinked, DeviceKeyError.noSecureEnclave:

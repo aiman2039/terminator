@@ -43,6 +43,15 @@ const OPENS_PER_MINUTE: usize = 10;
 const PARK_MS: u64 = 120_000;
 /// A stream whose open response was never confirmed gets only a short grace.
 const UNCONFIRMED_PARK_MS: u64 = 5_000;
+/// Resume requests per device per minute.
+const RESUMES_PER_MINUTE: usize = 20;
+/// Resume requests per stream per minute.
+const RESUMES_PER_STREAM: usize = 5;
+/// Minimum time between resync snapshots of one stream.
+pub(super) const RESYNC_COOLDOWN_MS: u64 = 500;
+/// Resync snapshots (snapshot bytes) per device per minute.
+const RESYNCS_PER_MINUTE: usize = 20;
+const MINUTE_MS: u64 = 60_000;
 
 /// What one hub call may use.
 pub(crate) struct Env<'a> {
@@ -72,6 +81,11 @@ pub(crate) struct Hub {
     ctrs: HashMap<[u8; 16], u64>,
     /// Open times per device, for the per-minute limit.
     opens: HashMap<String, VecDeque<u64>>,
+    /// Resume times per device and per stream, for the per-minute limit.
+    resumes: HashMap<String, VecDeque<u64>>,
+    resumes_by_stream: HashMap<u32, VecDeque<u64>>,
+    /// Resync snapshot times per device.
+    resyncs: HashMap<String, VecDeque<u64>>,
     out: Vec<([u8; 16], Vec<u8>)>,
     published: Vec<Attachment>,
     chats: Reader,
@@ -90,6 +104,10 @@ pub(crate) struct Hub {
     all_stops: u64,
     stops: HashMap<String, u64>,
 }
+
+/// Most output messages queued for the next flush; overflow drops the rest
+/// (the tap then resyncs when this stream ticks again).
+const MAX_OUT: usize = 4096;
 
 impl Drop for Hub {
     fn drop(&mut self) {
@@ -147,7 +165,9 @@ impl Hub {
     }
 
     fn send(&mut self, peer: [u8; 16], plaintext: Vec<u8>) {
-        self.out.push((peer, plaintext));
+        if self.out.len() < MAX_OUT {
+            self.out.push((peer, plaintext));
+        }
     }
 
     fn event(&mut self, peer: [u8; 16], event: DaemonEvent) {
@@ -159,6 +179,18 @@ impl Hub {
     #[cfg(test)]
     pub(crate) fn chats(&self) -> &Reader {
         &self.chats
+    }
+
+    #[cfg(test)]
+    pub(crate) fn replay_state(&self, id: u32) -> Option<(u64, u64, usize)> {
+        match self.streams.get(&id).map(|stream| &stream.body) {
+            Some(Body::Term(term)) => Some((
+                term.sent,
+                term.acked,
+                term.replay.iter().map(|f| f.bytes.len()).sum(),
+            )),
+            _ => None,
+        }
     }
 
     /// Sets the stream id for the next open; `None` allocates locally.
@@ -371,6 +403,16 @@ impl Hub {
     /// The phone's Noise session ended: its streams wait for `resume`.
     pub(crate) fn peer_gone(&mut self, shared: &Arc<Shared>, peer: [u8; 16], now_ms: u64) {
         self.ctrs.remove(&peer);
+        self.prune_created(peer);
+        self.resumes_by_stream.retain(|_, times| {
+            while times
+                .front()
+                .is_some_and(|at| now_ms.saturating_sub(*at) >= MINUTE_MS)
+            {
+                times.pop_front();
+            }
+            !times.is_empty()
+        });
         let mut restore = Vec::new();
         for stream in self.streams.values_mut() {
             if stream.peer == Some(peer) {
@@ -397,11 +439,27 @@ impl Hub {
         }
         self.ctrs.clear();
         self.out.clear();
+        self.prune_created_all();
     }
 
     fn audit(&self, env: &Env<'_>, device: &str, (event, session, detail): (&str, &str, &str)) {
         relock(&env.service.audit).record(audit::entry(device, event, session, detail));
     }
+}
+
+/// Counts `now_ms` in a sliding window; `false` at or above `limit`.
+fn under_window(times: &mut VecDeque<u64>, now_ms: u64, limit: usize) -> bool {
+    while times
+        .front()
+        .is_some_and(|at| now_ms.saturating_sub(*at) >= MINUTE_MS)
+    {
+        times.pop_front();
+    }
+    if times.len() >= limit {
+        return false;
+    }
+    times.push_back(now_ms);
+    true
 }
 
 /// Runs one review operation off the hub mutex with the current access

@@ -180,9 +180,35 @@ fn write(shared: &Weak<Shared>, runtime: &Weak<Mutex<Runtime>>, job: Job) -> boo
         if !may_write(&shared, &runtime, &job, None) {
             break;
         }
-        if shared.forward_input(&runtime, part).is_err() {
-            keep = false;
-            break;
+        if let Origin::Reply { notice } = &job.origin {
+            match shared.forward_remote_reply(
+                &runtime,
+                &job.session,
+                notice,
+                AgentState::WaitingInput,
+                part,
+            ) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(crate::server::NoticeReplyError::Input) => {
+                    keep = false;
+                    break;
+                }
+                Err(_) => break,
+            }
+        } else {
+            let expect = job
+                .expect
+                .as_ref()
+                .map(|state| (job.session.as_str(), *state));
+            match shared.forward_remote_input(&runtime, part, expect) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(_) => {
+                    keep = false;
+                    break;
+                }
+            }
         }
     }
     if job.reserved {

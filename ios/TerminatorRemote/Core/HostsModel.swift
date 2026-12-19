@@ -161,6 +161,11 @@ final class HostsModel: ObservableObject {
         hosts.forEach { $0.disconnect() }
     }
 
+    /// Invalidates cached Face ID approvals when the app becomes inactive.
+    func lockAllUnlocks() {
+        hosts.forEach { $0.lockUnlock() }
+    }
+
     func refreshAll() async {
         for host in hosts { await host.refresh() }
     }
@@ -253,6 +258,13 @@ final class HostsModel: ObservableObject {
 
     /// Routes one `terminator://` link or pressed notification.
     func route(_ route: AppRoute) {
+        if case let .pair(link) = route.destination {
+            // A pairing link waits in PairView for an explicit tap; it never
+            // starts pairing or creates a key on open.
+            openedLink = link
+            selectedTab = .inbox
+            return
+        }
         guard let host = hostForRoute(route.room) else {
             routeError = route.room == nil
                 ? "Pair a computer before you open this link."
@@ -261,9 +273,8 @@ final class HostsModel: ObservableObject {
         }
         selected = host.id
         switch route.destination {
-        case let .pair(link):
-            openedLink = link
-            selectedTab = .inbox
+        case .pair:
+            break
         case let .session(id):
             selectedTab = .projects
             Task { await openSession(host: host, sessionID: id) }
@@ -434,10 +445,14 @@ final class HostsModel: ObservableObject {
     private func pair(_ link: PairingLink, deviceName: String) async {
         let name = deviceName.isEmpty ? "iPhone" : deviceName
         var channel: SecureChannel?
+        let unlock = DeviceUnlock()
+        defer {
+            unlock.lock()
+            channel?.close()
+        }
         do {
-            // One Secure Enclave key per computer.
+            // One Secure Enclave key per computer, made only after an explicit tap.
             let created = try DeviceKey.create()
-            let unlock = DeviceUnlock()
             let key = try await unlock.key(blob: created.blob, reason: "Pair with your computer")
             let opened = SecureChannel(
                 socketURL: link.socketURL,
@@ -463,18 +478,16 @@ final class HostsModel: ObservableObject {
             }
             try store.save(saved, pushKey: pushKey)
             opened.close()
-            unlock.lock()
+            channel = nil
             add(saved)
             selected = saved.roomId
             pairingProgress = nil
             host(saved.roomId)?.connect()
         } catch is CancellationError {
-            channel?.close()
+            pairingProgress = nil
         } catch RelayEngineError.wrongDaemon {
-            channel?.close()
             pairingProgress = .failed("The computer's key does not match the QR code. This can be an attack. Nothing was paired.")
         } catch {
-            channel?.close()
             pairingProgress = .failed(RemoteError.describe(error))
         }
     }

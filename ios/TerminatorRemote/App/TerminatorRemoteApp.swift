@@ -37,12 +37,18 @@ struct TerminatorRemoteApp: App {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
+                PrivacyCover.shared.hide()
                 client.startPolicyObservation()
                 client.connectAll()
+            case .inactive:
+                PrivacyCover.shared.show()
+                client.lockAllUnlocks()
             case .background:
+                PrivacyCover.shared.show()
                 client.stopPolicyObservation()
                 client.disconnectAll()
-            default: break
+            @unknown default:
+                PrivacyCover.shared.show()
             }
         }
     }

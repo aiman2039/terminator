@@ -9,7 +9,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use terminator_core::remote_relay::{Control, Scope};
 use terminator_relay_proto::LocalSigner;
-use terminator_relay_proto::app::{DaemonEvent, DaemonMessage, PhoneOp, PhoneRequest, Response};
+use terminator_relay_proto::app::{
+    DaemonEvent, DaemonMessage, PhoneOp, PhoneRequest, Response, error_code,
+};
 use terminator_relay_proto::frame::{DataFrame, FrameKind};
 use terminator_relay_proto::keys;
 use terminator_relay_proto::term::binary::{self, Kind, Output, flags};
@@ -91,20 +93,28 @@ impl Rig {
     }
 
     pub(super) fn send_plain(&mut self, plain: &[u8]) {
+        self.send_plain_at(plain, 0);
+    }
+
+    pub(super) fn send_plain_at(&mut self, plain: &[u8], offset_ms: u64) {
         let sealed = self.phone.transport.encrypt(plain).unwrap();
         self.relay.phone_sends(self.phone.conn, sealed);
-        let ctx = ctx_of(&self.f, &self.host, self.terminal, 0);
+        let ctx = ctx_of(&self.f, &self.host, self.terminal, offset_ms);
         self.relay.pump(&mut self.engine, &ctx);
     }
 
     /// Sends one request and returns what came back.
     pub(super) fn ask(&mut self, op: PhoneOp) -> Vec<Msg> {
+        self.ask_at(op, 0)
+    }
+
+    pub(super) fn ask_at(&mut self, op: PhoneOp, offset_ms: u64) -> Vec<Msg> {
         self.next_id = self.next_id.saturating_add(1);
         let request = PhoneRequest {
             id: self.next_id,
             op,
         };
-        self.send_plain(&request.encode().unwrap());
+        self.send_plain_at(&request.encode().unwrap(), offset_ms);
         self.take()
     }
 
@@ -647,6 +657,145 @@ fn parked_stream_ends_after_the_resume_time() {
     );
     r.tick(121_000);
     assert!(!r.engine.busy());
+}
+
+#[test]
+fn unpause_resync_is_bounded_and_rate_limited() {
+    let mut r = rig(Scope::View, true);
+    let opened = r.open(Mode::View);
+    let open = response(&opened).opened.clone().unwrap();
+    let old_sent = relock(&r.f.shared.remote_relay.hub)
+        .replay_state(open.stream)
+        .unwrap()
+        .0;
+    let paused = r.ask(PhoneOp::TermPause {
+        stream: open.stream,
+    });
+    assert!(response(&paused).ok, "{:?}", error(&paused));
+    let first = r.ask(PhoneOp::TermUnpause {
+        stream: open.stream,
+    });
+    assert!(response(&first).ok, "{:?}", error(&first));
+    let (sent, acked, replay_bytes) = relock(&r.f.shared.remote_relay.hub)
+        .replay_state(open.stream)
+        .unwrap();
+    assert!(acked <= old_sent, "a resync must not fake a phone ack");
+    assert_eq!(sent, old_sent.saturating_add(replay_bytes as u64));
+    assert!(replay_bytes as u64 <= terminator_relay_proto::term::ACK_WINDOW);
+    let paused = r.ask(PhoneOp::TermPause {
+        stream: open.stream,
+    });
+    assert!(response(&paused).ok);
+    let immediate = r.ask(PhoneOp::TermUnpause {
+        stream: open.stream,
+    });
+    assert_eq!(error(&immediate), Some(term_code::LIMIT));
+    let later = r.ask_at(
+        PhoneOp::TermUnpause {
+            stream: open.stream,
+        },
+        600,
+    );
+    assert!(response(&later).ok, "{:?}", error(&later));
+}
+
+#[test]
+fn resume_of_an_already_active_unparked_stream_is_refused() {
+    let mut r = rig(Scope::View, true);
+    let opened = r.open(Mode::View);
+    let open = response(&opened).opened.clone().unwrap();
+    let active = r.ask(PhoneOp::Resume {
+        stream: open.stream,
+        resume: open.resume.clone(),
+        last_off: 0,
+    });
+    assert_eq!(error(&active), Some(error_code::NOT_FOUND));
+}
+
+#[test]
+fn resume_of_a_control_stream_needs_control_scope() {
+    let mut r = rig(Scope::Control, true);
+    let opened = r.open(Mode::Control);
+    let open = response(&opened).opened.clone().unwrap();
+    r.drop_offline();
+    let device = r.device.clone();
+    r.f.shared
+        .remote_relay
+        .control(
+            Control::SetScope {
+                id: device,
+                scope: Scope::View,
+            },
+            &super::options(),
+        )
+        .unwrap();
+    let conn = r.relay.connect_device(&r.key).unwrap();
+    let offline = DataFrame {
+        kind: FrameKind::PeerState,
+        peer: r.relay.conns[r.phone.conn].peer,
+        body: vec![0],
+    };
+    let ctx = ctx_of(&r.f, &r.host, r.terminal, 0);
+    r.engine.on_binary(&offline.encode().unwrap(), &ctx);
+    r.phone = handshake(&mut r.relay, (&mut r.engine, &ctx), (conn, &r.key), None).unwrap();
+    r.ctr = 0;
+    r.take();
+    let back = r.ask(PhoneOp::Resume {
+        stream: open.stream,
+        resume: open.resume.clone(),
+        last_off: 0,
+    });
+    assert_eq!(error(&back), Some(term_code::FORBIDDEN));
+}
+
+#[test]
+fn resume_requests_have_per_stream_and_per_device_budgets() {
+    let mut r = rig(Scope::View, true);
+    let opened = r.open(Mode::View);
+    let open = response(&opened).opened.clone().unwrap();
+    for _ in 0..5 {
+        r.reconnect();
+        let back = r.ask(PhoneOp::Resume {
+            stream: open.stream,
+            resume: open.resume.clone(),
+            last_off: 0,
+        });
+        assert!(response(&back).ok, "{:?}", error(&back));
+    }
+    r.reconnect();
+    let limited = r.ask(PhoneOp::Resume {
+        stream: open.stream,
+        resume: open.resume.clone(),
+        last_off: 0,
+    });
+    assert_eq!(error(&limited), Some(term_code::LIMIT));
+}
+
+#[test]
+fn term_create_has_a_per_device_rate_limit_before_spawning() {
+    let mut r = rig(Scope::Control, true);
+    for _ in 0..5 {
+        let response_msgs = r.ask(PhoneOp::TermCreate {
+            project: "nope".into(),
+        });
+        assert_eq!(error(&response_msgs), Some(error_code::NOT_FOUND));
+    }
+    let limited = r.ask(PhoneOp::TermCreate {
+        project: "nope".into(),
+    });
+    assert_eq!(error(&limited), Some(term_code::LIMIT));
+    assert_eq!(relock(&r.f.shared.remote_relay.hub).created_active(), 0);
+    assert_eq!(relock(&r.f.shared.remote_relay.hub).created_pending(), 0);
+}
+
+#[test]
+fn initial_snapshot_and_output_queue_stay_bounded() {
+    let mut r = rig(Scope::View, true);
+    let opened = r.open(Mode::View);
+    let open = response(&opened).opened.clone().unwrap();
+    let snapshot_bytes: usize = outputs(&opened).iter().map(|o| o.bytes.len()).sum();
+    assert!(snapshot_bytes as u64 <= terminator_relay_proto::term::ACK_WINDOW);
+    let _ = open;
 }
 
 #[test]

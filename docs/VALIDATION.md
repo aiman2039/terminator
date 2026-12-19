@@ -24,12 +24,13 @@
   longer pass `-skipPackagePluginValidation`.
 - Local validation: `cargo fmt --all --check`, `cargo clippy --workspace
   --all-targets --all-features --locked -- -D warnings`, `cargo test
-  --workspace --all-features --locked`, relay `npm test` (52 passed) and
-  `npm run typecheck`, `shellcheck` on changed scripts, `actionlint` on
-  `ios.yml`, trust-script idempotence check, and an iOS simulator
-  `xcodebuild build` and `build-for-testing` without
-  `-skipPackagePluginValidation` (BUILD SUCCEEDED; simulator runtime not
-  installed, so Swift tests were compiled but not run).
+  --workspace --all-features --locked`, relay `npm test` (56 passed after
+  merging #397) and `npm run typecheck`, `shellcheck` on changed scripts,
+  `actionlint` on `ios.yml`, trust-script idempotence check, and an iOS
+  simulator `xcodebuild build-for-testing` without
+  `-skipPackagePluginValidation` after rebuilding `RelayCore` (TEST BUILD
+  SUCCEEDED; simulator runtime not installed, so Swift tests were compiled
+  but not run). Merged #397 hardening changes and kept these fixes.
 
 ## iOS cache hardening and secret scoping — 2026-12-19
 
