@@ -1,3 +1,7 @@
+## Release all components
+
+`scripts/release-all.sh` bumps the workspace and iOS versions, commits, pushes `master`, and dispatches `.github/workflows/release.yaml`. The workflow runs checks before publication, releases Terminator with its Sparkle appcast and Homebrew cask, uploads the iPhone app to TestFlight when `vars.IOS_TESTFLIGHT` is `true`, and deploys the relay when `vars.RELAY_DEPLOY` is `true`. See `docs/RELEASING.md`.
+
 ## iOS app
 
 `scripts/build-ios.sh` builds the iPhone app for the iOS Simulator without signing (no Apple account needed): it runs `cargo xtask ios-core --debug`, `xcodegen`, and the simulator `xcodebuild build`. Add `--test` to run the Swift unit tests on an available iPhone simulator.
@@ -12,7 +16,7 @@ The Release workflow job `ios-testflight` runs the script after checks for stabl
 
 # Phone relay
 
-`scripts/release-relay.sh` installs the exact lockfile dependencies with `npm ci`, tests, typechecks, and deploys the Cloudflare relay in `relay/`. Log in once with `cd relay && npx wrangler login`, or set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. `--skip-checks` deploys without tests. See `relay/README.md` for the one-time APNs secrets.
+`scripts/release-relay.sh` installs the exact lockfile dependencies with `npm ci`, tests, typechecks, and deploys the Cloudflare relay in `relay/`. Log in once with `cd relay && npx wrangler login`, or set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. `--skip-checks` deploys without tests. The Release workflow has the same steps in its `relay` job for stable releases when `vars.RELAY_DEPLOY` is `true`; set the `production-release` environment secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. See `relay/README.md` for the one-time APNs secrets.
 
 # Rust development tasks
 
@@ -148,8 +152,9 @@ The release commands are implemented in `crates/xtask/src/release/`:
   `RUNNER_TEMP` can provide the output directory instead.
 - `cargo xtask release-windows SOURCE ARTIFACTS --host HOST`: run the Windows
   SSH checks. `TERMINATOR_WINDOWS_HOST` can provide the host instead.
-- `cargo xtask bump-version`: bump the workspace minor version and local
-  lockfile entries without resolving dependencies.
+- `cargo xtask bump-version`: bump the workspace minor version, local
+  lockfile entries, and the iOS `MARKETING_VERSION` without resolving
+  dependencies.
 
 The matching shell scripts remain wrappers. Offline Rust regressions:
 `cargo test -p xtask --locked release::`. They use disposable Git repositories

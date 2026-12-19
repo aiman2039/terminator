@@ -803,3 +803,37 @@ jobs:
           ASKPASS
           chmod +x "$askpass"
           GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 git push origin HEAD
+
+  relay:
+    # Deploys the Cloudflare phone relay after publication. Opt-in: set
+    # vars.RELAY_DEPLOY to true and the production-release environment secrets
+    # CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. Prereleases are skipped.
+    needs: [prepare, publish]
+    if: vars.RELAY_DEPLOY == 'true' && needs.prepare.outputs.tag != '' && !contains(needs.prepare.outputs.tag, '-')
+    environment: production-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - name: Test and typecheck relay
+        working-directory: relay
+        run: |
+          set -euo pipefail
+          npm ci
+          npm test
+          npm run typecheck
+      - name: Deploy relay
+        working-directory: relay
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          npm run deploy

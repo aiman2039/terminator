@@ -200,7 +200,7 @@ impl Model {
                     key: key.clone(),
                     tool: format!("tool-{key}"),
                     summary: format!("summary-{key}"),
-                    truncated: *truncated,
+                    truncated: Some(*truncated),
                 };
                 let hook = mark(
                     AgentState::WaitingPermission,
@@ -398,7 +398,7 @@ fn duplicate_open_and_conflict_withhold_until_cleared_or_closed() {
         key: "k".into(),
         tool: "Bash".into(),
         summary: "ls".into(),
-        truncated: false,
+        truncated: Some(false),
     };
     gate.on_hook(&mark(
         AgentState::WaitingPermission,
@@ -422,7 +422,7 @@ fn duplicate_open_and_conflict_withhold_until_cleared_or_closed() {
         key: "k".into(),
         tool: "Bash".into(),
         summary: "rm".into(),
-        truncated: false,
+        truncated: Some(false),
     };
     gate.on_hook(&mark(
         AgentState::WaitingPermission,
@@ -453,7 +453,7 @@ fn root_terminal_state_clears_every_run_of_the_session() {
         key: "k".into(),
         tool: "Bash".into(),
         summary: "ls".into(),
-        truncated: false,
+        truncated: Some(false),
     };
     gate.on_hook(&mark(
         AgentState::WaitingPermission,

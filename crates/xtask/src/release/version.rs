@@ -42,15 +42,23 @@ pub fn current(root: &Path) -> Result<String> {
         .to_owned())
 }
 
-pub fn bump(root: &Path) -> Result<String> {
-    let (next, manifest, lock) = prepare(root)?;
-    fs::write(root.join("Cargo.toml"), manifest)?;
-    fs::write(root.join("Cargo.lock"), lock)?;
-    println!("Bumped workspace version to {next}");
-    Ok(next)
+pub(super) struct Prepared {
+    pub(super) next: String,
+    pub(super) manifest: String,
+    pub(super) lock: String,
+    pub(super) ios_project: String,
 }
 
-pub(super) fn prepare(root: &Path) -> Result<(String, String, String)> {
+pub fn bump(root: &Path) -> Result<String> {
+    let prepared = prepare(root)?;
+    fs::write(root.join("Cargo.toml"), prepared.manifest)?;
+    fs::write(root.join("Cargo.lock"), prepared.lock)?;
+    fs::write(root.join("ios/project.yml"), prepared.ios_project)?;
+    println!("Bumped workspace and iOS version to {}", prepared.next);
+    Ok(prepared.next)
+}
+
+pub(super) fn prepare(root: &Path) -> Result<Prepared> {
     let mut manifest = document(&root.join("Cargo.toml"))?;
     let old = field(&manifest, &["workspace", "package", "version"])?
         .as_str()
@@ -80,7 +88,61 @@ pub(super) fn prepare(root: &Path) -> Result<(String, String, String)> {
         field_mut(&mut manifest, &["workspace", "package", "version"])?,
         &next,
     )?;
-    Ok((next, manifest.to_string(), lock.to_string()))
+    let ios_project = bump_ios_project(&root.join("ios/project.yml"), &next)?;
+    Ok(Prepared {
+        next,
+        manifest: manifest.to_string(),
+        lock: lock.to_string(),
+        ios_project,
+    })
+}
+
+/// Set the iOS marketing version in the XcodeGen spec.
+fn bump_ios_project(path: &Path, next: &str) -> Result<String> {
+    let source =
+        fs::read_to_string(path).with_context(|| format!("Cannot read {}", path.display()))?;
+    let needle = "MARKETING_VERSION:";
+    let mut found: usize = 0;
+    let mut output = String::with_capacity(source.len());
+    for line in source.split_inclusive('\n') {
+        let (body, ending) = if let Some(body) = line.strip_suffix("\r\n") {
+            (body, "\r\n")
+        } else if let Some(body) = line.strip_suffix('\n') {
+            (body, "\n")
+        } else {
+            (line, "")
+        };
+        let Some((before, after)) = body.split_once(needle) else {
+            output.push_str(line);
+            continue;
+        };
+        found = found.saturating_add(1);
+        let (spaces, quoted) = after.split_once('"').with_context(|| {
+            format!("Expected a quoted MARKETING_VERSION in {}", path.display())
+        })?;
+        ensure!(
+            spaces.chars().all(char::is_whitespace),
+            "Expected a quoted MARKETING_VERSION in {}",
+            path.display()
+        );
+        let (_, tail) = quoted
+            .split_once('"')
+            .with_context(|| format!("Unterminated MARKETING_VERSION in {}", path.display()))?;
+        output.push_str(before);
+        output.push_str(needle);
+        output.push_str(spaces);
+        output.push('"');
+        output.push_str(next);
+        output.push('"');
+        output.push_str(tail);
+        output.push_str(ending);
+    }
+    ensure!(
+        found == 1,
+        "Expected exactly one MARKETING_VERSION in {}; found {found}",
+        path.display()
+    );
+    Ok(output)
 }
 
 /// Names of workspace member packages whose version is `version.workspace = true`.
