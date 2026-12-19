@@ -405,7 +405,10 @@ private struct TurnView: View {
         } else {
             content.contextMenu {
                 Button {
-                    UIPasteboard.general.string = text
+                    UIPasteboard.general.setItems(
+                        [[UIPasteboard.typeAutomatic: text]],
+                        options: [UIPasteboard.OptionsKey.localOnly: true]
+                    )
                     Announce.say("Copied.")
                 } label: {
                     Label("Copy", systemImage: "doc.on.doc")
@@ -415,8 +418,7 @@ private struct TurnView: View {
     }
 
     static func markdown(_ text: String) -> AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        SafeMarkdown.render(text)
     }
 }
 
@@ -498,7 +500,10 @@ private struct ToolTurnView: View {
                     .background(Theme.codeBackground)
                     .contextMenu {
                         Button {
-                            UIPasteboard.general.string = text
+                            UIPasteboard.general.setItems(
+                                [[UIPasteboard.typeAutomatic: text]],
+                                options: [UIPasteboard.OptionsKey.localOnly: true]
+                            )
                             Announce.say("Copied.")
                         } label: {
                             Label("Copy details", systemImage: "doc.on.doc")

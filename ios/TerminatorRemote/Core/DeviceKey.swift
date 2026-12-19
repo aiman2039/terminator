@@ -63,22 +63,36 @@ final class DeviceKey: DeviceSigner {
 }
 
 /// Holds one Face ID approval for the time the app is in the foreground.
+/// Locks on deinit, explicit lock, scene inactive, and after the idle timeout.
+@MainActor
 final class DeviceUnlock {
+    static let idleTimeout: Duration = .seconds(300)
     private var context: LAContext?
+    private var idleTask: Task<Void, Never>?
+
+    deinit {
+        idleTask?.cancel()
+        context?.invalidate()
+    }
 
     func key(blob: Data, reason: String) async throws -> DeviceKey {
         let context = try await evaluated(reason: reason)
         return try DeviceKey.load(blob: blob, context: context)
     }
 
-    /// Call when the app leaves the foreground: the next use asks for Face ID again.
+    /// Call when the app leaves the foreground or the approval idles out.
     func lock() {
+        idleTask?.cancel()
+        idleTask = nil
         context?.invalidate()
         context = nil
     }
 
     private func evaluated(reason: String) async throws -> LAContext {
-        if let context { return context }
+        if let context {
+            restartIdle()
+            return context
+        }
         let fresh = LAContext()
         do {
             try await fresh.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
@@ -86,6 +100,16 @@ final class DeviceUnlock {
             throw DeviceKeyError.authentication
         }
         context = fresh
+        restartIdle()
         return fresh
+    }
+
+    private func restartIdle() {
+        idleTask?.cancel()
+        idleTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.idleTimeout)
+            guard !Task.isCancelled else { return }
+            self?.lock()
+        }
     }
 }

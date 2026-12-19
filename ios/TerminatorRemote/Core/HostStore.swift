@@ -31,7 +31,11 @@ struct HostStore {
     private let push: PushSecretsStore
 
     init(
-        keychain: SecretStore = KeychainStore(service: "terminator-remote.pairing", accessGroup: nil),
+        keychain: SecretStore = KeychainStore(
+            service: "terminator-remote.pairing",
+            accessGroup: nil,
+            accessibility: KeychainAccessibility.pairing
+        ),
         push: PushSecretsStore = PushSecretsStore()
     ) {
         self.keychain = keychain

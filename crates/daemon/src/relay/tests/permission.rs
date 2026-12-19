@@ -7,7 +7,10 @@ use crate::server::relock;
 use std::sync::Arc;
 use terminator_core::remote_relay::PromptSignal;
 use terminator_core::*;
-use terminator_relay_proto::app::{PhoneOp, Response, error_code};
+use terminator_relay_proto::LocalSigner;
+use terminator_relay_proto::app::{PermissionAuth, PhoneOp, Response, error_code};
+use terminator_relay_proto::control::DeviceEntry;
+use terminator_relay_proto::keys;
 
 const ESC: &[u8] = b"\x1b";
 
@@ -55,23 +58,63 @@ fn open(key: &str) -> PromptSignal {
         key: key.into(),
         tool: "Bash".into(),
         summary: "cargo test".into(),
+        truncated: false,
     }
 }
 
 /// The notice the phone shows with Allow/Deny: `(notice, event_seq)`.
 fn shown(host: &SharedHost) -> Option<(String, u64)> {
-    host.notices(false)
+    host.notices(false, false, None)
         .into_iter()
         .find_map(|n| Some((n.id, n.permission?.event_seq)))
 }
 
-fn answer(host: &SharedHost, allow: bool, (notice, event_seq): (String, u64)) -> Response {
+const H: [u8; 32] = [7; 32];
+
+fn answer(
+    f: &Fixture,
+    host: &SharedHost,
+    allow: bool,
+    (notice, event_seq): (String, u64),
+) -> Response {
+    let signer = LocalSigner::generate();
+    let device = keys::device_id(&signer.public_key_bytes()).unwrap();
+    relock(&f.shared.remote_relay.store)
+        .add(
+            DeviceEntry::new(&signer.public_key_bytes(), "Test iPhone").unwrap(),
+            1,
+            &[7; 32],
+        )
+        .unwrap();
+    let room = f.shared.remote_relay.identity().unwrap().room_id.clone();
+    let auth = PermissionAuth {
+        notice: &notice,
+        event_seq,
+        allow,
+    }
+    .sign(&signer, &room, &H)
+    .unwrap();
     let op = if allow {
-        PhoneOp::Allow { notice, event_seq }
+        PhoneOp::Allow {
+            notice,
+            event_seq,
+            auth,
+        }
     } else {
-        PhoneOp::Deny { notice, event_seq }
+        PhoneOp::Deny {
+            notice,
+            event_seq,
+            auth,
+        }
     };
-    ops::answer(host, (9, op), (false, false), "Test iPhone")
+    let caller = ops::Caller {
+        peer: [0; 16],
+        device: &device,
+        name: "Test iPhone",
+        h: &H,
+        room: &room,
+    };
+    ops::answer(host, (9, op), (false, false), &caller)
 }
 
 fn stale(response: &Response) -> bool {
@@ -95,14 +138,17 @@ fn allow_sends_exactly_one_and_the_notice_is_used_once() {
     // Claude Code's late reminder does not make the prompt stale.
     claude.hook(AgentState::WaitingPermission, Some(PromptSignal::Reminder));
     let prompt = shown(&host).expect("Allow is offered");
-    let item = host.notices(false).into_iter().find(|n| n.id == prompt.0);
+    let item = host
+        .notices(false, false, None)
+        .into_iter()
+        .find(|n| n.id == prompt.0);
     let permission = item.unwrap().permission.unwrap();
     assert_eq!(
         (permission.tool.as_str(), permission.summary.as_str()),
         ("Bash", "cargo test")
     );
 
-    assert!(answer(&host, true, prompt.clone()).ok);
+    assert!(answer(&f, &host, true, prompt.clone()).ok);
     assert_eq!(f.typed(), b"1");
     let state = relock(&f.shared.state);
     let notice = state
@@ -118,8 +164,8 @@ fn allow_sends_exactly_one_and_the_notice_is_used_once() {
     );
     drop(state);
 
-    assert!(stale(&answer(&host, true, prompt.clone())));
-    assert!(stale(&answer(&host, false, prompt)));
+    assert!(stale(&answer(&f, &host, true, prompt.clone())));
+    assert!(stale(&answer(&f, &host, false, prompt)));
     assert_eq!(f.typed(), b"1", "a second use sends nothing");
     no_enter(&f);
 }
@@ -130,7 +176,7 @@ fn deny_sends_exactly_escape() {
     let host = SharedHost(Arc::clone(&f.shared));
     Agent::new(&f, "codex").ask_permission("k1");
     let prompt = shown(&host).unwrap();
-    assert!(answer(&host, false, prompt).ok);
+    assert!(answer(&f, &host, false, prompt).ok);
     assert_eq!(f.typed(), ESC);
     // A deny fires no hook: the daemon closed the notice itself.
     assert!(shown(&host).is_none());
@@ -145,7 +191,7 @@ fn a_newer_hook_event_makes_the_prompt_stale() {
     let prompt = shown(&host).unwrap();
     // A later event of the same run that keeps it waiting.
     claude.hook(AgentState::WaitingPermission, None);
-    assert!(stale(&answer(&host, true, prompt)));
+    assert!(stale(&answer(&f, &host, true, prompt)));
     assert!(f.typed().is_empty());
 }
 
@@ -159,7 +205,7 @@ fn any_pty_input_after_the_event_makes_the_prompt_stale() {
     let runtime = f.shared.runtime("s1").unwrap();
     f.shared.forward_input(&runtime, ESC).unwrap();
     assert!(shown(&host).is_none(), "Allow is no longer offered");
-    assert!(stale(&answer(&host, true, prompt)));
+    assert!(stale(&answer(&f, &host, true, prompt)));
     assert_eq!(f.typed(), ESC, "nothing more was typed");
 }
 
@@ -173,7 +219,7 @@ fn terminal_query_replies_are_not_user_input() {
         .forward_terminal_reply(&runtime, b"\x1b[1;1R")
         .unwrap();
     let prompt = shown(&host).unwrap();
-    assert!(answer(&host, true, prompt).ok);
+    assert!(answer(&f, &host, true, prompt).ok);
 }
 
 #[test]
@@ -199,8 +245,8 @@ fn a_late_reminder_after_a_local_allow_never_reopens_the_prompt() {
         .rfind(|n| !n.resolved && n.state == AgentState::WaitingPermission)
         .map(|n| n.id.clone())
         .expect("the reminder still raises a notice");
-    assert!(stale(&answer(&host, true, (late, prompt.1))));
-    assert!(stale(&answer(&host, true, prompt)));
+    assert!(stale(&answer(&f, &host, true, (late, prompt.1))));
+    assert!(stale(&answer(&f, &host, true, prompt)));
     assert_eq!(f.typed(), b"1", "only the local key");
 }
 
@@ -227,7 +273,7 @@ fn an_unknown_agent_gets_unsupported_agent_and_nothing_is_sent() {
         .unwrap()
         .id
         .clone();
-    let response = answer(&host, true, (notice, 2));
+    let response = answer(&f, &host, true, (notice, 2));
     assert_eq!(
         response.error.as_deref(),
         Some(error_code::UNSUPPORTED_AGENT)
@@ -248,7 +294,7 @@ fn a_reply_still_never_sends_enter() {
         .validated()
         .unwrap()
         .op;
-    assert!(ops::answer(&host, (1, reply), (false, false), "").ok);
+    assert!(ops::answer(&host, (1, reply), (false, false), &ops::Caller::named(""),).ok);
     assert_eq!(f.typed(), b"go");
 }
 
@@ -388,4 +434,54 @@ fn a_stale_spooled_request_never_opens_a_prompt() {
     let mut gate = Gate::default();
     gate.on_hook(&mark(Some(&open("k1")), false));
     assert!(gate.permission("n", ("s", "i"), 0).is_none());
+}
+
+#[test]
+fn a_truncated_summary_refuses_allow_but_still_allows_deny() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let mut claude = Agent::new(&f, "claude");
+    claude.hook(AgentState::Running, None);
+    claude.hook(
+        AgentState::WaitingPermission,
+        Some(PromptSignal::Open {
+            key: "k1".into(),
+            tool: "Bash".into(),
+            summary: "rm -rf …".into(),
+            truncated: true,
+        }),
+    );
+    let prompt = shown(&host).expect("Deny is offered");
+    let item = host.notices(false, false, None);
+    assert!(item[0].permission.as_ref().unwrap().truncated);
+    let allow = answer(&f, &host, true, prompt.clone());
+    assert_eq!(allow.error.as_deref(), Some(error_code::TRUNCATED));
+    assert!(f.typed().is_empty());
+    let deny = answer(&f, &host, false, prompt);
+    assert!(deny.ok);
+    assert_eq!(f.typed(), ESC);
+}
+
+#[test]
+fn allow_needs_a_valid_device_signature_against_the_current_store() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    Agent::new(&f, "claude").ask_permission("k1");
+    let prompt = shown(&host).unwrap();
+    let op = PhoneOp::Allow {
+        notice: prompt.0,
+        event_seq: prompt.1,
+        auth: "bm90LWEtc2ln".into(),
+    };
+    let response = ops::answer(
+        &host,
+        (9, op),
+        (false, false),
+        &ops::Caller::named("Test iPhone"),
+    );
+    assert_eq!(response.error.as_deref(), Some(error_code::AUTH));
+    assert!(f.typed().is_empty());
+    // The old unsigned operation does not decode.
+    let old = br#"{"id":1,"op":"allow","notice":"n1","event_seq":7}"#;
+    assert!(terminator_relay_proto::app::PhoneRequest::decode(old).is_err());
 }

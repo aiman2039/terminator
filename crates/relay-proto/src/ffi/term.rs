@@ -1,5 +1,6 @@
 //! UniFFI exports for terminal and chat streams (`remote-terminal-v1`).
 use super::{FfiResult, Foreign, NoiseError, NoiseSession, NoiseSigner};
+use crate::app::PermissionAuth;
 use crate::term::binary::{Input, Output};
 use crate::term::{Mode, OpenAuth};
 
@@ -49,6 +50,36 @@ impl NoiseSession {
             session: &request.session,
             mode: mode(&request.mode)?,
             open_ctr: request.open_ctr,
+        };
+        self.transport(|transport| {
+            auth.sign(&signer, transport.room_id(), transport.handshake_hash())
+        })
+    }
+}
+
+/// What a signed Allow or Deny answer covers.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PermissionRequest {
+    pub notice: String,
+    pub event_seq: u64,
+    pub allow: bool,
+}
+
+/// One signed permission answer (`permission-reply-v2`).
+#[uniffi::export]
+impl NoiseSession {
+    /// `auth` for `allow` or `deny`: a fresh device-key signature (Face ID)
+    /// bound to this session's `h`, the room, notice and hook event.
+    pub fn sign_permission(
+        &self,
+        signer: Box<dyn NoiseSigner>,
+        request: PermissionRequest,
+    ) -> FfiResult<String> {
+        let signer = Foreign(signer);
+        let auth = PermissionAuth {
+            notice: &request.notice,
+            event_seq: request.event_seq,
+            allow: request.allow,
         };
         self.transport(|transport| {
             auth.sign(&signer, transport.room_id(), transport.handshake_hash())

@@ -12,21 +12,92 @@ use super::super::shared::{HistoryJob, Runtime, Shared, relock};
 use super::archived::ArchivedOwner;
 use crate::storage;
 
+/// Why a phone reply could not be typed.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NoticeReplyError {
+    NotFound,
+    Stale,
+    /// The terminal write failed.
+    Input,
+}
+
 impl Shared {
+    /// Reserved input write; the caller holds `terminal_operations` and
+    /// counted one input in flight. Never takes `terminal_operations` again.
+    fn write_input_locked(&self, runtime: &Arc<Mutex<Runtime>>, bytes: &[u8]) -> Result<()> {
+        let (writer, runtime) = {
+            let tick = relock(&self.remote_relay.gate).next_tick();
+            let mut rt = relock(runtime);
+            ensure!(!rt.ended && !rt.closing, "Session is closing");
+            rt.last_input = tick;
+            rt.inputs_in_flight = rt.inputs_in_flight.saturating_add(1);
+            (Arc::clone(&rt.writer), runtime)
+        };
+        let result = {
+            let mut writer = relock(&writer);
+            writer.write_all(bytes).and_then(|()| writer.flush())
+        };
+        {
+            let mut rt = relock(runtime);
+            rt.inputs_in_flight = rt.inputs_in_flight.saturating_sub(1);
+        }
+        result.map_err(Into::into)
+    }
+
     /// Client input (GUI, ctl, phone reply, broadcast): the one entry point.
     /// It marks the session so a phone permission answer that the hook
     /// event preceded is refused.
     pub(crate) fn forward_input(&self, runtime: &Arc<Mutex<Runtime>>, bytes: &[u8]) -> Result<()> {
-        let writer = {
-            let _operation = relock(&self.terminal_operations);
-            let tick = relock(&self.remote_relay.gate).next_tick();
-            let mut runtime = relock(runtime);
-            ensure!(!runtime.ended && !runtime.closing, "Session is closing");
-            runtime.last_input = tick;
-            runtime.inputs_in_flight = runtime.inputs_in_flight.saturating_add(1);
-            Arc::clone(&runtime.writer)
-        };
-        self.write_reserved(runtime, &writer, bytes)
+        let _operation = relock(&self.terminal_operations);
+        self.write_input_locked(runtime, bytes)
+    }
+
+    /// A phone or relay input job. Holds `terminal_operations` across the
+    /// optional agent-state check, the reservation and the write, so a hook
+    /// event cannot move the state after the check and before the PTY write.
+    /// Returns `Ok(false)` when the expected state no longer holds (nothing
+    /// was typed). Never calls `forward_input`, which would re-lock.
+    pub(crate) fn forward_remote_input(
+        &self,
+        runtime: &Arc<Mutex<Runtime>>,
+        bytes: &[u8],
+        expect: Option<(&str, AgentState)>,
+    ) -> Result<bool> {
+        let _operation = relock(&self.terminal_operations);
+        if let Some((session, expected)) = expect {
+            let current = relock(&self.state)
+                .agents
+                .iter()
+                .filter(|agent| agent.session_id == session)
+                .max_by_key(|agent| agent.updated)
+                .map(|agent| agent.state);
+            if current != Some(expected) {
+                return Ok(false);
+            }
+        }
+        self.write_input_locked(runtime, bytes).map(|()| true)
+    }
+
+    /// A notice reply: one `terminal_operations` critical section for the
+    /// notice state check, the input reservation and the write, so a hook
+    /// event cannot change the state between the check and the input.
+    pub(crate) fn reply_to_notice(
+        &self,
+        notice: &str,
+        seen: AgentState,
+        text: &str,
+    ) -> std::result::Result<(), NoticeReplyError> {
+        let _operation = relock(&self.terminal_operations);
+        let session = crate::remote_reply::api::reply_session(&relock(&self.state), notice, seen)
+            .map_err(|refusal| match refusal {
+            crate::remote_reply::api::Refusal::NotFound => NoticeReplyError::NotFound,
+            crate::remote_reply::api::Refusal::Stale => NoticeReplyError::Stale,
+        })?;
+        let runtime = self
+            .runtime(&session)
+            .map_err(|_| NoticeReplyError::Stale)?;
+        self.write_input_locked(&runtime, text.as_bytes())
+            .map_err(|_| NoticeReplyError::Input)
     }
 
     /// Terminal query replies (DA/DSR/OSC) the daemon writes for the

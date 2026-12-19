@@ -254,7 +254,11 @@ fn data_frames_round_trip_and_cap_size() {
 #[test]
 fn app_requests_are_validated() {
     assert_eq!(clean_reply("ok\n\tgo\u{1b}[A").unwrap(), "okgo[A");
-    assert!(clean_reply("\n\r").is_err());
+    assert_eq!(
+        clean_reply("ok\u{202e}go\u{2066}\u{200f}\u{2028}").unwrap(),
+        "okgo"
+    );
+    assert!(clean_reply("\n\r\u{202e}").is_err());
     assert_eq!(clean_reply(&"x".repeat(2049)), Err(Error::TooLarge));
     let json = br#"{"id":1,"op":"snooze","notice":"n","minutes":15}"#;
     assert_eq!(
@@ -318,22 +322,28 @@ fn allow_and_deny_carry_the_notice_and_event_seq() {
         op: PhoneOp::Allow {
             notice: "n".into(),
             event_seq: 7,
+            auth: "c2ln".into(),
         },
     };
     assert_eq!(
         allow.encode().unwrap(),
-        br#"{"id":3,"op":"allow","notice":"n","event_seq":7}"#
+        br#"{"id":3,"op":"allow","notice":"n","event_seq":7,"auth":"c2ln"}"#
     );
-    let deny = br#"{"id":4,"op":"deny","notice":"n","event_seq":7}"#;
+    let deny = br#"{"id":4,"op":"deny","notice":"n","event_seq":7,"auth":"c2ln"}"#;
     assert_eq!(
         PhoneRequest::decode(deny).unwrap().op,
         PhoneOp::Deny {
             notice: "n".into(),
-            event_seq: 7
+            event_seq: 7,
+            auth: "c2ln".into(),
         }
     );
     assert!(PhoneRequest::decode(br#"{"id":1,"op":"allow","notice":""}"#).is_err());
     assert!(PhoneRequest::decode(br#"{"id":1,"op":"allow","notice":"n"}"#).is_err());
+    assert!(
+        PhoneRequest::decode(br#"{"id":1,"op":"allow","notice":"n","event_seq":7}"#).is_err(),
+        "unsigned allow is not accepted"
+    );
     let item = NoticeItem {
         id: "n".into(),
         agent: "claude".into(),
@@ -345,21 +355,55 @@ fn allow_and_deny_carry_the_notice_and_event_seq() {
             tool: "Bash".into(),
             summary: "ls".into(),
             event_seq: 7,
+            truncated: true,
         }),
         session: None,
     };
     let event = DaemonMessage::Event(DaemonEvent::Notices {
         items: vec![item],
-        capabilities: vec!["permission-reply-v1".into()],
+        capabilities: vec!["permission-reply-v2".into()],
     });
     let json: serde_json::Value = serde_json::from_slice(&event.encode().unwrap()).unwrap();
     assert_eq!(
         json["items"][0]["permission"],
-        serde_json::json!({"tool":"Bash","summary":"ls","event_seq":7})
+        serde_json::json!({"tool":"Bash","summary":"ls","event_seq":7,"truncated":true})
     );
-    assert_eq!(json["capabilities"][0], "permission-reply-v1");
+    assert_eq!(json["capabilities"][0], "permission-reply-v2");
     assert_eq!(
         DaemonMessage::decode(&event.encode().unwrap()).unwrap(),
         event
+    );
+}
+
+#[test]
+fn device_names_and_push_seq_validation_strip_bidi_and_reject_zero() {
+    use terminator_relay_proto::control::clean_device_name;
+    assert_eq!(clean_device_name("My\u{202e}iPhone\u{2066}"), "MyiPhone");
+    let device = LocalSigner::generate();
+    let entry = DeviceEntry::new(&device.public_key_bytes(), "A\u{202a}B").unwrap();
+    assert_eq!(entry.name, "AB");
+    assert!(
+        DeviceList {
+            version: 1,
+            devices: vec![entry]
+        }
+        .validate()
+        .is_ok()
+    );
+
+    let req = PushRequest {
+        device: b64(&[1; 16]),
+        apns_token: "ab".repeat(16),
+        payload: b64(&[1, 2, 3]),
+        seq: 0,
+    };
+    assert!(req.validate().is_err());
+    let mut nonzero = req;
+    nonzero.seq = 1;
+    assert!(nonzero.validate().is_ok());
+    let slot = PairingSlot::closed().with_version(4);
+    assert_eq!(
+        serde_json::to_value(&slot).unwrap(),
+        serde_json::json!({"version":4})
     );
 }

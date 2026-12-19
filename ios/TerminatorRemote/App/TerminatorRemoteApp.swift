@@ -18,9 +18,17 @@ struct TerminatorRemoteApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
-            case .active: client.connectAll()
-            case .background: client.disconnectAll()
-            default: break
+            case .active:
+                PrivacyCover.shared.hide()
+                client.connectAll()
+            case .inactive:
+                PrivacyCover.shared.show()
+                client.lockAllUnlocks()
+            case .background:
+                PrivacyCover.shared.show()
+                client.disconnectAll()
+            @unknown default:
+                PrivacyCover.shared.show()
             }
         }
     }

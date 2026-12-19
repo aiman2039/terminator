@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { b64urlEncode } from "../src/b64";
 import { ctx, sha256 } from "../src/crypto";
 import {
+  Client,
   connect,
   control,
   dataFrame,
@@ -400,5 +401,110 @@ describe("room expiry", () => {
     expect(await runInDurableObject(stub, async (_, s) => (await s.storage.list()).size)).toBe(0);
     const device = await newKey();
     expect((await hello("device", daemon.id, device)).reply.code).toBe("no_room");
+  });
+});
+
+describe("hardening", () => {
+  it("closes pairing sockets on slot close and replacement", async () => {
+    const daemon = await newKey();
+    const { c: d } = await hello("daemon", daemon.id, daemon);
+    const token = crypto.getRandomValues(new Uint8Array(32));
+    const slot = { token_hash: b64urlEncode(await sha256(token)), expires_ms: Date.now() + 60_000 };
+    d.send(await control(daemon, "pairing", slot));
+    await sync(d);
+    const first = await helloPairing(daemon.id, token);
+    expect(first.reply.t).toBe("ok");
+    expect((await d.binary())[17]).toBe(1);
+    // Replacing the open slot closes the old pairing socket.
+    const token2 = crypto.getRandomValues(new Uint8Array(32));
+    const slot2 = { token_hash: b64urlEncode(await sha256(token2)), expires_ms: Date.now() + 60_000 };
+    d.send(await control(daemon, "pairing", slot2));
+    expect((await d.binary())[0]).toBe(2);
+    await sync(d);
+    expect(await first.c.json()).toEqual({ t: "error", code: "pairing_closed" });
+    expect((await first.c.closed).code).toBe(1008);
+    const second = await helloPairing(daemon.id, token2);
+    expect(second.reply.t).toBe("ok");
+    expect((await d.binary())[17]).toBe(1);
+    d.send(await control(daemon, "pairing", {}));
+    expect((await d.binary())[0]).toBe(2);
+    await sync(d);
+    expect(await second.c.json()).toEqual({ t: "error", code: "pairing_closed" });
+    expect((await second.c.closed).code).toBe(1008);
+  });
+
+  it("keeps pairing slot versions monotonic and rejects replays", async () => {
+    const daemon = await newKey();
+    const { c: d } = await hello("daemon", daemon.id, daemon);
+    const token = crypto.getRandomValues(new Uint8Array(32));
+    const hash = b64urlEncode(await sha256(token));
+    const open = (version: number) => ({ version, token_hash: hash, expires_ms: Date.now() + 60_000 });
+    d.send(await control(daemon, "pairing", open(1)));
+    await sync(d);
+    d.send(await control(daemon, "pairing", open(1)));
+    expect(await d.json()).toEqual({ t: "error", code: "bad_frame" });
+    d.send(await control(daemon, "pairing", { version: 1 }));
+    expect(await d.json()).toEqual({ t: "error", code: "bad_frame" });
+    d.send(await control(daemon, "pairing", open(2)));
+    await sync(d);
+    d.send(await control(daemon, "pairing", open(1)));
+    expect(await d.json()).toEqual({ t: "error", code: "bad_frame" });
+    d.send(await control(daemon, "pairing", { version: 3 }));
+    await sync(d);
+    expect((await helloPairing(daemon.id, token)).reply.code).toBe("pairing_closed");
+  });
+
+  it("sweeps unauthenticated sockets at the hello deadline and caps them per room", async () => {
+    const room = (await newKey()).id;
+    const pending: Client[] = [];
+    for (let i = 0; i < 32; i++) {
+      const { c } = await connect(room);
+      pending.push(c);
+    }
+    expect((await open(room)).status).toBe(429);
+    const stub = env.ROOM.get(env.ROOM.idFromName(room));
+    await runInDurableObject(stub, (_, s) => {
+      for (const ws of s.getWebSockets()) {
+        const att = ws.deserializeAttachment() as Record<string, unknown>;
+        ws.serializeAttachment({ ...att, opened_at: Date.now() - 31_000 });
+      }
+    });
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect(await pending[0].json()).toEqual({ t: "error", code: "bad_frame" });
+    expect((await pending[0].closed).code).toBe(1008);
+    for (const c of pending.slice(1)) c.close();
+  });
+
+  it("deletes per-device push seq state when a device is removed and refuses seq 0", async () => {
+    const { daemon, device, d } = await roomWithDevice();
+    const payload = b64urlEncode(new Uint8Array([1, 2, 3]));
+    d.send(
+      await control(daemon, "push", {
+        device: device.id,
+        apns_token: "ab".repeat(16),
+        payload,
+        seq: 0,
+      }),
+    );
+    expect(await d.json()).toEqual({ t: "error", code: "bad_frame" });
+    d.send(
+      await control(daemon, "push", {
+        device: device.id,
+        apns_token: "ab".repeat(16),
+        payload,
+        seq: 1,
+      }),
+    );
+    expect((await d.json()).t).toBe("error");
+    const stub = env.ROOM.get(env.ROOM.idFromName(daemon.id));
+    expect(
+      await runInDurableObject(stub, (_, s) => s.storage.get(`seq:${device.id}`)),
+    ).toBe(1);
+    d.send(await control(daemon, "devices", deviceList(2, [])));
+    expect((await d.binary())[0]).toBe(2);
+    await sync(d);
+    expect(
+      await runInDurableObject(stub, (_, s) => s.storage.get(`seq:${device.id}`)),
+    ).toBeUndefined();
   });
 });

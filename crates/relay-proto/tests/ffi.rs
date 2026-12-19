@@ -59,6 +59,17 @@ fn noise_session_pairs_and_exchanges_messages() {
 }
 
 #[test]
+fn noise_pairing_debug_output_redacts_the_secret() {
+    let pairing = NoisePairing {
+        secret: vec![0xAB; 32],
+        device_name: "iPhone".into(),
+    };
+    let debug = format!("{pairing:?}");
+    assert!(debug.contains("<redacted>"), "{debug}");
+    assert!(!debug.contains("171"), "{debug}");
+}
+
+#[test]
 fn noise_session_refuses_a_daemon_that_is_not_pinned() {
     let daemon = LocalSigner::generate();
     let room = keys::room_id(&daemon.public_key_bytes()).unwrap();

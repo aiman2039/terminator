@@ -13,7 +13,7 @@ pub use crate::ssh::sign_in::Secret;
 pub const CAPABILITY: &str = "remote-reply-v1";
 /// The loopback port the page listens on by default.
 pub const DEFAULT_PORT: u16 = 8787;
-/// Longest reply text, in bytes, after control characters are removed.
+/// Longest reply text, in bytes, after control and invisible characters are removed.
 pub const MAX_REPLY_BYTES: usize = 2048;
 /// How long a pairing code stays valid.
 pub const CODE_TTL_SECS: u64 = 300;
@@ -128,11 +128,11 @@ pub struct Device {
     pub last_seen: Option<u64>,
 }
 
-/// Reply text as one line: control characters (line breaks and escape
-/// included) are removed. `None` when nothing is left or the text is longer
-/// than [`MAX_REPLY_BYTES`].
+/// Reply text as one line: control and invisible format/BiDi characters
+/// (line breaks and escape included) are removed. `None` when nothing is
+/// left or the text is longer than [`MAX_REPLY_BYTES`].
 pub fn clean_reply(text: &str) -> Option<String> {
-    let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+    let clean = terminator_relay_proto::text::remove_control_and_invisible(text);
     (!clean.trim().is_empty() && clean.len() <= MAX_REPLY_BYTES).then_some(clean)
 }
 

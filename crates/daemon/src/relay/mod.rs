@@ -6,13 +6,14 @@
 //! operations use the same allowlist as the loopback phone page. Pairing
 //! needs the QR secret, the same 6-digit code on both sides and an explicit
 //! Approve here.
-mod audit;
+pub(crate) mod audit;
 pub(crate) mod bridge;
 mod chat;
 mod engine;
 pub(crate) mod gate;
 pub(crate) mod gateway;
-mod ops;
+pub(crate) mod limits;
+pub(crate) mod ops;
 mod socket;
 mod store;
 mod stream;
@@ -62,10 +63,22 @@ pub(crate) struct View {
     pub(crate) connection: Connection,
     pub(crate) error: Option<String>,
     pub(crate) pairing: Pairing,
+    /// The pairing code stays daemon-internal; it is never part of status.
+    pub(crate) approve_sas: Option<String>,
+    pub(crate) approve_tries: u8,
     pub(crate) online: Vec<String>,
     /// Phone streams open now.
     pub(crate) attached: Vec<terminator_core::remote_relay::Attachment>,
 }
+
+/// Constant-time comparison of two short ascii codes.
+pub(crate) fn codes_match(actual: &str, typed: &str) -> bool {
+    use subtle::ConstantTimeEq as _;
+    actual.len() == typed.len() && bool::from(actual.as_bytes().ct_eq(typed.as_bytes()))
+}
+
+/// Wrong approval codes before a pairing slot ends.
+const APPROVE_TRIES: u8 = 3;
 
 /// Relay state shared by IPC and the worker.
 pub(crate) struct Service {
@@ -90,6 +103,8 @@ pub(crate) struct Service {
     /// Notices raised by hooks, queued for an immediate push even when the
     /// desktop dismisses the notice before the next poll.
     push_notices: Mutex<VecDeque<terminator_relay_proto::app::NoticeItem>>,
+    /// Per-device/per-op budgets for notice operations.
+    pub(crate) notice_limits: Mutex<limits::NoticeLimits>,
 }
 
 impl Service {
@@ -108,6 +123,7 @@ impl Service {
             next_stream: AtomicU32::new(u32::from_le_bytes(keys::random_bytes::<4>()) | 1),
             stream_owners: Mutex::new(HashMap::new()),
             push_notices: Mutex::new(VecDeque::new()),
+            notice_limits: Mutex::new(limits::NoticeLimits::default()),
         }
     }
 
@@ -174,18 +190,53 @@ impl Service {
                 };
                 pairing_url = Some(Secret::new(url.to_url()));
                 self.queue(Command::Pair { secret, expires_ms });
-                relock(&self.view).pairing = Pairing::Waiting {
+                let mut view = relock(&self.view);
+                view.pairing = Pairing::Waiting {
                     expires: expires_ms / 1000,
                 };
+                view.approve_sas = None;
+                view.approve_tries = 0;
             }
             Control::Approve { code } => {
-                let waiting = matches!(&relock(&self.view).pairing, Pairing::Confirm { sas, .. } if *sas == code);
-                ensure!(waiting, "No iPhone waits for approval with this code");
-                self.queue(Command::Approve { code });
+                let refused = {
+                    let mut view = relock(&self.view);
+                    if !matches!(view.pairing, Pairing::Confirm { .. }) {
+                        Some("No iPhone waits for approval")
+                    } else if view
+                        .approve_sas
+                        .as_deref()
+                        .is_none_or(|sas| !codes_match(sas, &code))
+                    {
+                        view.approve_tries = view.approve_tries.saturating_add(1);
+                        if view.approve_tries >= APPROVE_TRIES {
+                            view.approve_sas = None;
+                            view.approve_tries = 0;
+                            view.pairing = Pairing::Failed {
+                                reason: "Too many wrong approval codes".into(),
+                            };
+                            self.queue(Command::Cancel);
+                            Some("Too many wrong approval codes")
+                        } else {
+                            Some("The code does not match the iPhone")
+                        }
+                    } else {
+                        view.approve_tries = 0;
+                        None
+                    }
+                };
+                ensure!(refused.is_none(), "{}", refused.unwrap_or_default());
+                self.queue(Command::Approve {
+                    code: code.trim().to_owned(),
+                });
             }
             Control::Cancel => {
+                {
+                    let mut view = relock(&self.view);
+                    view.approve_sas = None;
+                    view.approve_tries = 0;
+                    view.pairing = Pairing::Idle;
+                }
                 self.queue(Command::Cancel);
-                relock(&self.view).pairing = Pairing::Idle;
             }
             Control::Revoke { id } => {
                 let removed = relock(&self.store).revoke(&id)?;

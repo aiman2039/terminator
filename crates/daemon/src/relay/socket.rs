@@ -25,8 +25,42 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The relay answers the text `ping` with `pong` without waking up.
 const PING_EVERY: Duration = Duration::from_secs(30);
 const MAX_BACKOFF: Duration = Duration::from_mins(1);
+/// A write that stays blocked this long ends the socket so the worker
+/// reconnects instead of holding an unbounded tungstenite write buffer.
+const WRITE_STALL_DEADLINE: Duration = Duration::from_secs(15);
+/// Backstop on tungstenite's write buffer.
+const MAX_WRITE_BUFFER: usize = 512 * 1024;
 
 type Socket = WebSocket<Stream>;
+
+/// Tracks how long writes have been blocked since the last successful flush.
+#[derive(Default)]
+struct WriteStall {
+    since: Option<Instant>,
+}
+
+impl WriteStall {
+    /// Check before each send/flush attempt.
+    fn check(&self, now: Instant) -> Result<()> {
+        if let Some(since) = self.since
+            && now.saturating_duration_since(since) >= WRITE_STALL_DEADLINE
+        {
+            return Err(anyhow!("Relay write stalled for too long"));
+        }
+        Ok(())
+    }
+
+    /// A send or flush hit WouldBlock/TimedOut.
+    fn blocked(&mut self, now: Instant) -> Result<()> {
+        self.since.get_or_insert(now);
+        self.check(now)
+    }
+
+    /// Only a full flush success clears the stall.
+    fn flushed(&mut self) {
+        self.since = None;
+    }
+}
 
 struct Link {
     socket: Socket,
@@ -34,6 +68,7 @@ struct Link {
     pinged: Instant,
     /// The read timeout now set.
     poll: Duration,
+    stall: WriteStall,
 }
 
 /// Runs until the daemon shuts down.
@@ -220,36 +255,44 @@ fn step(link: &mut Link, engine: &mut Engine, mut ctx: Ctx<'_>) -> Result<()> {
     engine.tick(&ctx);
     if link.pinged.elapsed() >= PING_EVERY {
         link.pinged = Instant::now();
-        send(&mut link.socket, Message::text("ping"))?;
+        send(link, Message::text("ping"))?;
     }
     for out in engine.take_outbox() {
         let message = match out {
             Out::Text(text) => Message::text(text),
             Out::Binary(bytes) => Message::binary(bytes),
         };
-        send(&mut link.socket, message)?;
+        send(link, message)?;
     }
     let poll = if engine.busy() { FAST_POLL } else { POLL };
     if link.poll != poll {
         link.socket.get_ref().tcp().set_read_timeout(Some(poll))?;
         link.poll = poll;
     }
-    flush(&mut link.socket)
+    flush(link)
 }
 
-/// A write that would block stays queued in tungstenite for the next flush.
-fn send(socket: &mut Socket, message: Message) -> Result<()> {
-    match socket.send(message) {
+/// A write that would block stays queued in tungstenite for the next flush,
+/// but only until the write-stall deadline.
+fn send(link: &mut Link, message: Message) -> Result<()> {
+    let now = Instant::now();
+    link.stall.check(now)?;
+    match link.socket.send(message) {
         Ok(()) => Ok(()),
-        Err(tungstenite::Error::Io(e)) if would_block(&e) => Ok(()),
+        Err(tungstenite::Error::Io(e)) if would_block(&e) => link.stall.blocked(Instant::now()),
         Err(error) => Err(anyhow!("Relay write failed: {error}")),
     }
 }
 
-fn flush(socket: &mut Socket) -> Result<()> {
-    match socket.flush() {
-        Ok(()) => Ok(()),
-        Err(tungstenite::Error::Io(e)) if would_block(&e) => Ok(()),
+fn flush(link: &mut Link) -> Result<()> {
+    let now = Instant::now();
+    link.stall.check(now)?;
+    match link.socket.flush() {
+        Ok(()) => {
+            link.stall.flushed();
+            Ok(())
+        }
+        Err(tungstenite::Error::Io(e)) if would_block(&e) => link.stall.blocked(Instant::now()),
         Err(error) => Err(anyhow!("Relay write failed: {error}")),
     }
 }
@@ -273,11 +316,21 @@ fn open(relay_url: &str, engine: &mut Engine) -> Result<Link> {
         .context("Relay URL has no host")?
         .to_owned();
     let port = parsed.port_or_known_default().unwrap_or(443);
-    let address = (host.as_str(), port)
+    let addresses: Vec<_> = (host.as_str(), port)
         .to_socket_addrs()
         .context("Cannot resolve the relay host")?
-        .next()
-        .context("Cannot resolve the relay host")?;
+        .collect();
+    let address = if plain {
+        addresses
+            .into_iter()
+            .next()
+            .context("Cannot resolve the relay host")?
+    } else {
+        addresses
+            .into_iter()
+            .find(|address| !terminator_core::remote_relay::blocked_resolved_ip(address.ip()))
+            .context("Relay host resolves only to a blocked address")?
+    };
     let tcp =
         TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).context("Cannot reach the relay")?;
     tcp.set_read_timeout(Some(CONNECT_TIMEOUT))?;
@@ -297,7 +350,8 @@ fn open(relay_url: &str, engine: &mut Engine) -> Result<Link> {
     };
     let limits = WebSocketConfig::default()
         .max_message_size(Some(MAX_FRAME))
-        .max_frame_size(Some(MAX_FRAME));
+        .max_frame_size(Some(MAX_FRAME))
+        .max_write_buffer_size(MAX_WRITE_BUFFER);
     let (socket, _) = tungstenite::client::client_with_config(url.as_str(), stream, Some(limits))
         .map_err(|error| match error {
         tungstenite::HandshakeError::Failure(error) => anyhow!("Relay handshake failed: {error}"),
@@ -309,5 +363,25 @@ fn open(relay_url: &str, engine: &mut Engine) -> Result<Link> {
         url: relay_url.to_owned(),
         pinged: Instant::now(),
         poll: POLL,
+        stall: WriteStall::default(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_blocked_write_is_allowed_until_the_stall_deadline_and_clears_on_flush() {
+        let start = Instant::now();
+        let mut stall = WriteStall::default();
+        stall.blocked(start).unwrap();
+        assert!(stall.check(start + Duration::from_secs(14)).is_ok());
+        assert!(stall.blocked(start + Duration::from_secs(15)).is_err());
+        stall.flushed();
+        assert!(stall.check(start + Duration::from_secs(20)).is_ok());
+        // A successful send (no flush success) does not clear the deadline.
+        stall.blocked(start + Duration::from_secs(21)).unwrap();
+        assert!(stall.check(start + Duration::from_secs(37)).is_err());
+    }
 }

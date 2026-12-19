@@ -97,6 +97,25 @@ enum OpenAuthMessage {
     }
 }
 
+/// The message an Allow or Deny signs:
+/// `ctx("permission", room_id, h || notice 0 || event_seq u64 BE || allow)`.
+enum PermissionAuthMessage {
+    static func bytes(
+        roomId: String,
+        handshakeHash: Data,
+        notice: String,
+        eventSeq: UInt64,
+        allow: Bool
+    ) -> Data {
+        var payload = handshakeHash
+        payload.append(Data(notice.utf8))
+        payload.append(0)
+        payload.append(eventSeq.bigEndianBytes)
+        payload.append(allow ? 1 : 0)
+        return RelayContext.bytes("permission", roomId: roomId, payload)
+    }
+}
+
 /// Open counters of one Noise session: each open uses a larger number.
 struct OpenCounter: Equatable {
     private(set) var last: UInt64 = 0

@@ -89,3 +89,26 @@ struct RelayContextTests {
         #expect(RelayContext.shortId(publicKey: Data(repeating: 3, count: 33)).count == 22)
     }
 }
+
+struct PairingLinkHardeningTests {
+    @Test func refusesLocalAndLinkLocalRelayHosts() {
+        for host in ["localhost", "localhost.", "app.localhost", "127.0.0.1", "127.9.9.9", "0.0.0.0", "169.254.1.1", "::1", "::", "fe80::1", "::ffff:127.0.0.1", "::ffff:7f00:1"] {
+            #expect(PairingLink.blockedHost(host), "\(host)")
+        }
+        for host in ["relay.example.com", "notlocalhost.example", "8.8.8.8", "2001:4860:4860::8888"] {
+            #expect(!PairingLink.blockedHost(host), "\(host)")
+        }
+    }
+
+    @Test func refusesBadRelayUrlShapes() throws {
+        let bad = [
+            "terminator://pair?r=wss%3A%2F%2Fuser%40relay.example.com&room=\(room)&s=\(secret)&fp=\(fp)",
+            "terminator://pair?r=wss%3A%2F%2Frelay.example.com%2Fa%2F..%2Fb&room=\(room)&s=\(secret)&fp=\(fp)",
+            "terminator://pair?r=wss%3A%2F%2Frelay.example.com%3Fx%3D1&room=\(room)&s=\(secret)&fp=\(fp)",
+            "terminator://pair?r=wss%3A%2F%2Frelay.example.com%3A0&room=\(room)&s=\(secret)&fp=\(fp)",
+        ]
+        for text in bad {
+            #expect(throws: PairingLink.Failure.invalid("r")) { try PairingLink(parsing: text) }
+        }
+    }
+}

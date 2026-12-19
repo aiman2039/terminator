@@ -11,6 +11,9 @@ struct PairView: View {
     @State private var pastedExpanded = false
     @State private var deviceName = "iPhone"
     @State private var linkError: String?
+    /// An external or pasted link waits here until the user checks the
+    /// relay host, room and fingerprint and taps Pair explicitly.
+    @State private var pendingLink: PairingLink?
 
     var body: some View {
         NavigationStack {
@@ -18,6 +21,8 @@ struct PairView: View {
                 VStack(alignment: .leading, spacing: Theme.Spacing.large) {
                     if let progress = client.pairingProgress {
                         progressSection(progress)
+                    } else if let link = pendingLink {
+                        pendingSection(link)
                     } else {
                         startSections
                     }
@@ -37,7 +42,43 @@ struct PairView: View {
     private func takeOpenedLink() {
         guard let link = client.openedLink else { return }
         client.openedLink = nil
-        client.startPairing(link, deviceName: deviceName)
+        pendingLink = link
+    }
+
+    private func pendingSection(_ link: PairingLink) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("Check this computer", systemImage: "link.badge.plus")
+                        .font(.headline)
+                        .foregroundStyle(Theme.textPrimary)
+                    Text("A pairing link can pair this iPhone with the computer shown below. Check every value before you continue.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                    DetailRow(label: "Relay", value: link.relayURL.host() ?? link.relayURL.absoluteString)
+                    DetailRow(label: "Room", value: link.roomId)
+                    DetailRow(label: "Fingerprint", value: Self.fingerprintText(link.daemonFingerprint))
+                }
+            }
+            Button {
+                let link = link
+                pendingLink = nil
+                client.startPairing(link, deviceName: deviceName)
+            } label: {
+                Label("Pair with this computer", systemImage: "checkmark.shield")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(PrimaryButtonStyle(fullWidth: true))
+            .accessibilityHint("Starts pairing after Face ID with the shown relay, room and fingerprint.")
+            Button("Cancel") {
+                pendingLink = nil
+            }
+            .buttonStyle(SecondaryButtonStyle(fullWidth: true))
+        }
+    }
+
+    static func fingerprintText(_ data: Data) -> String {
+        data.prefix(16).map { String(format: "%02X", $0) }.joined(separator: ":")
     }
 
     private var startSections: some View {
@@ -241,7 +282,7 @@ struct PairView: View {
         do {
             let link = try PairingLink(parsing: text)
             linkError = nil
-            client.startPairing(link, deviceName: deviceName)
+            pendingLink = link
         } catch {
             linkError = "This is not a Terminator pairing link."
             Announce.say(linkError ?? "")

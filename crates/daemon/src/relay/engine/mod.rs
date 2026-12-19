@@ -6,6 +6,7 @@
 //! operations: only an explicit Approve adds its device.
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use terminator_core::remote_relay::Connection;
 use terminator_relay_proto::app::{
     DaemonEvent, DaemonMessage, NoticeItem, PhoneOp, PhoneRequest, Response, error_code,
@@ -27,6 +28,11 @@ use crate::server::relock;
 
 /// Notices are read at most this often.
 const NOTICES_EVERY_MS: u64 = 1_000;
+/// Relay control-frame budget is 60 per 10 s. Push frames stop at 45 so
+/// device-list, pairing and close frames always have headroom.
+const CONTROL_WINDOW: Duration = Duration::from_secs(10);
+const PUSH_CONTROL_LIMIT: usize = 45;
+const TOTAL_CONTROL_LIMIT: usize = 60;
 
 /// One frame for the relay socket.
 #[derive(Debug, PartialEq, Eq)]
@@ -72,6 +78,8 @@ struct PairingRun {
     peer: Option<[u8; 16]>,
     /// Key, name and code of the phone that proved the secret.
     phone: Option<(Vec<u8>, String, String)>,
+    /// Wrong approval codes tried for this slot.
+    tries: u8,
 }
 
 pub(super) struct Engine {
@@ -84,6 +92,10 @@ pub(super) struct Engine {
     notices: Option<Vec<NoticeItem>>,
     notices_at: u64,
     pushed_notices: VecDeque<String>,
+    /// Pushes waiting for control-frame budget, one latest notice per device.
+    pending_pushes: VecDeque<(String, NoticeItem)>,
+    /// Times of control frames sent while ready (for the relay budget).
+    control_times: VecDeque<Instant>,
     outbox: Vec<Out>,
     busy: bool,
 }
@@ -99,6 +111,8 @@ impl Engine {
             notices: None,
             notices_at: 0,
             pushed_notices: VecDeque::new(),
+            pending_pushes: VecDeque::new(),
+            control_times: VecDeque::new(),
             outbox: Vec::new(),
             busy: false,
         }
@@ -120,10 +134,47 @@ impl Engine {
         &self.identity.room_id
     }
 
-    fn send_control(&mut self, frame: terminator_relay_proto::Result<ControlFrame>) {
-        if let Ok(text) = frame.and_then(|f| f.to_json()) {
-            self.outbox.push(Out::Text(text));
+    fn prune_controls(&mut self, now: Instant) {
+        while self
+            .control_times
+            .front()
+            .is_some_and(|at| now.saturating_duration_since(*at) >= CONTROL_WINDOW)
+        {
+            self.control_times.pop_front();
         }
+    }
+
+    fn can_send_push(&mut self) -> bool {
+        self.prune_controls(Instant::now());
+        self.control_times.len() < PUSH_CONTROL_LIMIT
+    }
+
+    /// Sends one daemon control frame. Critical frames (device list, pairing
+    /// slot, close) use the reserved headroom and are not dropped for push
+    /// traffic. Returns false when the visible budget refused the frame.
+    fn send_control(
+        &mut self,
+        frame: terminator_relay_proto::Result<ControlFrame>,
+        critical: bool,
+    ) -> bool {
+        let now = Instant::now();
+        self.prune_controls(now);
+        let limit = if critical {
+            TOTAL_CONTROL_LIMIT
+        } else {
+            PUSH_CONTROL_LIMIT
+        };
+        if self.ready && self.control_times.len() >= limit {
+            return false;
+        }
+        if let Ok(text) = frame.and_then(|f| f.to_json()) {
+            if self.ready {
+                self.control_times.push_back(now);
+            }
+            self.outbox.push(Out::Text(text));
+            return true;
+        }
+        false
     }
 
     fn send_data(&mut self, peer: [u8; 16], body: Vec<u8>) {
@@ -151,6 +202,8 @@ impl Engine {
         self.ready = false;
         self.sent_version = None;
         self.outbox.clear();
+        self.pending_pushes.clear();
+        self.control_times.clear();
         if let Some(run) = &mut self.pairing {
             run.peer = None;
             if run.phone.take().is_some() {
@@ -167,13 +220,13 @@ impl Engine {
         match frame {
             ControlFrame::Challenge { nonce } => {
                 let hello = signed_hello(&self.identity.signer, self.room(), &nonce, true);
-                self.send_control(hello);
+                self.send_control(hello, true);
             }
             ControlFrame::Ok { .. } => {
                 self.ready = true;
                 ctx.service.set_connection(Connection::Connected, None);
                 self.sync_devices(ctx);
-                self.send_slot(ctx.now_ms);
+                self.send_slot(ctx);
             }
             ControlFrame::Error { code } => {
                 let error = format!("The relay refused: {code:?}");
@@ -216,11 +269,12 @@ impl Engine {
         let pairing_peer = self.pairing.as_ref().and_then(|run| run.peer);
         if pairing_peer == Some(peer) {
             self.fail_pairing(ctx.service, "The iPhone went offline");
-            self.close_slot();
+            self.close_slot(ctx.service);
         }
     }
 
     fn on_data(&mut self, peer: [u8; 16], body: &[u8], ctx: &Ctx<'_>) {
+        ctx.service.refresh_store();
         let msg = Msg { peer, body };
         match self.peers.remove(&peer) {
             None => self.start_handshake(msg, ctx),
@@ -230,9 +284,15 @@ impl Engine {
             }
             Some(Peer::Session(transport, device)) => {
                 let mut session = (transport, device);
-                self.on_request(msg, &mut session, ctx);
-                let (transport, device) = session;
-                self.peers.insert(peer, Peer::Session(transport, device));
+                let keep = self.on_request(msg, &mut session, ctx);
+                if keep {
+                    let (transport, device) = session;
+                    self.peers.insert(peer, Peer::Session(transport, device));
+                } else {
+                    // A revoked device's peer is dropped and never reinserted.
+                    super::gateway::peer_gone(ctx.host.shared(), peer, super::now_ms());
+                    self.publish_online(ctx.service);
+                }
             }
             // No operations before Approve.
             Some(pending @ Peer::Pending(_)) => {
@@ -243,10 +303,10 @@ impl Engine {
 
     fn start_handshake(&mut self, msg: Msg<'_>, ctx: &Ctx<'_>) {
         let known = relock(&ctx.service.store).find(&b64(&msg.peer)).is_some();
+        let pairing = !known && self.pairing.as_ref().is_some_and(|run| run.peer.is_none());
         let role = if known {
             Role::Device
-        } else if let Some(run) = self.pairing.as_mut().filter(|run| run.peer.is_none()) {
-            run.peer = Some(msg.peer);
+        } else if pairing {
             Role::Pairing
         } else {
             return;
@@ -254,8 +314,20 @@ impl Engine {
         let Ok((handshake, msg2)) =
             DaemonHandshake::respond(self.room(), msg.body, &self.identity.signer)
         else {
+            // A failed pairing handshake leaves the slot open for another phone.
+            if role == Role::Pairing
+                && let Some(run) = &mut self.pairing
+                && run.peer == Some(msg.peer)
+            {
+                run.peer = None;
+            }
             return;
         };
+        if role == Role::Pairing
+            && let Some(run) = &mut self.pairing
+        {
+            run.peer = Some(msg.peer);
+        }
         self.send_data(msg.peer, msg2);
         self.peers
             .insert(msg.peer, Peer::Handshake(handshake, role));
@@ -264,6 +336,7 @@ impl Engine {
     /// A paired device: its key must be in the stored list and its id must
     /// be the peer id the relay set.
     fn device_bind(&mut self, msg: Msg<'_>, handshake: DaemonHandshake, ctx: &Ctx<'_>) {
+        ctx.service.refresh_store();
         let list = relock(&ctx.service.store).list();
         let Ok((mut transport, bind)) = handshake.read_device_bind(msg.body, Expect::Paired(&list))
         else {
@@ -272,7 +345,23 @@ impl Engine {
         if bind.device_id != b64(&msg.peer) {
             return;
         }
-        let items = ops::with_sessions(ctx.host.notices(ctx.include_text), ctx.terminal);
+        let stored_name = relock(&ctx.service.store)
+            .find(&bind.device_id)
+            .map(|d| d.name.clone())
+            .unwrap_or_default();
+        let h = transport.handshake_hash().to_vec();
+        let caller = ops::Caller {
+            peer: msg.peer,
+            device: &bind.device_id,
+            name: &stored_name,
+            h: &h,
+            room: &self.identity.room_id,
+        };
+        let items = ops::with_sessions(
+            ctx.host
+                .notices(ctx.include_text, ctx.terminal, Some(&caller)),
+            ctx.terminal,
+        );
         let event = DaemonMessage::Event(DaemonEvent::Notices {
             items,
             capabilities: ops::capabilities(ctx.terminal),
@@ -283,32 +372,95 @@ impl Engine {
         self.publish_online(ctx.service);
     }
 
-    fn on_request(&mut self, msg: Msg<'_>, session: &mut (Transport, String), ctx: &Ctx<'_>) {
+    /// Handles one request from an established paired session. Returns false
+    /// when the device is no longer in the store and its session must drop.
+    fn on_request(
+        &mut self,
+        msg: Msg<'_>,
+        session: &mut (Transport, String),
+        ctx: &Ctx<'_>,
+    ) -> bool {
         let (transport, device) = session;
+        ctx.service.refresh_store();
+        let Some(stored) = relock(&ctx.service.store).find(device).cloned() else {
+            return false;
+        };
         let Ok(plain) = transport.decrypt(msg.body) else {
-            return;
+            return true;
         };
+        let request_bytes = plain.len();
         let Some(plain) = self.terminal_message(msg.peer, (transport, device), (plain, ctx)) else {
-            return;
+            return true;
         };
-        let response = match PhoneRequest::decode(&plain) {
-            Err(_) => Response::error(request_id(&plain), error_code::INVALID),
+        match PhoneRequest::decode(&plain) {
+            Err(_) => {
+                let response = Response::error(request_id(&plain), error_code::INVALID);
+                self.send_message(msg.peer, transport, &DaemonMessage::Response(response));
+            }
             Ok(PhoneRequest {
                 id,
                 op: PhoneOp::Apns { token },
-            }) => match relock(&ctx.service.store).set_apns(device, &token) {
-                Ok(()) => Response::ok(id),
-                Err(_) => Response::error(id, error_code::NOT_FOUND),
-            },
-            Ok(PhoneRequest { id, op }) => {
-                let name = relock(&ctx.service.store)
-                    .find(device)
-                    .map(|d| d.name.clone())
-                    .unwrap_or_default();
-                ops::answer(ctx.host, (id, op), (ctx.include_text, ctx.terminal), &name)
+            }) => {
+                let response = match relock(&ctx.service.store).set_apns(device, &token) {
+                    Ok(()) => Response::ok(id),
+                    Err(_) => Response::error(id, error_code::NOT_FOUND),
+                };
+                self.send_message(msg.peer, transport, &DaemonMessage::Response(response));
             }
-        };
-        self.send_message(msg.peer, transport, &DaemonMessage::Response(response));
+            Ok(PhoneRequest { id, op }) => {
+                let name = stored.name;
+                let h = transport.handshake_hash().to_vec();
+                let caller = ops::Caller {
+                    peer: msg.peer,
+                    device,
+                    name: &name,
+                    h: &h,
+                    room: &self.identity.room_id,
+                };
+                let notice_op = super::limits::NoticeOp::of(&op);
+                let lease = notice_op.and_then(|kind| {
+                    relock(&ctx.service.notice_limits).reserve(
+                        device,
+                        kind,
+                        ctx.now_ms,
+                        request_bytes,
+                    )
+                });
+                let response = if notice_op.is_some() && lease.is_none() {
+                    Response::error(id, error_code::LIMIT)
+                } else {
+                    ops::answer(
+                        ctx.host,
+                        (id, op.clone()),
+                        (ctx.include_text, ctx.terminal),
+                        &caller,
+                    )
+                };
+                let bytes = DaemonMessage::Response(response.clone())
+                    .encode()
+                    .map_or(0, |b| b.len());
+                if let (Some(kind), Some(lease)) = (notice_op, lease) {
+                    relock(&ctx.service.notice_limits).finish(lease, bytes);
+                    let notice = notice_id(&op);
+                    let detail = format!(
+                        "{bytes} bytes{}",
+                        if response.ok {
+                            String::new()
+                        } else {
+                            format!(" {}", response.error.as_deref().unwrap_or("error"))
+                        }
+                    );
+                    relock(&ctx.service.audit).record(super::audit::entry(
+                        device,
+                        kind.name(),
+                        notice,
+                        &detail,
+                    ));
+                }
+                self.send_message(msg.peer, transport, &DaemonMessage::Response(response));
+            }
+        }
+        true
     }
 
     /// Sends a changed device list and ends sessions of removed devices.
@@ -330,7 +482,7 @@ impl Engine {
             return;
         }
         let frame = devices_frame(&self.identity.signer, self.room(), &list);
-        self.send_control(frame);
+        self.send_control(frame, true);
         self.sent_version = Some(list.version);
         self.peers.retain(|_, peer| match peer {
             Peer::Session(_, id) => list.devices.iter().any(|d| d.id == *id),
@@ -362,13 +514,14 @@ impl Engine {
             .is_some_and(|run| ctx.now_ms >= run.expires_ms)
         {
             self.fail_pairing(ctx.service, "Pairing timed out");
-            self.close_slot();
+            self.close_slot(ctx.service);
         }
         self.sync_devices(ctx);
         if self.ready && ctx.now_ms >= self.notices_at.saturating_add(NOTICES_EVERY_MS) {
             self.notices_at = ctx.now_ms;
             self.check_notices(ctx);
         }
+        self.drain_pushes(ctx);
         self.tick_terminal(ctx);
     }
 
@@ -385,4 +538,18 @@ fn request_id(plain: &[u8]) -> u64 {
         .ok()
         .and_then(|v| v.get("id").and_then(serde_json::Value::as_u64))
         .unwrap_or(0)
+}
+
+/// The notice id of a notice operation, for the audit line only.
+fn notice_id(op: &PhoneOp) -> &str {
+    match op {
+        PhoneOp::Peek { notice }
+        | PhoneOp::Reply { notice, .. }
+        | PhoneOp::Dismiss { notice }
+        | PhoneOp::Snooze { notice, .. }
+        | PhoneOp::Allow { notice, .. }
+        | PhoneOp::Deny { notice, .. } => notice,
+        PhoneOp::List | PhoneOp::Ping => "",
+        _ => "",
+    }
 }

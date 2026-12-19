@@ -77,6 +77,11 @@ final class HostsModel: ObservableObject {
         hosts.forEach { $0.disconnect() }
     }
 
+    /// Invalidates cached Face ID approvals when the app becomes inactive.
+    func lockAllUnlocks() {
+        hosts.forEach { $0.lockUnlock() }
+    }
+
     func refreshAll() async {
         for host in hosts { await host.refresh() }
     }
@@ -206,10 +211,14 @@ final class HostsModel: ObservableObject {
     private func pair(_ link: PairingLink, deviceName: String) async {
         let name = deviceName.isEmpty ? "iPhone" : deviceName
         var channel: SecureChannel?
+        let unlock = DeviceUnlock()
+        defer {
+            unlock.lock()
+            channel?.close()
+        }
         do {
-            // One Secure Enclave key per computer.
+            // One Secure Enclave key per computer, made only after an explicit tap.
             let created = try DeviceKey.create()
-            let unlock = DeviceUnlock()
             let key = try await unlock.key(blob: created.blob, reason: "Pair with your computer")
             let opened = SecureChannel(
                 socketURL: link.socketURL,
@@ -233,18 +242,16 @@ final class HostsModel: ObservableObject {
             host(saved.roomId)?.forget()
             try store.save(saved, pushKey: pushKey)
             opened.close()
-            unlock.lock()
+            channel = nil
             add(saved)
             selected = saved.roomId
             pairingProgress = nil
             host(saved.roomId)?.connect()
         } catch is CancellationError {
-            channel?.close()
+            pairingProgress = nil
         } catch RelayEngineError.wrongDaemon {
-            channel?.close()
             pairingProgress = .failed("The computer's key does not match the QR code. This can be an attack. Nothing was paired.")
         } catch {
-            channel?.close()
             pairingProgress = .failed(RemoteError.describe(error))
         }
     }

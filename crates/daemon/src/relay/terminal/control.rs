@@ -11,7 +11,7 @@ use terminator_relay_proto::term::{Mode, error_code as term_code};
 
 use super::stream::Body;
 use super::{Caller, Env, Hub, allowed, host};
-use crate::server::{Runtime, Shared, relock};
+use crate::server::{Runtime, Shared};
 use terminator_core::remote_relay::Scope;
 
 /// Typed-key frames per stream per second.
@@ -20,9 +20,10 @@ const SECOND_MS: u64 = 1000;
 /// Writes waiting per session; more are dropped.
 const QUEUE: usize = 256;
 
-/// One write: its byte runs in order, and the agent state it needs.
+/// One write: its bytes (already combined into one operation), and the
+/// agent state it needs.
 pub(super) struct Job {
-    pub parts: Vec<Vec<u8>>,
+    pub bytes: Vec<u8>,
     /// `Some((session, state))`: written only while the newest hook state
     /// of `session` is still `state` (a chat send bound to what it saw).
     pub expect: Option<(String, AgentState)>,
@@ -57,23 +58,21 @@ impl Writer {
     }
 }
 
-/// Writes one job; `false` ends the thread (session gone).
+/// Writes one job; `false` ends the thread (session gone). The state check,
+/// input reservation and PTY write share one `terminal_operations` section
+/// (inside `forward_remote_input`) so a hook event cannot change the state
+/// between the check and the write.
 fn write(shared: &Weak<Shared>, runtime: &Weak<Mutex<Runtime>>, job: Job) -> bool {
     let (Some(shared), Some(runtime)) = (shared.upgrade(), runtime.upgrade()) else {
         return false;
     };
-    if let Some((session, expect)) = &job.expect {
-        let now = host::agent_state(&relock(&shared.state), session);
-        if now != Some(*expect) {
-            return true;
-        }
-    }
-    for part in &job.parts {
-        if shared.forward_input(&runtime, part).is_err() {
-            return false;
-        }
-    }
-    true
+    let expect = job
+        .expect
+        .as_ref()
+        .map(|(session, state)| (session.as_str(), *state));
+    shared
+        .forward_remote_input(&runtime, &job.bytes, expect)
+        .is_ok()
 }
 
 impl Hub {
@@ -154,7 +153,7 @@ impl Hub {
         term.last_key = Some(std::time::Instant::now());
         let session = stream.session.clone();
         let job = Job {
-            parts: vec![input.bytes],
+            bytes: input.bytes,
             expect: None,
         };
         if !self.writer(env, &session).is_some_and(|w| w.send(job)) {

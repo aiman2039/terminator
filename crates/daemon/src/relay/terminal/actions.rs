@@ -1,5 +1,6 @@
 //! Full control requests: paste, resize, a new terminal and a chat send.
 //! Nothing here presses Enter, except a chat send with `submit`.
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use terminator_core::{AgentState, Request};
 use terminator_relay_proto::app::{DaemonEvent, error_code};
@@ -13,9 +14,29 @@ use crate::server::relock;
 /// Pasted and chat bytes per device per minute.
 const PASTE_BYTES_PER_MINUTE: usize = 256 * 1024;
 const MINUTE_MS: u64 = 60_000;
+/// New terminals per device and per daemon per minute, active helpers, and
+/// results waiting for the next tick.
+const CREATES_PER_DEVICE: usize = 5;
+const CREATES_PER_DAEMON: usize = 10;
+const MAX_ACTIVE_CREATES: usize = 4;
+const MAX_DONE_CREATED: usize = 64;
 
 /// A `term_create` answer from its helper thread: peer, request id, result.
-pub(super) type Created = Arc<Mutex<Vec<([u8; 16], u64, Result<String, String>)>>>;
+pub(super) type CreatedResult = ([u8; 16], u64, Result<String, String>);
+
+#[derive(Default)]
+pub(super) struct Created {
+    pub(super) done: Mutex<Vec<CreatedResult>>,
+    pub(super) active: AtomicUsize,
+}
+
+struct ActiveGuard(Arc<Created>);
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        self.0.active.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 /// Terminal paste bytes: line breaks become CR like a desktop paste, and
 /// the markers wrap it when the program enabled bracketed paste. Trailing
@@ -101,7 +122,7 @@ impl Hub {
         let bytes = paste_bytes(text, bracketed);
         self.paste_budget(env, caller.device, bytes.len())?;
         let job = Job {
-            parts: vec![bytes],
+            bytes,
             expect: None,
         };
         self.queue(env, &session, job)?;
@@ -223,14 +244,46 @@ impl Hub {
         }
     }
 
+    fn prune_windows(times: &mut std::collections::VecDeque<u64>, now_ms: u64) {
+        while times
+            .front()
+            .is_some_and(|at| now_ms.saturating_sub(*at) >= MINUTE_MS)
+        {
+            times.pop_front();
+        }
+    }
+
+    fn create_budget(&mut self, env: &Env<'_>, device: &str) -> Result<(), &'static str> {
+        let now = env.now_ms;
+        Self::prune_windows(&mut self.creates_total, now);
+        for times in self.creates.values_mut() {
+            Self::prune_windows(times, now);
+        }
+        if self.creates_total.len() >= CREATES_PER_DAEMON {
+            return Err(term_code::LIMIT);
+        }
+        let mine = self.creates.entry(device.to_owned()).or_default();
+        if mine.len() >= CREATES_PER_DEVICE {
+            return Err(term_code::LIMIT);
+        }
+        self.creates_total.push_back(now);
+        mine.push_back(now);
+        Ok(())
+    }
+
     /// A new local shell in `project`, made off the relay worker; the
-    /// answer comes as a `term_created` event.
+    /// answer comes as a `term_created` event. Limits are checked before
+    /// any helper thread is spawned.
     pub(super) fn create(
         &mut self,
         env: &Env<'_>,
         caller: Caller<'_>,
         (id, project): (u64, &str),
     ) -> Result<(), &'static str> {
+        self.create_budget(env, caller.device)?;
+        if self.created.active.load(Ordering::Acquire) >= MAX_ACTIVE_CREATES {
+            return Err(term_code::LIMIT);
+        }
         let local = relock(&env.shared.state)
             .projects
             .iter()
@@ -240,6 +293,8 @@ impl Hub {
         }
         let shared = Arc::clone(env.shared);
         let created = Arc::clone(&self.created);
+        let active = Arc::clone(&self.created);
+        active.active.fetch_add(1, Ordering::AcqRel);
         let (peer, project) = (caller.peer, project.to_owned());
         let request = Request::Create {
             project: project.clone(),
@@ -249,24 +304,40 @@ impl Hub {
             column: None,
             editor: false,
         };
-        std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("relay-create".into())
             .spawn(move || {
+                let _guard = ActiveGuard(Arc::clone(&created));
                 let result = match shared.handle(request) {
                     Ok(terminator_core::Response::Created(session)) => Ok(session.id),
                     Ok(_) => Err("unexpected answer".to_owned()),
                     Err(error) => Err(error.to_string()),
                 };
-                relock(&created).push((peer, id, result));
-            })
-            .map_err(|_| term_code::LIMIT)?;
+                let mut done = relock(&created.done);
+                if done.len() < MAX_DONE_CREATED {
+                    done.push((peer, id, result));
+                }
+            });
+        if spawned.is_err() {
+            active.active.fetch_sub(1, Ordering::AcqRel);
+            return Err(term_code::LIMIT);
+        }
         self.audit(env, caller.device, ("term_create", "", &project));
         Ok(())
     }
 
+    /// Drops finished `term_create` answers for a disconnected peer.
+    pub(super) fn prune_created(&self, peer: [u8; 16]) {
+        relock(&self.created.done).retain(|(target, _, _)| *target != peer);
+    }
+
+    pub(super) fn prune_created_all(&self) {
+        relock(&self.created.done).clear();
+    }
+
     /// Sends finished `term_create` answers.
     pub(super) fn tick_created(&mut self) {
-        let done = std::mem::take(&mut *relock(&self.created));
+        let done = std::mem::take(&mut *relock(&self.created.done));
         for (peer, request, result) in done {
             let (session, error) = match result {
                 Ok(session) => (Some(session), None),
@@ -279,6 +350,16 @@ impl Hub {
             };
             self.event(peer, event);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn created_pending(&self) -> usize {
+        relock(&self.created.done).len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn created_active(&self) -> usize {
+        self.created.active.load(Ordering::Acquire)
     }
 
     /// Types `text` into the chat's agent while its state is still
@@ -304,14 +385,13 @@ impl Hub {
         }
         let runtime = host::live_runtime(env.shared, &session).ok_or(error_code::STALE)?;
         let bracketed = relock(&runtime).parser.screen().bracketed_paste();
-        let bytes = chat_bytes(text, bracketed);
-        self.paste_budget(env, caller.device, bytes.len())?;
-        let mut parts = vec![bytes];
+        let mut bytes = chat_bytes(text, bracketed);
         if submit {
-            parts.push(b"\r".to_vec());
+            bytes.extend_from_slice(b"\r");
         }
+        self.paste_budget(env, caller.device, bytes.len())?;
         let job = Job {
-            parts,
+            bytes,
             expect: Some((session.clone(), state)),
         };
         self.queue(env, &session, job)?;

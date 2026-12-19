@@ -5,20 +5,67 @@ use terminator_core::Request;
 use terminator_relay_proto::app::{NoticeItem, PhoneOp, Response as PhoneResponse, error_code};
 
 use super::{Target, base_call, call_target, live_targets, local_target, target_from_paths};
+use crate::relay::ops::Caller as OpsCaller;
 use crate::remote_reply::api::Refusal;
 use crate::server::Shared;
 
 const NOTICE_CAP: usize = 50;
 
-pub(crate) fn all_notices(shared: &Arc<Shared>, include_text: bool) -> Vec<NoticeItem> {
+/// The caller context forwarded across generations.
+#[derive(Clone, Copy)]
+pub(crate) struct NoticeCaller<'a> {
+    pub peer: [u8; 16],
+    pub device: &'a str,
+    pub h: &'a [u8],
+    pub room: &'a str,
+    pub name: &'a str,
+}
+
+impl<'a> From<&'a OpsCaller<'a>> for NoticeCaller<'a> {
+    fn from(caller: &'a OpsCaller<'a>) -> Self {
+        Self {
+            peer: caller.peer,
+            device: caller.device,
+            h: caller.h,
+            room: caller.room,
+            name: caller.name,
+        }
+    }
+}
+
+pub(crate) fn all_notices(
+    shared: &Arc<Shared>,
+    include_text: bool,
+    terminal: bool,
+    caller: Option<&OpsCaller<'_>>,
+) -> Vec<NoticeItem> {
     let mut items = Vec::new();
+    let room = shared
+        .remote_relay
+        .identity()
+        .map(|identity| identity.room_id.clone())
+        .unwrap_or_default();
+    let now = crate::relay::now_ms();
     for target in live_targets(shared) {
         let mut call = base_call(terminator_core::remote_relay::GatewayOp::Phone {
             id: 0,
             op: PhoneOp::List,
         });
         call.include_text = include_text;
-        call.terminal = true;
+        call.terminal = terminal;
+        call.room.clone_from(&room);
+        call.now_ms = now;
+        if let Some(caller) = caller {
+            call.caller = terminator_core::remote_relay::GatewayCaller {
+                peer: caller.peer,
+                device: caller.device.to_owned(),
+                h: caller.h.to_vec(),
+                name: caller.name.to_owned(),
+            };
+            if !caller.room.is_empty() {
+                caller.room.clone_into(&mut call.room);
+            }
+        }
         let Ok(reply) = call_target(shared, &target, call) else {
             continue;
         };
@@ -56,7 +103,7 @@ pub(crate) fn notice_op(
     shared: &Arc<Shared>,
     notice: &str,
     op: PhoneOp,
-    name: &str,
+    caller: Option<NoticeCaller<'_>>,
 ) -> Result<PhoneResponse, Refusal> {
     // The owner index reads persisted state; a hook notice can be in its
     // owner's memory a moment before it reaches disk. Try every live owner
@@ -70,13 +117,31 @@ pub(crate) fn notice_op(
             targets.push(target);
         }
     }
+    let room = shared
+        .remote_relay
+        .identity()
+        .map(|identity| identity.room_id.clone())
+        .unwrap_or_default();
+    let now = crate::relay::now_ms();
     let mut not_found = None;
     for target in targets {
         let mut call = base_call(terminator_core::remote_relay::GatewayOp::Phone {
             id: 0,
             op: op.clone(),
         });
-        name.clone_into(&mut call.caller.name);
+        call.room.clone_from(&room);
+        call.now_ms = now;
+        if let Some(caller) = &caller {
+            call.caller = terminator_core::remote_relay::GatewayCaller {
+                peer: caller.peer,
+                device: caller.device.to_owned(),
+                h: caller.h.to_vec(),
+                name: caller.name.to_owned(),
+            };
+            if !caller.room.is_empty() {
+                caller.room.clone_into(&mut call.room);
+            }
+        }
         let Ok(reply) = call_target(shared, &target, call) else {
             continue;
         };

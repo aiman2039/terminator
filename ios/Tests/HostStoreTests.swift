@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import Testing
 @testable import TerminatorRemote
 
@@ -73,5 +74,55 @@ struct HostStoreTests {
         #expect(PushRouting.roomId(userInfo: ["r": "C"], known: ["A", "B"]) == nil)
         #expect(PushRouting.roomId(userInfo: [:], known: ["A"]) == "A", "an older relay sends no r")
         #expect(PushRouting.roomId(userInfo: [:], known: ["A", "B"]) == nil)
+    }
+}
+
+private final class RecordingLock: PushLock {
+    private let inner = ThreadPushLock()
+    private(set) var calls = 0
+
+    func withLock<T>(_ body: () throws -> T) throws -> T {
+        calls += 1
+        return try inner.withLock(body)
+    }
+}
+
+struct PushLockAndAccessibilityTests {
+    @Test func everyPushSecretMutationTakesTheCrossProcessLock() throws {
+        let memory = MemoryStore()
+        let lock = RecordingLock()
+        let store = PushSecretsStore(store: memory, lock: lock)
+        try store.save(PushSecrets(roomId: "r", deviceId: "d", pushKey: Data(repeating: 3, count: 32)))
+        _ = try store.update(roomId: "r") { $0.replay.accept(1) }
+        store.delete(roomId: "r")
+        store.migrateLegacy()
+        #expect(lock.calls >= 4)
+    }
+
+    @Test func pushUpdateIsAtomicAndRejectsReplay() throws {
+        let memory = MemoryStore()
+        let store = PushSecretsStore(store: memory)
+        let initial = PushSecrets(roomId: "r", deviceId: "d", pushKey: Data(repeating: 4, count: 32))
+        try store.save(initial)
+        let first = try store.update(roomId: "r") { secrets in
+            secrets.replay.accept(1)
+        }
+        #expect(first?.replay.highest == 1)
+        let replay = try store.update(roomId: "r") { secrets in
+            secrets.replay.accept(1)
+        }
+        #expect(replay == nil)
+        let next = try store.update(roomId: "r") { secrets in
+            secrets.replay.accept(2)
+        }
+        #expect(next?.replay.highest == 2)
+        #expect(store.load(roomId: "r")?.replay.highest == 2)
+    }
+
+    @Test func keychainAccessibilityClassesAreExplicit() {
+        let pairing = KeychainStore(service: "s", accessGroup: nil, accessibility: KeychainAccessibility.pairing)
+        let push = KeychainStore(service: "s", accessGroup: nil)
+        #expect((pairing.accessibility as String) == (kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String))
+        #expect((push.accessibility as String) == (kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String))
     }
 }

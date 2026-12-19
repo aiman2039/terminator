@@ -153,20 +153,38 @@ fn a_reply_is_typed_without_enter_and_a_stale_reply_types_nothing() {
         state: "waiting_permission".into(),
         text: "yes".into(),
     };
-    let answer = ops::answer(&host, (1, stale), (false, false), "iPhone");
+    let answer = ops::answer(
+        &host,
+        (1, stale),
+        (false, false),
+        &ops::Caller::named("iPhone"),
+    );
     assert_eq!(answer.error.as_deref(), Some(error_code::STALE));
     assert!(f.typed().is_empty());
     let unknown = PhoneOp::Peek {
         notice: "other".into(),
     };
-    let answer = ops::answer(&host, (2, unknown), (false, false), "iPhone");
+    let answer = ops::answer(
+        &host,
+        (2, unknown),
+        (false, false),
+        &ops::Caller::named("iPhone"),
+    );
     assert_eq!(answer.error.as_deref(), Some(error_code::NOT_FOUND));
     let reply = PhoneOp::Reply {
         notice: "n1".into(),
         state: "waiting_input".into(),
         text: "yes please".into(),
     };
-    assert!(ops::answer(&host, (3, reply), (false, false), "iPhone").ok);
+    assert!(
+        ops::answer(
+            &host,
+            (3, reply),
+            (false, false),
+            &ops::Caller::named("iPhone")
+        )
+        .ok
+    );
     assert_eq!(f.typed(), b"yes please");
 }
 
@@ -174,12 +192,22 @@ fn a_reply_is_typed_without_enter_and_a_stale_reply_types_nothing() {
 fn ping_is_ok_without_notices_and_capabilities_include_it() {
     let f = fixture();
     let host = SharedHost(Arc::clone(&f.shared));
-    let pong = ops::answer(&host, (1, PhoneOp::Ping), (false, false), "");
+    let pong = ops::answer(
+        &host,
+        (1, PhoneOp::Ping),
+        (false, false),
+        &ops::Caller::named(""),
+    );
     assert!(pong.ok);
     assert_eq!(pong.id, 1);
     assert!(pong.items.is_none());
     assert!(pong.capabilities.is_none());
-    let list = ops::answer(&host, (2, PhoneOp::List), (false, false), "");
+    let list = ops::answer(
+        &host,
+        (2, PhoneOp::List),
+        (false, false),
+        &ops::Caller::named(""),
+    );
     let caps = list.capabilities.unwrap();
     assert!(caps.iter().any(|c| c == "relay-ping-v1"));
 }
@@ -188,14 +216,24 @@ fn ping_is_ok_without_notices_and_capabilities_include_it() {
 fn notice_text_is_listed_only_with_the_opt_in() {
     let f = fixture();
     let host = SharedHost(Arc::clone(&f.shared));
-    let hidden = ops::answer(&host, (1, PhoneOp::List), (false, false), "")
-        .items
-        .unwrap();
+    let hidden = ops::answer(
+        &host,
+        (1, PhoneOp::List),
+        (false, false),
+        &ops::Caller::named(""),
+    )
+    .items
+    .unwrap();
     assert_eq!(hidden[0].state, "waiting_input");
     assert_eq!(hidden[0].text, None);
-    let shown = ops::answer(&host, (2, PhoneOp::List), (true, false), "")
-        .items
-        .unwrap();
+    let shown = ops::answer(
+        &host,
+        (2, PhoneOp::List),
+        (true, false),
+        &ops::Caller::named(""),
+    )
+    .items
+    .unwrap();
     assert_eq!(shown[0].text.as_deref(), Some("private question"));
 }
 
@@ -251,10 +289,11 @@ fn pairing_needs_the_qr_secret_and_the_same_code_before_approve() {
         Some(proof),
     )
     .unwrap();
-    let Pairing::Confirm { name, sas, .. } = f.pairing() else {
+    let Pairing::Confirm { name, .. } = f.pairing() else {
         panic!("no code shown: {:?}", f.pairing());
     };
-    assert_eq!((name.as_str(), &sas), ("Test iPhone", &phone.sas));
+    assert_eq!(name.as_str(), "Test iPhone");
+    let sas = phone.sas.clone();
     // A pairing session gets no operations before Approve.
     assert!(
         phone
@@ -511,4 +550,264 @@ fn a_paired_iphone_lists_replies_dismisses_gets_pushes_and_revoke_kicks_it() {
     );
     assert!(relay.devices.devices.is_empty());
     assert!(relay.connect_device(&key).is_none());
+}
+
+#[test]
+fn a_revoked_device_request_is_dropped_and_the_peer_is_not_reinserted() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let identity = f.shared.remote_relay.identity().unwrap();
+    let mut engine = Engine::new(Arc::clone(&identity));
+    let mut relay = FakeRelay::new(&identity.public_key);
+    let key = LocalSigner::generate();
+    let mut phone = paired_phone(&f, &host, (&mut engine, &mut relay), &key);
+    let device = keys::device_id(&key.public_key_bytes()).unwrap();
+    phone.messages(&mut relay);
+    // Remove the device from the shared store without running the device-list tick.
+    relock(&f.shared.remote_relay.store)
+        .revoke(&device)
+        .unwrap();
+    let c = ctx(&f, &host, 0);
+    let reply = PhoneOp::Reply {
+        notice: "n1".into(),
+        state: "waiting_input".into(),
+        text: "hidden".into(),
+    };
+    assert!(
+        phone
+            .ask(&mut relay, (&mut engine, &c), reply.clone())
+            .is_empty()
+    );
+    // The dropped session is not reinserted: an encrypted request is not a handshake.
+    assert!(phone.ask(&mut relay, (&mut engine, &c), reply).is_empty());
+    assert!(f.typed().is_empty());
+    let peek = PhoneOp::Peek {
+        notice: "n1".into(),
+    };
+    assert!(phone.ask(&mut relay, (&mut engine, &c), peek).is_empty());
+}
+
+#[test]
+fn a_failed_pairing_handshake_leaves_the_slot_free_for_a_valid_phone() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let identity = f.shared.remote_relay.identity().unwrap();
+    let mut engine = Engine::new(Arc::clone(&identity));
+    let mut relay = FakeRelay::new(&identity.public_key);
+    let c = ctx(&f, &host, 0);
+    relay.daemon_connects();
+    relay.pump(&mut engine, &c);
+    let url = f.control(Control::Pair).unwrap().pairing_url.unwrap();
+    let qr = PairingUrl::parse(url.expose()).unwrap();
+    engine.tick(&c);
+    relay.pump(&mut engine, &c);
+    assert!(relay.slot.is_open());
+
+    let conn = relay.connect_pairing(&qr.secret.token().unwrap()).unwrap();
+    // A malformed first frame from the pairing peer must not keep run.peer set.
+    relay.phone_sends(conn, vec![1, 2, 3]);
+    relay.pump(&mut engine, &c);
+
+    let key = LocalSigner::generate();
+    let (mut start, msg1) =
+        terminator_relay_proto::session::PhoneHandshake::start(relay.room()).unwrap();
+    relay.phone_sends(conn, msg1);
+    relay.pump(&mut engine, &c);
+    let msg2 = relay
+        .phone_takes(conn)
+        .pop()
+        .expect("the pairing slot is still open after a bad frame");
+    let fingerprint = keys::fingerprint(&identity.public_key);
+    start.read_message2(&msg2, &fingerprint).unwrap();
+    let proof = PairingProof {
+        secret: &qr.secret,
+        device_name: "iPhone",
+    };
+    let (_transport, msg3) = start.finish(&key, Some(proof)).unwrap();
+    relay.phone_sends(conn, msg3);
+    relay.pump(&mut engine, &c);
+    assert!(matches!(f.pairing(), Pairing::Confirm { .. }));
+}
+
+#[test]
+fn approve_codes_are_internal_and_end_after_three_wrong_tries() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let identity = f.shared.remote_relay.identity().unwrap();
+    let mut engine = Engine::new(Arc::clone(&identity));
+    let mut relay = FakeRelay::new(&identity.public_key);
+    let c = ctx(&f, &host, 0);
+    relay.daemon_connects();
+    relay.pump(&mut engine, &c);
+    let url = f.control(Control::Pair).unwrap().pairing_url.unwrap();
+    let qr = PairingUrl::parse(url.expose()).unwrap();
+    engine.tick(&c);
+    relay.pump(&mut engine, &c);
+    let conn = relay.connect_pairing(&qr.secret.token().unwrap()).unwrap();
+    let key = LocalSigner::generate();
+    let proof = PairingProof {
+        secret: &qr.secret,
+        device_name: "iPhone",
+    };
+    let phone = handshake(&mut relay, (&mut engine, &c), (conn, &key), Some(proof)).unwrap();
+    let confirm = f.pairing();
+    assert!(matches!(confirm, Pairing::Confirm { .. }));
+    let json = serde_json::to_value(&confirm).unwrap();
+    assert!(json.get("Confirm").and_then(|v| v.get("sas")).is_none());
+    let wrong = if phone.sas == "000000" {
+        "111111"
+    } else {
+        "000000"
+    };
+    // The hook/status has no code; only the phone knows the code.
+    assert_eq!(phone.sas.len(), 6);
+    for attempt in 0..3 {
+        assert!(f.control(Control::Approve { code: wrong.into() }).is_err());
+        engine.tick(&c);
+        relay.pump(&mut engine, &c);
+        if attempt < 2 {
+            assert!(matches!(f.pairing(), Pairing::Confirm { .. }));
+        }
+    }
+    assert!(matches!(f.pairing(), Pairing::Failed { .. }));
+    assert!(!relay.slot.is_open());
+    assert!(relay.devices.devices.is_empty());
+}
+
+#[test]
+fn old_unsigned_permission_answers_are_not_advertised_or_offered() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let caller = ops::Caller::named("");
+    let list = ops::answer(&host, (1, PhoneOp::List), (false, false), &caller);
+    let caps = list.capabilities.unwrap();
+    assert!(caps.iter().any(|c| c == "permission-reply-v2"));
+    assert!(!caps.iter().any(|c| c == "permission-reply-v1"));
+    let unsigned = br#"{"id":1,"op":"allow","notice":"n1","event_seq":1}"#;
+    assert!(terminator_relay_proto::app::PhoneRequest::decode(unsigned).is_err());
+}
+
+#[test]
+fn notice_operations_have_budgets_and_audit_only_counts() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let identity = f.shared.remote_relay.identity().unwrap();
+    let mut engine = Engine::new(Arc::clone(&identity));
+    let mut relay = FakeRelay::new(&identity.public_key);
+    let key = LocalSigner::generate();
+    let mut phone = paired_phone(&f, &host, (&mut engine, &mut relay), &key);
+    phone.messages(&mut relay);
+    let c = ctx(&f, &host, 0);
+    let response = |msgs: Vec<DaemonMessage>| {
+        msgs.into_iter().find_map(|m| match m {
+            DaemonMessage::Response(r) => Some(r),
+            DaemonMessage::Event(_) => None,
+        })
+    };
+    let reply = PhoneOp::Reply {
+        notice: "n1".into(),
+        state: "waiting_input".into(),
+        text: "secret-reply-text".into(),
+    };
+    let answer = response(phone.ask(&mut relay, (&mut engine, &c), reply)).unwrap();
+    assert!(answer.ok, "{answer:?}");
+    let peek = PhoneOp::Peek {
+        notice: "n1".into(),
+    };
+    let answer = response(phone.ask(&mut relay, (&mut engine, &c), peek.clone())).unwrap();
+    assert!(answer.ok);
+    let log = std::fs::read_to_string(f.shared.paths.data.join("relay-audit.log")).unwrap();
+    assert!(log.contains("\"reply\"") && log.contains("\"peek\"") && log.contains("n1"));
+    assert!(log.contains("bytes"));
+    assert!(!log.contains("secret-reply-text"), "{log}");
+    assert!(!log.contains("screen of the agent"), "{log}");
+
+    for _ in 0..12 {
+        let answer = response(phone.ask(&mut relay, (&mut engine, &c), PhoneOp::List)).unwrap();
+        assert!(answer.ok, "{answer:?}");
+    }
+    let limited = response(phone.ask(&mut relay, (&mut engine, &c), PhoneOp::List)).unwrap();
+    assert_eq!(limited.error.as_deref(), Some(error_code::LIMIT));
+    // The same device gets the same error on Peek spam later in the window.
+    for _ in 0..12 {
+        let _ = phone.ask(&mut relay, (&mut engine, &c), peek.clone());
+    }
+    let limited = response(phone.ask(&mut relay, (&mut engine, &c), peek)).unwrap();
+    assert_eq!(limited.error.as_deref(), Some(error_code::LIMIT));
+}
+
+#[test]
+fn push_bursts_stay_under_the_relay_control_budget_and_keep_priority_frames() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let identity = f.shared.remote_relay.identity().unwrap();
+    let mut engine = Engine::new(Arc::clone(&identity));
+    let mut relay = FakeRelay::new(&identity.public_key);
+    let key = LocalSigner::generate();
+    let mut phone = paired_phone(&f, &host, (&mut engine, &mut relay), &key);
+    phone.messages(&mut relay);
+    let token = PhoneOp::Apns {
+        token: "aabbcc".into(),
+    };
+    phone.ask(&mut relay, (&mut engine, &ctx(&f, &host, 0)), token);
+    for n in 0..60 {
+        let template = relock(&f.shared.state).notifications[0].clone();
+        relock(&f.shared.state).notifications.push(Notification {
+            id: format!("burst-{n}"),
+            created: 10 + n,
+            ..template
+        });
+        let tick = ctx(&f, &host, 1_000 + n * 1_000);
+        engine.tick(&tick);
+        relay.pump(&mut engine, &tick);
+    }
+    assert!(
+        relay.pushes.len() <= 45,
+        "push control frames must leave headroom: {}",
+        relay.pushes.len()
+    );
+    assert!(!relay.pushes.is_empty());
+    // Device-list and pairing frames still go out after the push budget is spent.
+    let _ = f.control(Control::Pair).unwrap();
+    let tick = ctx(&f, &host, 70_000);
+    engine.tick(&tick);
+    relay.pump(&mut engine, &tick);
+    assert!(relay.slot.is_open());
+}
+
+#[test]
+fn stored_device_names_are_sanitized_on_load_and_secrets_are_redacted() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = LocalSigner::generate();
+    let public_key = phone.public_key_bytes();
+    let id = keys::device_id(&public_key).unwrap();
+    let json = serde_json::json!({
+        "version": 1,
+        "devices": [{
+            "id": id,
+            "pub": keys::b64(&public_key),
+            "name": "My\u{202e}iPhone\u{2066}",
+            "created": 5,
+            "push_key": "c2VjcmV0cHVzaGtleQ",
+            "apns_token": "aabb"
+        }]
+    });
+    std::fs::write(
+        dir.path().join("relay-devices.json"),
+        serde_json::to_vec(&json).unwrap(),
+    )
+    .unwrap();
+    let mut store = Store::load(dir.path());
+    let device = store.find(&id).unwrap();
+    assert_eq!(device.name, "MyiPhone");
+    let debug = format!("{device:?}");
+    assert!(!debug.contains("c2VjcmV0cHVzaGtleQ"), "{debug}");
+    assert!(!debug.contains("aabb"), "{debug}");
+    // The loaded, cleaned device list validates against the signed schema.
+    let list = store.list();
+    list.validate().unwrap();
+    store.set_apns(&id, "ccdd").unwrap();
+    drop(store);
+    let reloaded = Store::load(dir.path());
+    assert_eq!(reloaded.find(&id).unwrap().name, "MyiPhone");
 }

@@ -66,11 +66,16 @@ fn prompt_signal(name: &str, payload: &Value) -> Option<PromptSignal> {
         .unwrap_or(&Value::Null);
     let key = || prompt::tool_key(tool, input);
     match name {
-        "PermissionRequest" | "permission_request" => Some(PromptSignal::Open {
-            key: key(),
-            tool: prompt::one_line(tool, prompt::MAX_TOOL),
-            summary: prompt::tool_summary(input),
-        }),
+        "PermissionRequest" | "permission_request" => {
+            let (tool, tool_cut) = prompt::one_line(tool, prompt::MAX_TOOL);
+            let (summary, summary_cut) = prompt::tool_summary(input);
+            Some(PromptSignal::Open {
+                key: key(),
+                tool,
+                summary,
+                truncated: tool_cut || summary_cut,
+            })
+        }
         "PostToolUse" | "PostToolUseFailure" | "postToolUse" | "postToolUseFailure" => {
             Some(PromptSignal::Close { key: key() })
         }

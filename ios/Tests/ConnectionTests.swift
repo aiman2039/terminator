@@ -37,9 +37,15 @@ struct ConnectDecisionTests {
         #expect(ConnectDecision.after(RelayEngineError.wrongDaemon) == .block(.daemonKeyChanged))
     }
 
-    @Test func removalBlocks() {
-        #expect(ConnectDecision.after(ChannelError.revoked) == .block(.revoked))
-        #expect(ConnectDecision.after(ChannelError.relay("unknown_device")) == .block(.revoked))
+    @Test func relayOnlyRemovalIsRecoverableAndNeverBlocks() {
+        for error: Error in [ChannelError.revoked, ChannelError.relay("unknown_device")] {
+            let decision = ConnectDecision.after(error)
+            guard case .stop = decision else {
+                Issue.record("\(error) should stop this attempt and offer recovery, got \(decision)")
+                continue
+            }
+            #expect(decision != .block(.revoked))
+        }
     }
 
     @Test func networkAndSessionFailuresRetry() {
@@ -104,9 +110,13 @@ struct ConnectLoopTests {
         #expect(sleeps.isEmpty)
     }
 
-    @Test func revokedStopsTheLoop() async {
+    @Test func revokedStopsThisAttemptWithoutBlocking() async {
         let (result, attempts, _, _) = await run([nil, ChannelError.revoked, nil])
-        #expect(result == .block(.revoked))
+        guard case .stop = result else {
+            Issue.record("expected stop, got \(String(describing: result))")
+            return
+        }
+        #expect(result != .block(.revoked))
         #expect(attempts == 2)
     }
 

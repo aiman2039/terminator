@@ -21,6 +21,8 @@ const RUNS: usize = 512;
 pub(crate) enum Closed {
     /// Answered before, a newer event, input since, or not exactly one open.
     Stale,
+    /// Allow asked for a prompt whose displayed summary was truncated.
+    Truncated,
 }
 
 #[derive(Clone, Debug)]
@@ -28,6 +30,7 @@ struct Open {
     key: String,
     tool: String,
     summary: String,
+    truncated: bool,
     seq: u64,
 }
 
@@ -75,10 +78,16 @@ impl Gate {
             .or_default();
         run.last = tick;
         match mark.signal {
-            Some(PromptSignal::Open { key, tool, summary }) if mark.fresh => run.open.push(Open {
+            Some(PromptSignal::Open {
+                key,
+                tool,
+                summary,
+                truncated,
+            }) if mark.fresh => run.open.push(Open {
                 key: key.clone(),
                 tool: tool.clone(),
                 summary: summary.clone(),
+                truncated: *truncated,
                 seq: tick,
             }),
             Some(PromptSignal::Close { key }) => {
@@ -137,23 +146,28 @@ impl Gate {
             tool: open.tool.clone(),
             summary: open.summary.clone(),
             event_seq: open.seq,
+            truncated: open.truncated,
         })
     }
 
     /// Checks every rule and, when they hold, uses the notice and closes the
     /// prompt; the caller then sends the key. `seen` is the phone's
-    /// `event_seq` and the session's last input tick.
+    /// `event_seq` and the session's last input tick. An Allow for a
+    /// truncated summary is refused; Deny stays allowed.
     pub(crate) fn take(
         &mut self,
         notice: &str,
         run: (&str, &str),
-        (event_seq, last_input): (u64, u64),
+        (event_seq, last_input, allow): (u64, u64, bool),
     ) -> Result<(), Closed> {
         let shown = self
             .permission(notice, run, last_input)
             .ok_or(Closed::Stale)?;
         if shown.event_seq != event_seq {
             return Err(Closed::Stale);
+        }
+        if allow && shown.truncated {
+            return Err(Closed::Truncated);
         }
         if let Some(entry) = self.runs.get_mut(&(run.0.to_owned(), run.1.to_owned())) {
             entry.open.clear();

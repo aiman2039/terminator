@@ -5,6 +5,7 @@ import Testing
 struct ReplyTextTests {
     @Test func removesControlCharactersAndLineBreaks() {
         #expect(ReplyText.sanitize("a\nb\tc\u{1B}[0m\u{7F}d\u{2028}e\u{2029}f") == "abc[0mdef")
+        #expect(ReplyText.sanitize("a\u{202E}b\u{2066}c\u{200F}d") == "abcd")
     }
 
     @Test func keepsOrdinaryUnicode() {
@@ -40,10 +41,10 @@ struct PushCryptoTests {
         #expect(throws: PushCrypto.Failure.tooShort) { try PushCrypto.open(payload: Data(count: 10), pushKey: key, roomId: "room", deviceId: "dev") }
     }
 
-    @Test func replayWindowRejectsSeenAndOldSeq() {
+    @Test func replayWindowRejectsSeenOldAndZeroSeq() {
         var window = ReplayWindow()
-        let results = [5, 5, 3, 500, 6, 500, 499].map { window.accept($0) }
-        #expect(results == [true, false, true, true, false, false, true])
+        let results = [0, 5, 5, 3, 500, 6, 500, 499].map { window.accept($0) }
+        #expect(results == [false, true, false, true, true, false, false, true])
     }
 }
 

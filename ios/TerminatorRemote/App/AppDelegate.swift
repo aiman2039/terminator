@@ -1,6 +1,7 @@
 import UIKit
 import UserNotifications
 
+@MainActor
 final class AppDelegate: NSObject, UIApplicationDelegate {
     private let notifications = NotificationDelegate()
 
@@ -11,6 +12,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         UNUserNotificationCenter.current().delegate = notifications
         if PushRegistration.enabled { application.registerForRemoteNotifications() }
         return true
+    }
+
+    func applicationWillResignActive(_ application: UIApplication) {
+        PrivacyCover.shared.show()
+        HostsModel.shared.lockAllUnlocks()
+    }
+
+    func applicationDidBecomeActive(_ application: UIApplication) {
+        PrivacyCover.shared.hide()
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {

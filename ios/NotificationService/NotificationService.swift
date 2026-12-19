@@ -26,16 +26,25 @@ final class NotificationService: UNNotificationServiceExtension {
     static func decrypted(_ content: UNNotificationContent, store: PushSecretsStore = PushSecretsStore()) -> UNNotificationContent? {
         guard let encoded = content.userInfo["c"] as? String,
               let payload = Base64URL.decode(encoded),
-              let room = PushRouting.roomId(userInfo: content.userInfo, known: store.rooms()),
-              var secrets = store.load(roomId: room),
-              let opened = try? PushCrypto.open(
-                  payload: payload,
-                  pushKey: secrets.pushKey,
-                  roomId: secrets.roomId,
-                  deviceId: secrets.deviceId
-              ),
-              secrets.replay.accept(opened.seq),
-              (try? store.save(secrets)) != nil,
+              let room = PushRouting.roomId(userInfo: content.userInfo, known: store.rooms())
+        else { return nil }
+        var opened: (seq: UInt64, alert: PushAlert)?
+        let saved: PushSecrets?
+        do {
+            saved = try store.update(roomId: room, { secrets in
+                guard let result = try? PushCrypto.open(
+                    payload: payload,
+                    pushKey: secrets.pushKey,
+                    roomId: secrets.roomId,
+                    deviceId: secrets.deviceId
+                ), secrets.replay.accept(result.seq) else { return false }
+                opened = result
+                return true
+            })
+        } catch {
+            return nil
+        }
+        guard saved != nil, let opened,
               let out = content.mutableCopy() as? UNMutableNotificationContent
         else { return nil }
         out.title = opened.alert.title

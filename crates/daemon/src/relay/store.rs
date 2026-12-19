@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use terminator_core::remote_relay::{Device, Scope};
 use terminator_relay_proto::LocalSigner;
-use terminator_relay_proto::control::{DeviceEntry, DeviceList};
+use terminator_relay_proto::control::{DeviceEntry, DeviceList, clean_device_name};
 use terminator_relay_proto::keys::{self, b64};
+use zeroize::Zeroizing;
 
 const IDENTITY_FILE: &str = "relay-identity.key";
 const DEVICES_FILE: &str = "relay-devices.json";
@@ -17,9 +18,9 @@ const MAX_DEVICES: usize = 32;
 
 /// The daemon identity key and its room.
 pub(crate) struct Identity {
-    pub(super) signer: LocalSigner,
-    pub(super) public_key: Vec<u8>,
-    pub(super) room_id: String,
+    pub(crate) signer: LocalSigner,
+    pub(crate) public_key: Vec<u8>,
+    pub(crate) room_id: String,
 }
 
 impl Identity {
@@ -27,11 +28,15 @@ impl Identity {
     pub(super) fn load_or_create(data: &Path) -> Result<Self> {
         let file = data.join(IDENTITY_FILE);
         let signer = match std::fs::read(&file) {
-            Ok(bytes) => LocalSigner::from_secret_bytes(&bytes)
-                .map_err(|_| anyhow::anyhow!("The relay identity key file is damaged"))?,
+            Ok(bytes) => {
+                let bytes = Zeroizing::new(bytes);
+                LocalSigner::from_secret_bytes(&bytes)
+                    .map_err(|_| anyhow::anyhow!("The relay identity key file is damaged"))?
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let signer = LocalSigner::generate();
-                terminator_core::atomic_write(&file, &signer.secret_bytes())?;
+                let secret = signer.secret_bytes();
+                terminator_core::atomic_write(&file, &secret[..])?;
                 signer
             }
             Err(error) => return Err(error).context("Cannot read the relay identity key"),
@@ -46,8 +51,8 @@ impl Identity {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct StoredDevice {
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StoredDevice {
     pub id: String,
     /// base64url compressed P-256 key.
     #[serde(rename = "pub")]
@@ -66,10 +71,43 @@ pub(super) struct StoredDevice {
     pub scope: Scope,
 }
 
+impl std::fmt::Debug for StoredDevice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredDevice")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("created", &self.created)
+            .field("push_key", &"<redacted>")
+            .field(
+                "apns_token",
+                &self.apns_token.as_ref().map(|_| "<redacted>"),
+            )
+            .field("push_seq", &self.push_seq)
+            .field("scope", &self.scope)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Devices {
+    #[serde(default)]
     version: u64,
+    #[serde(default)]
+    pairing_version: u64,
+    #[serde(default)]
     devices: Vec<StoredDevice>,
+}
+
+fn sanitize_devices(data: &mut Devices) -> bool {
+    let mut changed = false;
+    for device in &mut data.devices {
+        let clean = clean_device_name(&device.name);
+        if clean != device.name {
+            device.name = clean;
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// Paired devices, read once and written on every change.
@@ -104,15 +142,23 @@ impl Store {
     pub(super) fn load(data: &Path) -> Self {
         let file = data.join(DEVICES_FILE);
         let stamp = stamp_of(&file);
-        let data = std::fs::read(&file)
+        let mut data = std::fs::read(&file)
             .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .and_then(|bytes| {
+                let bytes = Zeroizing::new(bytes);
+                serde_json::from_slice(&bytes).ok()
+            })
             .unwrap_or_default();
-        Self {
+        let changed = sanitize_devices(&mut data);
+        let mut store = Self {
             file,
             stamp: Some(stamp),
             data,
+        };
+        if changed {
+            let _ = store.save();
         }
+        store
     }
 
     /// Reloads the shared file when another generation changed it (a
@@ -122,12 +168,19 @@ impl Store {
         if self.stamp == Some(stamp) {
             return;
         }
-        let data = std::fs::read(&self.file)
+        let mut data = std::fs::read(&self.file)
             .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .and_then(|bytes| {
+                let bytes = Zeroizing::new(bytes);
+                serde_json::from_slice(&bytes).ok()
+            })
             .unwrap_or_default();
+        let changed = sanitize_devices(&mut data);
         self.data = data;
         self.stamp = Some(stamp);
+        if changed {
+            let _ = self.save();
+        }
     }
 
     /// The list the daemon signs for the relay.
@@ -147,7 +200,7 @@ impl Store {
         }
     }
 
-    pub(super) fn find(&self, id: &str) -> Option<&StoredDevice> {
+    pub(crate) fn find(&self, id: &str) -> Option<&StoredDevice> {
         self.data.devices.iter().find(|d| d.id == id)
     }
 
@@ -256,6 +309,18 @@ impl Store {
         self.change(|_| {})
     }
 
+    /// The next monotonic signed pairing-frame version, saved before use.
+    pub(super) fn next_pairing_version(&mut self) -> Result<u64> {
+        self.data.pairing_version = self
+            .data
+            .pairing_version
+            .checked_add(1)
+            .context("Pairing version")?;
+        let version = self.data.pairing_version;
+        self.save()?;
+        Ok(version)
+    }
+
     /// A device list change: a new, higher version.
     fn change(&mut self, edit: impl FnOnce(&mut Vec<StoredDevice>)) -> Result<()> {
         edit(&mut self.data.devices);
@@ -264,7 +329,8 @@ impl Store {
     }
 
     fn save(&mut self) -> Result<()> {
-        let bytes = serde_json::to_vec_pretty(&self.data)?;
+        sanitize_devices(&mut self.data);
+        let bytes = Zeroizing::new(serde_json::to_vec_pretty(&self.data)?);
         // `atomic_write` makes the file 0600.
         terminator_core::atomic_write(&self.file, &bytes)?;
         self.stamp = Some(stamp_of(&self.file));
