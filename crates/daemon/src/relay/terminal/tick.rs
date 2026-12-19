@@ -26,9 +26,12 @@ impl Hub {
         let Some(stream) = self.streams.get(&id) else {
             return;
         };
+        // A parked stream the phone never confirmed was an open response
+        // that did not arrive. Do not hold its device slot for PARK_MS.
+        let park_ms = if stream.confirmed { PARK_MS } else { 0 };
         if stream
             .parked_ms
-            .is_some_and(|at| env.now_ms.saturating_sub(at) >= PARK_MS)
+            .is_some_and(|at| env.now_ms.saturating_sub(at) >= park_ms)
         {
             self.end(env, id, end_reason::GONE);
             return;

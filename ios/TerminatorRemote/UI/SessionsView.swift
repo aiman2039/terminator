@@ -391,7 +391,11 @@ private struct ProjectScreen: View {
         .navigationTitle(project.name)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
-        .task { await load() }
+        .task {
+            openCreated()
+            await load()
+            openCreated()
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 StatusPill(text: canControl ? "Full control" : "View only", color: canControl ? .green : .gray)
@@ -444,6 +448,7 @@ private struct ProjectScreen: View {
         guard let id = host.createdSession,
               let session = host.hostsInfo?.sessions.first(where: { $0.id == id }) else { return }
         host.createdSession = nil
+        host.finishCreate()
         open(session)
     }
 }

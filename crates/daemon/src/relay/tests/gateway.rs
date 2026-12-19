@@ -298,6 +298,46 @@ fn the_gateway_routes_notices_streams_and_input_to_the_old_owner() {
 }
 
 #[test]
+fn relay_turn_off_clears_streams_of_draining_generations() {
+    let f = fixture();
+    let active = &f.active.shared;
+    let caller = crate::relay::terminal::Caller {
+        peer: keys::unb64_array::<16>(&f.device).unwrap(),
+        device: &f.device,
+        h: b"fixture-handshake",
+    };
+    let auth = OpenAuth {
+        kind: "term",
+        session: "s1",
+        mode: Mode::Control,
+        open_ctr: 1,
+    };
+    let sig = auth.sign(&f.signer, &f.room, b"fixture-handshake").unwrap();
+    let reply = gateway::terminal_op(
+        active,
+        caller,
+        (false, true, &f.room, 1),
+        (
+            21,
+            PhoneOp::TermOpen {
+                session: "s1".into(),
+                mode: Mode::Control,
+                take: false,
+                auth: sig,
+                open_ctr: 1,
+            },
+        ),
+    )
+    .unwrap();
+    assert!(reply.response.unwrap().ok);
+    gateway::tick(active, (false, true, &f.room, 1));
+    assert_eq!(f.old.shared.remote_relay.status().attached.len(), 1);
+    socket::cleanup_streams(active);
+    gateway::tick(active, (false, true, &f.room, 1));
+    assert!(f.old.shared.remote_relay.status().attached.is_empty());
+}
+
+#[test]
 fn only_the_catalog_owner_may_hold_the_relay_room() {
     let f = fixture();
     assert!(socket::catalog_owner(&f.active.shared));

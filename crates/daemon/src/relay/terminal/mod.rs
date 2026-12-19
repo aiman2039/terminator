@@ -120,6 +120,11 @@ impl Hub {
         }
     }
 
+    /// Remembers the desktop's requested size while a phone owns the size.
+    pub(crate) fn remember_desktop_size(&mut self, session: &str, rows: u16, cols: u16) {
+        self.saved_sizes.insert(session.to_owned(), (rows, cols));
+    }
+
     /// Plaintexts to encrypt for each peer, in order.
     pub(crate) fn take_out(&mut self) -> Vec<([u8; 16], Vec<u8>)> {
         std::mem::take(&mut self.out)
@@ -228,7 +233,11 @@ impl Hub {
                 resume,
                 last_off,
             } => return self.resume(env, caller, (id, stream, &resume, last_off)),
-            PhoneOp::TermAck { stream, off } => self.with_term(caller, stream, |t| t.ack(off)),
+            PhoneOp::TermAck { stream, off } => self.owned(caller, stream).map(|()| {
+                if let Some(Body::Term(term)) = self.streams.get_mut(&stream).map(|s| &mut s.body) {
+                    term.ack(off);
+                }
+            }),
             PhoneOp::TermPause { stream } => self.pause(env, caller, stream),
             PhoneOp::TermUnpause { stream } => self.unpause(env, caller, stream),
             PhoneOp::TermClose { stream } | PhoneOp::ChatClose { chat: stream } => {
@@ -267,23 +276,10 @@ impl Hub {
     }
 
     /// The stream exists and belongs to this phone session.
-    fn owned(&self, caller: Caller<'_>, stream: u32) -> Result<(), &'static str> {
-        match self.streams.get(&stream) {
-            Some(s) if s.device == caller.device && s.peer == Some(caller.peer) => Ok(()),
-            _ => Err(error_code::NOT_FOUND),
-        }
-    }
-
-    fn with_term(
-        &mut self,
-        caller: Caller<'_>,
-        stream: u32,
-        run: impl FnOnce(&mut stream::Term),
-    ) -> Result<(), &'static str> {
-        self.owned(caller, stream)?;
-        match self.streams.get_mut(&stream).map(|s| &mut s.body) {
-            Some(Body::Term(term)) => {
-                run(term);
+    fn owned(&mut self, caller: Caller<'_>, stream: u32) -> Result<(), &'static str> {
+        match self.streams.get_mut(&stream) {
+            Some(s) if s.device == caller.device && s.peer == Some(caller.peer) => {
+                s.confirmed = true;
                 Ok(())
             }
             _ => Err(error_code::NOT_FOUND),

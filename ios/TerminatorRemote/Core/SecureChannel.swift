@@ -30,9 +30,11 @@ enum HelloRole {
 
 /// Relay hello plus the Noise handshake, then encrypted application messages.
 actor SecureChannel {
+    static let handshakeTimeout: Duration = .seconds(15)
     private let socket: RelaySocket
     private let roomId: String
     private let session: RelaySession
+    private var handshakeTimedOut = false
 
     init(socketURL: URL, roomId: String, session: RelaySession) {
         socket = RelaySocket(url: socketURL)
@@ -67,10 +69,27 @@ actor SecureChannel {
         case .challenge:
             throw ChannelError.unexpectedFrame
         }
-        try await sendFrame(session.start())
-        let result = try session.finish(message2: try await nextData(), signer: signer, pairing: pairing)
-        try await sendFrame(result.message3)
-        return result.handshakeHash
+        handshakeTimedOut = false
+        let timer = Task { [weak self] in
+            try? await Task.sleep(for: Self.handshakeTimeout)
+            guard !Task.isCancelled else { return }
+            await self?.handshakeExpired()
+        }
+        defer { timer.cancel() }
+        do {
+            try await sendFrame(session.start())
+            let result = try session.finish(message2: try await nextData(), signer: signer, pairing: pairing)
+            try await sendFrame(result.message3)
+            return result.handshakeHash
+        } catch {
+            if handshakeTimedOut { throw RPCError.timeout }
+            throw error
+        }
+    }
+
+    private func handshakeExpired() {
+        handshakeTimedOut = true
+        socket.close()
     }
 
     func send(_ plaintext: Data) async throws {

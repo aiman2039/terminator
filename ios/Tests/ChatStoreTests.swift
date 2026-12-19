@@ -38,6 +38,15 @@ struct ChatStoreTests {
         #expect(!PasteText.fits(String(repeating: "x", count: PasteText.maxBytes + 1)))
     }
 
+    @Test func termCreatedDecodesItsRequest() throws {
+        let message = try TermMessage.decode(
+            Data(#"{"op":"term_created","request":7,"session":"s1"}"#.utf8)
+        )
+        #expect(message.op == "term_created")
+        #expect(message.request == 7)
+        #expect(message.session == "s1")
+    }
+
     @Test func chatEventsDecode() throws {
         let json = #"{"op":"chat_turns","chat":4,"first":10,"agent_state":"waiting_input","turns":[{"index":10,"role":"tool","tool":{"name":"Bash","summary":"ls","input_preview":"ls","error":false}},{"index":11,"role":"diff","path":"a.rs","unified":"@@"}]}"#
         let message = try TermMessage.decode(Data(json.utf8))

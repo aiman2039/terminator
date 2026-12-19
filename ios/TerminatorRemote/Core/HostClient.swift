@@ -30,6 +30,7 @@ final class HostClient: ObservableObject, Identifiable {
     @Published var createdError: String?
     /// A `term_create` request waits for its `term_created` event.
     @Published var createPending = false
+    var createRequest: Int?
 
     nonisolated let id: String
     private let engine: RelayEngine
@@ -114,6 +115,7 @@ final class HostClient: ObservableObject, Identifiable {
         try? store.block(pairing)
         notices = []
         createPending = false
+        createRequest = nil
         createTimeout?.cancel()
         createTimeout = nil
         endStreams("revoked")
@@ -132,20 +134,8 @@ final class HostClient: ObservableObject, Identifiable {
             session: try engine.makeSession(roomId: pairing.roomId, daemonFingerprint: pairing.daemonFingerprint)
         )
         let hash = try await withTaskCancellationHandler {
-            try await withThrowingTaskGroup(of: Data.self) { group in
-                group.addTask { [weak self] in
-                    try await channel.open(role: .device, signer: key, pairing: nil) { [weak self] in
-                        await self?.setStatus(.waitingForComputer)
-                    }
-                }
-                group.addTask {
-                    try await Task.sleep(for: .seconds(15))
-                    channel.close()
-                    throw RPCError.timeout
-                }
-                defer { group.cancelAll() }
-                guard let hash = try await group.next() else { throw RPCError.closed }
-                return hash
+            try await channel.open(role: .device, signer: key, pairing: nil) { [weak self] in
+                await self?.setStatus(.waitingForComputer)
             }
         } onCancel: {
             channel.close()
@@ -303,6 +293,7 @@ final class HostClient: ObservableObject, Identifiable {
         createTimeout?.cancel()
         createTimeout = nil
         createPending = false
+        createRequest = nil
         createdSession = nil
         createdError = nil
         store.forget(pairing.roomId)

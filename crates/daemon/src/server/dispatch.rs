@@ -84,11 +84,13 @@ fn attach_setup(input: AttachSetupInput<'_>) -> Result<Attached> {
     let rt = shared.runtime(session)?;
     let (tx, rx) = mpsc::sync_channel(128);
     let source = {
-        let hub = relock(&shared.remote_relay.hub);
+        let mut hub = relock(&shared.remote_relay.hub);
         let mut r = relock(&rt);
         // A visible controlling phone owns the size even while a desktop pane
-        // attaches: keep the phone size and let the pane show its grid.
-        if !hub.session_phone_sized(session) {
+        // attaches: keep the phone size and remember the desktop target size.
+        if hub.session_phone_sized(session) {
+            hub.remember_desktop_size(session, rows, cols);
+        } else {
             r.master.resize(PtySize {
                 rows,
                 cols,
@@ -269,10 +271,11 @@ impl AttachedInput {
     }
 
     fn resize(&self, rows: u16, cols: u16) {
-        let _hub = relock(&self.shared.remote_relay.hub);
+        let mut hub = relock(&self.shared.remote_relay.hub);
         // A phone that reflowed a desktop-attached session owns the size until
-        // it pauses, closes, or disconnects.
-        if _hub.session_phone_sized(&self.session) {
+        // it pauses, closes, or disconnects. Keep the latest desktop size.
+        if hub.session_phone_sized(&self.session) {
+            hub.remember_desktop_size(&self.session, rows, cols);
             return;
         }
         let mut r = relock(&self.rt);
@@ -284,7 +287,7 @@ impl AttachedInput {
         });
         r.parser.screen_mut().set_size(rows, cols);
         drop(r);
-        drop(_hub);
+        drop(hub);
         let mut s = relock(&self.shared.state);
         if let Some(rec) = s.sessions.iter_mut().find(|s| s.id == self.session) {
             rec.rows = rows;
