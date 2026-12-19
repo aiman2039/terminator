@@ -9,11 +9,12 @@
   remain scoped to their kache/archive steps; the Release TestFlight job no
   longer has job-level App Store Connect env, writes the `.p8` key only for the
   archive step, removes it afterward, and saves kache only on trusted refs.
-- iOS CI kache uses prefix/namespace `ios-ci` in the shared R2 bucket, with
-  optional `IOS_SCCACHE_*`/`IOS_R2_*` secret overrides and fallback to the
-  shared `SCCACHE_*`/`R2_*` secrets. Absent secrets skip kache and keep the
-  rust-cache fallback. Owner-authored PRs run read-only; only trusted `master`
-  push saves. External PR jobs stay guarded by the repository owner check.
+- iOS CI kache uses prefix/namespace `ios-ci` in the shared R2 bucket. Trusted
+  `master` pushes may fall back to shared `SCCACHE_*`/`R2_*` secrets; pull
+  request jobs use only optional `IOS_SCCACHE_*`/`IOS_R2_*` secrets (read-only
+  key recommended) and otherwise skip kache and keep the rust-cache fallback.
+  Owner-authored PRs run read-only; only trusted `master` push saves. External
+  PR jobs stay guarded by the repository owner check.
 - Local validation: Ruby YAML parse passed for changed workflow/action files;
   `actionlint` passed for `ios.yml`; a lint copy of `release.yaml` without the
   pre-existing `parallel` wrapper passed; `shellcheck`, `bash -n`, and
