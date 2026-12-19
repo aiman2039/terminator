@@ -98,8 +98,8 @@ fn run(worker: Worker, rx: mpsc::Receiver<Job>) {
             Retire::Next(job) => next = Some(*job),
         }
     }
+    close_writer(&shared, &session, id);
     drain_queued(&shared, &runtime, &rx);
-    remove_writer(&shared, &session, id);
 }
 
 /// Finishes queued permission jobs when the writer stops before them.
@@ -145,7 +145,8 @@ fn try_retire(shared: &Weak<Shared>, session: &str, rx: &mpsc::Receiver<Job>, id
     Retire::Retired
 }
 
-fn remove_writer(shared: &Weak<Shared>, session: &str, id: u64) {
+/// Removes this writer before draining, so new jobs spawn a new writer.
+fn close_writer(shared: &Weak<Shared>, session: &str, id: u64) {
     let Some(shared) = shared.upgrade() else {
         return;
     };
@@ -190,27 +191,17 @@ fn write(shared: &Weak<Shared>, runtime: &Weak<Mutex<Runtime>>, job: Job) -> boo
     keep
 }
 
-/// Rechecks a permission reservation under per-session and per-device
-/// locks, then writes its key. A blocked PTY write stalls only that session
-/// and device, not other hooks or authorization changes.
+/// Rechecks a permission reservation with the PTY writer lock first, then
+/// the session and device commit locks, and writes its key before release.
+/// A blocked PTY lock stalls only that session and device.
 fn write_permission(shared: &Shared, runtime: &Arc<Mutex<Runtime>>, job: Job) -> bool {
     let Some(permission) = job.permission.as_ref() else {
         return false;
-    };
-    let session_lock = shared.remote_relay.session_lock(&job.session);
-    let session = relock(&session_lock);
-    let Ok(device_lock) = shared.remote_relay.lock_device_authorization(&job.device) else {
-        drop(session);
-        rollback_permission(shared, runtime, &job);
-        finish_permission(shared, &job, false);
-        return true;
     };
     let writer = {
         let rt = relock(runtime);
         if rt.ended || rt.closing {
             drop(rt);
-            drop(device_lock);
-            drop(session);
             rollback_permission(shared, runtime, &job);
             finish_permission(shared, &job, false);
             return true;
@@ -218,6 +209,15 @@ fn write_permission(shared: &Shared, runtime: &Arc<Mutex<Runtime>>, job: Job) ->
         Arc::clone(&rt.writer)
     };
     let mut writer = relock(&writer);
+    let session_lock = shared.remote_relay.session_lock(&job.session);
+    let session = relock(&session_lock);
+    let Ok(device_lock) = shared.remote_relay.lock_device_authorization(&job.device) else {
+        drop(writer);
+        drop(session);
+        rollback_permission(shared, runtime, &job);
+        finish_permission(shared, &job, false);
+        return true;
+    };
     let allowed = {
         let gate = relock(&shared.remote_relay.gate);
         may_write(shared, runtime, &job, Some(&gate))
@@ -466,4 +466,11 @@ pub(crate) fn test_drain_queued(
     rx: &mpsc::Receiver<Job>,
 ) {
     drain_queued(shared, runtime, rx);
+}
+
+#[cfg(test)]
+pub(crate) fn test_detach_writer(shared: &Weak<Shared>, session: &str) -> Option<u64> {
+    let shared = shared.upgrade()?;
+    let mut hub = relock(&shared.remote_relay.hub);
+    hub.writers.remove(session).map(|writer| writer.id)
 }

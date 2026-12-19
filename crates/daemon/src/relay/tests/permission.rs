@@ -532,6 +532,54 @@ fn gate_trim_keeps_a_reserved_run() {
 }
 
 #[test]
+fn permission_write_waits_for_the_pty_lock_before_the_session_lock() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let mut claude = Agent::new(&f, "claude");
+    claude.ask_permission("k1");
+    let prompt = shown(&host).unwrap();
+    let runtime = f.shared.runtime("s1").unwrap();
+    let writer = Arc::clone(&relock(&runtime).writer);
+    let held = relock(&writer);
+    assert!(answer_from_peer(&host, true, prompt, [7; 16]).ok);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let shared = Arc::clone(&f.shared);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let signal = open("k2");
+        let event = HookEvent {
+            protocol_version: PROTOCOL_VERSION,
+            event_id: "k2-pty-event".into(),
+            terminal_session_id: "s1".into(),
+            agent_invocation_id: "claude:run".into(),
+            agent_kind: "claude".into(),
+            provider_session_id: None,
+            state: AgentState::WaitingPermission,
+            request_id: None,
+            sequence: None,
+            summary: "Needs permission".into(),
+            details: String::new(),
+            resume: None,
+            process: None,
+            usage: None,
+            prompt: Some(signal),
+        };
+        let _ = tx.send(shared.handle(Request::Hook(event)).is_ok());
+    });
+    let hook_done = rx.recv_timeout(std::time::Duration::from_secs(1));
+    drop(held);
+    assert!(
+        hook_done.expect("same-session hook must not wait for the PTY mutex"),
+        "the hook succeeded while the permission writer waited for the PTY lock"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(
+        f.typed().is_empty(),
+        "the old key is canceled by the new hook"
+    );
+}
+
+#[test]
 fn a_same_session_hook_waits_for_the_permission_key_write() {
     let f = fixture();
     let host = SharedHost(Arc::clone(&f.shared));

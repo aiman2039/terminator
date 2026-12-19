@@ -1,7 +1,9 @@
 //! Permission writer queue tests: dropped jobs, drained queues and writes.
 use super::shared_fixture;
 use crate::relay::gate::HookMark;
-use crate::relay::terminal::{Job, Origin, PermissionJob, test_drain_queued, test_write};
+use crate::relay::terminal::{
+    Job, Origin, Pending, PermissionJob, test_detach_writer, test_drain_queued, test_write,
+};
 use crate::server::relock;
 use std::sync::{Arc, mpsc};
 use terminator_core::AgentState;
@@ -105,4 +107,29 @@ fn a_dropped_permission_job_finishes_the_gate_and_sends_stale() {
             ..
         }))
     )));
+}
+
+#[test]
+fn a_closed_writer_is_replaced_for_new_jobs() {
+    let (_dir, shared) = shared_fixture();
+    let pending = || Pending {
+        parts: vec![b"ok".to_vec()],
+        device: String::new(),
+        session: "s1".into(),
+        expect: None,
+        origin: Origin::Reply {
+            notice: "n1".into(),
+        },
+        reserved: false,
+        permission: None,
+    };
+    relock(&shared.remote_relay.hub)
+        .enqueue(&shared, pending())
+        .unwrap();
+    let first = test_detach_writer(&Arc::downgrade(&shared), "s1").expect("first writer");
+    relock(&shared.remote_relay.hub)
+        .enqueue(&shared, pending())
+        .unwrap();
+    let second = test_detach_writer(&Arc::downgrade(&shared), "s1").expect("new writer");
+    assert_ne!(first, second, "a closed writer is replaced");
 }
