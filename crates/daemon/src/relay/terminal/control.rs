@@ -26,6 +26,9 @@ pub(super) struct Job {
     /// `Some((session, state))`: written only while the newest hook state
     /// of `session` is still `state` (a chat send bound to what it saw).
     pub expect: Option<(String, AgentState)>,
+    /// The device that asked for the write. Its scope and managed policy
+    /// are checked again at write time.
+    pub device: String,
 }
 
 /// The writer thread of one session.
@@ -62,6 +65,11 @@ fn write(shared: &Weak<Shared>, runtime: &Weak<Mutex<Runtime>>, job: Job) -> boo
     let (Some(shared), Some(runtime)) = (shared.upgrade(), runtime.upgrade()) else {
         return false;
     };
+    if shared.remote_relay.policy_blocks_terminal()
+        || relock(&shared.remote_relay.store).scope(&job.device) < Scope::Control
+    {
+        return false;
+    }
     if let Some((session, expect)) = &job.expect {
         let now = host::agent_state(&relock(&shared.state), session);
         if now != Some(*expect) {
@@ -156,6 +164,7 @@ impl Hub {
         let job = Job {
             parts: vec![input.bytes],
             expect: None,
+            device: caller.device.to_owned(),
         };
         if !self.writer(env, &session).is_some_and(|w| w.send(job)) {
             self.audit(env, caller.device, ("refused", &session, term_code::LIMIT));

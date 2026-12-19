@@ -16,6 +16,10 @@ once it works end to end. Capability: `remote-relay-v1`.
 The daemon is the only authority. The relay checks signatures the daemon made and
 passes opaque bytes; it never sees plaintext and never stores message content.
 
+Managed enterprise policy and the relay dialer (OS, HTTP CONNECT proxy or command)
+are described in [`ENTERPRISE_DEPLOYMENT.md`](ENTERPRISE_DEPLOYMENT.md). The threat
+model is in [`THREAT_MODEL.md`](THREAT_MODEL.md).
+
 ## Keys
 
 - **Daemon identity**: P-256 ECDSA key, `$data/relay-identity.key` (0600), made on first

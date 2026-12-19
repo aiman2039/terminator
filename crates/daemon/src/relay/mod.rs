@@ -9,6 +9,7 @@
 mod audit;
 pub(crate) mod bridge;
 mod chat;
+mod dialer;
 mod engine;
 pub(crate) mod gate;
 pub(crate) mod gateway;
@@ -92,6 +93,8 @@ pub(crate) struct Service {
     /// The generation that owns each phone stream (its catalog generation
     /// id, or `local` without a catalog).
     pub(crate) stream_owners: Mutex<HashMap<u32, String>>,
+    /// Last policy applied to stored device scopes and notice text.
+    applied_policy: Mutex<Option<terminator_core::policy::EffectivePolicy>>,
     /// Blocking read-only review work (`remote-review-v1`).
     pub(crate) review: review::worker::Worker,
     /// Notices raised by hooks, queued for an immediate push even when the
@@ -114,9 +117,38 @@ impl Service {
             hub: Mutex::new(terminal::Hub::default()),
             next_stream: AtomicU32::new(u32::from_le_bytes(keys::random_bytes::<4>()) | 1),
             stream_owners: Mutex::new(HashMap::new()),
+            applied_policy: Mutex::new(None),
             review: review::worker::Worker::new(),
             push_notices: Mutex::new(VecDeque::new()),
         }
+    }
+
+    /// True when managed policy turns terminal access off or fails closed.
+    pub(crate) fn policy_blocks_terminal(&self) -> bool {
+        let effective = terminator_core::policy::EffectivePolicy::load();
+        policy_blocks_terminal_value(&effective.policy, effective.error.is_some())
+    }
+
+    /// Applies the current managed policy to stored Full control devices
+    /// whenever the policy value changes. Returns true when the policy
+    /// changed, so the worker can close streams and refresh notices.
+    pub(crate) fn sync_policy(&self, effective: &terminator_core::policy::EffectivePolicy) -> bool {
+        {
+            let mut applied = relock(&self.applied_policy);
+            if applied.as_ref() == Some(effective) {
+                return false;
+            }
+            *applied = Some(effective.clone());
+        }
+        let minutes = if effective.error.is_some() {
+            0
+        } else {
+            effective.policy.terminal_control_minutes
+        };
+        let mut store = relock(&self.store);
+        store.reload_if_changed();
+        let _ = store.reconcile_policy(terminator_core::now(), minutes);
+        true
     }
 
     /// Queues a newly raised notice for push delivery.
@@ -170,6 +202,11 @@ impl Service {
             Control::Status => {}
             Control::Pair => {
                 ensure!(options.enabled, "Turn on the iPhone app first");
+                let effective = terminator_core::policy::EffectivePolicy::load();
+                ensure!(
+                    effective.policy.relay_allowed(&options.relay_url),
+                    "This relay URL is not allowed by your organization"
+                );
                 let identity = self.identity()?;
                 let secret = PairingSecret::generate();
                 let now_ms = now_ms();
@@ -203,7 +240,25 @@ impl Service {
                 self.queue(Command::CancelReviewDevice { device: id });
             }
             Control::SetScope { id, scope } => {
-                relock(&self.store).set_scope(&id, scope)?;
+                let effective = terminator_core::policy::EffectivePolicy::load();
+                ensure!(
+                    !(effective.policy.disable_terminal
+                        || effective.policy.relay.disabled
+                        || effective.error.is_some())
+                        || scope == terminator_core::remote_relay::Scope::Notices,
+                    "Terminal access is disabled by your organization"
+                );
+                let expires = if scope == terminator_core::remote_relay::Scope::Control
+                    && effective.error.is_none()
+                    && effective.policy.terminal_control_minutes > 0
+                {
+                    terminator_core::now().checked_add(
+                        u64::from(effective.policy.terminal_control_minutes).saturating_mul(60),
+                    )
+                } else {
+                    None
+                };
+                relock(&self.store).set_scope_until(&id, scope, expires)?;
                 self.review.cancel_device(&id);
                 self.queue(Command::Note(audit::entry(&id, "scope", "", scope.wire())));
                 self.queue(Command::CancelReviewDevice { device: id });
@@ -255,6 +310,13 @@ impl Service {
             activity: relock(&self.audit).recent(),
         }
     }
+}
+
+pub(super) fn policy_blocks_terminal_value(
+    policy: &terminator_core::policy::Policy,
+    error: bool,
+) -> bool {
+    error || policy.disable_terminal || policy.relay.disabled
 }
 
 pub(crate) fn now_ms() -> u64 {

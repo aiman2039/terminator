@@ -102,13 +102,16 @@ private struct ProjectListView: View {
                 }
             }
             if !host.terminalAccess {
+                let managedOff = !ManagedPolicy.load().allowsTerminal
                 Section {
                     Card {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Terminal access is off")
+                            Text(managedOff ? "Terminal access is managed" : "Terminal access is off")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(Theme.textPrimary)
-                            Text("Turn on Settings → Notifications → iPhone app → Allow terminal access on the computer, and give this iPhone View or Full control.")
+                            Text(managedOff
+                                ? "Your organization turned off terminal access on this iPhone."
+                                : "Turn on Settings → Notifications → iPhone app → Allow terminal access on the computer, and give this iPhone View or Full control.")
                                 .font(.footnote)
                                 .foregroundStyle(Theme.textSecondary)
                         }
@@ -140,7 +143,7 @@ private struct ProjectListView: View {
                     Section {
                         ForEach(waiting) { item in
                             Button {
-                                opened = OpenedScreen(session: item.session, control: info.canControl)
+                                opened = OpenedScreen(session: item.session, control: host.canControl)
                             } label: {
                                 SessionCard(session: item.session, projectName: item.project.name)
                             }
@@ -625,14 +628,16 @@ private struct ProjectScreen: View {
         self.host = host
         self.project = project
         _tab = State(initialValue: initialTab)
-        _initialFile = State(initialValue: initialPath.map { InitialFileTarget(path: $0, line: initialLine) })
+        _initialFile = State(initialValue: initialPath.flatMap { path in
+            host.canReview ? InitialFileTarget(path: path, line: initialLine) : nil
+        })
     }
 
     /// The button stays busy until `term_created` arrives or the request fails.
     private var creating: Bool { host.createPending }
 
     private var info: HostsInfo? { host.hostsInfo }
-    private var canControl: Bool { info?.canControl == true }
+    private var canControl: Bool { host.canControl }
     private var sessions: [SessionInfo] {
         host.liveSessions(project: project.id)
     }
@@ -696,16 +701,32 @@ private struct ProjectScreen: View {
             SessionScreen(host: host, opened: screen)
         }
         .navigationDestination(item: $initialFile) { target in
-            ReviewFileScreen(
-                host: host,
-                project: project,
-                path: target.path,
-                line: target.line,
-                initialMode: .file
-            )
+            if host.canReview {
+                ReviewFileScreen(
+                    host: host,
+                    project: project,
+                    path: target.path,
+                    line: target.line,
+                    initialMode: .file
+                )
+            } else {
+                ReviewAccessCard(host: host).padding()
+            }
         }
         .onChange(of: host.createdSession) { _, _ in openCreated() }
         .onChange(of: host.hostsInfo) { _, _ in openCreated() }
+        .onChange(of: host.canReview) { _, allowed in
+            if !allowed {
+                initialFile = nil
+                opened = nil
+            }
+        }
+        .onChange(of: host.reviewPolicyEpoch) { _, _ in
+            if !host.canReview {
+                initialFile = nil
+                opened = nil
+            }
+        }
     }
 
     private var sessionsContent: some View {
@@ -718,8 +739,11 @@ private struct ProjectScreen: View {
                     InlineBanner(text: RemoteError.updateRelayText, icon: "arrow.up.circle.fill", tone: .warning)
                 }
                 if !host.terminalAccess {
+                    let managedOff = !ManagedPolicy.load().allowsTerminal
                     InlineBanner(
-                        text: "Terminal access is off. Turn it on in Terminator on the computer.",
+                        text: managedOff
+                            ? "Terminal access is disabled by your organization."
+                            : "Terminal access is off. Turn on Settings → Notifications → iPhone app → Allow terminal access on the computer, and give this iPhone View or Full control.",
                         icon: "lock.fill",
                         tone: .neutral
                     )

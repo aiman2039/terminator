@@ -49,6 +49,12 @@ final class HostClient: ObservableObject, Identifiable {
     @Published var isLoadingHosts = false
     /// The one in-flight `hosts_info` task shared by concurrent callers.
     var hostsLoadTask: Task<HostsInfo, Error>?
+    /// Incremented when managed policy hides review; views clear cached data.
+    @Published private(set) var reviewPolicyEpoch = 0
+    /// Local Full control expired by managed policy; streams become view only.
+    @Published var controlExpired = false
+    var controlStartedAt: Date?
+    var controlExpiryTask: Task<Void, Never>?
     /// The relay refused with `rate_limited` while streams were open.
     @Published var relayOutdated = false
     /// A session made by `term_create`, to open next.
@@ -193,6 +199,9 @@ final class HostClient: ObservableObject, Identifiable {
         guard PairingLink.roomMatches(pairing.roomId, fingerprint: pairing.daemonFingerprint) else {
             throw RelayEngineError.wrongDaemon
         }
+        if let problem = ManagedPolicy.load().relayProblem(pairing.relayURL) {
+            throw PolicyError.refused(problem)
+        }
         // Make the Noise session before Face ID, so a missing protocol core
         // fails without a Face ID prompt.
         let noise = try engine.makeSession(roomId: pairing.roomId, daemonFingerprint: pairing.daemonFingerprint)
@@ -321,8 +330,14 @@ final class HostClient: ObservableObject, Identifiable {
         status = value
     }
 
-    private func setNotices(_ items: [Notice], capabilities: [String]?) {
-        notices = items
+    func setNotices(
+        _ items: [Notice], capabilities: [String]?, policy: ManagedPolicy = ManagedPolicy.load()
+    ) {
+        notices = items.map {
+            Self.sanitizedNotice(
+                $0, allowingText: policy.allowsNoticeText, allowingTerminal: policy.allowsTerminal
+            )
+        }
         self.capabilities = Set(capabilities ?? [])
         hasLoadedNotices = true
     }
@@ -335,6 +350,42 @@ final class HostClient: ObservableObject, Identifiable {
     /// Test hook: replaces the notice list and capabilities without a socket.
     func setNoticesForTesting(_ items: [Notice], capabilities: [String]? = nil) {
         setNotices(items, capabilities: capabilities)
+    }
+
+    /// Removes notice text, session ids and project ids already loaded in
+    /// memory when managed policy turns them off.
+    func clearNoticeAccessIfPolicyDenies(
+        allowingTerminal terminalAllow: Bool? = nil,
+        allowingText textAllow: Bool? = nil
+    ) {
+        let policy = ManagedPolicy.load()
+        let allowTerminal = terminalAllow ?? policy.allowsTerminal
+        let allowText = textAllow ?? policy.allowsNoticeText
+        let stripped = notices.map {
+            Self.sanitizedNotice($0, allowingText: allowText, allowingTerminal: allowTerminal)
+        }
+        if stripped != notices { notices = stripped }
+    }
+
+    /// Lets extensions invalidate cached review screens after a policy change.
+    func noteReviewPolicyDenied() {
+        reviewPolicyEpoch &+= 1
+    }
+
+    private static func sanitizedNotice(
+        _ item: Notice, allowingText: Bool, allowingTerminal: Bool
+    ) -> Notice {
+        let keepText = allowingText || item.text == nil
+        let keepTerminal = allowingTerminal || (item.session == nil && item.projectId == nil)
+        guard keepText && keepTerminal else {
+            return Notice(
+                id: item.id, agent: item.agent, project: item.project, state: item.state,
+                createdMs: item.createdMs, text: allowingText ? item.text : nil,
+                permission: item.permission, session: allowingTerminal ? item.session : nil,
+                projectId: allowingTerminal ? item.projectId : nil
+            )
+        }
+        return item
     }
 
     // MARK: Operations

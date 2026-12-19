@@ -7,7 +7,12 @@ private final class MemorySecretStore: SecretStore {
 
     func read(_ account: String) -> Data? { items[account] }
     func write(_ data: Data, account: String) throws { items[account] = data }
-    func delete(_ account: String) { items[account] = nil }
+    @discardableResult
+    func delete(_ account: String) -> Bool {
+        let had = items[account] != nil
+        items[account] = nil
+        return had
+    }
 }
 
 private struct UnusedRelayEngine: RelayEngine {

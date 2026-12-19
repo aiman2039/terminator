@@ -2,14 +2,103 @@ import Foundation
 
 /// Terminal and chat streams of one computer (`remote-terminal-v1`).
 extension HostClient {
-    /// The computer serves terminals to this iPhone (switch on, scope above Notices).
+    /// The computer serves terminals to this iPhone (switch on, scope above Notices)
+    /// and managed policy allows terminal access.
     var terminalAccess: Bool {
-        capabilities.contains(TermCapability.terminal)
+        capabilities.contains(TermCapability.terminal) && ManagedPolicy.load().allowsTerminal
     }
 
     /// The computer restores the desktop size when the phone leaves.
     var terminalReflow: Bool {
         capabilities.contains(TermCapability.reflow)
+    }
+
+    /// Full control is allowed now: computer scope, managed policy and any
+    /// local policy expiry must all allow it.
+    var canControl: Bool {
+        ManagedPolicy.load().allowsTerminal && hostsInfo?.canControl == true && !controlExpired
+    }
+
+    /// Called when the app refreshes its managed policy: closes streams that
+    /// policy now forbids, clears loaded notice text, and updates the local
+    /// Full control expiry timer.
+    func policyDidChange(policy: ManagedPolicy = ManagedPolicy.load()) {
+        objectWillChange.send()
+        if !policy.allowsTerminal {
+            cancelControlExpiry()
+            controlStartedAt = nil
+            controlExpired = false
+            closeStreamsForPolicy()
+            noteReviewPolicyDenied()
+            cancelReviewRequests()
+        } else {
+            updateControlExpiry(policy: policy)
+        }
+        clearNoticeAccessIfPolicyDenies(
+            allowingTerminal: policy.allowsTerminal,
+            allowingText: policy.allowsNoticeText
+        )
+    }
+
+    private func cancelReviewRequests() {
+        guard let rpc else { return }
+        Task { await rpc.cancelReviewRequests() }
+    }
+
+    private func cancelControlExpiry() {
+        controlExpiryTask?.cancel()
+        controlExpiryTask = nil
+    }
+
+    private func closeStreamsForPolicy() {
+        let ids = Array(terminals.keys) + Array(chats.keys)
+        guard !ids.isEmpty else { return }
+        terminals.values.forEach { $0.end("scope") }
+        chats.values.forEach { $0.end("scope") }
+        terminals = [:]
+        chats = [:]
+        pendingCloses.formUnion(ids)
+        Task { [weak self] in await self?.flushPendingCloses() }
+    }
+
+    /// Starts the local timer only while a nonzero limit is active. A restart
+    /// of the app resets this timer; the computer policy is authoritative.
+    func updateControlExpiry(policy: ManagedPolicy? = nil) {
+        let policy = policy ?? ManagedPolicy.load()
+        cancelControlExpiry()
+        guard policy.allowsTerminal, policy.terminalControlMinutes > 0,
+              hostsInfo?.canControl == true else {
+            controlStartedAt = nil
+            controlExpired = false
+            return
+        }
+        if controlStartedAt == nil { controlStartedAt = Date() }
+        guard let started = controlStartedAt else { return }
+        let now = Date()
+        if policy.localControlExpired(startedAt: started, now: now) {
+            expireControl()
+            return
+        }
+        controlExpired = false
+        let remaining = TimeInterval(policy.terminalControlMinutes * 60) - now.timeIntervalSince(started)
+        let nanoseconds = UInt64(max(0, remaining) * 1_000_000_000)
+        controlExpiryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: nanoseconds)
+            guard !Task.isCancelled else { return }
+            self?.updateControlExpiry()
+        }
+    }
+
+    private func expireControl() {
+        guard !controlExpired else { return }
+        controlExpired = true
+        let controlling = terminals.filter { $0.value.state.controls }
+        for (stream, model) in controlling {
+            model.end("scope")
+            terminals[stream] = nil
+            pendingCloses.insert(stream)
+        }
+        Task { [weak self] in await self?.flushPendingCloses() }
     }
 
     /// Refreshes `hosts_info`. The old data stays visible while this runs and
@@ -34,7 +123,10 @@ extension HostClient {
         isLoadingHosts = true
         let task = Task { @MainActor [weak self] in
             let info = try await fetch()
-            if let self { self.hostsInfo = info }
+            if let self {
+                self.hostsInfo = info
+                self.policyDidChange()
+            }
             return info
         }
         hostsLoadTask = task
@@ -52,7 +144,13 @@ extension HostClient {
         take: Bool = false,
         stage: (@MainActor (LoadStage) -> Void)? = nil
     ) async throws -> TerminalModel {
-        let controls = control && !session.viewOnly
+        guard ManagedPolicy.load().allowsTerminal else {
+            throw PolicyError.refused("Terminal access is disabled by your organization.")
+        }
+        if control && !canControl && !session.viewOnly {
+            throw PolicyError.refused("Full control is not allowed by policy now.")
+        }
+        let controls = control && !session.viewOnly && canControl
         let mode = controls ? "control" : "view"
         let (auth, ctr) = try await signOpen(kind: "term", session: session.id, mode: mode, stage: stage)
         let reply = try await termCall(.termOpen(session: session.id, mode: mode, take: take, auth: auth, openCtr: ctr))
@@ -75,6 +173,9 @@ extension HostClient {
         _ session: SessionInfo,
         stage: (@MainActor (LoadStage) -> Void)? = nil
     ) async throws -> ChatModel {
+        guard ManagedPolicy.load().allowsTerminal else {
+            throw PolicyError.refused("Terminal access is disabled by your organization.")
+        }
         let (auth, ctr) = try await signOpen(kind: "chat", session: session.id, mode: "view", stage: stage)
         let reply = try await termCall(.chatOpen(session: session.id, auth: auth, openCtr: ctr))
         guard let opened = reply.opened else { throw RPCError.refused("invalid") }
@@ -86,6 +187,12 @@ extension HostClient {
 
     /// A new local shell; the computer answers later with `term_created`.
     func createTerminal(project: String) async throws {
+        guard ManagedPolicy.load().allowsTerminal else {
+            throw PolicyError.refused("Terminal access is disabled by your organization.")
+        }
+        guard canControl else {
+            throw PolicyError.refused("Full control is not allowed by policy now.")
+        }
         guard !createPending else { throw RPCError.refused("limit") }
         createdSession = nil
         createdError = nil
@@ -144,6 +251,7 @@ extension HostClient {
     }
 
     func send(binary: Data) {
+        guard canControl else { return }
         enqueueOutbound { rpc in try? await rpc.send(binary: binary) }
     }
 
@@ -206,9 +314,22 @@ extension HostClient {
     /// for the next connection.
     func resumeStreams(rpc target: RPCChannel? = nil) async {
         guard let target = target ?? rpc, self.rpc === target else { return }
+        guard ManagedPolicy.load().allowsTerminal else {
+            closeStreamsForPolicy()
+            clearNoticeAccessIfPolicyDenies()
+            await flushPendingCloses(rpc: target)
+            return
+        }
+        clearNoticeAccessIfPolicyDenies()
         for (stream, model) in terminals {
             guard self.rpc === target, !Task.isCancelled else { return }
             guard terminals[stream] === model else { continue }
+            if model.state.controls && !canControl {
+                model.end("scope")
+                terminals[stream] = nil
+                pendingCloses.insert(stream)
+                continue
+            }
             let request = TermRequest.resume(stream: stream, resume: model.state.resume, lastOff: model.state.resumeOffset)
             do {
                 let reply = try await target.call(term: request)
@@ -240,6 +361,7 @@ extension HostClient {
                 return
             }
         }
+        await flushPendingCloses(rpc: target)
     }
 
     func closeStream(_ stream: UInt32) {

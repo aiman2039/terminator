@@ -48,6 +48,9 @@ enum ConnectDecision: Equatable {
         case ChannelError.replaced:
             // Another connection of this iPhone took over; do not fight it.
             return .stop(RemoteError.describe(error))
+        case PolicyError.refused:
+            // Managed policy refuses this relay; retrying cannot help.
+            return .stop(RemoteError.describe(error))
         default:
             return .retry(RemoteError.describe(error))
         }

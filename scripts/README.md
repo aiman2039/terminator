@@ -6,6 +6,10 @@
 
 The Release workflow job `ios-testflight` runs the script after checks for stable tags when `vars.IOS_TESTFLIGHT` is `true`. Set the secrets `APP_STORE_CONNECT_KEY_P8` (the `.p8` file content), `APP_STORE_CONNECT_KEY_ID`, and `APP_STORE_CONNECT_ISSUER_ID`. The build number is the workflow run number. That trusted release job also uses kache on R2 (`.github/actions/kache`, prefix `terminator`, namespace `ios-testflight`, with the existing `SCCACHE_*`/`R2_*` secrets) for compiled Rust outputs; without those secrets it runs without kache. The pull request iOS workflow never receives release R2 secrets. It can optionally use a dedicated iOS cache with secrets `IOS_SCCACHE_BUCKET`, `IOS_SCCACHE_ENDPOINT`, `IOS_R2_ACCESS_KEY_ID`, and `IOS_R2_SECRET_ACCESS_KEY` (prefix/namespace `ios-ci`); if they are absent it falls back to GitHub caches. Automatic PR jobs run only for PRs opened by the repository owner; owner PRs read kache read-only, and only `master` pushes write it. See `docs/RELEASING.md` for the cache isolation rules.
 
+# SBOM
+
+`sh scripts/sbom.sh` (also `sh scripts/check.sh sbom`) runs `cargo xtask sbom`. It needs `cargo-cyclonedx` (`cargo install cargo-cyclonedx --locked`), generates CycloneDX 1.5 JSON SBOMs for every workspace member, checks each file, and copies them to `target/sbom` (or `--output DIR`). It removes the temporary files from crate folders and does not change release checks.
+
 # Phone relay
 
 `scripts/release-relay.sh` tests, typechecks, and deploys the Cloudflare relay in `relay/`. Log in once with `cd relay && npx wrangler login`, or set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. `--skip-checks` deploys without tests. See `relay/README.md` for the one-time APNs secrets.

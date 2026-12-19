@@ -99,6 +99,20 @@ fn view_scope_cannot_send_input_or_control_requests() {
 }
 
 #[test]
+fn expired_full_control_is_refused_by_allowed() {
+    let mut r = rig(Scope::Control, true);
+    relock(&r.f.shared.remote_relay.store)
+        .set_scope_until(&r.device, Scope::Control, Some(0))
+        .unwrap();
+    let denied = r.open(Mode::Control);
+    assert_eq!(error(&denied).as_deref(), Some(term_code::FORBIDDEN));
+    let view = r.open(Mode::View);
+    assert!(response(&view).ok);
+    let hosts = r.ask(PhoneOp::HostsInfo);
+    assert_eq!(response(&hosts).hosts.as_ref().unwrap().scope, "view");
+}
+
+#[test]
 fn paste_strips_end_marker_and_never_adds_enter() {
     let mut r = rig(Scope::Control, true);
     let stream = control(&mut r);

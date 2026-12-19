@@ -68,6 +68,13 @@ pub(crate) fn project_id(op: &PhoneOp) -> Option<&str> {
 /// Current computer options and device access for review. The caller must
 /// check this before queue admission and again before a worker executes.
 pub(crate) fn access(shared: &Shared, device: &str) -> Result<Options, &'static str> {
+    let effective = terminator_core::policy::EffectivePolicy::load();
+    if effective.error.is_some()
+        || effective.policy.disable_terminal
+        || effective.policy.relay.disabled
+    {
+        return Err(term_code::FORBIDDEN);
+    }
     let options = relock(&shared.state).settings.remote_relay.clone();
     if !options.enabled || !options.terminal {
         return Err(term_code::FORBIDDEN);

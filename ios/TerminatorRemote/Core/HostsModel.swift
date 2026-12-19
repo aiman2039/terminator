@@ -57,6 +57,9 @@ final class HostsModel: ObservableObject {
     @Published var openedLink: PairingLink?
     /// The computer the Terminals tab shows.
     @Published var selected: String?
+    /// The app could not publish its managed policy to the shared keychain;
+    /// notice text stays off in the notification extension.
+    @Published private(set) var policySyncFailed = false
     @Published var selectedTab: RootTab = .inbox
     /// A deep link waiting for its screen to push it.
     @Published var pendingLinkRoute: AppRoute?
@@ -85,13 +88,65 @@ final class HostsModel: ObservableObject {
     private var watchers: [AnyCancellable] = []
     private var snapshots: [String: NoticeHostSnapshot] = [:]
     private var pushToken: String?
+    private var lastPolicy: ManagedPolicy?
+    private var lastPublishAt: Date?
+    private var policyTask: Task<Void, Never>?
+    /// Refresh while foreground well before the extension freshness limit.
+    static let snapshotRefreshEvery: TimeInterval = ManagedPolicyStore.snapshotMaxAge / 2
 
     init(engine: RelayEngine = RelayCoreAdapter(), store: HostStore = HostStore()) {
         self.engine = engine
         self.store = store
+        let policy = ManagedPolicy.load()
+        lastPolicy = policy
+        policySyncFailed = !ManagedPolicyStore().publish(policy)
+        lastPublishAt = Date()
         for pairing in store.loadAll() { add(pairing) }
         selected = hosts.first?.id
         rebuildInbox()
+    }
+
+    /// Publishes the snapshot only when policy changed or the extension
+    /// snapshot is near expiry, then updates streams and notice text when
+    /// policy changed. Unchanged periodic checks do no keychain write.
+    func syncPolicy() {
+        let policy = ManagedPolicy.load()
+        let changed = policy != lastPolicy
+        if changed { lastPolicy = policy }
+        let due = lastPublishAt.map { Date().timeIntervalSince($0) >= Self.snapshotRefreshEvery } ?? true
+        if changed || due {
+            policySyncFailed = !ManagedPolicyStore().publish(policy)
+            lastPublishAt = Date()
+        }
+        if changed {
+            hosts.forEach { $0.policyDidChange(policy: policy) }
+        }
+    }
+
+    /// UserDefaults notifications call this: unrelated keys are ignored.
+    func policyDefaultsChanged() {
+        guard ManagedPolicy.load() != lastPolicy else { return }
+        syncPolicy()
+    }
+
+    /// Watches for policy changes while the app stays foreground: periodic
+    /// checks; UserDefaults change notifications and scene activation also
+    /// call `syncPolicy()`.
+    func startPolicyObservation() {
+        syncPolicy()
+        policyTask?.cancel()
+        policyTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                guard !Task.isCancelled else { return }
+                self?.syncPolicy()
+            }
+        }
+    }
+
+    func stopPolicyObservation() {
+        policyTask?.cancel()
+        policyTask = nil
     }
 
     func host(_ id: String?) -> HostClient? {
@@ -355,6 +410,10 @@ final class HostsModel: ObservableObject {
 
     func startPairing(_ link: PairingLink, deviceName: String) {
         pairTask?.cancel()
+        if let problem = ManagedPolicy.load().relayProblem(link.relayURL) {
+            pairingProgress = .failed(problem)
+            return
+        }
         pairingProgress = .connecting
         pairTask = Task { await pair(link, deviceName: deviceName) }
     }

@@ -5,6 +5,9 @@ struct ReviewAccessCard: View {
     let host: HostClient
 
     private var text: String {
+        if !ManagedPolicy.load().allowsTerminal {
+            return "Your organization turned off terminal access on this iPhone."
+        }
         if !host.reviewCapability {
             return "Review is off. Turn on Settings → Notifications → iPhone app → Allow terminal access on the computer."
         }
@@ -15,7 +18,7 @@ struct ReviewAccessCard: View {
     }
 
     private var icon: String {
-        if !host.reviewCapability { return "lock" }
+        if !ManagedPolicy.load().allowsTerminal || !host.reviewCapability { return "lock" }
         if host.hostsInfo?.canView != true { return "eye.slash" }
         return "exclamationmark.triangle"
     }
@@ -61,8 +64,9 @@ struct ReviewChangesView: View {
             }
         }
         .task(id: "\(host.status)-\(refreshToken)-\(host.canReview)") {
-            if host.canReview { await load() }
+            if host.canReview { await load() } else { clearReview() }
         }
+        .onChange(of: host.reviewPolicyEpoch) { _, _ in clearReview() }
         .refreshable { if host.canReview { await load() } }
     }
 
@@ -193,8 +197,20 @@ struct ReviewChangesView: View {
         return "\(value.title) \(count)"
     }
 
+    private func clearReview() {
+        loadToken &+= 1
+        loading = false
+        summary = nil
+        changes = []
+        changesTruncated = false
+        error = nil
+    }
+
     private func load() async {
-        guard host.canReview else { return }
+        guard host.canReview else {
+            clearReview()
+            return
+        }
         loadToken &+= 1
         let token = loadToken
         let requestedScope = scope
@@ -204,13 +220,13 @@ struct ReviewChangesView: View {
             async let summaryTask = host.reviewSummary(project: project.id)
             async let changesTask = host.reviewChanges(project: project.id, scope: requestedScope)
             let (newSummary, newChanges) = try await (summaryTask, changesTask)
-            guard !Task.isCancelled, token == loadToken, requestedScope == scope else { return }
+            guard !Task.isCancelled, host.canReview, token == loadToken, requestedScope == scope else { return }
             summary = newSummary
             changes = newChanges.changes
             changesTruncated = newChanges.truncated
             error = nil
         } catch {
-            guard !Task.isCancelled, token == loadToken, requestedScope == scope else { return }
+            guard !Task.isCancelled, host.canReview, token == loadToken, requestedScope == scope else { return }
             self.error = RemoteError.describe(error)
         }
     }
@@ -294,10 +310,17 @@ struct ReviewFilesView: View {
             }
         }
         .task(id: "\(host.status)-\(refreshToken)-\(path)-\(host.canReview)") {
-            if host.canReview && trimmedQuery.isEmpty { await loadTree() }
+            if host.canReview && trimmedQuery.isEmpty {
+                await loadTree()
+            } else if !host.canReview {
+                clearReview()
+            }
         }
-        .task(id: trimmedQuery) {
-            guard host.canReview else { return }
+        .task(id: "\(trimmedQuery)-\(host.canReview)") {
+            guard host.canReview else {
+                clearReview()
+                return
+            }
             searchToken &+= 1
             let token = searchToken
             let value = trimmedQuery
@@ -324,15 +347,41 @@ struct ReviewFilesView: View {
                 }
             }
         }
+        .onChange(of: host.reviewPolicyEpoch) { _, _ in clearReview() }
         .navigationDestination(item: $opened) { target in
-            ReviewFileScreen(
-                host: host,
-                project: project,
-                path: target.path,
-                line: target.line,
-                initialMode: target.mode
-            )
+            if host.canReview {
+                ReviewFileScreen(
+                    host: host,
+                    project: project,
+                    path: target.path,
+                    line: target.line,
+                    initialMode: target.mode
+                )
+            } else {
+                ReviewAccessCard(host: host).padding()
+            }
         }
+    }
+
+    private func open(_ target: ReviewFileTarget) {
+        guard host.canReview else {
+            opened = nil
+            return
+        }
+        opened = target
+    }
+
+    private func clearReview() {
+        treeToken &+= 1
+        searchToken &+= 1
+        loading = false
+        path = ""
+        query = ""
+        entries = []
+        truncated = false
+        search = nil
+        error = nil
+        opened = nil
     }
 
     private var searchBar: some View {
@@ -412,7 +461,7 @@ struct ReviewFilesView: View {
                         .buttonStyle(.plain)
                     } else {
                         Button {
-                            opened = ReviewFileTarget(path: entry.path, line: nil, mode: .file)
+                            open(ReviewFileTarget(path: entry.path, line: nil, mode: .file))
                         } label: {
                             treeRow(entry)
                         }
@@ -466,7 +515,7 @@ struct ReviewFilesView: View {
             LazyVStack(spacing: 6) {
                 ForEach(result.paths, id: \.self) { item in
                     Button {
-                        opened = ReviewFileTarget(path: item, line: nil, mode: .file)
+                        open(ReviewFileTarget(path: item, line: nil, mode: .file))
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "doc.text").foregroundStyle(.secondary)
@@ -483,10 +532,10 @@ struct ReviewFilesView: View {
                     .buttonStyle(.plain)
                     .contextMenu {
                         Button {
-                            opened = ReviewFileTarget(path: item, line: nil, mode: .history)
+                            open(ReviewFileTarget(path: item, line: nil, mode: .history))
                         } label: { Label("History", systemImage: "clock.arrow.circlepath") }
                         Button {
-                            opened = ReviewFileTarget(path: item, line: nil, mode: .blame)
+                            open(ReviewFileTarget(path: item, line: nil, mode: .blame))
                         } label: { Label("Blame", systemImage: "person.text.rectangle") }
                     }
                 }
@@ -500,6 +549,10 @@ struct ReviewFilesView: View {
     }
 
     private func loadTree() async {
+        guard host.canReview else {
+            clearReview()
+            return
+        }
         treeToken &+= 1
         let token = treeToken
         let requestedPath = path
@@ -507,24 +560,28 @@ struct ReviewFilesView: View {
         defer { if token == treeToken { loading = false } }
         do {
             let result = try await host.reviewTree(project: project.id, path: requestedPath)
-            guard !Task.isCancelled, token == treeToken, requestedPath == path else { return }
+            guard !Task.isCancelled, host.canReview, token == treeToken, requestedPath == path else { return }
             entries = result.entries
             truncated = result.truncated
             error = nil
         } catch {
-            guard !Task.isCancelled, token == treeToken, requestedPath == path else { return }
+            guard !Task.isCancelled, host.canReview, token == treeToken, requestedPath == path else { return }
             self.error = RemoteError.describe(error)
         }
     }
 
     private func runSearch(_ value: String, token: Int) async {
+        guard host.canReview else {
+            clearReview()
+            return
+        }
         do {
             let result = try await host.reviewSearch(project: project.id, query: value)
-            guard !Task.isCancelled, token == searchToken, value == trimmedQuery else { return }
+            guard !Task.isCancelled, host.canReview, token == searchToken, value == trimmedQuery else { return }
             search = result
             error = nil
         } catch {
-            guard !Task.isCancelled, token == searchToken, value == trimmedQuery else { return }
+            guard !Task.isCancelled, host.canReview, token == searchToken, value == trimmedQuery else { return }
             search = nil
             self.error = RemoteError.describe(error)
         }

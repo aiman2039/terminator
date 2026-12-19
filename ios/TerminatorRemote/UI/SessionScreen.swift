@@ -23,7 +23,7 @@ final class SessionLoader: ObservableObject {
     }
 
     var canControl: Bool {
-        control && host.hostsInfo?.canControl == true
+        control && host.canControl
     }
 
     var fullControl: Bool {
@@ -290,6 +290,7 @@ struct SessionScreen: View {
                     canTakeControl: loader.fullControl,
                     takeControl: { loader.retryTerminal(take: true) }
                 )
+                .id(terminal.id)
             }
         } else if case let .failed(message) = loader.terminalTracker.phase {
             let busy = message == TermErrorText.text("busy") && loader.fullControl

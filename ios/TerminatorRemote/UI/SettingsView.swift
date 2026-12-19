@@ -15,6 +15,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                policySection
                 computersSection
                 notificationsSection
                 linksSection
@@ -44,6 +45,7 @@ struct SettingsView: View {
                 Text("Also remove this iPhone on the computer.")
             }
             .task { await refreshPermission() }
+            .onAppear { hosts.syncPolicy() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { Task { await refreshPermission() } }
             }
@@ -51,6 +53,37 @@ struct SettingsView: View {
     }
 
     // MARK: Sections
+
+    @ViewBuilder private var policySection: some View {
+        if hosts.policySyncFailed {
+            Section {
+                InlineBanner(
+                    text: "Notice text is off in notifications because the managed policy could not be shared with the notification service.",
+                    icon: "exclamationmark.triangle.fill",
+                    tone: .warning
+                )
+                .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                .listRowBackground(Color.clear)
+            }
+        }
+        let policy = ManagedPolicy.load()
+        if policy.managed {
+            Section {
+                if let failure = policy.failure {
+                    Text("Managed policy is invalid and fails closed: \(failure)")
+                        .foregroundStyle(Theme.danger)
+                        .font(.footnote)
+                }
+                ForEach(Self.policyLines(policy), id: \.self) { line in
+                    Text(line)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            } header: {
+                SectionHeader(title: "Managed by your organization")
+            }
+        }
+    }
 
     private var computersSection: some View {
         Section {
@@ -64,6 +97,7 @@ struct SettingsView: View {
                 Label("Pair another computer", systemImage: "plus.circle")
                     .frame(minHeight: Theme.tapTarget)
             }
+            .disabled(pairingDisabled)
             .accessibilityHint("Opens the QR code scanner.")
         } header: {
             SectionHeader(title: "Computer access")
@@ -158,6 +192,11 @@ struct SettingsView: View {
         }
     }
 
+    private var pairingDisabled: Bool {
+        let policy = ManagedPolicy.load()
+        return policy.relay.disabled || policy.failure != nil
+    }
+
     // MARK: Actions
 
     private func refreshPermission() async {
@@ -199,6 +238,46 @@ struct SettingsView: View {
             PushRegistration.disable()
             Task { await refreshPermission() }
         }
+    }
+
+    /// Plain lines that show the effective managed policy.
+    static func policyLines(_ policy: ManagedPolicy) -> [String] {
+        var lines: [String] = []
+        if policy.relay.disabled {
+            lines.append("Relay connections: disabled")
+        } else {
+            if let url = policy.relay.managedURL {
+                lines.append("Managed relay: \(url)")
+            }
+            if policy.relay.requireManaged {
+                lines.append("Managed relay: required")
+            }
+        }
+        if !policy.relay.allowHosts.isEmpty {
+            lines.append("Allowed relay hosts: \(policy.relay.allowHosts.joined(separator: ", "))")
+        }
+        if !policy.relay.allowURLs.isEmpty {
+            lines.append("Allowed relay URLs: \(policy.relay.allowURLs.joined(separator: ", "))")
+        }
+        if !policy.relay.denyHosts.isEmpty {
+            lines.append("Denied relay hosts: \(policy.relay.denyHosts.joined(separator: ", "))")
+        }
+        if !policy.relay.denyURLs.isEmpty {
+            lines.append("Denied relay URLs: \(policy.relay.denyURLs.joined(separator: ", "))")
+        }
+        if policy.disablePhonePage {
+            lines.append("Phone page: disabled")
+        }
+        if policy.disableTerminal {
+            lines.append("Terminal access: disabled")
+        }
+        if policy.terminalControlMinutes > 0 {
+            lines.append("Full control expires after \(policy.terminalControlMinutes) minutes")
+        }
+        if policy.disableNoticeText {
+            lines.append("Notice text: off")
+        }
+        return lines
     }
 
     static func scopeText(_ scope: String) -> String {
