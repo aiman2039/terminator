@@ -385,13 +385,22 @@ impl Engine {
                 .settings
                 .remote_relay
                 .clone();
-            options.enabled && options.terminal
+            options.enabled && options.terminal && !ctx.service.policy_blocks_terminal()
         };
         if !review_switches && ctx.service.review.busy() && ctx.service.review.cancel_all() {
             super::gateway::cancel_all_reviews(ctx.host.shared());
         }
         self.tick_terminal(ctx);
         self.tick_review(ctx);
+    }
+
+    /// A managed policy change ends active streams and replaces cached
+    /// notices immediately, so old notice text is cleared at once.
+    pub(super) fn policy_changed(&mut self, ctx: &Ctx<'_>) {
+        self.stop_streams(None, ctx);
+        self.notices = None;
+        self.notices_at = ctx.now_ms;
+        self.check_notices(ctx);
     }
 
     /// Streams are open: the worker polls fast.

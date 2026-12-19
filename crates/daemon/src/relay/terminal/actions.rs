@@ -1,12 +1,13 @@
 //! Full control requests: paste, resize and a chat send.
 //! Nothing here presses Enter, except a chat send with `submit`.
 use terminator_core::AgentState;
+use terminator_core::remote_relay::Scope;
 use terminator_relay_proto::app::error_code;
 use terminator_relay_proto::term::{Mode, error_code as term_code};
 
 use super::control::{Origin, Pending};
 use super::stream::Body;
-use super::{Caller, Env, Hub, host};
+use super::{Caller, Env, Hub, allowed, host};
 use crate::server::relock;
 
 /// Pasted and chat bytes per device per minute.
@@ -83,6 +84,7 @@ impl Hub {
         caller: Caller<'_>,
         (stream, text): (u32, &str),
     ) -> Result<(), &'static str> {
+        allowed(env, caller.device, Scope::Control)?;
         let session = self.control_session(caller, stream)?;
         let epoch = match self.streams.get(&stream).map(|s| &s.body) {
             Some(Body::Term(term)) if term.tap.is_some() => term.epoch,
@@ -121,6 +123,7 @@ impl Hub {
         caller: Caller<'_>,
         (stream, rows, cols): (u32, u16, u16),
     ) -> Result<(), &'static str> {
+        allowed(env, caller.device, Scope::Control)?;
         let session = self.control_session(caller, stream)?;
         let runtime = host::live_runtime(env.shared, &session).ok_or(error_code::NOT_FOUND)?;
         {

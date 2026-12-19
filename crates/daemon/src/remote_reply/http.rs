@@ -37,6 +37,8 @@ impl Ctx {
         let shared = self.shared.upgrade()?;
         let mut options = relock(&shared.state).settings.remote_reply.clone();
         options.port = self.port;
+        let effective = terminator_core::policy::EffectivePolicy::load();
+        effective.policy.apply_to_reply_options(&mut options);
         options.enabled.then_some((shared, options))
     }
 }

@@ -2,6 +2,7 @@
 //! device signature over the Noise session hash and a growing counter.
 use std::sync::Arc;
 use terminator_core::SessionKind;
+use terminator_core::remote_relay::Scope;
 use terminator_relay_proto::app::{DaemonMessage, Response, error_code};
 use terminator_relay_proto::keys::{self, unb64};
 use terminator_relay_proto::term::binary::flags;
@@ -9,7 +10,7 @@ use terminator_relay_proto::term::{Mode, OpenAuth, Opened, end_reason, error_cod
 
 use super::stream::{Body, Chat, Stream, Term};
 use super::tap::Tap;
-use super::{Caller, Env, Hub, OPENS_PER_MINUTE, PARK_MS, PER_DAEMON, PER_DEVICE, host};
+use super::{Caller, Env, Hub, OPENS_PER_MINUTE, PARK_MS, PER_DAEMON, PER_DEVICE, allowed, host};
 use crate::server::relock;
 
 pub(super) struct TermOpen<'a> {
@@ -277,6 +278,9 @@ impl Hub {
         caller: Caller<'_>,
         (id, stream, token, last_off): (u64, u32, &str, u64),
     ) -> Response {
+        if let Err(response) = self.check_resume_allowed(env, caller, (id, stream)) {
+            return response;
+        }
         let fits = self.streams.get(&stream).is_some_and(|s| {
             s.device == caller.device
                 && s.resume == token
@@ -336,6 +340,43 @@ impl Hub {
         let mut response = Response::ok(id);
         response.opened = Some(Box::new(opened));
         response
+    }
+
+    /// Re-checks scope and managed policy for a resumed stream. A control
+    /// stream needs Full control even when the resume request asks for View.
+    fn check_resume_allowed(
+        &mut self,
+        env: &Env<'_>,
+        caller: Caller<'_>,
+        (id, stream): (u64, u32),
+    ) -> Result<(), Response> {
+        if !self.streams.contains_key(&stream) {
+            return Ok(());
+        }
+        let need = match self.streams.get(&stream) {
+            Some(s) if matches!(&s.body, Body::Term(t) if t.mode == Mode::Control) => {
+                Scope::Control
+            }
+            _ => Scope::View,
+        };
+        let Err(code) = allowed(env, caller.device, need) else {
+            return Ok(());
+        };
+        let reason = if code == term_code::FORBIDDEN {
+            end_reason::SCOPE
+        } else {
+            end_reason::REVOKED
+        };
+        self.end(env, stream, reason);
+        self.audit(env, caller.device, ("refused", "", code));
+        Err(Response::error(
+            id,
+            if code == error_code::NOT_FOUND {
+                code
+            } else {
+                term_code::FORBIDDEN
+            },
+        ))
     }
 
     /// Drops waiting output and sends a fresh snapshot.

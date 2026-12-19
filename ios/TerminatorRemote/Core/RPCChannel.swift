@@ -40,6 +40,8 @@ actor RPCChannel {
 
     private let channel: SecureChannel
     private var pending: [Int: CheckedContinuation<(IncomingMessage, Data), Error>] = [:]
+    /// Review calls that can be canceled together when policy changes.
+    private var reviewRequests: Set<Int> = []
     private var closed = false
 
     /// Frames leave in the order the actor accepted them.
@@ -130,7 +132,9 @@ actor RPCChannel {
         let reply: (IncomingMessage, Data)
         if cancellable {
             reply = try await withTaskCancellationHandler {
-                try await waitForReply(id, data: data, timeout: timeout, closeOnTimeout: closeOnTimeout)
+                try await waitForReply(
+                    id, data: data, timeout: timeout, closeOnTimeout: closeOnTimeout, review: true
+                )
             } onCancel: {
                 Task { await self.cancelPending(id) }
             }
@@ -270,6 +274,7 @@ actor RPCChannel {
         closed = true
         let waiting = pending
         pending.removeAll()
+        reviewRequests.removeAll()
         waiting.values.forEach { $0.resume(throwing: RPCError.closed) }
         let queued = outbound
         outbound.removeAll()
@@ -285,9 +290,11 @@ actor RPCChannel {
         _ id: Int,
         data: Data,
         timeout: Duration,
-        closeOnTimeout: Bool
+        closeOnTimeout: Bool,
+        review: Bool = false
     ) async throws -> (IncomingMessage, Data) {
         try await withCheckedThrowingContinuation { continuation in
+            if review { reviewRequests.insert(id) }
             pending[id] = continuation
             enqueue(.request(id: id, data: data))
             Task {
@@ -298,13 +305,22 @@ actor RPCChannel {
     }
 
     private func finish(_ id: Int, _ result: Result<(IncomingMessage, Data), Error>) {
+        reviewRequests.remove(id)
         pending.removeValue(forKey: id)?.resume(with: result)
+    }
+
+    /// Cancels all in-flight review calls and sends cancel frames.
+    func cancelReviewRequests() {
+        for id in Array(reviewRequests) {
+            cancelPending(id)
+        }
     }
 
     /// A canceled review Task stops waiting and asks the computer to cancel
     /// the queued or running job. The cancel frame has no pending waiter;
     /// its response is ignored. Only review calls pass `cancellable`.
     private func cancelPending(_ id: Int) {
+        reviewRequests.remove(id)
         guard let waiting = pending.removeValue(forKey: id) else { return }
         waiting.resume(throwing: CancellationError())
         guard !closed else { return }
@@ -318,6 +334,7 @@ actor RPCChannel {
     /// close it so the connect loop opens a new Noise session. Heartbeats
     /// pass `closeOnTimeout: false` and count misses themselves.
     private func expire(_ id: Int, closeOnTimeout: Bool) {
+        reviewRequests.remove(id)
         guard let waiting = pending.removeValue(forKey: id) else { return }
         if closeOnTimeout { timedOut = true }
         waiting.resume(throwing: RPCError.timeout)

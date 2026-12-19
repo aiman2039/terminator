@@ -360,15 +360,12 @@ fn device_allowed(shared: &Shared, job: &Job) -> bool {
         return true;
     }
     shared.remote_relay.refresh_store();
-    let scope = {
-        let store = relock(&shared.remote_relay.store);
-        store.find(&job.device).map(|d| d.scope)
-    };
-    let Some(scope) = scope else {
+    let store = relock(&shared.remote_relay.store);
+    if store.find(&job.device).is_none() {
         return false;
-    };
+    }
     if matches!(&job.origin, Origin::Term { .. } | Origin::Chat { .. }) {
-        scope >= Scope::Control
+        !shared.remote_relay.policy_blocks_terminal() && store.scope(&job.device) >= Scope::Control
     } else {
         true
     }

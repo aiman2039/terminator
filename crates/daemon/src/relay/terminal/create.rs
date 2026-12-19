@@ -182,16 +182,18 @@ impl Hub {
 /// Checks that a queued new terminal is still allowed when it runs.
 fn create_allowed(shared: &Shared, job: &CreateJob) -> Result<(), String> {
     let service = &shared.remote_relay;
-    service.refresh_store();
-    let scope = {
-        let store = relock(&service.store);
-        store.find(&job.device).map(|device| device.scope)
-    };
-    match scope {
-        Some(scope) if scope >= Scope::Control => {}
-        Some(_) => return Err("The device scope does not allow this".to_owned()),
-        None => return Err("The device is not paired".to_owned()),
+    if service.policy_blocks_terminal() {
+        return Err("Terminal access is off".to_owned());
     }
+    service.refresh_store();
+    let store = relock(&service.store);
+    if store.find(&job.device).is_none() {
+        return Err("The device is not paired".to_owned());
+    }
+    if store.scope(&job.device) < Scope::Control {
+        return Err("The device scope does not allow this".to_owned());
+    }
+    drop(store);
     {
         let state = relock(&shared.state);
         let options = &state.settings.remote_relay;

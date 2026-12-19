@@ -32,6 +32,23 @@ pub fn detach_session(command: &mut Command) {
     command.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
 }
 
+/// Clears close-on-exec for `fd` only in the forked child, so an executable
+/// opened by the parent can be executed through `/proc/self/fd`.
+#[cfg(target_os = "linux")]
+pub fn clear_cloexec_in_child(command: &mut Command, fd: std::os::unix::io::RawFd) {
+    // SAFETY: `pre_exec` runs in the forked child before exec. The closure
+    // only calls async-signal-safe `fcntl` and returns its error.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        });
+    }
+}
+
 /// Double-fork and `setsid` so the eventual process is not a child of the caller.
 ///
 /// The closure runs after `Command`'s fork and only calls `fork`, `setsid`, and `_exit`.

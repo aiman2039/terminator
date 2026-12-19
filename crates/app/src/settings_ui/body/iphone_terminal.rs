@@ -21,13 +21,19 @@ impl App {
         if !self.iphone_terminal_supported() {
             return;
         }
+        let effective = terminator_core::policy::EffectivePolicy::cached();
+        let terminal_disabled = effective.policy.disable_terminal || effective.error.is_some();
         let options = &mut self.settings_draft.remote_relay;
         settings_row(SettingsRowInput {
             ui,
             label: "Terminal access",
             description: "Lets paired iPhones see terminals, agent chats and read-only project review. Each iPhone also needs a scope below. Every terminal open asks for Face ID on the iPhone.",
             add_control: |ui| {
-                ui.checkbox(&mut options.terminal, "Allow terminal access");
+                let response = ui.add_enabled(
+                    !terminal_disabled,
+                    egui::Checkbox::new(&mut options.terminal, "Allow terminal access"),
+                );
+                response.on_disabled_hover_text("Disabled by your organization");
             },
         });
         let mut action = None;
@@ -35,7 +41,7 @@ impl App {
             ui,
             label: "iPhone scopes",
             description: "Notices only is the default. View shows terminals, chats and project review read only. Full control adds keys, paste, new terminals and the chat composer.",
-            add_control: |ui| action = scope_controls(ui, status),
+            add_control: |ui| action = scope_controls(ui, status, !terminal_disabled),
         });
         if !status.attached.is_empty() {
             settings_row(SettingsRowInput {
@@ -66,7 +72,7 @@ impl App {
     }
 }
 
-fn scope_controls(ui: &mut egui::Ui, status: &Status) -> Option<Control> {
+fn scope_controls(ui: &mut egui::Ui, status: &Status, allow_terminal: bool) -> Option<Control> {
     let mut action = None;
     if status.devices.is_empty() {
         ui.weak("No paired iPhones");
@@ -74,15 +80,31 @@ fn scope_controls(ui: &mut egui::Ui, status: &Status) -> Option<Control> {
     for device in &status.devices {
         ui.horizontal(|ui| {
             ui.label(&device.name);
-            let mut scope = device.scope;
-            egui::ComboBox::from_id_salt(("iphone-scope", &device.id))
-                .selected_text(scope.label())
-                .show_ui(ui, |ui| {
-                    for choice in [Scope::Notices, Scope::View, Scope::Control] {
-                        ui.selectable_value(&mut scope, choice, choice.label());
-                    }
-                });
-            if scope != device.scope {
+            let mut scope = if allow_terminal {
+                device.scope
+            } else {
+                Scope::Notices
+            };
+            let response = ui.add_enabled_ui(allow_terminal, |ui| {
+                egui::ComboBox::from_id_salt(("iphone-scope", &device.id))
+                    .selected_text(scope.label())
+                    .show_ui(ui, |ui| {
+                        for choice in [Scope::Notices, Scope::View, Scope::Control] {
+                            ui.selectable_value(&mut scope, choice, choice.label());
+                        }
+                    });
+            });
+            response
+                .response
+                .on_disabled_hover_text("Disabled by your organization");
+            if allow_terminal
+                && scope == Scope::Control
+                && let Some(expires) = device.scope_expires
+            {
+                let left = expires.saturating_sub(now());
+                ui.weak(format!("expires in {}:{:02}", left / 60, left % 60));
+            }
+            if scope != device.scope && allow_terminal {
                 action = Some(Control::SetScope {
                     id: device.id.clone(),
                     scope,

@@ -329,11 +329,30 @@ impl Shared {
             Request::SetSessionParent { session, parent } => {
                 self.on_set_session_parent(&session, &parent)
             }
-            Request::RemoteReply(control) => Ok(Outcome::Reply(Response::RemoteReply(
-                self.remote_reply.control(control)?,
-            ))),
+            Request::RemoteReply(control) => {
+                let effective = terminator_core::policy::EffectivePolicy::load();
+                if matches!(control, terminator_core::remote_reply::Control::Pair)
+                    && (effective.policy.disable_phone_page || effective.error.is_some())
+                {
+                    anyhow::bail!("The phone page is disabled by your organization.");
+                }
+                Ok(Outcome::Reply(Response::RemoteReply(
+                    self.remote_reply.control(control)?,
+                )))
+            }
             Request::RemoteRelay(control) => {
-                let options = relock(&self.state).settings.remote_relay.clone();
+                let effective = terminator_core::policy::EffectivePolicy::load();
+                if effective.policy.disable_terminal
+                    && matches!(
+                        &control,
+                        terminator_core::remote_relay::Control::SetScope { scope, .. }
+                            if *scope != terminator_core::remote_relay::Scope::Notices
+                    )
+                {
+                    anyhow::bail!("Terminal access is disabled by your organization.");
+                }
+                let mut options = relock(&self.state).settings.remote_relay.clone();
+                effective.policy.apply_to_relay_options(&mut options);
                 Ok(Outcome::Reply(Response::RemoteRelay(Box::new(
                     self.remote_relay.control(control, &options)?,
                 ))))

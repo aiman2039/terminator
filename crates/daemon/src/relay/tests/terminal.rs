@@ -474,6 +474,112 @@ fn resume_replays_from_offset_or_resyncs() {
 }
 
 #[test]
+fn policy_change_closes_streams_and_clears_notice_text() {
+    let mut r = rig(Scope::Control, true);
+    let with_text = Ctx {
+        service: &r.f.shared.remote_relay,
+        host: &r.host,
+        include_text: true,
+        terminal: true,
+        now_ms: crate::relay::now_ms(),
+    };
+    r.engine.policy_changed(&with_text);
+    r.relay.pump(&mut r.engine, &with_text);
+    let first = r.take();
+    let items = events(&first)
+        .into_iter()
+        .find_map(|event| match event {
+            DaemonEvent::Notices { items, .. } => Some(items.clone()),
+            _ => None,
+        })
+        .expect("notices event");
+    assert!(
+        items
+            .iter()
+            .any(|item| item.text.as_deref() == Some("private question")),
+        "fixture notice has text with the opt-in"
+    );
+    let stream = response(&r.open(Mode::Control))
+        .opened
+        .clone()
+        .unwrap()
+        .stream;
+    let without = Ctx {
+        service: &r.f.shared.remote_relay,
+        host: &r.host,
+        include_text: false,
+        terminal: false,
+        now_ms: crate::relay::now_ms(),
+    };
+    r.engine.policy_changed(&without);
+    r.relay.pump(&mut r.engine, &without);
+    let second = r.take();
+    assert!(
+        events(&second).iter().any(|event| matches!(
+            event,
+            DaemonEvent::TermEnd { stream: ended, reason }
+                if *ended == stream && reason == end_reason::DESKTOP_STOP
+        )),
+        "policy change ends the active stream"
+    );
+    let cleared = events(&second)
+        .into_iter()
+        .find_map(|event| match event {
+            DaemonEvent::Notices {
+                items,
+                capabilities,
+            } => Some((items.clone(), capabilities.clone())),
+            _ => None,
+        })
+        .expect("updated notices event");
+    assert!(
+        cleared
+            .0
+            .iter()
+            .all(|item| item.text.is_none() && item.session.is_none()),
+        "notice text and sessions are cleared"
+    );
+    assert!(!cleared.1.iter().any(|c| c == "remote-terminal-v1"));
+    assert!(!relock(&r.f.shared.remote_relay.hub).has_stream(stream));
+}
+
+#[test]
+fn parked_control_resume_rechecks_scope_and_policy() {
+    let mut r = rig(Scope::Control, true);
+    let open = response(&r.open(Mode::Control)).opened.clone().unwrap();
+    r.reconnect();
+    r.f.shared
+        .remote_relay
+        .control(
+            Control::SetScope {
+                id: r.device.clone(),
+                scope: Scope::View,
+            },
+            &super::options(),
+        )
+        .unwrap();
+    let back = r.ask(PhoneOp::Resume {
+        stream: open.stream,
+        resume: open.resume.clone(),
+        last_off: 0,
+    });
+    assert_eq!(error(&back), Some(term_code::FORBIDDEN));
+    assert!(!relock(&r.f.shared.remote_relay.hub).has_stream(open.stream));
+
+    let mut r = rig(Scope::Control, true);
+    let open = response(&r.open(Mode::Control)).opened.clone().unwrap();
+    r.reconnect();
+    r.terminal = false;
+    let back = r.ask(PhoneOp::Resume {
+        stream: open.stream,
+        resume: open.resume.clone(),
+        last_off: 0,
+    });
+    assert_eq!(error(&back), Some(term_code::FORBIDDEN));
+    assert!(!relock(&r.f.shared.remote_relay.hub).has_stream(open.stream));
+}
+
+#[test]
 fn peer_online_replaces_a_stale_noise_session() {
     let mut r = rig(Scope::View, true);
     let open = response(&r.open(Mode::View)).opened.clone().unwrap();

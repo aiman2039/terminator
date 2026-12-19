@@ -148,6 +148,60 @@ struct ReviewDiffView: View {
     private var path: String { current?.path ?? "" }
 
     var body: some View {
+        Group {
+            if host.canReview {
+                diffBody
+            } else {
+                ReviewAccessCard(host: host)
+                    .padding()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle(current?.path.split(separator: "/").last.map(String.init) ?? "Diff")
+        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) { if host.canReview { pager } }
+        .task(id: "\(path)-\(refreshToken)-\(host.canReview)") {
+            if host.canReview { await load() } else { clearReview() }
+        }
+        .refreshable { if host.canReview { await load() } }
+        .onChange(of: host.reviewPolicyEpoch) { _, _ in clearReview() }
+        .confirmationDialog(
+            selection.map { "Line \($0.line)" } ?? "Line",
+            isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil } }),
+            titleVisibility: .visible,
+            presenting: selection
+        ) { line in
+            Button("Ask agent") { askAgent(line) }
+            Button("Copy \(line.pathLine)") {
+                UIPasteboard.general.string = line.pathLine
+                links.showToast("Copied \(line.pathLine)")
+            }
+            Button("View file") {
+                if let path = line.path {
+                    openedFile = ReviewFileTarget(path: path, line: line.line, mode: .file)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { line in
+            Text(line.text.trimmingCharacters(in: .whitespaces))
+        }
+        .navigationDestination(item: $openedFile) { target in
+            if host.canReview {
+                ReviewFileScreen(
+                    host: host,
+                    project: project,
+                    path: target.path,
+                    line: target.line,
+                    initialMode: target.mode
+                )
+            } else {
+                ReviewAccessCard(host: host).padding()
+            }
+        }
+    }
+
+    @ViewBuilder private var diffBody: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 header
@@ -179,41 +233,15 @@ struct ReviewDiffView: View {
             .padding(.top, 8)
             .padding(.bottom, files.count > 1 ? 60 : 16)
         }
-        .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle(current?.path.split(separator: "/").last.map(String.init) ?? "Diff")
-        .navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .bottom) { pager }
-        .task(id: "\(path)-\(refreshToken)") { await load() }
-        .refreshable { await load() }
-        .confirmationDialog(
-            selection.map { "Line \($0.line)" } ?? "Line",
-            isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil } }),
-            titleVisibility: .visible,
-            presenting: selection
-        ) { line in
-            Button("Ask agent") { askAgent(line) }
-            Button("Copy \(line.pathLine)") {
-                UIPasteboard.general.string = line.pathLine
-                links.showToast("Copied \(line.pathLine)")
-            }
-            Button("View file") {
-                if let path = line.path {
-                    openedFile = ReviewFileTarget(path: path, line: line.line, mode: .file)
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { line in
-            Text(line.text.trimmingCharacters(in: .whitespaces))
-        }
-        .navigationDestination(item: $openedFile) { target in
-            ReviewFileScreen(
-                host: host,
-                project: project,
-                path: target.path,
-                line: target.line,
-                initialMode: target.mode
-            )
-        }
+    }
+
+    private func clearReview() {
+        loadToken &+= 1
+        loading = false
+        diff = nil
+        error = nil
+        selection = nil
+        openedFile = nil
     }
 
     private var header: some View {
@@ -292,6 +320,10 @@ struct ReviewDiffView: View {
     }
 
     private func load() async {
+        guard host.canReview else {
+            clearReview()
+            return
+        }
         let requestedPath = path
         guard !requestedPath.isEmpty else { return }
         loadToken &+= 1
@@ -303,11 +335,11 @@ struct ReviewDiffView: View {
             let result = try await host.reviewDiff(
                 project: project.id, path: requestedPath, scope: scope
             )
-            guard !Task.isCancelled, token == loadToken, requestedPath == path else { return }
+            guard !Task.isCancelled, host.canReview, token == loadToken, requestedPath == path else { return }
             diff = result
             error = nil
         } catch {
-            guard !Task.isCancelled, token == loadToken, requestedPath == path else { return }
+            guard !Task.isCancelled, host.canReview, token == loadToken, requestedPath == path else { return }
             diff = nil
             self.error = RemoteError.describe(error)
         }

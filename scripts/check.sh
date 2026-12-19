@@ -81,6 +81,10 @@ case "${1:-all}" in
         need_plugin deny
         cargo deny check bans licenses sources
         ;;
+    sbom)
+        need_plugin cyclonedx
+        sh scripts/sbom.sh
+        ;;
     quick)
         # Pre-commit set: no network, one compile. Pre-push and CI run `all`.
         sh "$0" async-boundary
@@ -93,5 +97,5 @@ case "${1:-all}" in
             sh "$0" "$check"
         done
         ;;
-    *) echo "Usage: $0 [all|quick|async-boundary|fmt|lint|build|clippy|sarah|test|coverage|audit|deny|windows-check|windows-clippy]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [all|quick|async-boundary|fmt|lint|build|clippy|sarah|test|coverage|audit|deny|sbom|windows-check|windows-clippy]" >&2; exit 2 ;;
 esac

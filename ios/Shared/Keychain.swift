@@ -31,8 +31,10 @@ struct KeychainStore {
         guard added == errSecSuccess else { throw Failure.status(added) }
     }
 
-    func delete(_ account: String) {
-        SecItemDelete(base(account) as CFDictionary)
+    @discardableResult
+    func delete(_ account: String) -> Bool {
+        let status = SecItemDelete(base(account) as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 
     private func base(_ account: String) -> [String: Any] {
@@ -58,7 +60,10 @@ struct PushSecrets: Codable, Equatable {
 protocol SecretStore {
     func read(_ account: String) -> Data?
     func write(_ data: Data, account: String) throws
-    func delete(_ account: String)
+    /// Deletes the item. Returns false when the store could not confirm the
+    /// item is gone.
+    @discardableResult
+    func delete(_ account: String) -> Bool
 }
 
 extension KeychainStore: SecretStore {}

@@ -30,11 +30,18 @@ struct TerminatorRemoteApp: App {
                         break
                     }
                 }
+                .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+                    client.policyDefaultsChanged()
+                }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
-            case .active: client.connectAll()
-            case .background: client.disconnectAll()
+            case .active:
+                client.startPolicyObservation()
+                client.connectAll()
+            case .background:
+                client.stopPolicyObservation()
+                client.disconnectAll()
             default: break
             }
         }

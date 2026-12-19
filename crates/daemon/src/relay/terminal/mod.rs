@@ -205,6 +205,16 @@ impl Hub {
             _ => return None,
         };
         if let Err(code) = allowed(env, caller.device, need) {
+            if let PhoneOp::Resume { stream, .. } = &op
+                && self.streams.contains_key(stream)
+            {
+                let reason = if code == term_code::FORBIDDEN {
+                    end_reason::SCOPE
+                } else {
+                    end_reason::REVOKED
+                };
+                self.end(env, *stream, reason);
+            }
             self.audit(env, caller.device, ("refused", "", code));
             return Some(Response::error(id, code));
         }
@@ -412,14 +422,14 @@ pub(crate) fn review_handle(
 
 /// The computer switch and the device scope allow `need`.
 fn allowed(env: &Env<'_>, device: &str, need: Scope) -> Result<(), &'static str> {
-    if !env.enabled {
+    if !env.enabled || env.service.policy_blocks_terminal() {
         return Err(term_code::FORBIDDEN);
     }
     let store = relock(&env.service.store);
-    let Some(found) = store.find(device) else {
+    if store.find(device).is_none() {
         return Err(error_code::NOT_FOUND);
-    };
-    if found.scope < need {
+    }
+    if store.scope(device) < need {
         return Err(term_code::FORBIDDEN);
     }
     Ok(())
