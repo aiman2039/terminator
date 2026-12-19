@@ -35,10 +35,18 @@ final class HostClient: ObservableObject, Identifiable {
     @Published private(set) var pairing: Pairing
     @Published private(set) var status: LinkStatus = .idle
     @Published private(set) var notices: [Notice] = []
+    /// True after the first `notices`/`list` answer; views show loading before it.
+    @Published private(set) var hasLoadedNotices = false
     /// Capabilities the computer sent with its notices.
     @Published private(set) var capabilities: Set<String> = []
     /// `hosts_info`: projects and sessions (terminal access only).
-    @Published var hostsInfo: HostsInfo?
+    @Published var hostsInfo: HostsInfo? {
+        didSet { rebuildSessionCache() }
+    }
+    /// Live sessions grouped by project, rebuilt once per `hosts_info`.
+    @Published private(set) var sessionsByProject: [String: [SessionInfo]] = [:]
+    /// A `hosts_info` request is in flight; old data stays visible.
+    @Published var isLoadingHosts = false
     /// The relay refused with `rate_limited` while streams were open.
     @Published var relayOutdated = false
     /// A session made by `term_create`, to open next.
@@ -79,6 +87,41 @@ final class HostClient: ObservableObject, Identifiable {
     }
 
     var name: String { pairing.computerName }
+
+    private func rebuildSessionCache() {
+        guard let sessions = hostsInfo?.sessions else {
+            sessionsByProject = [:]
+            return
+        }
+        sessionsByProject = Dictionary(grouping: sessions.filter(\.live), by: \.project)
+    }
+
+    /// Live sessions of one project, from the cached `hosts_info` groups.
+    func liveSessions(project id: String) -> [SessionInfo] {
+        sessionsByProject[id] ?? []
+    }
+
+    /// An open permission prompt of one session that this iPhone may answer.
+    func permissionPrompt(session id: String) -> Notice? {
+        notices.first { $0.session == id && canAnswer($0) }
+    }
+
+    /// Waits briefly for the connection loop to come online (notification tap).
+    func waitUntilOnline(timeout: Duration = .seconds(15)) async -> Bool {
+        if status == .online { return true }
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if status == .online { return true }
+            if pairing.blocked != nil {
+                return false
+            }
+            if case .locked = status {
+                return false
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return status == .online
+    }
 
     // MARK: Connection
 
@@ -274,6 +317,7 @@ final class HostClient: ObservableObject, Identifiable {
     private func setNotices(_ items: [Notice], capabilities: [String]?) {
         notices = items
         self.capabilities = Set(capabilities ?? [])
+        hasLoadedNotices = true
     }
 
     // MARK: Operations
@@ -315,14 +359,29 @@ final class HostClient: ObservableObject, Identifiable {
         await refresh()
     }
 
+    /// Removes the notice at once; restores it at its old index on error.
     func dismiss(_ notice: Notice) async throws {
-        _ = try await call(.dismiss(notice: notice.id))
-        notices.removeAll { $0.id == notice.id }
+        try await removeOptimistically(notice) { .dismiss(notice: notice.id) }
     }
 
-    func snooze(_ notice: Notice) async throws {
-        _ = try await call(.snooze(notice: notice.id, minutes: 15))
-        notices.removeAll { $0.id == notice.id }
+    /// Removes the notice at once; restores it at its old index on error.
+    func snooze(_ notice: Notice, minutes: Int = 15) async throws {
+        try await removeOptimistically(notice) { .snooze(notice: notice.id, minutes: minutes) }
+    }
+
+    private func removeOptimistically(_ notice: Notice, request: () -> AppRequest) async throws {
+        let originalIndex = notices.firstIndex { $0.id == notice.id }
+        if originalIndex != nil {
+            notices = NoticeList.removing(notice.id, from: notices)
+        }
+        do {
+            _ = try await call(request())
+        } catch {
+            if let originalIndex {
+                notices = NoticeList.restoring(notice, at: originalIndex, to: notices)
+            }
+            throw error
+        }
     }
 
     func call(_ request: AppRequest) async throws -> IncomingMessage {
