@@ -76,11 +76,32 @@ jobs:
           echo "Simulator: $udid"
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
           xcrun simctl boot "$udid" >/dev/null 2>&1 || true
+      - name: Show Xcode
+        id: xcode
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-path
+          version="$(xcodebuild -version | tr '\n' '-' | tr -d ' ')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/SwiftPM" "$HOME/Library/Caches/org.swift.swiftpm"
+      # The exact source hash lets a hit skip the Rust toolchain and all Cargo
+      # work. Pull requests only restore; master saves after a successful build.
+      - name: Restore RelayCore cache
+        id: relay_core_cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ios/RelayCore.xcframework
+            ios/RelayCoreGenerated
+          key: ios-relaycore-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '.cargo/config.toml', 'rust-toolchain.toml', 'crates/relay-proto/**', 'crates/xtask/src/ios_core.rs', 'vendor/askama_derive/**', '.github/workflows/ios.yml') }}
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        if: steps.relay_core_cache.outputs.cache-hit != 'true'
         with:
           toolchain: '1.97.1'
           targets: aarch64-apple-ios, aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.relay_core_cache.outputs.cache-hit != 'true'
         with:
           # Bump prefix-key to publish a fresh cache that includes workspace
           # crates (xtask, terminator-core and the relay core).
@@ -92,21 +113,31 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Install XcodeGen
         run: brew install xcodegen
-      - name: Show Xcode
-        run: |
-          xcodebuild -version
-          xcrun --sdk iphonesimulator --show-sdk-path
-          mkdir -p "$RUNNER_TEMP/SwiftPM"
       - name: Restore SwiftPM cache
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ${{ runner.temp }}/SwiftPM
-          key: ios-swiftpm-${{ runner.os }}-${{ hashFiles('ios/project.yml') }}
+          path: |
+            ${{ runner.temp }}/SwiftPM
+            ~/Library/Caches/org.swift.swiftpm
+          # Xcode version is in the key and restore prefix so SwiftPM metadata
+          # never crosses Xcode upgrades. The fallback only reuses SwiftTerm's
+          # public checkout when project.yml changes within the same Xcode.
+          key: ios-swiftpm-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('ios/project.yml') }}
           restore-keys: |
-            ios-swiftpm-${{ runner.os }}-
+            ios-swiftpm-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
       # Swift bindings (ios/RelayCoreGenerated) and ios/RelayCore.xcframework.
       - name: Build RelayCore
+        if: steps.relay_core_cache.outputs.cache-hit != 'true'
         run: cargo xtask ios-core --debug
+      - name: Save RelayCore cache
+        if: steps.relay_core_cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/master'
+        continue-on-error: true
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ios/RelayCore.xcframework
+            ios/RelayCoreGenerated
+          key: ${{ steps.relay_core_cache.outputs.cache-primary-key }}
       - name: Generate the Xcode project
         working-directory: ios
         run: xcodegen generate

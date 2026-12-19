@@ -4,7 +4,7 @@
 
 `scripts/release-ios.sh` archives the app and uploads it to TestFlight. Locally it uses the Apple ID in Xcode → Settings → Accounts (team in `ios/project.yml`). In CI set `ASC_KEY_FILE`, `ASC_KEY_ID`, and `ASC_ISSUER_ID` to an App Store Connect API key instead. Without `--build`, it uses the UTC timestamp `YYYYMMDDHHMMSS` as the build number so every upload is higher than the last. `--build N` sets an explicit TestFlight build number, and `--export-only` writes `ios/build/export/TerminatorRemote.ipa` without uploading.
 
-The Release workflow job `ios-testflight` runs the script after checks for stable tags when `vars.IOS_TESTFLIGHT` is `true`. Set the secrets `APP_STORE_CONNECT_KEY_P8` (the `.p8` file content), `APP_STORE_CONNECT_KEY_ID`, and `APP_STORE_CONNECT_ISSUER_ID`. The build number is the workflow run number.
+The Release workflow job `ios-testflight` runs the script after checks for stable tags when `vars.IOS_TESTFLIGHT` is `true`. Set the secrets `APP_STORE_CONNECT_KEY_P8` (the `.p8` file content), `APP_STORE_CONNECT_KEY_ID`, and `APP_STORE_CONNECT_ISSUER_ID`. The build number is the workflow run number. That trusted release job also uses kache on R2 (`.github/actions/kache`, namespace `ios-testflight`, with the existing `SCCACHE_*`/`R2_*` secrets) for compiled Rust outputs; without those secrets it runs without kache. The pull request iOS workflow does not receive R2 secrets and uses only GitHub-hosted caches.
 
 # Phone relay
 

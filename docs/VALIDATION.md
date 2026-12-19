@@ -1,5 +1,22 @@
 # Validation evidence — 2026-09-08
 
+## iOS cache and kache additions — 2026-12-19
+
+- Added kache to the trusted Release `ios-testflight` job only, with manifest
+  namespace `ios-testflight` and the existing R2 secret inputs; the composite
+  action falls back to a plain build when the secrets are absent. The pull
+  request iOS workflow keeps no R2 secrets and never uses the kache write
+  policy override.
+- Added a hash-keyed RelayCore output cache (`RelayCore.xcframework` and
+  `RelayCoreGenerated`) that skips the Rust toolchain and Cargo work on an exact
+  hit, with saves only on `master`. Extended the SwiftPM cache with the SwiftPM
+  metadata directory and included the Xcode version in its key and restore
+  prefix.
+- Local validation: `actionlint` passed for `ios.yml`; a lint copy of
+  `release.yaml` without the pre-existing `parallel` wrapper passed;
+  `shellcheck`, `bash -n`, `cargo fmt --all --check`, and `git diff --check`
+  passed. No hosted run was triggered.
+
 ## Workflow security hardening and owner override — 2026-12-18
 
 - Added `.github/CODEOWNERS`; pinned all third-party actions to full commits;

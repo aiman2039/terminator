@@ -60,6 +60,17 @@ The legacy `target/package` directory is removed
 after restore in the disposable runner checkout. All new package, inspection and
 slice outputs live under `RUNNER_TEMP`, outside the compiler cache. Existing
 assembly destinations remain protected against overwriting.
+The iOS TestFlight job in the same trusted release workflow uses kache with the
+`ios-testflight` manifest/shard namespace and the same R2 secrets. It runs the
+same macOS code path as native builds; when the secrets are absent the composite
+action is a no-op and the archive builds without kache. The pull request iOS
+workflow never receives R2 secrets and uses only GitHub caches: a hash-keyed
+RelayCore output cache, a SwiftPM checkout cache keyed by project spec and Xcode
+version, and the Rust registry/workspace cache. It does not cache Xcode
+DerivedData across runs. A RelayCore cache key covers Cargo.lock, Cargo.toml,
+the Cargo config, toolchain file, relay-proto sources, `ios_core.rs`, the vendored
+Askama derive macro and the workflow itself; a hit skips the Rust toolchain and
+Cargo work, and only `master` saves it.
 
 Each build uploads `cargo-timings-TARGET` HTML reports for both the tooling and
 application builds, including available reports when a build fails. Cargo timing
