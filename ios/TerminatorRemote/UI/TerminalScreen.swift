@@ -30,6 +30,7 @@ struct TerminalScreen: View {
                 textScale: textScale,
                 onScaleChange: setTextScale
             )
+            .id(model.id)
             if model.state.controls {
                 KeyBar(bar: bar) { key in send(key) }
             }

@@ -162,6 +162,8 @@ pub(super) struct Stream {
     /// `None` while parked after a disconnect.
     pub peer: Option<[u8; 16]>,
     pub parked_ms: Option<u64>,
+    /// The phone proved it knows this stream (open response was received).
+    pub confirmed: bool,
     pub resume: String,
     /// Unix seconds.
     pub since: u64,

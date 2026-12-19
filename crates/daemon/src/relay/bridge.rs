@@ -70,6 +70,7 @@ pub(crate) fn handle(shared: &Arc<Shared>, call: GatewayCall) -> anyhow::Result<
         GatewayOp::AllGone => {
             let mut hub = relock(&service.hub);
             hub.all_gone(ctx.env.shared, ctx.env.now_ms);
+            hub.publish(&ctx.env);
             ctx.record(&mut hub, &mut reply);
         }
         GatewayOp::HasStream { stream } => {

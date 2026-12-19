@@ -97,6 +97,11 @@ struct TerminalStream: Equatable {
     /// After a reconnect: the offset for `resume`.
     var resumeOffset: UInt64 { nextOff }
 
+    /// A visible stream that still waits for a snapshot after reconnect.
+    var needsSnapshotAfterResume: Bool {
+        !paused && waitingSnapshot && ended == nil
+    }
+
     mutating func size(rows: Int, cols: Int, owner: String) {
         self.rows = rows
         self.cols = cols

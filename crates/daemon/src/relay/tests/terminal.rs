@@ -175,6 +175,19 @@ impl Rig {
     }
 
     /// The phone's socket dropped; a new session connects.
+    pub(super) fn drop_offline(&mut self) {
+        let offline = DataFrame {
+            kind: FrameKind::PeerState,
+            peer: self.relay.conns[self.phone.conn].peer,
+            body: vec![0],
+        };
+        let ctx = ctx_of(&self.f, &self.host, self.terminal, 0);
+        self.engine.on_binary(&offline.encode().unwrap(), &ctx);
+        self.relay.conns[self.phone.conn].open = false;
+        self.take();
+    }
+
+    /// The phone's socket dropped; a new session connects.
     pub(super) fn reconnect(&mut self) {
         let offline = DataFrame {
             kind: FrameKind::PeerState,
@@ -475,6 +488,20 @@ fn peer_online_replaces_a_stale_noise_session() {
     assert!(
         response(&back).ok,
         "the parked stream resumes on the new session"
+    );
+}
+
+#[test]
+fn an_unconfirmed_open_gets_only_a_short_grace() {
+    let mut r = rig(Scope::View, true);
+    r.open(Mode::View);
+    r.drop_offline();
+    r.tick(1_000);
+    assert!(r.engine.busy(), "still parked during the short grace");
+    r.tick(6_000);
+    assert!(
+        !r.engine.busy(),
+        "the lost open response frees the device slot"
     );
 }
 

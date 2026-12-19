@@ -58,6 +58,11 @@ final class TerminalModel: ObservableObject, Identifiable {
             }
         case "term_mode":
             state.mode = event.mode ?? "view"
+            if !state.controls {
+                resizeTask?.cancel()
+                resizeTask = nil
+                desiredSize = nil
+            }
         case "term_end":
             end(event.reason ?? "closed")
         default:
@@ -74,6 +79,9 @@ final class TerminalModel: ObservableObject, Identifiable {
             desiredSize = nil
         } else if let desired = desiredSize, desired.rows == state.rows && desired.cols == state.cols {
             desiredSize = nil
+        }
+        if state.needsSnapshotAfterResume {
+            host?.post(.unpause(stream: id))
         }
     }
 

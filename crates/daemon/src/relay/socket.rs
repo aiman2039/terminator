@@ -145,13 +145,34 @@ pub(crate) fn catalog_owner(shared: &Shared) -> bool {
         .is_ok_and(|active| active.as_deref() == Some(generation.as_str()))
 }
 
+/// Clears phone streams when a generation loses the relay socket.
+pub(super) fn cleanup_streams(shared: &Arc<Shared>) {
+    if shared.relay_owner.load(Ordering::Acquire) && catalog_owner(shared) {
+        // The active generation turned the relay off: clear streams of every
+        // live generation, not only its own hub.
+        super::gateway::all_gone(shared, now_ms());
+    } else {
+        // Only this draining generation lost its socket; another active
+        // generation's streams must stay live.
+        let now = now_ms();
+        let service = &shared.remote_relay;
+        let env = super::terminal::Env {
+            shared,
+            service,
+            enabled: false,
+            room: "",
+            now_ms: now,
+        };
+        let mut hub = relock(&service.hub);
+        hub.all_gone(shared, now);
+        hub.publish(&env);
+    }
+}
+
 fn turn_off(shared: &Arc<Shared>, engine: &mut Option<Engine>, link: &mut Option<Link>) {
     let service = &shared.remote_relay;
     if engine.is_some() {
-        // Only this generation lost its socket; another active generation's
-        // streams must stay live.
-        let mut hub = relock(&service.hub);
-        hub.all_gone(shared, now_ms());
+        cleanup_streams(shared);
     }
     if let Some(mut old) = link.take() {
         let _ = old.socket.close(None);

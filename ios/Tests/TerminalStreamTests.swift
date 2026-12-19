@@ -45,11 +45,15 @@ struct TerminalStreamTests {
     @Test func pausedStreamIgnoresOutputAndUnpauseWaitsForSnapshot() {
         var stream = TerminalStream(opened: opened())
         _ = stream.receive(frame(0, "a", flags: TermOutputFrame.snapshotStart), now: start)
+        #expect(!stream.needsSnapshotAfterResume)
         stream.pause()
+        #expect(!stream.needsSnapshotAfterResume)
         #expect(stream.receive(frame(1, "b"), now: start).isEmpty)
         stream.unpause()
+        #expect(stream.needsSnapshotAfterResume)
         #expect(stream.receive(frame(2, "c"), now: start).isEmpty)
         #expect(stream.receive(frame(2, "s", flags: TermOutputFrame.snapshotStart | TermOutputFrame.resync), now: start).first == .reset)
+        #expect(!stream.needsSnapshotAfterResume)
     }
 
     @Test func otherStreamsAndEndedStreamsAreIgnored() {

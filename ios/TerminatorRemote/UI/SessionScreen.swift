@@ -110,6 +110,7 @@ struct SessionScreen: View {
                 canTakeControl: fullControl,
                 takeControl: { Task { await reopenControl() } }
             )
+            .id(terminal.id)
         } else {
             ProgressView("Waiting for Face ID…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
