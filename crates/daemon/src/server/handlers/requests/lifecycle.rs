@@ -27,7 +27,7 @@ impl Shared {
 
     pub(super) fn on_settings(&self, settings: Settings) -> Result<Outcome> {
         settings.validate()?;
-        let effective = terminator_core::policy::EffectivePolicy::load();
+        let effective = terminator_core::policy::EffectivePolicy::refresh();
         let current = relock(&self.state).settings.clone();
         if let Some(reason) = effective.policy.forbidden_change(&current, &settings) {
             anyhow::bail!(reason);

@@ -11,6 +11,16 @@ struct SettingsView: View {
         let policy = ManagedPolicy.load()
         NavigationStack {
             Form {
+                if hosts.policySyncFailed {
+                    Section {
+                        Label(
+                            "Notice text is off in notifications because the managed policy could not be shared with the notification service.",
+                            systemImage: "exclamationmark.triangle"
+                        )
+                        .foregroundStyle(.orange)
+                        .font(.footnote)
+                    }
+                }
                 if policy.managed {
                     Section {
                         if let failure = policy.failure {
@@ -57,7 +67,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .onAppear { ManagedPolicyStore().publish(ManagedPolicy.load()) }
+            .onAppear { hosts.syncPolicy() }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -126,7 +136,7 @@ struct SettingsView: View {
             lines.append("Terminal access: disabled")
         }
         if policy.terminalControlMinutes > 0 {
-            lines.append("Full control expires after \(policy.terminalControlMinutes) minutes on the computer")
+            lines.append("Full control expires after \(policy.terminalControlMinutes) minutes")
         }
         if policy.disableNoticeText {
             lines.append("Notice text: off")

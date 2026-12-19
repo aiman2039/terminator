@@ -56,9 +56,9 @@ struct ManagedPolicy: Equatable {
     var disablePhonePage = false
     var disableTerminal = false
     var disableNoticeText = false
-    /// Daemon-enforced Full control expiry in minutes; 0 means no expiry.
-    /// The computer rejects control opens and ends streams after the time;
-    /// this app shows the reduced scope the computer reports.
+    /// Full control expiry in minutes; 0 means no expiry. The computer
+    /// policy is authoritative; this app also enforces a local timer when the
+    /// key is in its MDM policy.
     var terminalControlMinutes = 0
     /// Present only when a managed value exists and is invalid.
     var failure: String?
@@ -241,9 +241,16 @@ struct ManagedPolicy: Equatable {
     /// Notice text is shown only when policy allows it.
     var allowsNoticeText: Bool { !disableNoticeText && failure == nil }
 
+    /// True when a locally observed Full control grant passed the policy
+    /// limit. The computer also enforces its own policy when configured.
+    func localControlExpired(startedAt: Date, now: Date) -> Bool {
+        guard allowsTerminal, terminalControlMinutes > 0 else { return false }
+        return now.timeIntervalSince(startedAt) >= TimeInterval(terminalControlMinutes * 60)
+    }
+
     // MARK: Parsing helpers
 
-    private static func dictionary(from value: Any, name: String? = nil) throws -> [String: Any] {
+    fileprivate static func dictionary(from value: Any, name: String? = nil) throws -> [String: Any] {
         if let dictionary = value as? [String: Any] {
             return dictionary
         }
@@ -256,7 +263,7 @@ struct ManagedPolicy: Equatable {
         throw ManagedPolicyError.invalid(name ?? "policy")
     }
 
-    private static func dictionary(fromData data: Data, name: String?) throws -> [String: Any] {
+    fileprivate static func dictionary(fromData data: Data, name: String?) throws -> [String: Any] {
         if let object = try? JSONSerialization.jsonObject(with: data),
            let dictionary = object as? [String: Any] {
             return dictionary
@@ -268,13 +275,13 @@ struct ManagedPolicy: Equatable {
         throw ManagedPolicyError.invalid(name ?? "policy")
     }
 
-    private static func checkKeys(_ dictionary: [String: Any], allowed: Set<String>, prefix: String) throws {
+    fileprivate static func checkKeys(_ dictionary: [String: Any], allowed: Set<String>, prefix: String) throws {
         for key in dictionary.keys where !allowed.contains(key) {
             throw ManagedPolicyError.unknownKey(prefix + key)
         }
     }
 
-    private static func bool(_ value: Any?, _ name: String, default fallback: Bool) throws -> Bool {
+    fileprivate static func bool(_ value: Any?, _ name: String, default fallback: Bool) throws -> Bool {
         guard let value else { return fallback }
         guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
             throw ManagedPolicyError.invalid(name)
@@ -283,7 +290,7 @@ struct ManagedPolicy: Equatable {
     }
 
     /// Accepts only integer numbers: booleans, floats and out-of-range values fail.
-    private static func int(_ value: Any, _ name: String) throws -> Int {
+    fileprivate static func int(_ value: Any, _ name: String) throws -> Int {
         guard let number = value as? NSNumber,
               CFGetTypeID(number) != CFBooleanGetTypeID(),
               !CFNumberIsFloatType(number)
@@ -364,8 +371,74 @@ private extension String {
 }
 
 /// The shared keychain snapshot of the app's managed policy. The notification
-/// extension runs in its own process, so the app publishes the notice-text
-/// decision here for the extension to enforce.
+/// extension runs in its own process, so the app publishes both the managed
+/// policy and an explicit unmanaged marker here for the extension to enforce.
+struct ManagedPolicySnapshot: Equatable {
+    var managed: Bool
+    var disableNoticeText: Bool
+    var disableTerminal: Bool
+    var terminalControlMinutes: Int
+
+    var allowsNoticeText: Bool { !disableNoticeText }
+
+    static func from(_ policy: ManagedPolicy) -> Self {
+        Self(
+            managed: policy.managed,
+            disableNoticeText: policy.disableNoticeText,
+            disableTerminal: policy.disableTerminal,
+            terminalControlMinutes: policy.terminalControlMinutes
+        )
+    }
+
+    func encode() -> Data? {
+        let dictionary: [String: Any] = [
+            "version": 1,
+            "managed": managed,
+            "disable_notice_text": disableNoticeText,
+            "disable_terminal": disableTerminal,
+            "terminal_control_minutes": terminalControlMinutes,
+        ]
+        return try? JSONSerialization.data(withJSONObject: dictionary)
+    }
+
+    static func parse(_ data: Data) throws -> Self {
+        let dictionary = try ManagedPolicy.dictionary(fromData: data, name: "policy snapshot")
+        try ManagedPolicy.checkKeys(dictionary, allowed: [
+            "version", "managed", "disable_notice_text", "disable_terminal",
+            "terminal_control_minutes",
+        ], prefix: "snapshot.")
+        if let version = dictionary["version"] {
+            let number = try ManagedPolicy.int(version, "snapshot.version")
+            guard number == 1 else { throw ManagedPolicyError.unsupportedVersion(number) }
+        }
+        guard let managedValue = dictionary["managed"] else {
+            throw ManagedPolicyError.invalid("snapshot.managed")
+        }
+        let managed = try ManagedPolicy.bool(managedValue, "snapshot.managed", default: false)
+        let disableNoticeText = try ManagedPolicy.bool(
+            dictionary["disable_notice_text"], "snapshot.disable_notice_text", default: false
+        )
+        let disableTerminal = try ManagedPolicy.bool(
+            dictionary["disable_terminal"], "snapshot.disable_terminal", default: false
+        )
+        let minutes: Int
+        if let value = dictionary["terminal_control_minutes"] {
+            minutes = try ManagedPolicy.int(value, "snapshot.terminal_control_minutes")
+        } else {
+            minutes = 0
+        }
+        guard (0...1440).contains(minutes) else {
+            throw ManagedPolicyError.invalid("snapshot.terminal_control_minutes")
+        }
+        return Self(
+            managed: managed,
+            disableNoticeText: disableNoticeText,
+            disableTerminal: disableTerminal,
+            terminalControlMinutes: minutes
+        )
+    }
+}
+
 struct ManagedPolicyStore {
     static let account = "policy.managed"
 
@@ -380,42 +453,43 @@ struct ManagedPolicyStore {
         keychain = store
     }
 
-    /// Publishes the current app policy, or deletes the snapshot when unmanaged.
-    func publish(_ policy: ManagedPolicy) {
-        guard policy.managed else {
+    /// Publishes the current app policy or an explicit unmanaged marker.
+    /// On any write failure the old snapshot is deleted so the extension
+    /// fails closed.
+    @discardableResult
+    func publish(_ policy: ManagedPolicy) -> Bool {
+        let snapshot = ManagedPolicySnapshot.from(policy)
+        guard let data = snapshot.encode() else {
             keychain.delete(Self.account)
-            return
+            return false
         }
-        let snapshot: [String: Any] = [
-            "version": 1,
-            "disable_notice_text": policy.disableNoticeText,
-            "disable_terminal": policy.disableTerminal,
-            "terminal_control_minutes": policy.terminalControlMinutes,
-        ]
-        guard let data = try? JSONSerialization.data(withJSONObject: snapshot) else { return }
-        try? keychain.write(data, account: Self.account)
-    }
-
-    /// Reads the shared snapshot; a damaged snapshot fails closed.
-    func read() -> ManagedPolicy? {
-        guard let data = keychain.read(Self.account) else { return nil }
         do {
-            return try ManagedPolicy.parse(data)
+            try keychain.write(data, account: Self.account)
+            return true
         } catch {
-            return ManagedPolicy.failClosed("Shared policy snapshot is invalid.")
+            keychain.delete(Self.account)
+            return false
         }
     }
 
-    /// The extension check: its own MDM policy first, then the app snapshot.
-    /// No managed source means the shipping default (notice text off unless
-    /// the user also opted in on the computer).
+    /// Reads the shared snapshot; a missing or damaged snapshot returns nil
+    /// and the extension fails closed.
+    func readSnapshot() -> ManagedPolicySnapshot? {
+        guard let data = keychain.read(Self.account) else { return nil }
+        return try? ManagedPolicySnapshot.parse(data)
+    }
+
+    /// The extension check requires both the extension's own MDM policy (if
+    /// managed) and an explicit shared snapshot to allow notice text. A
+    /// missing snapshot, invalid snapshot or either side refusing returns false.
     static func noticeTextAllowed(
         defaults: UserDefaults = .standard,
         store: ManagedPolicyStore
     ) -> Bool {
         let direct = ManagedPolicy.load(defaults: defaults)
-        if direct.managed { return direct.allowsNoticeText }
-        guard let shared = store.read() else { return true }
-        return shared.allowsNoticeText
+        let directAllows = direct.managed ? direct.allowsNoticeText : true
+        guard let shared = store.readSnapshot() else { return false }
+        let sharedAllows = shared.managed ? shared.allowsNoticeText : true
+        return directAllows && sharedAllows
     }
 }

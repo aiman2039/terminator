@@ -120,7 +120,7 @@ struct SessionScreen: View {
 
     /// The computer allows this iPhone to control (scope is Full control).
     private var canControl: Bool {
-        opened.control && host.hostsInfo?.canControl == true
+        opened.control && host.canControl
     }
 
     /// This session can send input: control allowed and not a view-only editor.

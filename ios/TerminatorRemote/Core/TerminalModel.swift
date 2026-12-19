@@ -266,6 +266,9 @@ final class ChatModel: ObservableObject, Identifiable {
 
     /// Typed into the agent. Enter only with `submit`, bound to the state shown.
     func send(_ text: String, submit: Bool) async throws {
+        guard host?.canControl == true else {
+            throw PolicyError.refused("Full control is not allowed by policy now.")
+        }
         guard let clean = ChatText.clean(text), let state = store.agentState else {
             throw RPCError.refused("stale")
         }

@@ -1,6 +1,6 @@
 #[cfg(unix)]
-use super::file::FileAttrs;
-use super::file::{PolicyCache, SourceSpec, check_file_attrs, read_checked};
+use super::file::{FileAttrs, check_file_attrs};
+use super::file::{PolicyCache, SourceSpec, read_checked};
 use super::*;
 use crate::remote_relay::Options as RelayOptions;
 use std::time::{Duration, Instant};

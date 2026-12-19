@@ -322,7 +322,7 @@ private struct ProjectScreen: View {
     private var creating: Bool { host.createPending }
 
     private var info: HostsInfo? { host.hostsInfo }
-    private var canControl: Bool { info?.canControl == true }
+    private var canControl: Bool { host.canControl }
     private var sessions: [SessionInfo] {
         info?.sessions.filter { $0.project == project.id && $0.live } ?? []
     }

@@ -191,6 +191,16 @@ impl Hub {
             _ => return None,
         };
         if let Err(code) = allowed(env, caller.device, need) {
+            if let PhoneOp::Resume { stream, .. } = &op
+                && self.streams.contains_key(stream)
+            {
+                let reason = if code == term_code::FORBIDDEN {
+                    end_reason::SCOPE
+                } else {
+                    end_reason::REVOKED
+                };
+                self.end(env, *stream, reason);
+            }
             self.audit(env, caller.device, ("refused", "", code));
             return Some(Response::error(id, code));
         }

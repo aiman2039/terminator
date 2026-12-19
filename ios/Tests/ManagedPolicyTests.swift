@@ -167,19 +167,28 @@ struct ManagedPolicyTests {
     @Test func sharedPolicySnapshotEnforcesNoticeTextInExtension() throws {
         let store = ManagedPolicyStore(store: PolicyMemoryStore())
         let defaults = UserDefaults(suiteName: "ext-\(UUID().uuidString)")!
-        #expect(ManagedPolicyStore.noticeTextAllowed(defaults: defaults, store: store), "unmanaged default")
-        let off = try ManagedPolicy.parse(dict(#"{"version": 1, "disable_notice_text": false}"#))
-        store.publish(off)
+        #expect(!ManagedPolicyStore.noticeTextAllowed(defaults: defaults, store: store), "missing snapshot fails closed")
+        #expect(store.publish(.unmanaged))
+        #expect(store.readSnapshot()?.managed == false, "explicit unmanaged marker")
+        #expect(ManagedPolicyStore.noticeTextAllowed(defaults: defaults, store: store))
+        let allow = try ManagedPolicy.parse(dict(#"{"version": 1, "disable_notice_text": false}"#))
+        #expect(store.publish(allow))
         #expect(ManagedPolicyStore.noticeTextAllowed(defaults: defaults, store: store))
         let blocked = try ManagedPolicy.parse(dict(#"{"version": 1, "disable_notice_text": true}"#))
-        store.publish(blocked)
+        #expect(store.publish(blocked))
         #expect(!ManagedPolicyStore.noticeTextAllowed(defaults: defaults, store: store))
         let directOff = UserDefaults(suiteName: "direct-\(UUID().uuidString)")!
         directOff.set(["version": 1, "disable_notice_text": true], forKey: ManagedPolicy.userDefaultsKey)
-        let empty = ManagedPolicyStore(store: PolicyMemoryStore())
-        #expect(!ManagedPolicyStore.noticeTextAllowed(defaults: directOff, store: empty))
         store.publish(.unmanaged)
-        #expect(store.read() == nil)
+        #expect(!ManagedPolicyStore.noticeTextAllowed(defaults: directOff, store: store), "direct deny wins")
+        let directAllow = UserDefaults(suiteName: "direct-allow-\(UUID().uuidString)")!
+        directAllow.set(["version": 1, "disable_notice_text": false], forKey: ManagedPolicy.userDefaultsKey)
+        store.publish(blocked)
+        #expect(!ManagedPolicyStore.noticeTextAllowed(defaults: directAllow, store: store), "shared deny wins")
+        store.publish(.unmanaged)
+        #expect(ManagedPolicyStore.noticeTextAllowed(defaults: directAllow, store: store))
+        store.publish(.unmanaged)
+        #expect(store.readSnapshot()?.managed == false)
     }
 
     @Test func damagedSharedSnapshotFailsClosed() {
@@ -188,6 +197,37 @@ struct ManagedPolicyTests {
         let store = ManagedPolicyStore(store: memory)
         let defaults = UserDefaults(suiteName: "damaged-\(UUID().uuidString)")!
         #expect(!ManagedPolicyStore.noticeTextAllowed(defaults: defaults, store: store))
+    }
+
+    @Test func failedPolicyPublishDeletesSnapshotAndFailsClosed() throws {
+        final class FailingStore: SecretStore {
+            var items: [String: Data] = [:]
+            func read(_ account: String) -> Data? { items[account] }
+            func write(_ data: Data, account: String) throws {
+                struct WriteFailed: Error {}
+                throw WriteFailed()
+            }
+            func delete(_ account: String) { items[account] = nil }
+        }
+        let memory = FailingStore()
+        let allow = try ManagedPolicy.parse(dict(#"{"version": 1, "disable_notice_text": false}"#))
+        memory.items[ManagedPolicyStore.account] = ManagedPolicySnapshot.from(allow).encode()!
+        let store = ManagedPolicyStore(store: memory)
+        let defaults = UserDefaults(suiteName: "fail-\(UUID().uuidString)")!
+        #expect(!store.publish(allow))
+        #expect(memory.items[ManagedPolicyStore.account] == nil)
+        #expect(!ManagedPolicyStore.noticeTextAllowed(defaults: defaults, store: store))
+    }
+
+    @Test func localControlExpiryEnforcesPhoneOnlyPolicy() throws {
+        let policy = try ManagedPolicy.parse(dict("""
+        {"version": 1, "terminal_control_minutes": 30, "disable_notice_text": false}
+        """))
+        let start = Date(timeIntervalSince1970: 1_000)
+        #expect(!policy.localControlExpired(startedAt: start, now: start.addingTimeInterval(29 * 60)))
+        #expect(policy.localControlExpired(startedAt: start, now: start.addingTimeInterval(30 * 60)))
+        let noLimit = try ManagedPolicy.parse(dict(#"{"version": 1, "terminal_control_minutes": 0}"#))
+        #expect(!noLimit.localControlExpired(startedAt: start, now: start.addingTimeInterval(86_400)))
     }
 
     @Test func policyLinesShowEffectiveDetails() throws {

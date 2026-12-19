@@ -1,13 +1,14 @@
 //! Full control requests: paste, resize, a new terminal and a chat send.
 //! Nothing here presses Enter, except a chat send with `submit`.
 use std::sync::{Arc, Mutex};
+use terminator_core::remote_relay::Scope;
 use terminator_core::{AgentState, Request};
 use terminator_relay_proto::app::{DaemonEvent, error_code};
 use terminator_relay_proto::term::{Mode, error_code as term_code};
 
 use super::control::Job;
 use super::stream::Body;
-use super::{Caller, Env, Hub, host};
+use super::{Caller, Env, Hub, allowed, host};
 use crate::server::relock;
 
 /// Pasted and chat bytes per device per minute.
@@ -95,6 +96,7 @@ impl Hub {
         caller: Caller<'_>,
         (stream, text): (u32, &str),
     ) -> Result<(), &'static str> {
+        allowed(env, caller.device, Scope::Control)?;
         let session = self.control_session(caller, stream)?;
         let runtime = host::live_runtime(env.shared, &session).ok_or(error_code::NOT_FOUND)?;
         let bracketed = relock(&runtime).parser.screen().bracketed_paste();
@@ -103,6 +105,7 @@ impl Hub {
         let job = Job {
             parts: vec![bytes],
             expect: None,
+            device: caller.device.to_owned(),
         };
         self.queue(env, &session, job)?;
         self.audit(
@@ -122,6 +125,7 @@ impl Hub {
         caller: Caller<'_>,
         (stream, rows, cols): (u32, u16, u16),
     ) -> Result<(), &'static str> {
+        allowed(env, caller.device, Scope::Control)?;
         let session = self.control_session(caller, stream)?;
         let runtime = host::live_runtime(env.shared, &session).ok_or(error_code::NOT_FOUND)?;
         {
@@ -313,6 +317,7 @@ impl Hub {
         let job = Job {
             parts,
             expect: Some((session.clone(), state)),
+            device: caller.device.to_owned(),
         };
         self.queue(env, &session, job)?;
         let detail = format!(

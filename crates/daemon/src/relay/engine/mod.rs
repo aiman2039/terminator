@@ -369,6 +369,15 @@ impl Engine {
         self.tick_terminal(ctx);
     }
 
+    /// A managed policy change ends active streams and replaces cached
+    /// notices immediately, so old notice text is cleared at once.
+    pub(super) fn policy_changed(&mut self, ctx: &Ctx<'_>) {
+        self.stop_streams(None, ctx);
+        self.notices = None;
+        self.notices_at = ctx.now_ms;
+        self.check_notices(ctx);
+    }
+
     /// Streams are open: the worker polls fast.
     pub(super) fn busy(&self) -> bool {
         self.busy

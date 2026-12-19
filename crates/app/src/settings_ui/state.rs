@@ -122,6 +122,8 @@ impl App {
     }
 
     pub(super) fn apply_settings(&mut self) {
+        let effective = terminator_core::policy::EffectivePolicy::refresh();
+        effective.policy.apply_to_settings(&mut self.settings_draft);
         let _ = self.jobs.send(Job::SaveAppearance(
             Box::new(self.theme_draft.clone()),
             self.theme_source.clone(),

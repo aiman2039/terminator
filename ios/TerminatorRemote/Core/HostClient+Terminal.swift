@@ -13,8 +13,63 @@ extension HostClient {
         capabilities.contains(TermCapability.reflow)
     }
 
+    /// Full control is allowed now: computer scope, managed policy and any
+    /// local policy expiry must all allow it.
+    var canControl: Bool {
+        ManagedPolicy.load().allowsTerminal && hostsInfo?.canControl == true && !controlExpired
+    }
+
+    /// Called when the app refreshes its managed policy.
+    func policyDidChange() {
+        objectWillChange.send()
+        updateControlExpiry()
+    }
+
+    func updateControlExpiry() {
+        controlExpiryTask?.cancel()
+        controlExpiryTask = nil
+        guard hostsInfo?.canControl == true else {
+            controlStartedAt = nil
+            controlExpired = false
+            return
+        }
+        if controlStartedAt == nil { controlStartedAt = Date() }
+        let policy = ManagedPolicy.load()
+        guard let started = controlStartedAt, policy.allowsTerminal,
+              policy.terminalControlMinutes > 0 else {
+            controlExpired = false
+            return
+        }
+        let now = Date()
+        if policy.localControlExpired(startedAt: started, now: now) {
+            expireControl()
+            return
+        }
+        controlExpired = false
+        let remaining = TimeInterval(policy.terminalControlMinutes * 60) - now.timeIntervalSince(started)
+        let nanoseconds = UInt64(max(0, remaining) * 1_000_000_000)
+        controlExpiryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: nanoseconds)
+            guard !Task.isCancelled else { return }
+            self?.updateControlExpiry()
+        }
+    }
+
+    private func expireControl() {
+        guard !controlExpired else { return }
+        controlExpired = true
+        let controlling = terminals.filter { $0.value.state.controls }
+        for (stream, model) in controlling {
+            model.end("scope")
+            terminals[stream] = nil
+            pendingCloses.insert(stream)
+        }
+        Task { [weak self] in await self?.flushPendingCloses() }
+    }
+
     func loadHosts() async throws {
         hostsInfo = try await termCall(.hostsInfo).hosts
+        updateControlExpiry()
     }
 
     /// Face ID, then `term_open`. `take` takes control from another iPhone.
@@ -22,7 +77,10 @@ extension HostClient {
         guard ManagedPolicy.load().allowsTerminal else {
             throw PolicyError.refused("Terminal access is disabled by your organization.")
         }
-        let controls = control && !session.viewOnly
+        if control && !canControl && !session.viewOnly {
+            throw PolicyError.refused("Full control is not allowed by policy now.")
+        }
+        let controls = control && !session.viewOnly && canControl
         let mode = controls ? "control" : "view"
         let (auth, ctr) = try await signOpen(kind: "term", session: session.id, mode: mode)
         let reply = try await termCall(.termOpen(session: session.id, mode: mode, take: take, auth: auth, openCtr: ctr))
@@ -58,6 +116,9 @@ extension HostClient {
     func createTerminal(project: String) async throws {
         guard ManagedPolicy.load().allowsTerminal else {
             throw PolicyError.refused("Terminal access is disabled by your organization.")
+        }
+        guard canControl else {
+            throw PolicyError.refused("Full control is not allowed by policy now.")
         }
         guard !createPending else { throw RPCError.refused("limit") }
         createdSession = nil

@@ -13,6 +13,7 @@ use tungstenite::{Message, WebSocket, protocol::WebSocketConfig};
 
 use super::dialer::{self, Dialer};
 use super::engine::{Ctx, Engine, Out};
+use super::gateway;
 use super::now_ms;
 use super::ops::SharedHost;
 use super::stream::{self, Stream};
@@ -50,8 +51,9 @@ pub(super) fn run(weak: &Weak<Shared>) {
         }
         let service = &shared.remote_relay;
         let effective = EffectivePolicy::load();
-        service.sync_policy(&effective);
+        let policy_changed = service.sync_policy(&effective);
         if !relay_allowed(&shared, &mut engine, &mut link, &effective.policy) {
+            stop_if_policy_changed(policy_changed, &shared);
             drop(shared);
             std::thread::sleep(Duration::from_secs(1));
             continue;
@@ -59,16 +61,15 @@ pub(super) fn run(weak: &Weak<Shared>) {
         let mut options = relock(&shared.state).settings.remote_relay.clone();
         effective.policy.apply_to_relay_options(&mut options);
         let Some(selected_dialer) = selected_dialer(service, &effective) else {
+            stop_if_policy_changed(policy_changed, &shared);
             drop(shared);
             std::thread::sleep(POLL);
             continue;
         };
-        if !ensure_engine(service, &mut engine) {
+        let Some(engine) = ensure_engine(service, &mut engine) else {
+            stop_if_policy_changed(policy_changed, &shared);
             drop(shared);
             std::thread::sleep(MAX_BACKOFF);
-            continue;
-        }
-        let Some(engine) = engine.as_mut() else {
             continue;
         };
         if link
@@ -89,6 +90,7 @@ pub(super) fn run(weak: &Weak<Shared>) {
             }
         }
         let Some(active) = link.as_mut() else {
+            stop_if_policy_changed(policy_changed, &shared);
             // Pairing commands wait in the engine until the relay answers.
             drop(shared);
             std::thread::sleep(POLL);
@@ -100,8 +102,11 @@ pub(super) fn run(weak: &Weak<Shared>) {
             host: &host,
             include_text: options.include_text,
             terminal: options.terminal,
-            now_ms: 0,
+            now_ms: now_ms(),
         };
+        if policy_changed {
+            engine.policy_changed(&ctx);
+        }
         match step(active, engine, ctx) {
             Ok(()) if engine.ready() => backoff = Duration::from_secs(1),
             Ok(()) => {}
@@ -115,20 +120,26 @@ pub(super) fn run(weak: &Weak<Shared>) {
     }
 }
 
-fn ensure_engine(service: &super::Service, engine: &mut Option<Engine>) -> bool {
-    if engine.is_some() {
-        return true;
+fn stop_if_policy_changed(changed: bool, shared: &Arc<Shared>) {
+    if changed {
+        let _ = gateway::stop(shared, None, (false, false, "", now_ms()));
     }
-    match service.identity() {
-        Ok(identity) => {
-            *engine = Some(Engine::new(identity));
-            true
-        }
-        Err(error) => {
-            service.set_connection(Connection::Off, Some(format!("{error:#}")));
-            false
+}
+
+fn ensure_engine<'a>(
+    service: &super::Service,
+    engine: &'a mut Option<Engine>,
+) -> Option<&'a mut Engine> {
+    if engine.is_none() {
+        match service.identity() {
+            Ok(identity) => *engine = Some(Engine::new(identity)),
+            Err(error) => {
+                service.set_connection(Connection::Off, Some(format!("{error:#}")));
+                return None;
+            }
         }
     }
+    engine.as_mut()
 }
 
 fn selected_dialer(service: &super::Service, effective: &EffectivePolicy) -> Option<Dialer> {

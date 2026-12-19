@@ -88,8 +88,8 @@ pub(crate) struct Service {
     /// The generation that owns each phone stream (its catalog generation
     /// id, or `local` without a catalog).
     pub(crate) stream_owners: Mutex<HashMap<u32, String>>,
-    /// Last policy applied to stored device scopes.
-    applied_policy: Mutex<Option<(bool, u32, bool, bool)>>,
+    /// Last policy applied to stored device scopes and notice text.
+    applied_policy: Mutex<Option<terminator_core::policy::EffectivePolicy>>,
 }
 
 impl Service {
@@ -118,20 +118,15 @@ impl Service {
     }
 
     /// Applies the current managed policy to stored Full control devices
-    /// whenever the policy value changes.
-    pub(crate) fn sync_policy(&self, effective: &terminator_core::policy::EffectivePolicy) {
-        let key = (
-            effective.error.is_some(),
-            effective.policy.terminal_control_minutes,
-            effective.policy.disable_terminal,
-            effective.policy.relay.disabled,
-        );
+    /// whenever the policy value changes. Returns true when the policy
+    /// changed, so the worker can close streams and refresh notices.
+    pub(crate) fn sync_policy(&self, effective: &terminator_core::policy::EffectivePolicy) -> bool {
         {
             let mut applied = relock(&self.applied_policy);
-            if applied.as_ref() == Some(&key) {
-                return;
+            if applied.as_ref() == Some(effective) {
+                return false;
             }
-            *applied = Some(key);
+            *applied = Some(effective.clone());
         }
         let minutes = if effective.error.is_some() {
             0
@@ -141,6 +136,7 @@ impl Service {
         let mut store = relock(&self.store);
         store.reload_if_changed();
         let _ = store.reconcile_policy(terminator_core::now(), minutes);
+        true
     }
 
     /// Reloads the shared device file when another generation changed it.

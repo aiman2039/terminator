@@ -22,6 +22,10 @@ final class HostClient: ObservableObject, Identifiable {
     @Published private(set) var capabilities: Set<String> = []
     /// `hosts_info`: projects and sessions (terminal access only).
     @Published var hostsInfo: HostsInfo?
+    /// Local Full control expired by managed policy; streams become view only.
+    @Published var controlExpired = false
+    var controlStartedAt: Date?
+    var controlExpiryTask: Task<Void, Never>?
     /// The relay refused with `rate_limited` while streams were open.
     @Published var relayOutdated = false
     /// A session made by `term_create`, to open next.

@@ -5,7 +5,7 @@
 use anyhow::{Context, Result};
 use std::io::{self, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -48,13 +48,19 @@ fn spawn(program: &str, host: &str, port: u16, timeout: Duration) -> Result<Chil
         .take()
         .context("Dialer command has no stdout")?;
     let child = Arc::new(Mutex::new(child));
+    let armed = Arc::new(AtomicBool::new(true));
     let (watch_tx, watch_rx) = mpsc::sync_channel::<()>(1);
     let watchdog = {
         let child = Arc::clone(&child);
+        let armed = Arc::clone(&armed);
         WorkerThread::spawn("relay-dialer-watchdog".into(), move || {
             match watch_rx.recv_timeout(timeout) {
                 Ok(()) | Err(RecvTimeoutError::Disconnected) => {}
-                Err(RecvTimeoutError::Timeout) => kill_tree(&child, Some(group)),
+                Err(RecvTimeoutError::Timeout) => {
+                    if armed.swap(false, Ordering::AcqRel) {
+                        kill_tree(&child, Some(group));
+                    }
+                }
             }
         })
     };
@@ -63,6 +69,7 @@ fn spawn(program: &str, host: &str, port: u16, timeout: Duration) -> Result<Chil
         group: Some(group),
         watch: watch_tx,
         watchdog,
+        armed,
         stdin,
         stdout,
     }))
@@ -73,41 +80,59 @@ struct ChildParts {
     group: Option<u32>,
     watch: SyncSender<()>,
     watchdog: Option<WorkerThread>,
+    armed: Arc<AtomicBool>,
     stdin: ChildStdin,
     stdout: ChildStdout,
 }
 
-/// Kills the helper and its whole process group.
+/// Kills the helper and its whole process tree. Unix kills the process
+/// group; Windows calls `signal_group`, which runs `taskkill /T /F`.
 fn kill_tree(child: &Arc<Mutex<Child>>, group: Option<u32>) {
-    #[cfg(unix)]
     if let Some(group) = group {
         let _ = signal_group(group, ProcSignal::Kill);
     }
-    #[cfg(not(unix))]
-    let _ = group;
     if let Ok(mut child) = child.lock() {
         let _ = child.kill();
     }
 }
 
-/// Reaps the helper for at most `timeout` so teardown cannot hang.
-fn reap_bounded(child: &Arc<Mutex<Child>>, timeout: Duration) {
+/// Waits up to `timeout` for the killed helper to exit and reaps it. If it
+/// is still alive, a detached reaper waits for it so no zombie is left.
+fn wait_or_reap(child: Arc<Mutex<Child>>, timeout: Duration) {
     let deadline = Instant::now()
         .checked_add(timeout)
         .unwrap_or_else(Instant::now);
-    let Ok(mut child) = child.lock() else {
-        return;
-    };
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) | Err(_) => return,
-            Ok(None) => {}
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
+    let mut reaped = false;
+    {
+        let Ok(mut child) = child.lock() else {
             return;
+        };
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) | Err(_) => {
+                    reaped = true;
+                    break;
+                }
+                Ok(None) => {}
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
         }
-        thread::sleep(Duration::from_millis(5));
+    }
+    if reaped {
+        return;
+    }
+    if let Ok(mutex) = Arc::try_unwrap(child)
+        && let Ok(mut child) = mutex.into_inner()
+    {
+        let _ = thread::Builder::new()
+            .name("relay-dialer-reap".into())
+            .spawn(move || {
+                let _ = child.wait();
+            });
     }
 }
 
@@ -147,7 +172,7 @@ impl WorkerThread {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn finished(&self) -> bool {
         self.handle.as_ref().is_none_or(JoinHandle::is_finished)
     }
@@ -155,9 +180,10 @@ impl WorkerThread {
 
 /// The command dialer's stdin/stdout behind bounded non-blocking channels.
 struct ChildIo {
-    child: Arc<Mutex<Child>>,
+    child: Option<Arc<Mutex<Child>>>,
     group: Option<u32>,
     watch: Mutex<Option<SyncSender<()>>>,
+    armed: Arc<AtomicBool>,
     watchdog: Option<WorkerThread>,
     stdin: Option<SyncSender<Vec<u8>>>,
     stdout: Option<Receiver<Vec<u8>>>,
@@ -174,6 +200,7 @@ impl ChildIo {
             group,
             watch,
             watchdog,
+            armed,
             stdin,
             stdout,
         } = parts;
@@ -205,9 +232,10 @@ impl ChildIo {
             }
         });
         Self {
-            child,
+            child: Some(child),
             group,
             watch: Mutex::new(Some(watch)),
+            armed,
             watchdog,
             stdin: Some(tx),
             stdout: Some(out_rx),
@@ -219,6 +247,7 @@ impl ChildIo {
     }
 
     fn disarm_watchdog(&self) {
+        self.armed.store(false, Ordering::Release);
         if let Ok(mut watch) = self.watch.lock() {
             watch.take();
         }
@@ -316,20 +345,25 @@ impl Conn for ChildIo {
 
 impl Drop for ChildIo {
     fn drop(&mut self) {
+        // Cancel and join the watchdog before kill/reap so it cannot signal
+        // a process group id after the child is reaped and the id reused.
         self.disarm_watchdog();
         self.stdin.take();
         self.stdout.take();
-        kill_tree(&self.child, self.group);
-        reap_bounded(&self.child, REAP_TIMEOUT);
         if let Some(watchdog) = self.watchdog.take() {
             watchdog.join(JOIN_TIMEOUT);
         }
+        let Some(child) = self.child.take() else {
+            return;
+        };
+        kill_tree(&child, self.group);
         if let Some(writer) = self.writer.take() {
             writer.join(JOIN_TIMEOUT);
         }
         if let Some(reader) = self.reader.take() {
             reader.join(JOIN_TIMEOUT);
         }
+        wait_or_reap(child, REAP_TIMEOUT);
     }
 }
 
@@ -395,6 +429,34 @@ mod tests {
         let started = Instant::now();
         drop(io);
         assert!(started.elapsed() < REAP_TIMEOUT, "drop must be bounded");
+    }
+
+    #[test]
+    fn drop_reaps_the_root_without_a_zombie() {
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("root-pid");
+        let program = script(
+            dir.path(),
+            &format!("echo $$ > '{}'; echo ready; sleep 30", pidfile.display()),
+        );
+        let mut io = spawn(&program, "relay.test", 443, Duration::from_secs(30)).unwrap();
+        io.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let mut buf = [0u8; 16];
+        let read = io.read(&mut buf).unwrap();
+        assert_eq!(buf.get(..read).unwrap(), b"ready\n");
+        let pid: u32 = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let started = Instant::now();
+        drop(io);
+        assert!(started.elapsed() < Duration::from_secs(2), "drop hung");
+        let deadline = Instant::now().checked_add(Duration::from_secs(2)).unwrap();
+        while terminator_core::signals::process_alive(pid) {
+            assert!(Instant::now() < deadline, "root helper was not reaped");
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]

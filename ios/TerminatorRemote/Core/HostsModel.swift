@@ -35,6 +35,9 @@ final class HostsModel: ObservableObject {
     @Published var openedLink: PairingLink?
     /// The computer the Terminals tab shows.
     @Published var selected: String?
+    /// The app could not publish its managed policy to the shared keychain;
+    /// notice text stays off in the notification extension.
+    @Published private(set) var policySyncFailed = false
 
     private let engine: RelayEngine
     private let store: HostStore
@@ -45,14 +48,16 @@ final class HostsModel: ObservableObject {
     init(engine: RelayEngine = RelayCoreAdapter(), store: HostStore = HostStore()) {
         self.engine = engine
         self.store = store
-        ManagedPolicyStore().publish(ManagedPolicy.load())
+        policySyncFailed = !ManagedPolicyStore().publish(ManagedPolicy.load())
         for pairing in store.loadAll() { add(pairing) }
         selected = hosts.first?.id
     }
 
-    /// Publishes the current managed policy for the notification extension.
+    /// Publishes the current managed policy for the notification extension
+    /// and updates local Full control expiry for every computer.
     func syncPolicy() {
-        ManagedPolicyStore().publish(ManagedPolicy.load())
+        policySyncFailed = !ManagedPolicyStore().publish(ManagedPolicy.load())
+        hosts.forEach { $0.policyDidChange() }
     }
 
     func host(_ id: String?) -> HostClient? {
