@@ -101,8 +101,8 @@ jobs:
       contents: read
     # R2 credentials for kache.
     secrets:
-      SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
-      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+      KACHE_BUCKET: ${{ secrets.KACHE_BUCKET }}
+      KACHE_ENDPOINT: ${{ secrets.KACHE_ENDPOINT }}
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
@@ -114,8 +114,8 @@ jobs:
       contents: read
     # R2 credentials for kache.
     secrets:
-      SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
-      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+      KACHE_BUCKET: ${{ secrets.KACHE_BUCKET }}
+      KACHE_ENDPOINT: ${{ secrets.KACHE_ENDPOINT }}
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
@@ -158,8 +158,8 @@ jobs:
           target: aarch64-apple-darwin
           rust-version: ${{ env.RUST_VERSION }}
           tag: ${{ needs.prepare.outputs.tag }}
-          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-bucket: ${{ secrets.KACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
@@ -188,8 +188,8 @@ jobs:
           target: ${{ matrix.target }}
           rust-version: ${{ env.RUST_VERSION }}
           tag: ${{ needs.prepare.outputs.tag }}
-          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-bucket: ${{ secrets.KACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
@@ -251,8 +251,8 @@ jobs:
           manifest-key: portable-${{ matrix.target }}
           # The container build below writes and saves this job's cache.
           remote: false
-          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-bucket: ${{ secrets.KACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Build on AlmaLinux 8 and verify glibc and libraries
@@ -260,8 +260,8 @@ jobs:
           PORTABLE_IMAGES_BUILT: '1'
           PORTABLE_CACHE_DIR: ${{ runner.temp }}/portable-cache
           TARGET: ${{ matrix.target }}
-          KACHE_S3_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
-          KACHE_S3_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+          KACHE_S3_BUCKET: ${{ secrets.KACHE_BUCKET }}
+          KACHE_S3_ENDPOINT: ${{ secrets.KACHE_ENDPOINT }}
           KACHE_S3_REGION: auto
           KACHE_S3_PREFIX: terminator
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -314,8 +314,8 @@ jobs:
           rust-version: ${{ env.RUST_VERSION }}
           tag: ${{ needs.prepare.outputs.tag }}
           cache-dir: ${{ env.DEV_DRIVE }}/kache
-          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-bucket: ${{ secrets.KACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
@@ -587,8 +587,8 @@ jobs:
         with:
           manifest-key: ios-testflight
           s3-prefix: terminator
-          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-bucket: ${{ secrets.KACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Install XcodeGen
@@ -642,8 +642,8 @@ jobs:
         with:
           s3-prefix: terminator
           read-only: 'false'
-          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-bucket: ${{ secrets.KACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 

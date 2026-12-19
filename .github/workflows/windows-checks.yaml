@@ -6,9 +6,9 @@ on:
   # reusable-workflow call job cannot use environment.
   workflow_call:
     secrets:
-      SCCACHE_BUCKET:
+      KACHE_BUCKET:
         required: false
-      SCCACHE_ENDPOINT:
+      KACHE_ENDPOINT:
         required: false
       R2_ACCESS_KEY_ID:
         required: false
@@ -79,8 +79,8 @@ jobs:
         with:
           manifest-key: windows-clippy
           cache-dir: ${{ env.DEV_DRIVE }}/kache
-          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-bucket: ${{ secrets.KACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Formatting
@@ -91,8 +91,8 @@ jobs:
       - uses: ./.github/actions/kache-save
         if: always()
         with:
-          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-bucket: ${{ secrets.KACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
@@ -156,8 +156,8 @@ jobs:
         with:
           manifest-key: windows-tests
           cache-dir: ${{ env.DEV_DRIVE }}/kache
-          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-bucket: ${{ secrets.KACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       # TEMPORARY (#330): run the known watcher hang separately with a time limit.
@@ -192,7 +192,7 @@ jobs:
       - uses: ./.github/actions/kache-save
         if: always()
         with:
-          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-bucket: ${{ secrets.KACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
