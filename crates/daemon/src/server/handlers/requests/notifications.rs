@@ -113,7 +113,18 @@ impl Shared {
         let nid = state.apply_hook(event)?;
         // A duplicate or out-of-order event changes nothing, turns included.
         let applied = state.revision != revision;
+        let pushed = nid
+            .as_deref()
+            .filter(|_| {
+                applied
+                    && state.settings.remote_relay.enabled
+                    && self.relay_owner.load(std::sync::atomic::Ordering::Acquire)
+            })
+            .and_then(|id| push_notice_item(&state, id));
         drop(state);
+        if let Some(item) = pushed {
+            self.remote_relay.queue_push_notice(item);
+        }
         if applied {
             self.mark_turn(&turn.0, (&turn.1, &turn.2), turn.3);
             relock(&self.remote_relay.gate).on_hook(&crate::relay::gate::HookMark {
@@ -224,4 +235,37 @@ impl Shared {
             let _ = self.alerts.try_send(crate::workers::Alert::Notice(nid));
         }
     }
+}
+
+/// A new notice as the phone relay pushes it. The summary is included; the
+/// engine uses it only when notice text is opted in.
+fn push_notice_item(state: &State, id: &str) -> Option<terminator_relay_proto::app::NoticeItem> {
+    let notice = state.notifications.iter().find(|n| n.id == id)?;
+    let session = state.sessions.iter().find(|s| s.id == notice.session_id)?;
+    let project = state
+        .projects
+        .iter()
+        .find(|p| p.id == session.project_id)
+        .map(|p| p.name.clone())
+        .unwrap_or_default();
+    let agent = state
+        .agents
+        .iter()
+        .find(|a| a.invocation_id == notice.invocation_id)
+        .map(|a| a.kind.clone())
+        .unwrap_or_else(|| "agent".to_owned());
+    let state_name = serde_json::to_value(notice.state)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    Some(terminator_relay_proto::app::NoticeItem {
+        id: notice.id.clone(),
+        agent,
+        project,
+        state: state_name,
+        created_ms: notice.created.saturating_mul(1000),
+        text: Some(crate::remote_reply::api::clean_text(&notice.summary)),
+        permission: None,
+        session: None,
+    })
 }

@@ -10,6 +10,11 @@ use crate::server::relock;
 
 impl Engine {
     pub(super) fn check_notices(&mut self, ctx: &Ctx<'_>) {
+        for item in ctx.service.take_push_notices() {
+            if self.remember_pushed(&item.id) {
+                self.push(&item, ctx);
+            }
+        }
         let items =
             super::super::ops::with_sessions(ctx.host.notices(ctx.include_text), ctx.terminal);
         if self.notices.as_ref() == Some(&items) {
@@ -37,8 +42,21 @@ impl Engine {
         }
         self.notices = Some(items);
         for item in &fresh {
-            self.push(item, ctx);
+            if self.remember_pushed(&item.id) {
+                self.push(item, ctx);
+            }
         }
+    }
+
+    fn remember_pushed(&mut self, id: &str) -> bool {
+        if self.pushed_notices.iter().any(|known| known == id) {
+            return false;
+        }
+        if self.pushed_notices.len() >= 1024 {
+            self.pushed_notices.pop_front();
+        }
+        self.pushed_notices.push_back(id.to_owned());
+        true
     }
 
     /// One encrypted push per device with an APNs token.
