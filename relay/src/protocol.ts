@@ -31,6 +31,10 @@ export const PAIRING_SKEW_MS = 60_000;
 export const ROOM_TTL_MS = 30 * 86_400_000;
 export const MAX_PUSH_PAYLOAD = 3 * 1024;
 export const MAX_DEVICES = 64;
+/** Unauthenticated sockets must send a valid hello within this time. */
+export const HELLO_DEADLINE_MS = 30_000;
+/** Most unauthenticated sockets one room accepts at the same time. */
+export const MAX_UNAUTH_SOCKETS = 32;
 
 /** The `peer` value that stands for the daemon in frames sent to devices. */
 export const DAEMON_PEER = new Uint8Array(PEER_LEN);

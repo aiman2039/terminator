@@ -1,60 +1,178 @@
 //! The phone operations, served through the same paths as the loopback
 //! phone page (`remote_reply::api`): allowlist only, a reply is bound to the
 //! notice id and state and typed without Enter, dismiss and snooze go
-//! through the daemon's own Notice request. Allow and deny send one fixed
-//! key (`permission-reply-v1`, see `gate`), never Enter.
+//! through the daemon's own Notice request. Allow and deny need a fresh
+//! device signature (`permission-reply-v2`, see `gate`), never Enter.
 use std::sync::Arc;
 use terminator_core::{AgentState, Dismissal};
 use terminator_relay_proto::app::{NoticeItem, PhoneOp, Response, error_code};
 
 pub(super) use super::ops_local::LocalHost;
 pub(super) use super::ops_types::{
-    Answer, Host, NoticeReply, PermissionReply, PromptRefusal, capabilities, state_name,
-    with_sessions,
+    Answer, Host, PermissionReply, PromptRefusal, capabilities, state_name, with_sessions,
 };
 use crate::remote_reply::api::Refusal;
 use crate::server::{Shared, relock};
 
+/// Most notices in one message; newest first.
+pub(crate) const MAX_ITEMS: usize = 50;
 /// Peek text limit, so the answer fits one data frame.
-const MAX_SCREEN: usize = 48 * 1024;
+pub(crate) const MAX_SCREEN: usize = 48 * 1024;
+
+/// The phone and Noise session that sent one notice operation.
+#[derive(Clone, Copy)]
+pub(crate) struct Caller<'a> {
+    pub(crate) peer: [u8; 16],
+    pub(crate) device: &'a str,
+    pub(crate) name: &'a str,
+    pub(crate) h: &'a [u8],
+    pub(crate) room: &'a str,
+}
+
+impl Caller<'_> {
+    #[cfg(test)]
+    pub(crate) fn named(name: &'static str) -> Caller<'static> {
+        Caller {
+            peer: [0; 16],
+            device: "",
+            name,
+            h: &[],
+            room: "",
+        }
+    }
+}
+
+/// Lets tests and internal callers pass either a full [`Caller`] or a
+/// legacy `(device, name[, peer])` tuple.
+pub(crate) trait IntoCaller<'a> {
+    fn into_caller(self) -> Caller<'a>;
+}
+
+impl<'a, 'b: 'a> IntoCaller<'a> for &'a Caller<'b> {
+    fn into_caller(self) -> Caller<'a> {
+        Caller {
+            peer: self.peer,
+            device: self.device,
+            name: self.name,
+            h: self.h,
+            room: self.room,
+        }
+    }
+}
+
+impl<'a, A: AsRef<str> + ?Sized, B: AsRef<str> + ?Sized> IntoCaller<'a> for (&'a A, &'a B) {
+    fn into_caller(self) -> Caller<'a> {
+        Caller {
+            peer: [0; 16],
+            device: self.0.as_ref(),
+            name: self.1.as_ref(),
+            h: &[],
+            room: "",
+        }
+    }
+}
+
+impl<'a, A: AsRef<str> + ?Sized, B: AsRef<str> + ?Sized> IntoCaller<'a>
+    for (&'a A, &'a B, [u8; 16])
+{
+    fn into_caller(self) -> Caller<'a> {
+        Caller {
+            peer: self.2,
+            device: self.0.as_ref(),
+            name: self.1.as_ref(),
+            h: &[],
+            room: "",
+        }
+    }
+}
 
 /// Answers one phone operation with no relay peer (unit tests).
 #[cfg(test)]
-pub(super) fn answer(
+pub(super) fn answer<'a, C: IntoCaller<'a>>(
     host: &dyn Host,
-    (id, op): (u64, PhoneOp),
-    (include_text, terminal): (bool, bool),
-    (device_id, device): (&str, &str),
+    pair: (u64, PhoneOp),
+    flags: (bool, bool),
+    caller: C,
 ) -> Response {
-    answer_from(
-        host,
-        (id, op),
-        (include_text, terminal),
-        (device_id, device, [0; 16]),
-    )
+    answer_from(host, pair, flags, caller)
 }
 
-/// Answers one phone operation from a relay peer; a queued permission
-/// answer returns a deferred marker and sends its final response later.
-pub(super) fn answer_from(
+/// Answers one phone operation from `caller`; a queued permission answer
+/// returns a deferred marker and sends its final response later.
+pub(super) fn answer_from<'a, C: IntoCaller<'a>>(
     host: &dyn Host,
     (id, op): (u64, PhoneOp),
     (include_text, terminal): (bool, bool),
-    (device_id, device, peer): (&str, &str, [u8; 16]),
+    caller: C,
+) -> Response {
+    let caller = caller.into_caller();
+    let response = answer_uncapped(host, (id, op.clone()), (include_text, terminal), &caller);
+    cap_response(op_kind(&op), response)
+}
+
+fn op_kind(op: &PhoneOp) -> Option<super::limits::NoticeOp> {
+    super::limits::NoticeOp::of(op)
+}
+
+/// Keeps a response inside the operation's encoded byte cap.
+fn cap_response(kind: Option<super::limits::NoticeOp>, mut response: Response) -> Response {
+    let Some(kind) = kind else {
+        return response;
+    };
+    let max = kind.max_response();
+    let encoded = |r: &Response| {
+        terminator_relay_proto::app::DaemonMessage::Response(r.clone())
+            .encode()
+            .map_or(usize::MAX, |b| b.len())
+    };
+    if let Some(screen) = response.screen.as_mut() {
+        let limit = MAX_SCREEN.min(max.saturating_sub(512));
+        *screen = truncate(std::mem::take(screen), limit);
+    }
+    loop {
+        if encoded(&response) <= max {
+            break;
+        }
+        let has_items = response
+            .items
+            .as_ref()
+            .is_some_and(|items| !items.is_empty());
+        if !has_items {
+            break;
+        }
+        if let Some(items) = response.items.as_mut() {
+            items.pop();
+        }
+    }
+    if encoded(&response) > max && response.ok {
+        let id = response.id;
+        response = Response::error(id, error_code::TOO_LARGE);
+    }
+    response
+}
+
+fn answer_uncapped(
+    host: &dyn Host,
+    (id, op): (u64, PhoneOp),
+    (include_text, terminal): (bool, bool),
+    caller: &Caller<'_>,
 ) -> Response {
     let allow = matches!(op, PhoneOp::Allow { .. });
     let done: Result<PermissionReply, PromptRefusal> = match op {
         PhoneOp::List => {
             let mut response = Response::ok(id);
-            response.items = Some(with_sessions(host.notices(include_text), terminal));
+            response.items = Some(with_sessions(
+                host.notices(include_text, terminal, Some(caller)),
+                terminal,
+            ));
             response.capabilities = Some(capabilities(terminal));
             return response;
         }
         PhoneOp::Ping => return Response::ok(id),
-        PhoneOp::Peek { notice } => match host.peek(&notice) {
+        PhoneOp::Peek { notice } => match host.peek(&notice, caller) {
             Ok(screen) => {
                 let mut response = Response::ok(id);
-                response.screen = Some(super::gateway::truncate_text(screen, MAX_SCREEN));
+                response.screen = Some(truncate(screen, MAX_SCREEN));
                 return response;
             }
             Err(refusal) => Err(refusal.into()),
@@ -65,36 +183,43 @@ pub(super) fn answer_from(
             text,
         } => match parse_state(&state) {
             Some(seen) => host
-                .reply(&NoticeReply {
-                    device: device_id,
-                    notice: &notice,
-                    seen,
-                    text: &text,
-                })
+                .reply(&notice, seen, &text, caller)
                 .map_err(Into::into)
                 .map(|()| PermissionReply::Done),
             None => Err(PromptRefusal::Stale),
         },
         PhoneOp::Dismiss { notice } => host
-            .notice_action(&notice, "dismiss")
+            .notice_action(&notice, "dismiss", caller)
             .map_err(Into::into)
             .map(|()| PermissionReply::Done),
         PhoneOp::Snooze { notice, minutes } => {
             let seconds = u64::from(minutes).saturating_mul(60);
-            host.notice_action(&notice, &format!("snooze-for:{seconds}"))
+            host.notice_action(&notice, &format!("snooze-for:{seconds}"), caller)
                 .map_err(Into::into)
                 .map(|()| PermissionReply::Done)
         }
-        PhoneOp::Allow { notice, event_seq } | PhoneOp::Deny { notice, event_seq } => host
-            .permission(&Answer {
+        PhoneOp::Allow {
+            notice,
+            event_seq,
+            auth,
+        }
+        | PhoneOp::Deny {
+            notice,
+            event_seq,
+            auth,
+        } => host.permission(
+            &Answer {
                 notice: &notice,
                 event_seq,
                 allow,
-                device_id,
-                device,
-                peer,
+                auth: &auth,
+                device_id: caller.device,
+                device: caller.name,
+                peer: caller.peer,
                 request: id,
-            }),
+            },
+            caller,
+        ),
         // Apns is the engine's; terminal and chat ops are the hub's.
         _ => return Response::error(id, error_code::UNSUPPORTED),
     };
@@ -108,11 +233,24 @@ pub(super) fn answer_from(
         Err(PromptRefusal::Stale) => Response::error(id, error_code::STALE),
         Err(PromptRefusal::NotFound) => Response::error(id, error_code::NOT_FOUND),
         Err(PromptRefusal::UnsupportedAgent) => Response::error(id, error_code::UNSUPPORTED_AGENT),
+        Err(PromptRefusal::Auth) => Response::error(id, error_code::AUTH),
+        Err(PromptRefusal::Truncated) => Response::error(id, error_code::TRUNCATED),
     }
 }
 
 fn parse_state(state: &str) -> Option<AgentState> {
     serde_json::from_value(serde_json::Value::String(state.to_owned())).ok()
+}
+
+pub(crate) fn truncate(mut text: String, max: usize) -> String {
+    if text.len() > max {
+        let mut end = max;
+        while !text.is_char_boundary(end) {
+            end = end.saturating_sub(1);
+        }
+        text.truncate(end);
+    }
+    text
 }
 
 /// Marks the notice resolved and records who answered: a deny fires no
@@ -146,7 +284,7 @@ fn refusal(response: &Response) -> Result<(), Refusal> {
         return Ok(());
     }
     match response.error.as_deref() {
-        Some(terminator_relay_proto::app::error_code::NOT_FOUND) => Err(Refusal::NotFound),
+        Some(error_code::NOT_FOUND) => Err(Refusal::NotFound),
         _ => Err(Refusal::Stale),
     }
 }
@@ -156,10 +294,10 @@ fn prompt_refusal(response: &Response) -> Result<(), PromptRefusal> {
         return Ok(());
     }
     match response.error.as_deref() {
-        Some(terminator_relay_proto::app::error_code::UNSUPPORTED_AGENT) => {
-            Err(PromptRefusal::UnsupportedAgent)
-        }
-        Some(terminator_relay_proto::app::error_code::NOT_FOUND) => Err(PromptRefusal::NotFound),
+        Some(error_code::UNSUPPORTED_AGENT) => Err(PromptRefusal::UnsupportedAgent),
+        Some(error_code::NOT_FOUND) => Err(PromptRefusal::NotFound),
+        Some(error_code::AUTH) => Err(PromptRefusal::Auth),
+        Some(error_code::TRUNCATED) => Err(PromptRefusal::Truncated),
         _ => Err(PromptRefusal::Stale),
     }
 }
@@ -169,18 +307,23 @@ impl Host for SharedHost {
         &self.0
     }
 
-    fn notices(&self, include_text: bool) -> Vec<NoticeItem> {
-        super::gateway::all_notices(&self.0, include_text)
+    fn notices(
+        &self,
+        include_text: bool,
+        terminal: bool,
+        caller: Option<&Caller<'_>>,
+    ) -> Vec<NoticeItem> {
+        super::gateway::all_notices(&self.0, include_text, terminal, caller)
     }
 
-    fn peek(&self, notice: &str) -> Result<String, Refusal> {
+    fn peek(&self, notice: &str, caller: &Caller<'_>) -> Result<String, Refusal> {
         let response = super::gateway::notice_op(
             &self.0,
             notice,
             PhoneOp::Peek {
                 notice: notice.to_owned(),
             },
-            ("", ""),
+            Some(super::gateway::NoticeCaller::from(caller)),
         )?;
         if response.ok {
             Ok(response.screen.unwrap_or_default())
@@ -189,21 +332,32 @@ impl Host for SharedHost {
         }
     }
 
-    fn reply(&self, reply: &NoticeReply<'_>) -> Result<(), Refusal> {
+    fn reply(
+        &self,
+        notice: &str,
+        seen: AgentState,
+        text: &str,
+        caller: &Caller<'_>,
+    ) -> Result<(), Refusal> {
         let response = super::gateway::notice_op(
             &self.0,
-            reply.notice,
+            notice,
             PhoneOp::Reply {
-                notice: reply.notice.to_owned(),
-                state: state_name(reply.seen),
-                text: reply.text.to_owned(),
+                notice: notice.to_owned(),
+                state: state_name(seen),
+                text: text.to_owned(),
             },
-            (reply.device, ""),
+            Some(super::gateway::NoticeCaller::from(caller)),
         )?;
         refusal(&response)
     }
 
-    fn notice_action(&self, notice: &str, action: &str) -> Result<(), Refusal> {
+    fn notice_action(
+        &self,
+        notice: &str,
+        action: &str,
+        caller: &Caller<'_>,
+    ) -> Result<(), Refusal> {
         let op = if action.starts_with("snooze-for:") {
             let minutes = action
                 .strip_prefix("snooze-for:")
@@ -219,34 +373,43 @@ impl Host for SharedHost {
                 notice: notice.to_owned(),
             }
         };
-        let response = super::gateway::notice_op(&self.0, notice, op, ("", ""))?;
+        let response = super::gateway::notice_op(
+            &self.0,
+            notice,
+            op,
+            Some(super::gateway::NoticeCaller::from(caller)),
+        )?;
         refusal(&response)
     }
 
-    fn permission(&self, answer: &Answer<'_>) -> Result<PermissionReply, PromptRefusal> {
+    fn permission(
+        &self,
+        answer: &Answer<'_>,
+        caller: &Caller<'_>,
+    ) -> Result<PermissionReply, PromptRefusal> {
         let op = if answer.allow {
             PhoneOp::Allow {
                 notice: answer.notice.to_owned(),
                 event_seq: answer.event_seq,
+                auth: answer.auth.to_owned(),
             }
         } else {
             PhoneOp::Deny {
                 notice: answer.notice.to_owned(),
                 event_seq: answer.event_seq,
+                auth: answer.auth.to_owned(),
             }
         };
-        let response = super::gateway::notice_op_from(
-            &self.0,
-            answer.notice,
-            op,
-            super::gateway::NoticeCaller {
-                device: answer.device_id,
-                name: answer.device,
-                peer: answer.peer,
-                request: answer.request,
-            },
-        )
-        .map_err(|_| PromptRefusal::Stale)?;
+        let forwarded = super::gateway::NoticeCaller {
+            device: answer.device_id,
+            name: answer.device,
+            peer: answer.peer,
+            request: answer.request,
+            h: caller.h,
+            room: caller.room,
+        };
+        let response = super::gateway::notice_op(&self.0, answer.notice, op, Some(forwarded))
+            .map_err(|_| PromptRefusal::Stale)?;
         let deferred = response.ok && response.deferred == Some(true);
         prompt_refusal(&response)?;
         Ok(if deferred {

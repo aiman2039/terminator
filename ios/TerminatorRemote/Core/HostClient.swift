@@ -146,6 +146,11 @@ final class HostClient: ObservableObject, Identifiable {
         }
     }
 
+    /// Invalidates the Face ID approval without dropping the live session.
+    func lockUnlock() {
+        unlock.lock()
+    }
+
     /// Called when the app leaves the foreground.
     func disconnect() {
         runTask?.cancel()
@@ -406,13 +411,39 @@ final class HostClient: ObservableObject, Identifiable {
         PermissionGate.offers(notice, capabilities: capabilities)
     }
 
-    /// Face ID, then Allow once or Deny. Throws `RPCError.refused("stale")`
-    /// when the request closed on the computer; nothing was sent then.
+    /// Fresh Face ID key and signature, then Allow once or Deny. Throws
+    /// `RPCError.refused("stale")` when the request closed on the computer;
+    /// nothing was sent then.
     func answer(_ notice: Notice, _ choice: PermissionChoice) async throws {
-        guard canAnswer(notice), let request = choice.request(for: notice) else {
+        guard canAnswer(notice), let prompt = notice.permission else {
             throw RPCError.refused("stale")
         }
-        try await PermissionAuth.confirm(choice)
+        if choice == .allowOnce && prompt.truncated {
+            throw RPCError.refused("truncated")
+        }
+        let key: DeviceKey
+        do {
+            key = try await DeviceKey.freshKey(
+                blob: pairing.keyBlob,
+                reason: PermissionAuth.reason(choice)
+            )
+        } catch {
+            throw PermissionAuthError.cancelled
+        }
+        guard let current = rpc, self.rpc === current, let hash = handshakeHash else {
+            throw RPCError.closed
+        }
+        let message = PermissionAuthMessage.bytes(
+            roomId: pairing.roomId,
+            handshakeHash: hash,
+            notice: notice.id,
+            eventSeq: prompt.eventSeq,
+            allow: choice == .allowOnce
+        )
+        let auth = Base64URL.encode(try key.sign(message))
+        guard let request = choice.request(for: notice, auth: auth) else {
+            throw RPCError.refused("stale")
+        }
         defer { Task { await refresh() } }
         _ = try await call(request)
     }

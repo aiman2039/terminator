@@ -184,9 +184,22 @@ impl Dialer {
     }
 
     /// Connects to `host:port` through the selected dialer. No fallback.
+    #[cfg(test)]
     pub(super) fn connect(&self, host: &str, port: u16) -> Result<Io> {
+        self.connect_checked(host, port, true)
+    }
+
+    /// Connects like [`Self::connect`], but the OS dialer refuses loopback,
+    /// link-local, unspecified and IPv4-mapped addresses unless this is the
+    /// exact debug loopback form.
+    pub(super) fn connect_checked(
+        &self,
+        host: &str,
+        port: u16,
+        allow_loopback: bool,
+    ) -> Result<Io> {
         match self {
-            Self::Os { timeout } => os_connect(host, port, *timeout),
+            Self::Os { timeout } => os_connect(host, port, *timeout, allow_loopback),
             Self::Proxy { proxy, timeout } => proxy_connect(proxy, host, port, *timeout),
             Self::Command {
                 program,
@@ -259,9 +272,23 @@ fn resolve_addresses(
     Ok(addresses)
 }
 
-fn os_connect(host: &str, port: u16, timeout: Duration) -> Result<Io> {
+fn os_connect(host: &str, port: u16, timeout: Duration, allow_loopback: bool) -> Result<Io> {
     let deadline = deadline(timeout);
     let addresses = resolve_addresses(host, port, deadline, "relay host")?;
+    let addresses: Vec<_> = addresses
+        .into_iter()
+        .filter(|address| {
+            if allow_loopback {
+                address.ip().is_loopback()
+            } else {
+                !terminator_core::remote_relay::blocked_resolved_ip(address.ip())
+            }
+        })
+        .collect();
+    ensure!(
+        !addresses.is_empty(),
+        "Relay host resolves only to a blocked address"
+    );
     let mut last = None;
     for address in addresses {
         let Some(left) = remaining(deadline) else {

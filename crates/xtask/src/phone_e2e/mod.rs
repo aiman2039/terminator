@@ -94,11 +94,11 @@ fn pair(d: &Daemon, signer: &LocalSigner) -> Result<(Qr, Phone)> {
     let mut pairing =
         retry(|| Phone::connect(&qr, &Hello::Pairing(&qr.secret), signer, "E2E iPhone"))?;
     let status = d.wait_status("confirm", |s| s["pairing"].get("Confirm").is_some())?;
-    let sas = status
-        .pointer("/pairing/Confirm/sas")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    ensure!(sas == pairing.sas, "codes differ: {sas} vs {}", pairing.sas);
+    ensure!(
+        status.pointer("/pairing/Confirm/sas").is_none(),
+        "status must not expose the pairing code"
+    );
+    let sas = pairing.sas.clone();
     let wrong = if sas == "000000" { "111111" } else { "000000" };
     ensure!(
         d.relay(json!({"Approve": {"code": wrong}})).is_err(),
@@ -141,7 +141,7 @@ fn notices(phone: &mut Phone) -> Result<()> {
     ensure!(listed.ok, "list failed: {listed:?}");
     let caps = listed.capabilities.unwrap_or_default();
     for cap in [
-        "permission-reply-v1",
+        "permission-reply-v2",
         "relay-ping-v1",
         "remote-terminal-v1",
         "remote-terminal-reflow-v1",

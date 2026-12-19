@@ -155,6 +155,9 @@ struct TerminalHost: UIViewRepresentable {
         private let openLink: (String) -> Void
         private var pinchStart: Double?
         private var lastFit: (rows: Int, cols: Int)?
+        /// True while SwiftTerm processes terminal output. Query replies it
+        /// emits from `send(source:data:)` must never become phone input.
+        private var isFeeding = false
 
         init(
             model: TerminalModel,
@@ -351,6 +354,8 @@ struct TerminalHost: UIViewRepresentable {
             case .reset:
                 terminal.getTerminal().resetToInitialState()
             case let .feed(data):
+                isFeeding = true
+                defer { isFeeding = false }
                 terminal.feed(byteArray: ArraySlice([UInt8](data)))
                 bar.applicationCursor = terminal.getTerminal().applicationCursor
             case .ack, .resync:
@@ -365,7 +370,8 @@ struct TerminalHost: UIViewRepresentable {
         // MARK: TerminalViewDelegate
 
         func send(source: TerminalView, data: ArraySlice<UInt8>) {
-            guard model.state.controls else { return }
+            // Query replies emitted while feeding output are not user input.
+            guard source === terminal, !isFeeding, model.state.controls else { return }
             var bytes = Data(data)
             if bar.ctrlLatched {
                 bytes = ControlKey.apply(bytes)
@@ -385,8 +391,17 @@ struct TerminalHost: UIViewRepresentable {
         }
         func bell(source: TerminalView) {}
         func clipboardCopy(source: TerminalView, content: Data) {
-            UIPasteboard.general.string = String(decoding: content, as: UTF8.self)
+            guard let text = TerminalClipboardPolicy.text(
+                content: content,
+                fullControl: model.state.controls,
+                optedIn: TerminalClipboardPolicy.isOptedIn
+            ) else { return }
+            UIPasteboard.general.setItems(
+                [[UIPasteboard.typeAutomatic: text]],
+                options: [UIPasteboard.OptionsKey.localOnly: true]
+            )
         }
+        func clipboardRead(source: TerminalView) -> Data? { nil }
         func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
         func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
     }

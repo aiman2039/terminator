@@ -66,16 +66,19 @@ struct PermissionPrompt: Decodable, Hashable {
     let summary: String
     /// The hook event that opened the prompt; Allow and Deny send it back.
     let eventSeq: UInt64
+    /// The tool name or command summary was cut at its display limit.
+    let truncated: Bool
 
     private enum Keys: String, CodingKey {
-        case tool, summary
+        case tool, summary, truncated
         case eventSeq = "event_seq"
     }
 
-    init(tool: String, summary: String, eventSeq: UInt64) {
+    init(tool: String, summary: String, eventSeq: UInt64, truncated: Bool = false) {
         self.tool = tool
         self.summary = summary
         self.eventSeq = eventSeq
+        self.truncated = truncated
     }
 
     init(from decoder: Decoder) throws {
@@ -83,13 +86,18 @@ struct PermissionPrompt: Decodable, Hashable {
         tool = try c.decodeIfPresent(String.self, forKey: .tool) ?? ""
         summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
         eventSeq = try c.decode(UInt64.self, forKey: .eventSeq)
+        truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
     }
 }
 
 /// Capabilities the computer sends with its notices.
 enum Capability {
     /// The computer answers Allow once / Deny with one key and never Enter.
-    static let permissionReply = "permission-reply-v1"
+    /// v2 requires a fresh Face ID signature bound to the room, session `h`,
+    /// notice and hook event; the unsigned v1 answer is never offered.
+    static let permissionReply = "permission-reply-v2"
+    /// Old unsigned capability, kept only to prove it is not offered.
+    static let legacyPermissionReply = "permission-reply-v1"
     /// The computer answers the lightweight `ping` heartbeat op.
     static let relayPing = "relay-ping-v1"
 }
@@ -124,9 +132,9 @@ enum AppRequest: Equatable {
     /// Hex APNs token. An empty token asks the daemon to stop pushing to this device.
     case apns(token: String)
     /// Allow once: the computer presses the agent's allow-once key (never Enter).
-    case allow(notice: String, eventSeq: UInt64)
+    case allow(notice: String, eventSeq: UInt64, auth: String)
     /// Deny: the computer presses Esc.
-    case deny(notice: String, eventSeq: UInt64)
+    case deny(notice: String, eventSeq: UInt64, auth: String)
     /// Read-only project review (`remote-review-v1`).
     case reviewSummary(project: String)
     case reviewChanges(project: String, scope: ReviewScope)
@@ -176,14 +184,16 @@ enum AppRequest: Equatable {
         case let .apns(token):
             object["op"] = "apns"
             object["token"] = token
-        case let .allow(notice, eventSeq):
+        case let .allow(notice, eventSeq, auth):
             object["op"] = "allow"
             object["notice"] = notice
             object["event_seq"] = eventSeq
-        case let .deny(notice, eventSeq):
+            object["auth"] = auth
+        case let .deny(notice, eventSeq, auth):
             object["op"] = "deny"
             object["notice"] = notice
             object["event_seq"] = eventSeq
+            object["auth"] = auth
         case let .reviewSummary(project):
             object["op"] = "review_summary"
             object["project"] = project
@@ -274,6 +284,8 @@ enum RemoteErrorText {
         case "stale": return "The notice changed on the computer. Nothing was typed."
         case "not_found": return "The notice is gone."
         case "unsupported_agent": return "This agent cannot be answered from the iPhone. Nothing was sent."
+        case "truncated": return "This command is too long to review here. Answer it on the computer. Nothing was sent."
+        case "limit": return "Too many requests. Wait a moment and try again."
         case "unsupported": return ReviewErrorText.text("unsupported") ?? "Not supported."
         case "forbidden": return ReviewErrorText.text("forbidden") ?? "Not allowed."
         case "timeout": return "The computer did not answer."

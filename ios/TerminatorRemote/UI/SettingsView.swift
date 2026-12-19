@@ -11,6 +11,7 @@ struct SettingsView: View {
     @State private var permissionError: String?
     @State private var forgetting: HostClient?
     @State private var pairing = false
+    @AppStorage(TerminalClipboardPolicy.optInKey) private var terminalClipboard = false
 
     var body: some View {
         NavigationStack {
@@ -187,6 +188,11 @@ struct SettingsView: View {
             }
             .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
             .listRowBackground(Color.clear)
+            Toggle("Allow terminals to set the clipboard", isOn: $terminalClipboard)
+                .frame(minHeight: Theme.tapTarget)
+            Text("Off by default. When on, a Full control terminal may use OSC 52 to copy valid text up to 64 KiB to this iPhone's local clipboard. Reading the clipboard from a terminal stays blocked.")
+                .font(.footnote)
+                .foregroundStyle(Theme.textSecondary)
         } header: {
             SectionHeader(title: "Security")
         }

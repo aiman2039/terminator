@@ -36,10 +36,19 @@ fn prompt(d: &mut Daemon, phone: &mut Phone, conversation: &str) -> Result<(Stri
 
 fn answer(phone: &mut Phone, allow: bool, notice: &str, event_seq: u64) -> Result<Response> {
     let notice = notice.to_owned();
+    let auth = phone.permission_auth(allow, &notice, event_seq)?;
     phone.ask(if allow {
-        PhoneOp::Allow { notice, event_seq }
+        PhoneOp::Allow {
+            notice,
+            event_seq,
+            auth,
+        }
     } else {
-        PhoneOp::Deny { notice, event_seq }
+        PhoneOp::Deny {
+            notice,
+            event_seq,
+            auth,
+        }
     })
 }
 

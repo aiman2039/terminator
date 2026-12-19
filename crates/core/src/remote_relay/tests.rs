@@ -74,3 +74,59 @@ fn pairing_url_is_redacted_in_debug_output() {
     };
     assert!(!format!("{reply:?}").contains("SECRET"));
 }
+
+#[test]
+fn relay_url_rejects_private_hosts_bad_paths_and_credentials() {
+    let mut options = Options {
+        enabled: true,
+        relay_url: String::new(),
+        include_text: false,
+        terminal: false,
+    };
+    for bad in [
+        "wss://localhost",
+        "wss://localhost./relay",
+        "wss://app.localhost",
+        "wss://127.0.0.1",
+        "wss://127.1.2.3:8443",
+        "wss://0.0.0.0",
+        "wss://169.254.10.1",
+        "wss://[::1]",
+        "wss://[::]",
+        "wss://[fe80::1]",
+        "wss://[::ffff:127.0.0.1]",
+        "wss://user:pass@relay.example.com",
+        "wss://relay.example.com/?x=1",
+        "wss://relay.example.com/#frag",
+        "wss://relay.example.com/a/../b",
+        "wss://relay.example.com:0",
+        "wss://relay.example.com/back\\slash",
+        &format!("wss://relay.example.com/{}", "a".repeat(600)),
+    ] {
+        options.relay_url = bad.into();
+        assert!(options.problem().is_some(), "{bad}");
+    }
+    options.relay_url = "wss://relay.example.com:8443/base".into();
+    assert_eq!(options.problem(), None);
+}
+
+#[test]
+fn blocked_resolved_ip_covers_loopback_link_local_unspecified_and_mapped() {
+    use std::net::IpAddr;
+    for bad in [
+        "127.0.0.1",
+        "169.254.1.1",
+        "0.0.0.0",
+        "::1",
+        "::",
+        "fe80::1",
+        "::ffff:127.0.0.1",
+    ] {
+        let ip: IpAddr = bad.parse().unwrap();
+        assert!(blocked_resolved_ip(ip), "{bad}");
+    }
+    for good in ["8.8.8.8", "2001:4860:4860::8888"] {
+        let ip: IpAddr = good.parse().unwrap();
+        assert!(!blocked_resolved_ip(ip), "{good}");
+    }
+}

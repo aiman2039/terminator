@@ -5,8 +5,9 @@ import Foundation
 enum ReplyText {
     static let maxBytes = 2048
 
-    /// Control characters (newlines and tabs included) and Unicode line breaks.
-    private static let removed: Set<Unicode.GeneralCategory> = [.control, .lineSeparator, .paragraphSeparator]
+    /// Control characters (newlines and tabs included), invisible format/BiDi
+    /// characters and Unicode line breaks.
+    private static let removed: Set<Unicode.GeneralCategory> = [.control, .format, .lineSeparator, .paragraphSeparator]
 
     static func sanitize(_ text: String) -> String {
         var scalars = String.UnicodeScalarView()

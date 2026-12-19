@@ -237,9 +237,9 @@ fn pairing_controls(
                 }
             });
         }
-        Pairing::Confirm { name, sas, .. } => {
+        Pairing::Confirm { name, .. } => {
             ui.label(egui::RichText::new(format!("Approve iPhone {name}?")).strong());
-            ui.label("Enter the 6-digit code shown on the iPhone.");
+            ui.label("Type the 6-digit code shown on the iPhone.");
             let response = ui.add(
                 appearance::singleline(code)
                     .hint_text("123456")
@@ -249,19 +249,13 @@ fn pairing_controls(
                 code.retain(|c| c.is_ascii_digit());
                 code.truncate(6);
             }
-            let matches = code == sas;
-            if !code.is_empty() && !matches {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    "The code does not match the iPhone.",
-                );
-            }
+            let ready = code.len() == 6;
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(matches, egui::Button::new("Approve"))
+                    .add_enabled(ready, egui::Button::new("Approve"))
                     .clicked()
                 {
-                    action = Some(Control::Approve { code: sas.clone() });
+                    action = Some(Control::Approve { code: code.clone() });
                 }
                 if ui.button("Cancel").clicked() {
                     action = Some(Control::Cancel);

@@ -45,7 +45,6 @@ pub(crate) fn handle(shared: &Arc<Shared>, call: GatewayCall) -> anyhow::Result<
         service,
         env,
         caller,
-        caller_name: &device.name,
         include_text,
         terminal,
         preferred_stream,
@@ -180,7 +179,6 @@ struct BridgeCtx<'a> {
     service: &'a super::Service,
     env: Env<'a>,
     caller: Caller<'a>,
-    caller_name: &'a str,
     include_text: bool,
     terminal: bool,
     preferred_stream: Option<u32>,
@@ -200,8 +198,7 @@ impl BridgeCtx<'_> {
     fn phone(&self, id: u64, op: PhoneOp, reply: &mut GatewayReply) {
         let stored_name = relock(&self.service.store)
             .find(self.caller.device)
-            .map(|d| d.name.clone())
-            .unwrap_or_default();
+            .map(|d| d.name.clone());
         let terminal = {
             let mut hub = relock(&self.service.hub);
             hub.set_preferred_stream(self.preferred_stream);
@@ -210,16 +207,19 @@ impl BridgeCtx<'_> {
             response
         };
         reply.response = Some(terminal.unwrap_or_else(|| {
-            let name = if self.caller_name.is_empty() {
-                stored_name
-            } else {
-                self.caller_name.to_owned()
+            let name = stored_name.unwrap_or_default();
+            let caller = ops::Caller {
+                peer: self.caller.peer,
+                device: self.caller.device,
+                name: &name,
+                h: self.caller.h,
+                room: self.env.room,
             };
             ops::answer_from(
                 &LocalHost(Arc::clone(self.shared)),
                 (id, op),
                 (self.include_text, self.terminal),
-                (self.caller.device, &name, self.caller.peer),
+                &caller,
             )
         }));
     }

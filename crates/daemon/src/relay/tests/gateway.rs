@@ -1,6 +1,6 @@
 //! Phone gateway across daemon generations: the active generation holds the
 //! relay socket and routes old sessions, notices and streams to their owner.
-use crate::relay::gateway;
+use crate::relay::gateway::{self, NoticeCaller};
 use crate::relay::ops::{self, Host, SharedHost};
 use crate::relay::socket;
 use crate::remote_reply::tests::{Capture, runtime, seed};
@@ -18,6 +18,8 @@ use terminator_relay_proto::control::DeviceEntry;
 use terminator_relay_proto::keys;
 use terminator_relay_proto::term::binary::{self, Input, Kind, Output};
 use terminator_relay_proto::term::{Mode, OpenAuth};
+
+const H: [u8; 32] = [0x55; 32];
 
 struct Generation {
     shared: Arc<Shared>,
@@ -41,6 +43,12 @@ fn build_shared(
     state.generation = generation.to_owned();
     store.bind_owner(generation.to_owned());
     seed_state(&mut state, &paths);
+    state.settings.remote_relay = terminator_core::remote_relay::Options {
+        enabled: true,
+        relay_url: "wss://relay.test".into(),
+        include_text: true,
+        terminal: true,
+    };
     store.save(&state).unwrap();
     let shared = crate::startup::start_shared(crate::startup::StartInput {
         helper,
@@ -177,7 +185,7 @@ fn the_gateway_routes_notices_streams_and_input_to_the_old_owner() {
     let f = fixture();
     let active = &f.active.shared;
     let host = SharedHost(Arc::clone(active));
-    let items = host.notices(true);
+    let items = host.notices(true, false, None);
     assert!(items.iter().any(|item| item.id == "n1"), "{items:?}");
 
     let reply = gateway::notice_op(
@@ -188,7 +196,14 @@ fn the_gateway_routes_notices_streams_and_input_to_the_old_owner() {
             state: "waiting_input".into(),
             text: "yes".into(),
         },
-        ("", ""),
+        Some(NoticeCaller {
+            peer: keys::unb64_array::<16>(&f.device).unwrap(),
+            device: &f.device,
+            h: &H,
+            room: &f.room,
+            name: "Test iPhone",
+            request: 0,
+        }),
     )
     .unwrap();
     assert!(reply.ok, "{reply:?}");
@@ -201,7 +216,7 @@ fn the_gateway_routes_notices_streams_and_input_to_the_old_owner() {
     let caller = crate::relay::terminal::Caller {
         peer: keys::unb64_array::<16>(&f.device).unwrap(),
         device: &f.device,
-        h: b"fixture-handshake",
+        h: &H,
     };
     let auth = OpenAuth {
         kind: "term",
@@ -209,7 +224,7 @@ fn the_gateway_routes_notices_streams_and_input_to_the_old_owner() {
         mode: Mode::Control,
         open_ctr: 1,
     };
-    let sig = auth.sign(&f.signer, &f.room, b"fixture-handshake").unwrap();
+    let sig = auth.sign(&f.signer, &f.room, &H).unwrap();
     let reply = gateway::terminal_op(
         active,
         caller,
@@ -301,7 +316,7 @@ fn open_old_stream(f: &Fixture) -> u32 {
     let caller = crate::relay::terminal::Caller {
         peer: keys::unb64_array::<16>(&f.device).unwrap(),
         device: &f.device,
-        h: b"fixture-handshake",
+        h: &H,
     };
     let auth = OpenAuth {
         kind: "term",
@@ -309,7 +324,7 @@ fn open_old_stream(f: &Fixture) -> u32 {
         mode: Mode::Control,
         open_ctr: 1,
     };
-    let sig = auth.sign(&f.signer, &f.room, b"fixture-handshake").unwrap();
+    let sig = auth.sign(&f.signer, &f.room, &H).unwrap();
     let reply = gateway::terminal_op(
         &f.active.shared,
         caller,
@@ -406,7 +421,7 @@ fn review_routes_to_the_generation_that_owns_the_project() {
     let caller = crate::relay::terminal::Caller {
         peer: keys::unb64_array::<16>(&f.device).unwrap(),
         device: &f.device,
-        h: b"fixture-handshake",
+        h: &H,
     };
     let reply = gateway::terminal_op(
         &f.active.shared,
@@ -441,7 +456,7 @@ fn older_generation_without_has_project_answers_unsupported() {
     let caller = crate::relay::terminal::Caller {
         peer: keys::unb64_array::<16>(&f.device).unwrap(),
         device: &f.device,
-        h: b"fixture-handshake",
+        h: &H,
     };
     let reply = gateway::terminal_op(
         &f.active.shared,
@@ -479,7 +494,7 @@ fn target_job(
         shared: Arc::downgrade(shared),
         peer: keys::unb64_array::<16>(device).unwrap(),
         device: device.to_owned(),
-        h: b"fixture-handshake".to_vec(),
+        h: H.to_vec(),
         include_text: false,
         terminal: true,
         cross_generation: true,
@@ -515,7 +530,7 @@ fn review_cancel_gateway_op_is_tracked_for_a_late_target_job() {
     let f = fixture();
     let peer = keys::unb64_array::<16>(&f.device).unwrap();
     let now = crate::relay::now_ms();
-    gateway::review_cancel(&f.active.shared, peer, b"fixture-handshake", 88);
+    gateway::review_cancel(&f.active.shared, peer, &H, 88);
     let job = target_job(&f.old.shared, &f.device, 88, now);
     let response = f.old.shared.remote_relay.review.execute_sync(job);
     assert!(!response.ok);
@@ -541,8 +556,111 @@ fn an_old_notice_answer_is_refused_after_the_owner_gate_refuses_it() {
             },
         ),
         (false, false),
-        ("", "Test iPhone"),
+        &ops::Caller::named("Test iPhone"),
     );
     assert!(!response.ok);
     assert!(f.old.typed.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn relay_gateway_intersects_target_policy_and_rejects_bad_callers() {
+    use terminator_core::remote_relay::{GatewayCall, GatewayCaller, GatewayOp};
+    use terminator_core::{Request, Response as CoreResponse};
+    let f = fixture();
+    let old = Arc::clone(&f.old.shared);
+    let call = GatewayCall {
+        caller: GatewayCaller {
+            peer: keys::unb64_array::<16>(&f.device).unwrap(),
+            device: f.device.clone(),
+            h: H.to_vec(),
+            name: "Forged Name".into(),
+        },
+        include_text: true,
+        terminal: true,
+        room: f.room.clone(),
+        now_ms: crate::relay::now_ms(),
+        deadline_ms: crate::relay::now_ms().saturating_add(60_000),
+        preferred_stream: Some(0),
+        op: GatewayOp::Phone {
+            id: 1,
+            op: PhoneOp::List,
+        },
+    };
+    let first = old
+        .handle(Request::RelayGateway(Box::new(call.clone())))
+        .unwrap();
+    let CoreResponse::RelayGateway(reply) = first else {
+        panic!("expected RelayGateway reply");
+    };
+    let response = reply.response.unwrap();
+    assert!(response.ok, "{response:?}");
+    assert_eq!(
+        response.items.unwrap()[0].text.as_deref(),
+        Some("private question")
+    );
+
+    // The target generation's own include_text policy wins over the IPC payload.
+    relock(&old.state).settings.remote_relay.include_text = false;
+    let second = old
+        .handle(Request::RelayGateway(Box::new(call.clone())))
+        .unwrap();
+    let CoreResponse::RelayGateway(reply) = second else {
+        panic!("expected RelayGateway reply");
+    };
+    assert_eq!(reply.response.unwrap().items.unwrap()[0].text, None);
+
+    // Untrusted room, caller identity and session hash are rejected.
+    for bad in [
+        GatewayCall {
+            room: "AAAAAAAAAAAAAAAAAAAAAA".into(),
+            ..call.clone()
+        },
+        GatewayCall {
+            caller: GatewayCaller {
+                peer: [9; 16],
+                ..call.caller.clone()
+            },
+            ..call.clone()
+        },
+        GatewayCall {
+            caller: GatewayCaller {
+                device: "unknown-device".into(),
+                ..call.caller.clone()
+            },
+            ..call.clone()
+        },
+        GatewayCall {
+            caller: GatewayCaller {
+                h: vec![1, 2, 3],
+                ..call.caller.clone()
+            },
+            ..call.clone()
+        },
+    ] {
+        assert!(old.handle(Request::RelayGateway(Box::new(bad))).is_err());
+    }
+
+    // The target generation's local terminal switch is intersected as well.
+    relock(&old.state).settings.remote_relay.terminal = false;
+    let mut hosts = call.clone();
+    hosts.terminal = true;
+    hosts.op = GatewayOp::Phone {
+        id: 2,
+        op: PhoneOp::HostsInfo,
+    };
+    let reply = old.handle(Request::RelayGateway(Box::new(hosts))).unwrap();
+    let CoreResponse::RelayGateway(reply) = reply else {
+        panic!("expected RelayGateway reply");
+    };
+    assert_eq!(
+        reply.response.unwrap().error.as_deref(),
+        Some(terminator_relay_proto::term::error_code::FORBIDDEN)
+    );
+    // A forged caller name is replaced by the stored device name: List still
+    // works after the intersection and the local policy stays authoritative.
+    let third = old.handle(Request::RelayGateway(Box::new(call))).unwrap();
+    let CoreResponse::RelayGateway(reply) = third else {
+        panic!("expected RelayGateway reply");
+    };
+    assert!(reply.response.unwrap().ok);
 }

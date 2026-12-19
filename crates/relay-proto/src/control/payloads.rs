@@ -38,10 +38,11 @@ impl DeviceEntry {
     }
 }
 
-/// Device name: control characters removed, at most 64 characters.
+/// Device name: control and invisible format/BiDi characters removed, at
+/// most 64 characters.
 pub fn clean_device_name(name: &str) -> String {
     name.chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| !c.is_control() && !crate::text::is_invisible(*c))
         .take(MAX_DEVICE_NAME)
         .collect()
 }
@@ -72,9 +73,13 @@ impl DeviceList {
     }
 }
 
-/// `{"token_hash":B64,"expires_ms":N}`, or `{}` to close pairing.
+/// `{"version":N,"token_hash":B64,"expires_ms":N}`, or `{"version":N}` (or
+/// legacy `{}`) to close pairing. `version` grows for every signed pairing
+/// frame so the relay refuses a replayed open or close.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairingSlot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -85,6 +90,7 @@ impl PairingSlot {
     /// Open slot for a pairing token.
     pub fn open(token: &[u8; 32], expires_ms: u64) -> Self {
         Self {
+            version: None,
             token_hash: Some(b64(&sha256(token))),
             expires_ms: Some(expires_ms),
         }
@@ -93,6 +99,13 @@ impl PairingSlot {
     /// The empty slot that closes pairing.
     pub fn closed() -> Self {
         Self::default()
+    }
+
+    /// Sets the monotonic pairing frame version.
+    #[must_use]
+    pub fn with_version(mut self, version: u64) -> Self {
+        self.version = Some(version);
+        self
     }
 
     pub fn is_open(&self) -> bool {
@@ -145,6 +158,9 @@ impl PushRequest {
         validate_apns_token(&self.apns_token)?;
         if self.payload.len() > MAX_PUSH_PAYLOAD {
             return Err(Error::TooLarge);
+        }
+        if self.seq == 0 {
+            return Err(Error::Invalid("push seq starts at 1".into()));
         }
         keys::unb64(&self.payload)?;
         Ok(())

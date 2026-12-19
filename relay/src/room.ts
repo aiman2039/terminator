@@ -8,6 +8,8 @@ import {
   DAEMON_PEER,
   FRAME_WINDOW_MS,
   FRAMES_PER_WINDOW,
+  HELLO_DEADLINE_MS,
+  MAX_UNAUTH_SOCKETS,
   budgetFor,
   KIND_DATA,
   KIND_PEER_STATE,
@@ -44,6 +46,10 @@ interface Attachment {
   /** Control-frame window start and count. */
   cw: number;
   cn: number;
+  /** Accept time (ms), for the hello deadline. */
+  opened_at?: number;
+  /** Closed by the relay; it no longer counts as a live socket. */
+  ended?: boolean;
 }
 
 interface DeviceList {
@@ -61,6 +67,7 @@ interface PairingSlot {
 const K_DAEMON = "daemon_pub";
 const K_DEVICES = "devices";
 const K_PAIRING = "pairing";
+const K_PAIRING_VERSION = "pairing_version";
 const K_LAST_HELLO = "last_hello";
 const seqKey = (device: string) => `seq:${device}`;
 
@@ -132,8 +139,16 @@ export class Room extends DurableObject<Env> {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("expected websocket", { status: 426 });
     }
+    const pending = this.ctx.getWebSockets().filter((ws) => {
+      const a = ws.deserializeAttachment() as Attachment | null;
+      return a !== null && !a.role && !a.ended;
+    }).length;
+    if (pending >= MAX_UNAUTH_SOCKETS) {
+      return new Response("rate_limited", { status: 429 });
+    }
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
+    const now = Date.now();
     this.ctx.acceptWebSocket(server);
     const nonce = b64urlEncode(randomBytes(NONCE_LEN));
     const att: Attachment = {
@@ -145,9 +160,11 @@ export class Room extends DurableObject<Env> {
       db: 0,
       cw: 0,
       cn: 0,
+      opened_at: now,
     };
     server.serializeAttachment(att);
     server.send(JSON.stringify({ t: "challenge", nonce }));
+    await this.armAlarm(now);
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -159,6 +176,12 @@ export class Room extends DurableObject<Env> {
       if (size > MAX_FRAME) throw new FrameError("too_large", true);
       if (!att.role) {
         if (!att.nonce || typeof message !== "string") throw new FrameError("bad_frame", true);
+        if (
+          att.opened_at !== undefined &&
+          Date.now() - att.opened_at > HELLO_DEADLINE_MS
+        ) {
+          throw new FrameError("bad_frame", true);
+        }
         await this.hello(ws, message);
         return;
       }
@@ -205,17 +228,60 @@ export class Room extends DurableObject<Env> {
     this.gone(ws);
   }
 
-  /** Deletes the room when no hello came for 30 days. */
+  /** Deletes the room when no hello came for 30 days, and sweeps
+   * unauthenticated sockets past the hello deadline (alarm-based: no JS
+   * timers that hibernation would lose). */
   async alarm(): Promise<void> {
+    const now = Date.now();
+    let nextHello: number | undefined;
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as Attachment | null;
+      if (!att || att.ended || att.role) continue;
+      const deadline = (att.opened_at ?? now) + HELLO_DEADLINE_MS;
+      if (now >= deadline) {
+        this.trySend(ws, JSON.stringify({ t: "error", code: "bad_frame" }));
+        this.kick(ws, 1008, "hello timeout");
+      } else {
+        nextHello = nextHello === undefined ? deadline : Math.min(nextHello, deadline);
+      }
+    }
     const last = (await this.ctx.storage.get<number>(K_LAST_HELLO)) ?? 0;
-    const due = last + ROOM_TTL_MS;
-    if (Date.now() < due) {
-      await this.ctx.storage.setAlarm(due);
+    if (last > 0) {
+      const due = last + ROOM_TTL_MS;
+      if (now >= due) {
+        for (const ws of this.ctx.getWebSockets()) this.kick(ws, 1001, "room expired");
+        await this.ctx.storage.deleteAlarm();
+        await this.ctx.storage.deleteAll();
+        return;
+      }
+      const next = nextHello === undefined ? due : Math.min(nextHello, due);
+      if (next > now) await this.ctx.storage.setAlarm(next);
+      else await this.ctx.storage.deleteAlarm();
       return;
     }
-    for (const ws of this.ctx.getWebSockets()) this.kick(ws, 1001, "room expired");
-    await this.ctx.storage.deleteAlarm();
-    await this.ctx.storage.deleteAll();
+    if (nextHello !== undefined && nextHello > now) {
+      await this.ctx.storage.setAlarm(nextHello);
+    } else {
+      await this.ctx.storage.deleteAlarm();
+    }
+  }
+
+  /** Schedules the earliest pending hello deadline or room expiry. */
+  private async armAlarm(now: number): Promise<void> {
+    let next = Infinity;
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment() as Attachment | null;
+      if (a && !a.ended && !a.role) {
+        const deadline = (a.opened_at ?? now) + HELLO_DEADLINE_MS;
+        if (deadline < next) next = deadline;
+      }
+    }
+    const last = (await this.ctx.storage.get<number>(K_LAST_HELLO)) ?? 0;
+    if (last > 0) {
+      const due = last + ROOM_TTL_MS;
+      if (due < next) next = due;
+    }
+    if (next !== Infinity) await this.ctx.storage.setAlarm(next);
   }
 
   // ---- hello ----
@@ -289,15 +355,17 @@ export class Room extends DurableObject<Env> {
     // One socket per daemon and per device: a new hello replaces the old socket.
     const replaced: WebSocket[] = role === "pairing" ? [] : this.sockets(role, peerId);
     if (role !== "pairing") {
-      for (const other of replaced) {
-        if (other !== ws) this.kick(other, 4000, "replaced");
+      const old = replaced.filter((other) => other !== ws);
+      if (old.length > 0) {
+        // A replaced device socket leaves the daemon's old Noise session
+        // stale. Tell the daemon it went offline BEFORE clearing the old
+        // socket's role, then kick it.
+        if (role === "device") {
+          const daemon = this.daemonSocket();
+          if (daemon) this.trySend(daemon, peerStateFrame(peer, false));
+        }
+        for (const other of old) this.kick(other, 4000, "replaced");
       }
-    }
-    // A new device socket starts a new Noise session: tell the daemon that
-    // the old peer went offline before the new peer comes online.
-    if (role === "device" && replaced.some((other) => other !== ws)) {
-      const daemon = this.daemonSocket();
-      if (daemon) this.trySend(daemon, peerStateFrame(peer, false));
     }
     att.nonce = undefined;
     att.role = role;
@@ -324,7 +392,7 @@ export class Room extends DurableObject<Env> {
   private async touch(): Promise<void> {
     const now = Date.now();
     await this.ctx.storage.put(K_LAST_HELLO, now);
-    await this.ctx.storage.setAlarm(now + ROOM_TTL_MS);
+    await this.armAlarm(now);
   }
 
   // ---- daemon control frames ----
@@ -385,12 +453,40 @@ export class Room extends DurableObject<Env> {
     const old = await this.ctx.storage.get<DeviceList>(K_DEVICES);
     if (old && version <= old.version) throw new FrameError("bad_frame", false);
     await this.ctx.storage.put(K_DEVICES, { version, ids } satisfies DeviceList);
+    if (old) {
+      for (const id of Object.keys(old.ids)) {
+        if (!ids[id]) await this.ctx.storage.delete(seqKey(id));
+      }
+    }
     for (const ws of this.sockets("device")) {
       const peer = (ws.deserializeAttachment() as Attachment).peer!;
       if (!ids[peer]) {
+        // Tell the daemon the removed device went offline before the socket
+        // role is cleared and the device is kicked.
+        const daemon = this.daemonSocket();
+        const peerBytes = b64urlDecode(peer);
+        if (daemon && daemon !== ws && peerBytes) {
+          this.trySend(daemon, peerStateFrame(peerBytes, false));
+        }
         this.sendError(ws, "unknown_device", false);
         this.kick(ws, 4001, "revoked");
       }
+    }
+  }
+
+  /** Closes all pairing WebSockets, telling the daemon each went offline
+   * before its role is cleared. */
+  private closePairingSockets(): void {
+    for (const ws of this.sockets("pairing")) {
+      const att = ws.deserializeAttachment() as Attachment | null;
+      if (!att || att.ended) continue;
+      this.trySend(ws, JSON.stringify({ t: "error", code: "pairing_closed" }));
+      if (att.peer) {
+        const daemon = this.daemonSocket();
+        const peer = b64urlDecode(att.peer);
+        if (daemon && peer) this.trySend(daemon, peerStateFrame(peer, false));
+      }
+      this.kick(ws, 1008, "pairing_closed");
     }
   }
 
@@ -399,8 +495,21 @@ export class Room extends DurableObject<Env> {
   }
 
   private async setPairingLocked(o: Record<string, unknown>): Promise<void> {
-    if (Object.keys(o).length === 0) {
+    const hasVersion = Object.prototype.hasOwnProperty.call(o, "version");
+    let version: number | undefined;
+    if (hasVersion) {
+      const v = o.version;
+      if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0) {
+        throw new FrameError("bad_frame", false);
+      }
+      const last = (await this.ctx.storage.get<number>(K_PAIRING_VERSION)) ?? 0;
+      if (v <= last) throw new FrameError("bad_frame", false);
+      version = v;
+    }
+    if (Object.keys(o).length === 0 || (version !== undefined && Object.keys(o).length === 1)) {
       await this.ctx.storage.delete(K_PAIRING);
+      this.closePairingSockets();
+      if (version !== undefined) await this.ctx.storage.put(K_PAIRING_VERSION, version);
       return;
     }
     const hash = b64urlDecode(o.token_hash);
@@ -416,11 +525,13 @@ export class Room extends DurableObject<Env> {
     ) {
       throw new FrameError("bad_frame", false);
     }
+    this.closePairingSockets();
     await this.ctx.storage.put(K_PAIRING, {
       token_hash: o.token_hash as string,
       expires_ms: expires,
       tries: 0,
     } satisfies PairingSlot);
+    if (version !== undefined) await this.ctx.storage.put(K_PAIRING_VERSION, version);
   }
 
   private async push(ws: WebSocket, room: string, o: Record<string, unknown>): Promise<void> {
@@ -434,7 +545,7 @@ export class Room extends DurableObject<Env> {
       payloadBytes.length > MAX_PUSH_PAYLOAD ||
       typeof seq !== "number" ||
       !Number.isSafeInteger(seq) ||
-      seq < 0
+      seq <= 0
     ) {
       throw new FrameError("bad_frame", false);
     }
@@ -513,24 +624,33 @@ export class Room extends DurableObject<Env> {
   /** Notifies the other side that this socket's peer went offline. */
   private gone(ws: WebSocket): void {
     const att = ws.deserializeAttachment() as Attachment | null;
-    if (!att?.role || !att.peer) return;
-    ws.serializeAttachment({ ...att, role: undefined });
+    if (!att) return;
+    if (!att.role || !att.peer) {
+      ws.serializeAttachment({ ...att, role: undefined, ended: true });
+      return;
+    }
+    // Notify the other side BEFORE clearing the role.
     if (att.role === "daemon") {
-      if (this.sockets("daemon").some((o) => o !== ws)) return;
+      if (this.sockets("daemon").some((o) => o !== ws)) {
+        ws.serializeAttachment({ ...att, role: undefined, ended: true });
+        return;
+      }
       for (const c of [...this.sockets("device"), ...this.sockets("pairing")]) {
         this.trySend(c, peerStateFrame(DAEMON_PEER, false));
       }
     } else {
-      if (this.sockets(att.role, att.peer).some((o) => o !== ws)) return;
-      const daemon = this.daemonSocket();
-      if (daemon) this.trySend(daemon, peerStateFrame(b64urlDecode(att.peer)!, false));
+      if (!this.sockets(att.role, att.peer).some((o) => o !== ws)) {
+        const daemon = this.daemonSocket();
+        if (daemon) this.trySend(daemon, peerStateFrame(b64urlDecode(att.peer)!, false));
+      }
     }
+    ws.serializeAttachment({ ...att, role: undefined, ended: true });
   }
 
   /** Closes a socket from the relay side; it no longer counts as online. */
   private kick(ws: WebSocket, code: number, reason: string): void {
     const att = ws.deserializeAttachment() as Attachment | null;
-    if (att) ws.serializeAttachment({ ...att, role: undefined });
+    if (att) ws.serializeAttachment({ ...att, role: undefined, ended: true });
     try {
       ws.close(code, reason);
     } catch {

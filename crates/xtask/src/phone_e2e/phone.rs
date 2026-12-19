@@ -5,7 +5,9 @@ use anyhow::{Context, Result, anyhow, bail};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 use terminator_relay_proto::LocalSigner;
-use terminator_relay_proto::app::{DaemonEvent, DaemonMessage, PhoneOp, PhoneRequest, Response};
+use terminator_relay_proto::app::{
+    DaemonEvent, DaemonMessage, PermissionAuth, PhoneOp, PhoneRequest, Response,
+};
 use terminator_relay_proto::control::{self, ControlFrame, DAEMON_PEER};
 use terminator_relay_proto::frame::{DataFrame, FrameKind, MAX_FRAME};
 use terminator_relay_proto::keys::unb64_array;
@@ -279,6 +281,17 @@ impl Phone {
                 open_ctr,
             }
         })
+    }
+
+    /// A fresh signed Allow/Deny answer (`permission-reply-v2`).
+    pub fn permission_auth(&self, allow: bool, notice: &str, event_seq: u64) -> Result<String> {
+        PermissionAuth {
+            notice,
+            event_seq,
+            allow,
+        }
+        .sign(&self.signer, &self.room, self.transport.handshake_hash())
+        .map_err(Into::into)
     }
 
     /// Typed keys (`0x02` frame).

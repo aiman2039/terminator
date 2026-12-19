@@ -1,10 +1,11 @@
 //! Application messages: one JSON object per transport message.
 //!
 //! Allowlist only: list, ping (heartbeat), peek, reply (one line, at most
-//! 2 KiB, control characters removed, typed without Enter, bound to notice
-//! id and state), dismiss, snooze, APNs token, and allow or deny of one permission prompt
-//! (`permission-reply-v1`: one fixed key, bound to the notice and the hook
-//! event). No attach, spawn, shutdown or Enter.
+//! 2 KiB, control and invisible format characters removed, typed without
+//! Enter, bound to notice id and state), dismiss, snooze, APNs token, and
+//! allow or deny of one permission prompt (`permission-reply-v2`: one fixed
+//! key, bound to the notice, the hook event, the room and the Noise session
+//! hash `h` by a fresh device signature). No attach, spawn, shutdown or Enter.
 
 use crate::chat::ChatTurn;
 use crate::control::validate_apns_token;
@@ -28,12 +29,73 @@ pub mod error_code {
     pub const UNSUPPORTED: &str = "unsupported";
     /// Allow or deny for an agent without a known key map; nothing typed.
     pub const UNSUPPORTED_AGENT: &str = "unsupported_agent";
+    /// The permission answer signature was missing or wrong; nothing typed.
+    pub const AUTH: &str = "auth";
+    /// The prompt summary is truncated; Allow is refused until reviewed locally.
+    pub const TRUNCATED: &str = "truncated";
+    /// Too many requests or bytes in the current budget.
+    pub const LIMIT: &str = "limit";
+    /// The response would exceed its byte cap.
+    pub const TOO_LARGE: &str = "too_large";
     /// A request failed for a reason the phone can show in `message`.
     pub const FAILED: &str = "failed";
 }
 
-/// The daemon answers `allow` and `deny` (sent in the `notices` event).
+/// Old unsigned allow/deny capability. Kept for reference and legacy tests;
+/// new daemons advertise [`PERMISSION_REPLY_V2`] only.
 pub const PERMISSION_REPLY: &str = "permission-reply-v1";
+
+/// Signed allow/deny capability: the phone sends a fresh Secure Enclave
+/// signature over `(room_id, h, notice_id, event_seq, allow)`.
+pub const PERMISSION_REPLY_V2: &str = "permission-reply-v2";
+
+/// What the permission answer signature covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PermissionAuth<'a> {
+    pub notice: &'a str,
+    pub event_seq: u64,
+    pub allow: bool,
+}
+
+impl PermissionAuth<'_> {
+    /// `ctx("permission", room_id, h || notice 0 || event_seq BE || allow byte)`.
+    #[must_use]
+    pub fn message(&self, room_id: &str, handshake_hash: &[u8]) -> Vec<u8> {
+        let mut bytes = handshake_hash.to_vec();
+        bytes.extend_from_slice(self.notice.as_bytes());
+        bytes.push(0);
+        bytes.extend_from_slice(&self.event_seq.to_be_bytes());
+        bytes.push(u8::from(self.allow));
+        crate::keys::ctx("permission", room_id, &bytes)
+    }
+
+    /// Phone side: base64url signature.
+    pub fn sign(
+        &self,
+        signer: &dyn crate::Signer,
+        room_id: &str,
+        handshake_hash: &[u8],
+    ) -> Result<String> {
+        let message = self.message(room_id, handshake_hash);
+        Ok(crate::keys::b64(&crate::keys::sign_checked(
+            signer, &message,
+        )?))
+    }
+
+    /// Daemon side: checks `sig` with the paired device key.
+    pub fn verify(
+        &self,
+        public_key: &[u8],
+        (room_id, handshake_hash): (&str, &[u8]),
+        sig: &str,
+    ) -> Result<()> {
+        crate::keys::verify(
+            public_key,
+            &self.message(room_id, handshake_hash),
+            &crate::keys::unb64(sig)?,
+        )
+    }
+}
 
 /// The daemon answers the lightweight `ping` heartbeat with `ok`.
 pub const RELAY_PING: &str = "relay-ping-v1";
@@ -71,15 +133,20 @@ pub enum PhoneOp {
     Apns {
         token: String,
     },
-    /// Allow once: bound to the notice and the hook event the phone showed.
+    /// Allow once: bound to the notice and the hook event the phone showed,
+    /// with a fresh signature from the paired device key (`permission-reply-v2`).
     Allow {
         notice: String,
         event_seq: u64,
+        #[serde(default)]
+        auth: String,
     },
     /// Deny: bound like `Allow`.
     Deny {
         notice: String,
         event_seq: u64,
+        #[serde(default)]
+        auth: String,
     },
     /// `remote-terminal-v1` (see `term`): projects and sessions.
     HostsInfo,
@@ -210,10 +277,10 @@ pub enum PhoneOp {
     },
 }
 
-/// Removes control characters (newlines included); refuses an empty or
-/// over-2-KiB result.
+/// Removes control characters and invisible format/BiDi characters
+/// (newlines included); refuses an empty or over-2-KiB result.
 pub fn clean_reply(text: &str) -> Result<String> {
-    let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+    let clean = crate::text::remove_control_and_invisible(text);
     if clean.trim().is_empty() {
         return Err(Error::Invalid("empty reply".into()));
     }
@@ -235,11 +302,12 @@ impl PhoneRequest {
     pub fn validated(mut self) -> Result<Self> {
         match &mut self.op {
             PhoneOp::List | PhoneOp::Ping => {}
-            PhoneOp::Peek { notice }
-            | PhoneOp::Dismiss { notice }
-            | PhoneOp::Allow { notice, .. }
-            | PhoneOp::Deny { notice, .. } => {
+            PhoneOp::Peek { notice } | PhoneOp::Dismiss { notice } => {
                 check_field(notice, MAX_NOTICE_ID, "notice")?;
+            }
+            PhoneOp::Allow { notice, auth, .. } | PhoneOp::Deny { notice, auth, .. } => {
+                check_field(notice, MAX_NOTICE_ID, "notice")?;
+                check_field(auth, 128, "auth")?;
             }
             PhoneOp::Reply {
                 notice,
@@ -313,6 +381,10 @@ pub struct Permission {
     pub summary: String,
     /// The hook event that opened the prompt; `allow`/`deny` echo it.
     pub event_seq: u64,
+    /// The tool name or summary was cut at its display limit. The phone
+    /// warns, and the daemon refuses Allow while this is true.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
 }
 
 /// `{"id":N,"ok":true,…}` or `{"id":N,"ok":false,"error":"stale"|…}`.

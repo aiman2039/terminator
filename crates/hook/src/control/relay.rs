@@ -100,15 +100,16 @@ fn pair(call: &dyn Fn(Control) -> Result<Reply>) -> Result<()> {
         std::thread::sleep(Duration::from_secs(1));
         match call(Control::Status)?.status.pairing {
             Pairing::Waiting { .. } | Pairing::Idle => {}
-            Pairing::Confirm { name, sas, .. } => {
+            Pairing::Confirm { name, .. } => {
                 Output::text(format_args!(
-                    "Approve iPhone {name}? Code {sas}. Check that the iPhone shows the same code [y/N] "
+                    "Approve iPhone {name}? Type the 6-digit code shown on the iPhone: "
                 ));
-                if confirmed() {
-                    call(Control::Approve { code: sas })?;
-                } else {
+                let Some(code) = read_code() else {
                     call(Control::Cancel)?;
                     bail!("Pairing cancelled");
+                };
+                if let Err(error) = call(Control::Approve { code }) {
+                    Output::line(format_args!("{error}"));
                 }
             }
             Pairing::Done { name } => {
@@ -120,11 +121,21 @@ fn pair(call: &dyn Fn(Control) -> Result<Reply>) -> Result<()> {
     }
 }
 
-fn confirmed() -> bool {
+/// Reads the 6-digit code typed by the user; empty cancels.
+fn read_code() -> Option<String> {
     use std::io::Write;
     let _ = std::io::stdout().flush();
     let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer).is_ok() && answer.trim().eq_ignore_ascii_case("y")
+    if std::io::stdin().read_line(&mut answer).is_err() {
+        return None;
+    }
+    let code: String = answer
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .take(6)
+        .collect();
+    (code.len() == 6).then_some(code)
 }
 
 /// The QR code as half-block characters, two modules per character row,

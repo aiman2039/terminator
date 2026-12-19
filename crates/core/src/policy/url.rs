@@ -1,6 +1,4 @@
 //! Canonical relay URL and host rules shared by policy and validation.
-use super::RelayOptions;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RelayKey {
     scheme: String,
@@ -89,13 +87,7 @@ pub(super) fn same_relay_url(a: &str, b: &str) -> bool {
 pub(super) fn valid_relay_url(url: &str) -> bool {
     url.starts_with("wss://")
         && relay_key(url).is_some()
-        && RelayOptions {
-            enabled: true,
-            relay_url: url.to_owned(),
-            ..RelayOptions::default()
-        }
-        .problem()
-        .is_none()
+        && crate::remote_relay::policy_relay_url_problem(url).is_none()
 }
 
 pub(super) fn valid_host(host: &str) -> bool {

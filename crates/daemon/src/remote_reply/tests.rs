@@ -520,3 +520,22 @@ fn no_token_or_code_reaches_logs_or_debug_output() {
         }
     }
 }
+
+#[test]
+fn loopback_notice_operations_have_budgets_and_audit_only_counts() {
+    let f = fixture(false);
+    let token = f.paired();
+    let (status, body) = f.get("/api/notices/n1/screen", Some(&token));
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("screen of the agent"));
+    let reply = r#"{"text":"secret-reply-text","state":"waiting_input"}"#;
+    assert_eq!(f.post("/api/notices/n1/reply", &token, reply).0, 204);
+    let log = std::fs::read_to_string(f.shared.paths.data.join("relay-audit.log")).unwrap();
+    assert!(log.contains("\"peek\"") && log.contains("\"reply\"") && log.contains("n1"));
+    assert!(!log.contains("screen of the agent"), "{log}");
+    assert!(!log.contains("secret-reply-text"), "{log}");
+    for _ in 0..12 {
+        assert_eq!(f.get("/api/notices", Some(&token)).0, 200);
+    }
+    assert_eq!(f.get("/api/notices", Some(&token)).0, 429);
+}

@@ -83,10 +83,19 @@ impl Signer for Foreign {
 }
 
 /// While pairing: the QR secret `S` and the name shown on the desktop.
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Clone, uniffi::Record)]
 pub struct NoisePairing {
     pub secret: Vec<u8>,
     pub device_name: String,
+}
+
+impl std::fmt::Debug for NoisePairing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NoisePairing")
+            .field("secret", &"<redacted>")
+            .field("device_name", &self.device_name)
+            .finish()
+    }
 }
 
 /// Result of `finish`: message 3 to send, and `h` (for the SAS code).
@@ -183,10 +192,10 @@ impl NoiseSession {
         &self,
         message2: Vec<u8>,
         signer: Box<dyn NoiseSigner>,
-        pairing: Option<NoisePairing>,
+        mut pairing: Option<NoisePairing>,
     ) -> FfiResult<NoiseHandshake> {
         let signer = Foreign(signer);
-        self.with(|step| {
+        let output = self.with(|step| {
             let Step::Started(handshake) = step else {
                 return Err(Error::State("not started".into()));
             };
@@ -207,7 +216,12 @@ impl NoiseSession {
                     Err(error)
                 }
             }
-        })
+        });
+        if let Some(pairing) = pairing.as_mut() {
+            use zeroize::Zeroize as _;
+            pairing.secret.zeroize();
+        }
+        output
     }
 
     /// Encrypts one application message.

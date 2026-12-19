@@ -124,7 +124,7 @@ async fn guard(State(ctx): State<Ctx>, request: Request, next: Next) -> Response
 fn authorized(
     ctx: &Ctx,
     headers: &HeaderMap,
-) -> Result<(Arc<Shared>, remote_reply::Options), StatusCode> {
+) -> Result<(Arc<Shared>, remote_reply::Options, String), StatusCode> {
     let (shared, options) = ctx.options().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let token = headers
         .get(header::AUTHORIZATION)
@@ -133,10 +133,56 @@ fn authorized(
         .ok_or(StatusCode::UNAUTHORIZED)?;
     let checked = relock(&shared.remote_reply.pairing).authenticate(token.trim(), now());
     match checked {
-        Ok(_) => Ok((shared, options)),
+        Ok(device) => Ok((shared, options, device)),
         Err(Refused::Locked) => Err(StatusCode::TOO_MANY_REQUESTS),
         Err(Refused::Invalid) => Err(StatusCode::UNAUTHORIZED),
     }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "audit line carries device, operation, notice id and detail"
+)]
+fn audit(shared: &Shared, device: &str, op: &str, notice: &str, detail: &str) {
+    relock(&shared.remote_relay.audit)
+        .record(crate::relay::audit::entry(device, op, notice, detail));
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "reserve needs shared state, device, operation, notice and request size"
+)]
+fn reserve(
+    shared: &Shared,
+    device: &str,
+    op: crate::relay::limits::NoticeOp,
+    notice: &str,
+    request_bytes: usize,
+) -> Result<crate::relay::limits::NoticeLease, Response> {
+    relock(&shared.remote_relay.notice_limits)
+        .reserve(device, op, crate::relay::now_ms(), request_bytes)
+        .ok_or_else(|| {
+            audit(shared, device, op.name(), notice, "limit");
+            StatusCode::TOO_MANY_REQUESTS.into_response()
+        })
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "finish records lease, response size and audit result"
+)]
+fn finish(
+    shared: &Shared,
+    device: &str,
+    op: crate::relay::limits::NoticeOp,
+    notice: &str,
+    lease: crate::relay::limits::NoticeLease,
+    response_bytes: usize,
+    status: &str,
+) {
+    relock(&shared.remote_relay.notice_limits).finish(lease, response_bytes);
+    let detail = format!("{response_bytes} bytes {status}");
+    audit(shared, device, op.name(), notice, &detail);
 }
 
 #[derive(Deserialize)]
@@ -159,29 +205,55 @@ async fn pair(State(ctx): State<Ctx>, Json(body): Json<PairBody>) -> Response {
 }
 
 async fn list(State(ctx): State<Ctx>, headers: HeaderMap) -> Response {
-    let (shared, options) = match authorized(&ctx, &headers) {
+    let (shared, options, device) = match authorized(&ctx, &headers) {
         Ok(found) => found,
         Err(status) => return status.into_response(),
     };
-    let notices = api::notices(&relock(&shared.state), options.include_text, now());
-    Json(serde_json::json!({ "include_text": options.include_text, "notices": notices }))
-        .into_response()
+    let op = crate::relay::limits::NoticeOp::List;
+    let lease = match reserve(&shared, &device, op, "", 0) {
+        Ok(lease) => lease,
+        Err(response) => return response,
+    };
+    let mut notices = api::notices(&relock(&shared.state), options.include_text, now());
+    notices.truncate(crate::relay::ops::MAX_ITEMS);
+    let body = serde_json::json!({ "include_text": options.include_text, "notices": notices });
+    let text = match serde_json::to_string(&body) {
+        Ok(text) if text.len() <= crate::relay::limits::MAX_RESPONSE_BYTES => text,
+        _ => {
+            finish(&shared, &device, op, "", lease, 0, "too_large");
+            return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+        }
+    };
+    let len = text.len();
+    finish(&shared, &device, op, "", lease, len, "ok");
+    ([(header::CONTENT_TYPE, "application/json")], text).into_response()
 }
 
 /// A read-only screen snapshot (`screen-v1`) of a listed notice's session.
 async fn peek(State(ctx): State<Ctx>, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    let (shared, _) = match authorized(&ctx, &headers) {
+    let (shared, _, device) = match authorized(&ctx, &headers) {
         Ok(found) => found,
         Err(status) => return status.into_response(),
+    };
+    let op = crate::relay::limits::NoticeOp::Peek;
+    let lease = match reserve(&shared, &device, op, &id, 0) {
+        Ok(lease) => lease,
+        Err(response) => return response,
     };
     let session = api::peek_session(&relock(&shared.state), &id);
     let screen = session
         .ok()
         .and_then(|session| shared.runtime(&session).ok())
         .map(|runtime| relock(&runtime).parser.screen().contents());
-    match screen {
-        Some(text) => Json(serde_json::json!({ "text": text })).into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
+    if let Some(text) = screen {
+        let text = crate::relay::ops::truncate(text, crate::relay::ops::MAX_SCREEN);
+        let body = serde_json::json!({ "text": text }).to_string();
+        let len = body.len();
+        finish(&shared, &device, op, &id, lease, len, "ok");
+        ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+    } else {
+        finish(&shared, &device, op, &id, lease, 0, "not_found");
+        StatusCode::NOT_FOUND.into_response()
     }
 }
 
@@ -200,30 +272,51 @@ async fn reply(
     Path(id): Path<String>,
     body: axum::body::Bytes,
 ) -> Response {
-    let (shared, _) = match authorized(&ctx, &headers) {
+    let (shared, _, device) = match authorized(&ctx, &headers) {
         Ok(found) => found,
         Err(status) => return status.into_response(),
     };
+    let op = crate::relay::limits::NoticeOp::Reply;
+    let lease = match reserve(&shared, &device, op, &id, body.len()) {
+        Ok(lease) => lease,
+        Err(response) => return response,
+    };
     let Ok(body) = serde_json::from_slice::<ReplyBody>(&body) else {
+        finish(&shared, &device, op, &id, lease, 0, "bad_request");
         return StatusCode::BAD_REQUEST.into_response();
     };
     let Some(text) = remote_reply::clean_reply(&body.text) else {
+        finish(&shared, &device, op, &id, lease, 0, "bad_request");
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let target = api::reply_session(&relock(&shared.state), &id, body.state);
-    let session = match target {
-        Ok(session) => session,
-        Err(api::Refusal::NotFound) => return StatusCode::NOT_FOUND.into_response(),
-        Err(api::Refusal::Stale) => return StatusCode::CONFLICT.into_response(),
-    };
+    let reply_len = text.len();
+    let shared_task = Arc::clone(&shared);
+    let notice = id.clone();
     let typed = tokio::task::spawn_blocking(move || {
-        let runtime = shared.runtime(&session)?;
-        shared.forward_input(&runtime, text.as_bytes())
+        shared_task.reply_to_notice(&notice, body.state, &text)
     })
     .await;
     match typed {
-        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
-        _ => StatusCode::CONFLICT.into_response(),
+        Ok(Ok(())) => {
+            finish(
+                &shared,
+                &device,
+                op,
+                &id,
+                lease,
+                0,
+                &format!("{reply_len} bytes ok"),
+            );
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Ok(Err(crate::server::NoticeReplyError::NotFound)) => {
+            finish(&shared, &device, op, &id, lease, 0, "not_found");
+            StatusCode::NOT_FOUND.into_response()
+        }
+        _ => {
+            finish(&shared, &device, op, &id, lease, 0, "conflict");
+            StatusCode::CONFLICT.into_response()
+        }
     }
 }
 
@@ -237,17 +330,31 @@ async fn snooze(ctx: State<Ctx>, headers: HeaderMap, id: Path<String>) -> Respon
 
 /// Dismiss or snooze through the daemon's own Notice request.
 async fn notice_action(ctx: &Ctx, headers: &HeaderMap, id: String, action: &str) -> Response {
-    let (shared, _) = match authorized(ctx, headers) {
+    let (shared, _, device) = match authorized(ctx, headers) {
         Ok(found) => found,
         Err(status) => return status.into_response(),
     };
+    let op = if action == "dismiss" {
+        crate::relay::limits::NoticeOp::Dismiss
+    } else {
+        crate::relay::limits::NoticeOp::Snooze
+    };
+    let lease = match reserve(&shared, &device, op, &id, 0) {
+        Ok(lease) => lease,
+        Err(response) => return response,
+    };
     let action = action.to_owned();
+    let notice = id.clone();
+    let shared_task = Arc::clone(&shared);
     let done = tokio::task::spawn_blocking(move || {
-        shared.handle(terminator_core::Request::Notice { id, action })
+        shared_task.handle(terminator_core::Request::Notice { id: notice, action })
     })
     .await;
-    match done {
-        Ok(Ok(terminator_core::Response::Ok)) => StatusCode::NO_CONTENT.into_response(),
-        _ => StatusCode::NOT_FOUND.into_response(),
+    if let Ok(Ok(terminator_core::Response::Ok)) = done {
+        finish(&shared, &device, op, &id, lease, 0, "ok");
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        finish(&shared, &device, op, &id, lease, 0, "not_found");
+        StatusCode::NOT_FOUND.into_response()
     }
 }

@@ -6,11 +6,14 @@ enum PermissionChoice: Equatable {
     case allowOnce
     case deny
 
-    func request(for notice: Notice) -> AppRequest? {
+    func request(for notice: Notice, auth: String) -> AppRequest? {
         guard let prompt = notice.permission else { return nil }
         switch self {
-        case .allowOnce: return .allow(notice: notice.id, eventSeq: prompt.eventSeq)
-        case .deny: return .deny(notice: notice.id, eventSeq: prompt.eventSeq)
+        case .allowOnce:
+            guard !prompt.truncated else { return nil }
+            return .allow(notice: notice.id, eventSeq: prompt.eventSeq, auth: auth)
+        case .deny:
+            return .deny(notice: notice.id, eventSeq: prompt.eventSeq, auth: auth)
         }
     }
 
@@ -53,15 +56,10 @@ enum PermissionAuthError: Error {
     case cancelled
 }
 
-/// Face ID for each answer: a fresh context every time, never the connect approval.
+/// Face ID reason for each answer: a fresh key context every time, never the
+/// connect approval.
 enum PermissionAuth {
-    static func confirm(_ choice: PermissionChoice) async throws {
-        let context = LAContext()
-        let reason = choice == .allowOnce ? "Allow this request once" : "Deny this request"
-        do {
-            try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
-        } catch {
-            throw PermissionAuthError.cancelled
-        }
+    static func reason(_ choice: PermissionChoice) -> String {
+        choice == .allowOnce ? "Allow this request once" : "Deny this request"
     }
 }

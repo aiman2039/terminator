@@ -35,6 +35,10 @@ struct PermissionView: View {
         summary.isEmpty ? AgentName.title(notice) : summary
     }
 
+    private var truncated: Bool {
+        notice.permission?.truncated ?? false
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
@@ -65,6 +69,13 @@ struct PermissionView: View {
                                 .padding(10)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: Theme.Radius.small))
+                        }
+                        if truncated {
+                            InlineBanner(
+                                text: "This request is too long to show in full. Review it on the computer. Allow is off; Deny is still available.",
+                                icon: "exclamationmark.triangle.fill",
+                                tone: .warning
+                            )
                         }
                     }
                 }
@@ -147,6 +158,7 @@ struct PermissionView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(PrimaryButtonStyle(fullWidth: true))
+                .disabled(truncated)
                 .accessibilityHint("Presses the allow-once key on the computer. Face ID is required.")
             }
             .disabled(sending || closed || isDone)
@@ -172,6 +184,10 @@ struct PermissionView: View {
 
     private func send(_ choice: PermissionChoice) {
         guard !sending else { return }
+        if choice == .allowOnce && truncated {
+            outcome = .failed(RemoteErrorText.text("truncated"))
+            return
+        }
         sending = true
         Task {
             do {

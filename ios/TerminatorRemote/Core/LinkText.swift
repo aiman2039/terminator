@@ -7,19 +7,23 @@ enum LinkText {
         #"(?:https?|terminator|[A-Za-z][A-Za-z0-9+.-]*):\/\/[^\s<>"']+|(?:mailto|tel):[^\s<>"']+|(?:[A-Za-z0-9_.@+-]+\/)*[A-Za-z0-9_.@+-]+\.[A-Za-z0-9_-]+:\d+(?::\d+)?"#
 
     static func attributed(_ text: String, project: String?, room: String?) -> AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        var result = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        // Never keep a hidden Markdown target such as `[trusted](https://evil)`.
+        // Rewrite inline Markdown links to show the full target URL+scheme as
+        // visible text, then link only visible URL tokens below.
+        let source = showingMarkdownTargets(text)
+        var result = SafeMarkdown.render(source)
         let plain = String(result.characters)
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return result }
         let ns = plain as NSString
         let matches = regex.matches(in: plain, range: NSRange(location: 0, length: ns.length))
         for match in matches {
             guard let range = Range(match.range, in: plain) else { continue }
-            let token = String(plain[range])
+            var token = String(plain[range])
+            while let last = token.last, ".,;:!?".contains(last) { token.removeLast() }
             if token.lowercased().hasPrefix("terminator-mark:") { continue }
             guard let url = linkURL(token, project: project, room: room) else { continue }
             let lower = plain.distance(from: plain.startIndex, to: range.lowerBound)
-            let upper = plain.distance(from: plain.startIndex, to: range.upperBound)
+            let upper = lower + token.count
             guard let attrStart = result.characters.index(
                 result.characters.startIndex, offsetBy: lower, limitedBy: result.characters.endIndex
             ), let attrEnd = result.characters.index(
@@ -28,6 +32,26 @@ enum LinkText {
             let attrRange = attrStart..<attrEnd
             if result[attrRange].link != nil { continue }
             result[attrRange].link = url
+        }
+        return result
+    }
+
+    /// Replaces `[label](target)` with `label target ` so the target is visible
+    /// before any link activation.
+    private static func showingMarkdownTargets(_ text: String) -> String {
+        let pattern = #"\[([^\]]*)\]\(([^)\s]+)\)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+        var result = text
+        let ns = result as NSString
+        let matches = regex.matches(in: result, range: NSRange(location: 0, length: ns.length))
+        for match in matches.reversed() {
+            guard match.numberOfRanges >= 3 else { continue }
+            let label = ns.substring(with: match.range(at: 1))
+            let target = ns.substring(with: match.range(at: 2))
+            let replacement = label.isEmpty ? "\(target) " : "\(label) \(target) "
+            if let range = Range(match.range, in: result) {
+                result.replaceSubrange(range, with: replacement)
+            }
         }
         return result
     }

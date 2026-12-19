@@ -10,7 +10,11 @@ use terminator_relay_proto::term::{Mode, OpenAuth, Opened, end_reason, error_cod
 
 use super::stream::{Body, Chat, Stream, Term};
 use super::tap::Tap;
-use super::{Caller, Env, Hub, OPENS_PER_MINUTE, PARK_MS, PER_DAEMON, PER_DEVICE, allowed, host};
+use super::{
+    Caller, Env, Hub, MINUTE_MS, OPENS_PER_MINUTE, PARK_MS, PER_DAEMON, PER_DEVICE,
+    RESUMES_PER_MINUTE, RESUMES_PER_STREAM, RESYNC_COOLDOWN_MS, RESYNCS_PER_MINUTE, allowed, host,
+    under_window,
+};
 use crate::server::relock;
 
 pub(super) struct TermOpen<'a> {
@@ -21,7 +25,21 @@ pub(super) struct TermOpen<'a> {
     pub open_ctr: u64,
 }
 
-const MINUTE_MS: u64 = 60_000;
+/// Largest snapshot sent to a phone (`ACK_WINDOW` bytes, UTF-8 safe).
+fn snapshot_limit(snapshot: Vec<u8>) -> Vec<u8> {
+    use terminator_relay_proto::term::ACK_WINDOW;
+    let max = usize::try_from(ACK_WINDOW).unwrap_or(usize::MAX);
+    if snapshot.len() <= max {
+        return snapshot;
+    }
+    let mut start = snapshot.len().saturating_sub(max);
+    while start < snapshot.len()
+        && matches!(snapshot.get(start), Some(byte) if (byte & 0b1100_0000) == 0b1000_0000)
+    {
+        start = start.saturating_add(1);
+    }
+    snapshot.get(start..).map_or_else(Vec::new, <[u8]>::to_vec)
+}
 
 impl Hub {
     /// Checks the signature, the counter and the limits of one open.
@@ -172,7 +190,7 @@ impl Hub {
         let runtime =
             host::live_runtime(env.shared, request.session).ok_or(error_code::NOT_FOUND)?;
         let tap = Arc::new(Tap::default());
-        let snapshot = host::snapshot(&runtime, &tap, true);
+        let snapshot = snapshot_limit(host::snapshot(&runtime, &tap, true));
         let size = host::size_of(&runtime);
         let owner = host::owner(size, false);
         let mut term = Term::new(request.mode, tap);
@@ -281,15 +299,37 @@ impl Hub {
         if let Err(response) = self.check_resume_allowed(env, caller, (id, stream)) {
             return response;
         }
-        let fits = self.streams.get(&stream).is_some_and(|s| {
-            s.device == caller.device
-                && s.resume == token
-                && s.parked_ms
-                    .is_none_or(|at| env.now_ms.saturating_sub(at) < PARK_MS)
-        });
-        if !fits {
+        let Some(found_ref) = self.streams.get(&stream) else {
             self.audit(env, caller.device, ("refused", "", "resume"));
             return Response::error(id, error_code::NOT_FOUND);
+        };
+        let matches = found_ref.device == caller.device
+            && crate::relay::codes_match(&found_ref.resume, token);
+        let parked = found_ref.parked_ms.is_some();
+        let expired = found_ref
+            .parked_ms
+            .is_some_and(|at| env.now_ms.saturating_sub(at) >= PARK_MS);
+        if !matches || !parked || expired {
+            self.audit(env, caller.device, ("refused", "", "resume"));
+            return Response::error(id, error_code::NOT_FOUND);
+        }
+        let device_budget = self.resumes.entry(caller.device.to_owned()).or_default();
+        let device_times = {
+            let mut times = std::mem::take(device_budget);
+            let ok = under_window(&mut times, env.now_ms, RESUMES_PER_MINUTE);
+            *device_budget = times;
+            ok
+        };
+        let stream_budget = self.resumes_by_stream.entry(stream).or_default();
+        let stream_times = {
+            let mut times = std::mem::take(stream_budget);
+            let ok = under_window(&mut times, env.now_ms, RESUMES_PER_STREAM);
+            *stream_budget = times;
+            ok
+        };
+        if !device_times || !stream_times {
+            self.audit(env, caller.device, ("refused", "", term_code::LIMIT));
+            return Response::error(id, term_code::LIMIT);
         }
         let Some(found) = self.streams.get_mut(&stream) else {
             return Response::error(id, error_code::NOT_FOUND);
@@ -308,6 +348,7 @@ impl Hub {
             size_owner: None,
             agent: None,
         };
+        let mut need_resync = false;
         match &mut found.body {
             Body::Chat(chat) => {
                 // The phone replaces turns by index: send all it may lack.
@@ -332,9 +373,13 @@ impl Hub {
                             self.out.push((caller.peer, frame));
                         }
                     }
-                    None => self.resync(env, stream),
+                    None => need_resync = true,
                 }
             }
+        }
+        if need_resync && self.resync(env, stream).is_err() {
+            self.audit(env, caller.device, ("refused", "", term_code::LIMIT));
+            return Response::error(id, term_code::LIMIT);
         }
         self.audit(env, caller.device, ("resume", &session, ""));
         let mut response = Response::ok(id);
@@ -379,28 +424,49 @@ impl Hub {
         ))
     }
 
-    /// Drops waiting output and sends a fresh snapshot.
-    pub(super) fn resync(&mut self, env: &Env<'_>, id: u32) {
+    /// Drops waiting output and sends a fresh snapshot. Rate limited per
+    /// stream (cooldown) and per device (per-minute budget).
+    pub(super) fn resync(&mut self, env: &Env<'_>, id: u32) -> Result<(), &'static str> {
+        let Some((device, session, last_resync)) = self.streams.get(&id).map(|stream| {
+            let last = match &stream.body {
+                Body::Term(term) => term.last_resync_ms,
+                Body::Chat(_) => 0,
+            };
+            (stream.device.clone(), stream.session.clone(), last)
+        }) else {
+            return Ok(());
+        };
+        if last_resync != 0 && env.now_ms.saturating_sub(last_resync) < RESYNC_COOLDOWN_MS {
+            return Err(term_code::LIMIT);
+        }
+        let Some(runtime) = host::live_runtime(env.shared, &session) else {
+            self.end(env, id, end_reason::EXITED);
+            return Ok(());
+        };
+        let mut times = std::mem::take(self.resyncs.entry(device.clone()).or_default());
+        let ok = under_window(&mut times, env.now_ms, RESYNCS_PER_MINUTE);
+        *self.resyncs.entry(device).or_default() = times;
+        if !ok {
+            return Err(term_code::LIMIT);
+        }
         let Some(stream) = self.streams.get_mut(&id) else {
-            return;
+            return Ok(());
         };
         let (Some(peer), Body::Term(term)) = (stream.peer, &mut stream.body) else {
-            return;
+            return Ok(());
         };
-        let Some(runtime) = host::live_runtime(env.shared, &stream.session) else {
-            self.end(env, id, end_reason::EXITED);
-            return;
-        };
+        term.last_resync_ms = env.now_ms.max(1);
         let register = term.tap.is_none();
         let tap = Arc::clone(term.tap.get_or_insert_with(Arc::default));
         term.pending.clear();
         term.pending_since = None;
         term.reset_replay();
-        let snapshot = host::snapshot(&runtime, &tap, register);
+        let snapshot = snapshot_limit(host::snapshot(&runtime, &tap, register));
         let flags = (flags::SNAPSHOT_START | flags::RESYNC, flags::SNAPSHOT_END);
         for frame in term.frames(id, &snapshot, flags) {
             self.out.push((peer, frame));
         }
+        Ok(())
     }
 
     pub(super) fn unpause(
@@ -422,8 +488,27 @@ impl Hub {
             _ => false,
         };
         if paused {
-            self.resync(env, stream);
+            self.resync(env, stream)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshots_are_bounded_to_the_ack_window_and_keep_utf8_boundaries() {
+        let max = usize::try_from(terminator_relay_proto::term::ACK_WINDOW).unwrap();
+        let small = vec![b'a'; 10];
+        assert_eq!(snapshot_limit(small.clone()), small);
+        let mut large = "é".repeat(max).into_bytes();
+        large.extend_from_slice(b"tail");
+        let bounded = snapshot_limit(large);
+        assert!(bounded.len() <= max);
+        assert!(std::str::from_utf8(&bounded).is_ok());
+        let huge = vec![b'x'; max.saturating_add(5000)];
+        assert_eq!(snapshot_limit(huge).len(), max);
     }
 }

@@ -142,7 +142,8 @@ fn permission_prompts_open_close_and_clear_from_hook_input_only() {
         Some(PromptSignal::Open {
             key: key.clone(),
             tool: "Bash".into(),
-            summary: "rm -rf build".into()
+            summary: "rm -rf build".into(),
+            truncated: false
         })
     );
     for name in ["PostToolUse", "PostToolUseFailure"] {
@@ -735,6 +736,34 @@ fn cursor_events_map_conversation_without_prompt_text() {
         .unwrap()
         .is_none()
     );
+}
+
+#[test]
+fn truncated_permission_summary_sets_the_flag_and_bidi_is_stripped() {
+    use terminator_core::remote_relay::PromptSignal;
+    let long = format!("rm\u{202e} -rf {}", "x".repeat(500));
+    let (_, prompt) = prompt_of(json!({
+        "hook_event_name": "PermissionRequest",
+        "session_id": "a",
+        "tool_name": "Ba\u{2066}sh",
+        "tool_input": {"command": long}
+    }));
+    let Some(PromptSignal::Open {
+        tool,
+        summary,
+        truncated,
+        ..
+    }) = prompt
+    else {
+        panic!("expected open prompt");
+    };
+    assert_eq!(tool, "Bash");
+    assert!(!summary.contains('\u{202e}'));
+    assert_eq!(
+        summary.chars().count(),
+        terminator_core::remote_relay::prompt::MAX_SUMMARY
+    );
+    assert!(truncated);
 }
 
 #[test]

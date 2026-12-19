@@ -357,9 +357,64 @@ impl Shared {
                     self.remote_relay.control(control, &options)?,
                 ))))
             }
-            Request::RelayGateway(call) => Ok(Outcome::Reply(Response::RelayGateway(Box::new(
-                crate::relay::bridge::handle(self, *call)?,
-            )))),
+            Request::RelayGateway(call) => {
+                let mut call = *call;
+                let options = relock(&self.state).settings.remote_relay.clone();
+                call.include_text = call.include_text && options.include_text;
+                call.terminal = call.terminal && options.terminal;
+                let now = crate::relay::now_ms();
+                if call.now_ms == 0 || call.now_ms.abs_diff(now) > 60_000 {
+                    call.now_ms = now;
+                }
+                call.caller.name.clear();
+                if call.preferred_stream == Some(0) {
+                    call.preferred_stream = None;
+                }
+                let identity = self.remote_relay.identity()?;
+                let validate = matches!(
+                    &call.op,
+                    remote_relay::GatewayOp::Phone { .. } | remote_relay::GatewayOp::Input { .. }
+                );
+                if call.room.is_empty() && !validate {
+                    call.room.clone_from(&identity.room_id);
+                } else if call.room != identity.room_id {
+                    bail!("Relay room mismatch");
+                }
+                if validate && !call.caller.device.is_empty() {
+                    self.remote_relay.refresh_store();
+                    let stored = relock(&self.remote_relay.store)
+                        .find(&call.caller.device)
+                        .cloned()
+                        .ok_or_else(|| anyhow::anyhow!("Unknown relay device"))?;
+                    let key = terminator_relay_proto::keys::unb64(&stored.public_key)
+                        .map_err(|_| anyhow::anyhow!("Bad stored relay key"))?;
+                    anyhow::ensure!(
+                        terminator_relay_proto::keys::device_id(&key)
+                            .ok()
+                            .as_deref()
+                            == Some(stored.id.as_str()),
+                        "Bad stored relay device id"
+                    );
+                    let peer = terminator_relay_proto::keys::unb64_array::<16>(&stored.id)
+                        .map_err(|_| anyhow::anyhow!("Bad stored relay device id"))?;
+                    anyhow::ensure!(call.caller.peer == peer, "Relay caller peer mismatch");
+                    anyhow::ensure!(call.caller.h.len() == 32, "Relay caller session mismatch");
+                    call.caller.name = stored.name;
+                } else if validate
+                    && !matches!(
+                        &call.op,
+                        remote_relay::GatewayOp::Phone {
+                            op: terminator_relay_proto::app::PhoneOp::List,
+                            ..
+                        }
+                    )
+                {
+                    bail!("Relay caller is missing");
+                }
+                Ok(Outcome::Reply(Response::RelayGateway(Box::new(
+                    crate::relay::bridge::handle(self, call)?,
+                ))))
+            }
             _ => bail!("Request requires an attached stream"),
         }
     }

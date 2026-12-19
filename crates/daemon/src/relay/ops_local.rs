@@ -1,16 +1,15 @@
 //! One generation's own phone host, for notices and sessions it owns.
 use std::sync::{Arc, Mutex};
 use terminator_core::{AgentState, State, now};
-use terminator_relay_proto::app::NoticeItem;
+use terminator_relay_proto::app::{NoticeItem, PermissionAuth};
+use terminator_relay_proto::keys::{self, unb64};
 
 use super::gate::{self, Closed};
-use super::ops_types::{Answer, Host, NoticeReply, PermissionReply, PromptRefusal, state_name};
+use super::ops::{Caller, MAX_ITEMS};
+use super::ops_types::{Answer, Host, PermissionReply, PromptRefusal, state_name};
 use super::terminal::{Origin, Pending, PermissionJob};
 use crate::remote_reply::api::{self, Refusal};
 use crate::server::{Runtime, Shared, relock};
-
-/// Most notices in one message; newest first.
-const MAX_ITEMS: usize = 50;
 
 /// One generation's own state and sessions, used by its relay bridge.
 pub(super) struct LocalHost(pub Arc<Shared>);
@@ -28,7 +27,12 @@ impl Host for LocalHost {
         &self.0
     }
 
-    fn notices(&self, include_text: bool) -> Vec<NoticeItem> {
+    fn notices(
+        &self,
+        include_text: bool,
+        _terminal: bool,
+        _caller: Option<&Caller<'_>>,
+    ) -> Vec<NoticeItem> {
         let (views, runs) = {
             let state = relock(&self.0.state);
             let views: Vec<_> = api::notices(&state, include_text, now())
@@ -73,25 +77,31 @@ impl Host for LocalHost {
             .collect()
     }
 
-    fn peek(&self, notice: &str) -> Result<String, Refusal> {
+    fn peek(&self, notice: &str, _caller: &Caller<'_>) -> Result<String, Refusal> {
         let session = api::peek_session(&relock(&self.0.state), notice)?;
         let runtime = self.0.runtime(&session).map_err(|_| Refusal::NotFound)?;
         let text = relock(&runtime).parser.screen().contents();
         Ok(text)
     }
 
-    fn reply(&self, reply: &NoticeReply<'_>) -> Result<(), Refusal> {
-        let session = api::reply_session(&relock(&self.0.state), reply.notice, reply.seen)?;
+    fn reply(
+        &self,
+        notice: &str,
+        seen: AgentState,
+        text: &str,
+        caller: &Caller<'_>,
+    ) -> Result<(), Refusal> {
+        let session = api::reply_session(&relock(&self.0.state), notice, seen)?;
         let mut hub = relock(&self.0.remote_relay.hub);
         hub.enqueue(
             &self.0,
             Pending {
-                parts: vec![reply.text.as_bytes().to_vec()],
-                device: reply.device.to_owned(),
+                parts: vec![text.as_bytes().to_vec()],
+                device: caller.device.to_owned(),
                 session,
                 expect: None,
                 origin: Origin::Reply {
-                    notice: reply.notice.to_owned(),
+                    notice: notice.to_owned(),
                 },
                 reserved: false,
                 permission: None,
@@ -100,7 +110,12 @@ impl Host for LocalHost {
         .map_err(|_| Refusal::Stale)
     }
 
-    fn notice_action(&self, notice: &str, action: &str) -> Result<(), Refusal> {
+    fn notice_action(
+        &self,
+        notice: &str,
+        action: &str,
+        _caller: &Caller<'_>,
+    ) -> Result<(), Refusal> {
         let request = terminator_core::Request::Notice {
             id: notice.to_owned(),
             action: action.to_owned(),
@@ -111,8 +126,31 @@ impl Host for LocalHost {
         }
     }
 
-    fn permission(&self, answer: &Answer<'_>) -> Result<PermissionReply, PromptRefusal> {
+    fn permission(
+        &self,
+        answer: &Answer<'_>,
+        caller: &Caller<'_>,
+    ) -> Result<PermissionReply, PromptRefusal> {
         let shared = &self.0;
+        // Verify the fresh device signature over (room, h, notice, event, allow).
+        shared.remote_relay.refresh_store();
+        let key = relock(&shared.remote_relay.store)
+            .find(caller.device)
+            .and_then(|device| unb64(&device.public_key).ok());
+        let signed = caller.device == answer.device_id
+            && key.is_some_and(|key| {
+                let auth = PermissionAuth {
+                    notice: answer.notice,
+                    event_seq: answer.event_seq,
+                    allow: answer.allow,
+                };
+                auth.verify(&key, (caller.room, caller.h), answer.auth)
+                    .is_ok()
+                    && keys::device_id(&key).is_ok_and(|id| id == caller.device)
+            });
+        if !signed {
+            return Err(PromptRefusal::Auth);
+        }
         // Hook events and client input take this lock too: nothing can
         // come between the checks and the reservation below.
         let operation = relock(&shared.terminal_operations);
@@ -200,8 +238,15 @@ fn reserve(
     }
     let previous_input = rt.last_input;
     let ticket = gate
-        .take(answer.notice, run, (answer.event_seq, rt.last_input))
-        .map_err(|Closed::Stale| PromptRefusal::Stale)?;
+        .take(
+            answer.notice,
+            run,
+            (answer.event_seq, rt.last_input, answer.allow),
+        )
+        .map_err(|closed| match closed {
+            Closed::Stale => PromptRefusal::Stale,
+            Closed::Truncated => PromptRefusal::Truncated,
+        })?;
     let tick = gate.next_tick();
     rt.last_input = tick;
     rt.inputs_in_flight = rt.inputs_in_flight.saturating_add(1);
