@@ -1,7 +1,9 @@
 name: Windows checks
 
 on:
-  # Release is the only trigger; no PR, push, or branch runs.
+  # Release is the only trigger; no PR, push, or branch runs. Jobs that use
+  # R2 secrets declare production-release here because the caller's
+  # reusable-workflow call job cannot use environment.
   workflow_call:
     secrets:
       SCCACHE_BUCKET:
@@ -28,6 +30,7 @@ env:
 jobs:
   clippy:
     name: Clippy (windows-2025)
+    environment: production-release
     runs-on: windows-2025
     # Keep Windows checks visible while allowing the release to proceed.
     continue-on-error: true
@@ -95,6 +98,7 @@ jobs:
 
   tests:
     name: Tests (windows-2025)
+    environment: production-release
     runs-on: windows-2025
     # Keep Windows checks visible while allowing the release to proceed.
     continue-on-error: true
