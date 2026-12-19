@@ -115,7 +115,11 @@ impl Shared {
         let applied = state.revision != revision;
         let pushed = nid
             .as_deref()
-            .filter(|_| applied && state.settings.remote_relay.enabled)
+            .filter(|_| {
+                applied
+                    && state.settings.remote_relay.enabled
+                    && self.relay_owner.load(std::sync::atomic::Ordering::Acquire)
+            })
             .and_then(|id| push_notice_item(&state, id));
         drop(state);
         if let Some(item) = pushed {
@@ -260,7 +264,7 @@ fn push_notice_item(state: &State, id: &str) -> Option<terminator_relay_proto::a
         project,
         state: state_name,
         created_ms: notice.created.saturating_mul(1000),
-        text: Some(notice.summary.clone()),
+        text: Some(crate::remote_reply::api::clean_text(&notice.summary)),
         permission: None,
         session: None,
     })

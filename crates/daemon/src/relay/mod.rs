@@ -124,6 +124,10 @@ impl Service {
         relock(&self.push_notices).drain(..).collect()
     }
 
+    pub(crate) fn clear_push_notices(&self) {
+        relock(&self.push_notices).clear();
+    }
+
     /// Reloads the shared device file when another generation changed it.
     pub(crate) fn refresh_store(&self) {
         relock(&self.store).reload_if_changed();

@@ -4,7 +4,7 @@
 //! prove its listed key; any other peer is a pairing session and must prove
 //! the QR secret while a pairing slot is open. A pairing session gets no
 //! operations: only an explicit Approve adds its device.
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use terminator_core::remote_relay::Connection;
 use terminator_relay_proto::app::{
@@ -83,7 +83,7 @@ pub(super) struct Engine {
     sent_version: Option<u64>,
     notices: Option<Vec<NoticeItem>>,
     notices_at: u64,
-    pushed_notices: HashSet<String>,
+    pushed_notices: VecDeque<String>,
     outbox: Vec<Out>,
     busy: bool,
 }
@@ -98,7 +98,7 @@ impl Engine {
             sent_version: None,
             notices: None,
             notices_at: 0,
-            pushed_notices: HashSet::new(),
+            pushed_notices: VecDeque::new(),
             outbox: Vec::new(),
             busy: false,
         }
@@ -146,6 +146,7 @@ impl Engine {
     pub(super) fn disconnected(&mut self, service: &Service, shared: &Arc<crate::server::Shared>) {
         self.peers.clear();
         super::gateway::all_gone(shared, super::now_ms());
+        service.clear_push_notices();
         self.busy = false;
         self.ready = false;
         self.sent_version = None;

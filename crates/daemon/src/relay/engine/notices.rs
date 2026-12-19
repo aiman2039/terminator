@@ -49,10 +49,14 @@ impl Engine {
     }
 
     fn remember_pushed(&mut self, id: &str) -> bool {
-        if self.pushed_notices.len() >= 1024 {
-            self.pushed_notices.clear();
+        if self.pushed_notices.iter().any(|known| known == id) {
+            return false;
         }
-        self.pushed_notices.insert(id.to_owned())
+        if self.pushed_notices.len() >= 1024 {
+            self.pushed_notices.pop_front();
+        }
+        self.pushed_notices.push_back(id.to_owned());
+        true
     }
 
     /// One encrypted push per device with an APNs token.

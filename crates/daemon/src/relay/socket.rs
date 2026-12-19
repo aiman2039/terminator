@@ -169,6 +169,7 @@ fn turn_off(shared: &Arc<Shared>, engine: &mut Option<Engine>, link: &mut Option
         let _ = old.socket.flush();
     }
     *engine = None;
+    service.clear_push_notices();
     service.take_commands();
     service.set_connection(Connection::Off, None);
     let mut view = relock(&service.view);
