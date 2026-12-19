@@ -263,25 +263,29 @@ control character or a `.git` component are dropped instead of cut, and `truncat
 set. The serialized answer is trimmed until it fits one frame (with `truncated` set). A
 preview or diff request accepts a project-relative path or an absolute path inside the
 project folder; `.git` paths are refused. Review never lists or reads Git-ignored paths
-(checked with `git check-ignore --no-index`; a Git error, timeout or limit fails closed)
-or hidden and key-like paths (dot-prefixed components, `*.pem`, `*.key`, `id_rsa*`,
-`credentials*`, `secrets*`): tree, search, changes, diff, history, blame and preview omit
-or refuse them. Commit views filter both the file list and the diff to allowed public
-paths. Preview and untracked diff open the parent directory without following a symlink
-and open regular files with `O_NOFOLLOW`, `O_NONBLOCK` and bounded deadline-aware reads;
-a filesystem race that swaps an ancestor directory is still possible for another local
-process and is documented as a residual limit. Blame runs with `--no-textconv`, so a
-repository textconv driver cannot run commands. PR chips call `gh` or `glab` only for
-exact `github.com` or `gitlab.com` origin hosts, and accept only `https://` URLs on that
-remote host; remote URL credentials are rejected for chips.
+(checked with `git check-ignore --no-index`; a Git error, timeout or limit fails closed),
+including tracked files that match `.gitignore`, or hidden and key-like paths
+(dot-prefixed components, `*.pem`, `*.key`, `id_rsa*`, `credentials*`, `secrets*`):
+tree, search, changes, diff, history, blame and preview omit or refuse them. Commit views
+filter both the file list and the diff to allowed public paths before Git receives the
+pathspec. Every review Git call passes `--literal-pathspecs`, so a path such as
+`:(top).env` cannot expand pathspec magic. Preview and untracked diff open the parent
+directory without following a symlink and open regular files with `O_NOFOLLOW`,
+`O_NONBLOCK` and bounded deadline-aware reads; a filesystem race that swaps an ancestor
+directory is still possible for another local process and is documented as a residual
+limit. Blame runs with `--no-textconv`, so a repository textconv driver cannot run
+commands. PR chips call `gh` or `glab` only for exact `github.com` or `gitlab.com`
+origin hosts, and accept only `https://` URLs on that remote host; remote URL credentials
+are rejected for chips.
 
 `review_diff`, `review_tree`, `review_preview`, `review_history`, `review_blame` and
 `review_commit` also require a fresh Face ID signature (`auth`, `open_ctr`) like
 `term_open` and `chat_open`: OpenAuth kind `"review"`, session = project id, mode
-`"view"`, bound to the Noise handshake hash and a growing session counter. The daemon
-advertises `remote-review-auth-v1`; a missing, wrong or replayed signature gets `auth`.
-Older clients without a signature are refused for these reads; `review_summary`,
-`review_changes` and `review_search` keep the View scope check only.
+`"view"`, bound to the Noise handshake hash and a growing session counter kept per
+`(peer, handshake hash)` so a reconnect starts again at 1 (the map holds at most 64
+sessions). The daemon advertises `remote-review-auth-v1`; a missing, wrong or replayed
+signature gets `auth`. Older clients without a signature are refused for these reads;
+`review_summary`, `review_changes` and `review_search` keep the View scope check only.
 
 Review operations run on a small worker pool, not on the relay worker thread, and never
 hold the terminal hub mutex while they run or check access. One review operation has an

@@ -10,7 +10,7 @@ use terminator_core::remote_relay::Scope;
 use terminator_relay_proto::app::{DaemonMessage, PhoneOp, Response};
 use terminator_relay_proto::review::{Payload, Scope as ReviewScope};
 use terminator_relay_proto::session::MAX_PLAINTEXT;
-use terminator_relay_proto::term::Mode;
+use terminator_relay_proto::term::{Mode, OpenAuth};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -1333,4 +1333,160 @@ fn preview_rejects_a_fifo_without_blocking() {
         response.message
     );
     assert!(started.elapsed() < std::time::Duration::from_secs(3));
+}
+
+#[test]
+fn git_pathspec_magic_cannot_expand_to_private_files() {
+    let dir = repo();
+    let root = dir.path();
+    std::fs::write(root.join(".env"), "TOP_SECRET=1\n").unwrap();
+    git(root, &["add", ".env"]);
+    git(root, &["commit", "-qm", "secret tracked"]);
+    let mut r = rig(Scope::View, true);
+    register(&mut r, root);
+    let diff = ask_review(
+        &mut r,
+        PhoneOp::ReviewDiff {
+            project: "p1".into(),
+            path: ":(top).env".into(),
+            scope: ReviewScope::Branch,
+            auth: String::new(),
+            open_ctr: 0,
+        },
+    );
+    let response = review_response(&diff);
+    if response.ok {
+        let Payload::Diff { unified, .. } = payload(&diff) else {
+            panic!("diff");
+        };
+        assert!(!unified.contains("TOP_SECRET"), "{unified}");
+    } else {
+        assert_eq!(response.error.as_deref(), Some("failed"));
+    }
+    let history = ask_review(
+        &mut r,
+        PhoneOp::ReviewHistory {
+            project: "p1".into(),
+            path: ":(top).env".into(),
+            auth: String::new(),
+            open_ctr: 0,
+        },
+    );
+    if review_response(&history).ok {
+        let Payload::History { commits, .. } = payload(&history) else {
+            panic!("history");
+        };
+        assert!(
+            !commits
+                .iter()
+                .any(|commit| commit.subject == "secret tracked")
+        );
+    }
+}
+
+#[test]
+fn tracked_paths_matching_gitignore_are_hidden() {
+    let dir = repo();
+    let root = dir.path();
+    std::fs::write(root.join(".gitignore"), "tracked.txt\n").unwrap();
+    std::fs::write(root.join("tracked.txt"), "TRACKED_IGNORED_V1\n").unwrap();
+    git(root, &["add", "-f", ".gitignore", "tracked.txt"]);
+    git(root, &["commit", "-qm", "tracked ignored"]);
+    let hash = git(root, &["rev-parse", "HEAD"]);
+    std::fs::write(root.join("tracked.txt"), "TRACKED_IGNORED_V2\n").unwrap();
+    let mut r = rig(Scope::View, true);
+    register(&mut r, root);
+
+    let search = ask_review(
+        &mut r,
+        PhoneOp::ReviewSearch {
+            project: "p1".into(),
+            query: "tracked".into(),
+        },
+    );
+    let Payload::Search { paths, .. } = payload(&search) else {
+        panic!("search");
+    };
+    assert!(paths.is_empty(), "{paths:?}");
+
+    for scope in [ReviewScope::Unstaged, ReviewScope::Branch] {
+        let changes = ask_review(
+            &mut r,
+            PhoneOp::ReviewChanges {
+                project: "p1".into(),
+                scope,
+            },
+        );
+        let Payload::Changes { changes: list, .. } = payload(&changes) else {
+            panic!("changes");
+        };
+        assert!(
+            !list.iter().any(|change| change.path == "tracked.txt"),
+            "{scope:?}: {list:?}"
+        );
+    }
+
+    let commit = ask_review(
+        &mut r,
+        PhoneOp::ReviewCommit {
+            project: "p1".into(),
+            hash,
+            auth: String::new(),
+            open_ctr: 0,
+        },
+    );
+    let Payload::Commit { commit } = payload(&commit) else {
+        panic!("commit");
+    };
+    assert!(!commit.files.iter().any(|file| file.path == "tracked.txt"));
+    assert!(!commit.unified.contains("TRACKED_IGNORED"));
+    assert!(!commit.unified.contains(".gitignore"));
+}
+
+#[test]
+fn review_auth_counter_is_scoped_to_the_noise_session() {
+    let dir = repo();
+    let mut r = rig(Scope::View, true);
+    register(&mut r, dir.path());
+    let room = r.f.shared.remote_relay.identity().unwrap().room_id.clone();
+    let peer = terminator_relay_proto::keys::unb64_array::<16>(&r.device).unwrap();
+    let worker = &r.f.shared.remote_relay.review;
+    let make = |id: u64, h: &[u8], ctr: u64| {
+        let auth = OpenAuth {
+            kind: "review",
+            session: "p1",
+            mode: Mode::View,
+            open_ctr: ctr,
+        }
+        .sign(&r.key, &room, h)
+        .unwrap();
+        let mut job = worker_job(
+            &r.f.shared,
+            &r.device,
+            id,
+            PhoneOp::ReviewPreview {
+                project: "p1".into(),
+                path: "src/lib.rs".into(),
+                auth,
+                open_ctr: ctr,
+            },
+        );
+        job.peer = peer;
+        job.h = h.to_vec();
+        job.room = room.clone();
+        job
+    };
+    let now = crate::relay::now_ms();
+    assert!(worker.submit(make(901, b"session-1", 1), now).is_ok());
+    assert_eq!(worker.submit(make(902, b"session-1", 1), now), Err("auth"));
+    assert!(worker.submit(make(903, b"session-2", 1), now).is_ok());
+    let deadline = std::time::Instant::now()
+        .checked_add(std::time::Duration::from_secs(5))
+        .unwrap();
+    let mut done = 0usize;
+    while done < 2 && std::time::Instant::now() < deadline {
+        done = done.saturating_add(worker.take_done().len());
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(done, 2);
 }

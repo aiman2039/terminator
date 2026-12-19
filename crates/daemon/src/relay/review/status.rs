@@ -114,6 +114,9 @@ fn changes_for(repo: &Repo, scope: Scope) -> Result<(Vec<Change>, bool)> {
             }
         })
         .collect();
+    let paths: Vec<String> = list.iter().map(|change| change.path.clone()).collect();
+    let ignored = repo.ignored_set(&paths)?;
+    list.retain(|change| !ignored.contains(&change.path));
     if list.len() > MAX_FILES {
         truncated = true;
     }

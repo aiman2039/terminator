@@ -256,6 +256,9 @@ fn commit_files(
         1024 * 1024,
     )?;
     let mut files = super::status::parse_name_status(repo, &status_bytes);
+    let candidates: Vec<String> = files.iter().map(|(path, _)| path.clone()).collect();
+    let ignored = repo.ignored_set(&candidates)?;
+    files.retain(|(path, _)| !ignored.contains(path));
     let truncated = files.len() > MAX_COMMIT_FILES;
     if truncated {
         files.truncate(MAX_COMMIT_FILES);

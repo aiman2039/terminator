@@ -114,7 +114,6 @@ pub(super) fn search(repo: &Repo, query: &str) -> Result<Payload> {
     let bytes = git_optional_bytes(repo)?;
     let fields = super::run::nul_fields(&bytes);
     let mut paths: Vec<String> = Vec::new();
-    let mut truncated = false;
     for raw in fields {
         let relative = if repo.prefix.is_empty() {
             raw
@@ -133,13 +132,13 @@ pub(super) fn search(repo: &Repo, query: &str) -> Result<Payload> {
         if !relative.to_lowercase().contains(&needle) {
             continue;
         }
-        if paths.len() >= MAX_SEARCH {
-            truncated = true;
-            break;
-        }
         paths.push(relative);
     }
+    let ignored = repo.ignored_set(&paths)?;
+    paths.retain(|path| !ignored.contains(path));
     paths.sort();
+    let truncated = paths.len() > MAX_SEARCH;
+    paths.truncate(MAX_SEARCH);
     Ok(Payload::Search {
         query: query.to_owned(),
         paths,

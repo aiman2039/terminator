@@ -92,6 +92,15 @@ struct CancelCutoffs {
     devices: HashMap<String, u64>,
 }
 
+/// One Noise session's review Face ID counter.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct AuthSession {
+    peer: [u8; 16],
+    h: Vec<u8>,
+}
+
+const MAX_AUTH_SESSIONS: usize = 64;
+
 struct Inner {
     queue: Mutex<Queue>,
     cv: Condvar,
@@ -101,7 +110,7 @@ struct Inner {
     waiters: Mutex<HashMap<JobKey, mpsc::SyncSender<Response>>>,
     canceled_keys: Mutex<HashMap<JobKey, u64>>,
     cutoffs: Mutex<CancelCutoffs>,
-    auth_ctrs: Mutex<HashMap<[u8; 16], u64>>,
+    auth_ctrs: Mutex<HashMap<AuthSession, u64>>,
     stop: AtomicBool,
 }
 
@@ -156,10 +165,21 @@ impl Worker {
             h: &job.h,
             op: &job.op,
         };
+        let session = AuthSession {
+            peer: job.peer,
+            h: job.h.clone(),
+        };
         let mut ctrs = relock(&self.inner.auth_ctrs);
-        match super::check_auth(&shared, &request, ctrs.get(&job.peer).copied()) {
+        let last = ctrs.get(&session).copied();
+        match super::check_auth(&shared, &request, last) {
             Ok(Some(open_ctr)) => {
-                ctrs.insert(job.peer, open_ctr);
+                if !ctrs.contains_key(&session)
+                    && ctrs.len() >= MAX_AUTH_SESSIONS
+                    && let Some(oldest) = ctrs.keys().next().cloned()
+                {
+                    ctrs.remove(&oldest);
+                }
+                ctrs.insert(session, open_ctr);
             }
             Ok(None) => {}
             Err(code) => {

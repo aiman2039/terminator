@@ -69,6 +69,7 @@ private struct ProjectListView: View {
     @ObservedObject var host: HostClient
     @Binding var path: [ProjectRoute]
     @EnvironmentObject private var hosts: HostsModel
+    @EnvironmentObject private var links: LinkCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var pinned: Set<String> = []
@@ -274,6 +275,7 @@ private struct ProjectListView: View {
         .sheet(isPresented: $showSettings) {
             SettingsView()
                 .environmentObject(hosts)
+                .environmentObject(links)
         }
     }
 

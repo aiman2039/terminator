@@ -39,6 +39,7 @@ const STDERR_LIMIT: usize = 8 * 1024;
 const GLOBAL: &[&str] = &[
     "--no-pager",
     "--no-optional-locks",
+    "--literal-pathspecs",
     "-c",
     "core.fsmonitor=false",
     "-c",
@@ -178,7 +179,13 @@ impl Repo {
             input.extend_from_slice(self.git_path(path).as_bytes());
             input.push(0);
         }
-        let mut all: Vec<&str> = GLOBAL.to_vec();
+        // check-ignore reads pathnames, not pathspec arguments, and rejects
+        // the global literal pathspecs flag.
+        let mut all: Vec<&str> = GLOBAL
+            .iter()
+            .copied()
+            .filter(|arg| *arg != "--literal-pathspecs")
+            .collect();
         all.extend_from_slice(&["check-ignore", "--no-index", "-z", "--stdin"]);
         let command = terminator_core::git::command(&self.root, &all);
         let output = run_checked(

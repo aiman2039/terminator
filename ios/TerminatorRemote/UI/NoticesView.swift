@@ -4,6 +4,7 @@ import UIKit
 /// The Agents inbox of every paired computer, tagged by computer.
 struct NoticesView: View {
     @EnvironmentObject private var hosts: HostsModel
+    @EnvironmentObject private var links: LinkCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var replying: InboxItem?
     @State private var showSettings = false
@@ -198,6 +199,7 @@ struct NoticesView: View {
             .sheet(isPresented: $showSettings) {
                 SettingsView()
                     .environmentObject(hosts)
+                    .environmentObject(links)
             }
             .onChange(of: hosts.inboxNotice) { _, message in
                 if let message { Announce.say(message) }
