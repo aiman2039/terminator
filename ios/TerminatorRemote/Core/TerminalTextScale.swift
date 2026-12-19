@@ -4,7 +4,7 @@ import Foundation
 /// font; the phone reflows the PTY to the resulting columns.
 struct TerminalTextScale {
     static let baseFont: Double = 13
-    static let presets: [Double] = [0.75, 1, 1.25, 1.5, 2]
+    static let presets: [Double] = [0.5, 0.75, 1, 1.25, 1.5, 2]
     private static let key = "terminal-text-scale"
 
     static func load(defaults: UserDefaults = .standard) -> Double {

@@ -6,13 +6,16 @@ import UIKit
 final class TerminalViewport: ObservableObject {
     fileprivate var fitWidthAction: (() -> Void)?
     fileprivate var readableAction: (() -> Void)?
+    fileprivate var readTextAction: (() -> String)?
 
     func fitWidth() { fitWidthAction?() }
     func readable() { readableAction?() }
+    func readText() -> String { readTextAction?() ?? "" }
 
     fileprivate func detach() {
         fitWidthAction = nil
         readableAction = nil
+        readTextAction = nil
     }
 }
 
@@ -69,6 +72,9 @@ struct TerminalHost: UIViewRepresentable {
         }
         context.coordinator.viewport.readableAction = { [weak coordinator = context.coordinator] in
             coordinator?.readableSize()
+        }
+        context.coordinator.viewport.readTextAction = { [weak coordinator = context.coordinator] in
+            coordinator?.screenText() ?? ""
         }
         model.sink = { [weak coordinator = context.coordinator] action in coordinator?.apply(action) }
         return scroll
@@ -217,6 +223,21 @@ struct TerminalHost: UIViewRepresentable {
                 lastBounds = bounds
                 if wasAtBottom || gridChanged { scrollToBottom() }
             }
+        }
+
+        /// Visible terminal text without ANSI cells, for the native text view.
+        func screenText() -> String {
+            let term = terminal.getTerminal()
+            var lines: [String] = []
+            for row in 0..<term.rows {
+                guard let line = term.getLine(row: row) else { break }
+                lines.append(line.translateToString(trimRight: true))
+            }
+            while let last = lines.last,
+                  last.trimmingCharacters(in: .whitespaces).isEmpty {
+                lines.removeLast()
+            }
+            return lines.joined(separator: "\n")
         }
 
         func readableSize() {

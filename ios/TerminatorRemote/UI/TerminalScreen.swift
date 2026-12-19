@@ -13,6 +13,8 @@ struct TerminalScreen: View {
     @State private var error: String?
     @State private var phoneSize: (rows: Int, cols: Int)?
     @State private var textScale = TerminalTextScale.load()
+    @State private var readText = ""
+    @State private var showReadText = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -40,6 +42,9 @@ struct TerminalScreen: View {
         }
         .onAppear { model.setVisible(true) }
         .onDisappear { model.setVisible(false) }
+        .sheet(isPresented: $showReadText) {
+            TerminalTextSheet(text: readText)
+        }
         .confirmationDialog(
             "Paste more than one line?",
             isPresented: Binding(get: { pasteText != nil }, set: { if !$0 { pasteText = nil } }),
@@ -110,6 +115,13 @@ struct TerminalScreen: View {
         Menu {
             Button { askPaste() } label: { Label("Paste", systemImage: "doc.on.clipboard") }
                 .disabled(!model.state.controls)
+            Button {
+                readText = viewport.readText()
+                showReadText = true
+            } label: {
+                Label("Read as text", systemImage: "doc.text")
+            }
+            Divider()
             if model.reflow {
                 Menu {
                     ForEach(TerminalTextScale.presets, id: \.self) { value in
@@ -168,6 +180,39 @@ struct TerminalScreen: View {
         guard let size = phoneSize else { return }
         Task {
             do { try await model.resize(rows: size.rows, cols: size.cols) } catch { self.error = RemoteError.describe(error) }
+        }
+    }
+}
+
+/// The visible terminal screen as native, selectable iOS text that follows
+/// Dynamic Type and wraps to the phone width.
+private struct TerminalTextSheet: View {
+    let text: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(text)
+                    .font(.system(.body, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            .navigationTitle("Terminal text")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Done") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        UIPasteboard.general.string = text
+                    } label: {
+                        Label("Copy all", systemImage: "doc.on.doc")
+                    }
+                }
+            }
         }
     }
 }
