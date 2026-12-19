@@ -5,6 +5,7 @@ use super::*;
 #[cfg(unix)]
 use crate::app::tests::support::painted_strings;
 use crate::app::tests::support::{fixture, session_fixture};
+#[cfg(unix)]
 use eframe::egui;
 use std::time::Duration;
 use terminator_core::SessionKind;
