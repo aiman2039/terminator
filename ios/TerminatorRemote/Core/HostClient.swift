@@ -47,6 +47,8 @@ final class HostClient: ObservableObject, Identifiable {
     @Published private(set) var sessionsByProject: [String: [SessionInfo]] = [:]
     /// A `hosts_info` request is in flight; old data stays visible.
     @Published var isLoadingHosts = false
+    /// Incremented when managed policy hides review; views clear cached data.
+    @Published private(set) var reviewPolicyEpoch = 0
     /// Local Full control expired by managed policy; streams become view only.
     @Published var controlExpired = false
     var controlStartedAt: Date?
@@ -323,27 +325,52 @@ final class HostClient: ObservableObject, Identifiable {
         status = value
     }
 
-    func setNotices(_ items: [Notice], capabilities: [String]?) {
-        let allowText = ManagedPolicy.load().allowsNoticeText
-        notices = allowText ? items : items.map(Self.withoutText)
+    func setNotices(
+        _ items: [Notice], capabilities: [String]?, policy: ManagedPolicy = ManagedPolicy.load()
+    ) {
+        notices = items.map {
+            Self.sanitizedNotice(
+                $0, allowingText: policy.allowsNoticeText, allowingTerminal: policy.allowsTerminal
+            )
+        }
         self.capabilities = Set(capabilities ?? [])
         hasLoadedNotices = true
     }
 
-    /// Removes notice text already loaded in memory when policy turns it off.
-    func clearNoticeTextIfPolicyDenies(allowing allow: Bool? = nil) {
-        guard !(allow ?? ManagedPolicy.load().allowsNoticeText) else { return }
-        let stripped = notices.map(Self.withoutText)
+    /// Removes notice text, session ids and project ids already loaded in
+    /// memory when managed policy turns them off.
+    func clearNoticeAccessIfPolicyDenies(
+        allowingTerminal terminalAllow: Bool? = nil,
+        allowingText textAllow: Bool? = nil
+    ) {
+        let policy = ManagedPolicy.load()
+        let allowTerminal = terminalAllow ?? policy.allowsTerminal
+        let allowText = textAllow ?? policy.allowsNoticeText
+        let stripped = notices.map {
+            Self.sanitizedNotice($0, allowingText: allowText, allowingTerminal: allowTerminal)
+        }
         if stripped != notices { notices = stripped }
     }
 
-    private static func withoutText(_ item: Notice) -> Notice {
-        guard item.text != nil else { return item }
-        return Notice(
-            id: item.id, agent: item.agent, project: item.project, state: item.state,
-            createdMs: item.createdMs, text: nil, permission: item.permission, session: item.session,
-            projectId: item.projectId
-        )
+    /// Lets extensions invalidate cached review screens after a policy change.
+    func noteReviewPolicyDenied() {
+        reviewPolicyEpoch &+= 1
+    }
+
+    private static func sanitizedNotice(
+        _ item: Notice, allowingText: Bool, allowingTerminal: Bool
+    ) -> Notice {
+        let keepText = allowingText || item.text == nil
+        let keepTerminal = allowingTerminal || (item.session == nil && item.projectId == nil)
+        guard keepText && keepTerminal else {
+            return Notice(
+                id: item.id, agent: item.agent, project: item.project, state: item.state,
+                createdMs: item.createdMs, text: allowingText ? item.text : nil,
+                permission: item.permission, session: allowingTerminal ? item.session : nil,
+                projectId: allowingTerminal ? item.projectId : nil
+            )
+        }
+        return item
     }
 
     // MARK: Operations

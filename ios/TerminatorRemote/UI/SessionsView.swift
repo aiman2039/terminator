@@ -580,7 +580,9 @@ private struct ProjectScreen: View {
         self.host = host
         self.project = project
         _tab = State(initialValue: initialTab)
-        _initialFile = State(initialValue: initialPath.map { InitialFileTarget(path: $0, line: initialLine) })
+        _initialFile = State(initialValue: initialPath.flatMap { path in
+            host.canReview ? InitialFileTarget(path: path, line: initialLine) : nil
+        })
     }
 
     /// The button stays busy until `term_created` arrives or the request fails.
@@ -651,16 +653,32 @@ private struct ProjectScreen: View {
             SessionScreen(host: host, opened: screen)
         }
         .navigationDestination(item: $initialFile) { target in
-            ReviewFileScreen(
-                host: host,
-                project: project,
-                path: target.path,
-                line: target.line,
-                initialMode: .file
-            )
+            if host.canReview {
+                ReviewFileScreen(
+                    host: host,
+                    project: project,
+                    path: target.path,
+                    line: target.line,
+                    initialMode: .file
+                )
+            } else {
+                ReviewAccessCard(host: host).padding()
+            }
         }
         .onChange(of: host.createdSession) { _, _ in openCreated() }
         .onChange(of: host.hostsInfo) { _, _ in openCreated() }
+        .onChange(of: host.canReview) { _, allowed in
+            if !allowed {
+                initialFile = nil
+                opened = nil
+            }
+        }
+        .onChange(of: host.reviewPolicyEpoch) { _, _ in
+            if !host.canReview {
+                initialFile = nil
+                opened = nil
+            }
+        }
     }
 
     private var sessionsContent: some View {

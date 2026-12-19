@@ -29,10 +29,20 @@ extension HostClient {
             controlStartedAt = nil
             controlExpired = false
             closeStreamsForPolicy()
+            noteReviewPolicyDenied()
+            cancelReviewRequests()
         } else {
             updateControlExpiry(policy: policy)
         }
-        clearNoticeTextIfPolicyDenies(allowing: policy.allowsNoticeText)
+        clearNoticeAccessIfPolicyDenies(
+            allowingTerminal: policy.allowsTerminal,
+            allowingText: policy.allowsNoticeText
+        )
+    }
+
+    private func cancelReviewRequests() {
+        guard let rpc else { return }
+        Task { await rpc.cancelReviewRequests() }
     }
 
     private func cancelControlExpiry() {
@@ -278,11 +288,11 @@ extension HostClient {
         guard let target = target ?? rpc, self.rpc === target else { return }
         guard ManagedPolicy.load().allowsTerminal else {
             closeStreamsForPolicy()
-            clearNoticeTextIfPolicyDenies()
+            clearNoticeAccessIfPolicyDenies()
             await flushPendingCloses(rpc: target)
             return
         }
-        clearNoticeTextIfPolicyDenies()
+        clearNoticeAccessIfPolicyDenies()
         for (stream, model) in terminals {
             guard self.rpc === target, !Task.isCancelled else { return }
             guard terminals[stream] === model else { continue }

@@ -359,10 +359,14 @@ struct ManagedPolicyTests {
         )
         host.hostsInfo = HostsInfo(projects: [], sessions: [], scope: "control")
         host.setNotices(
-            [Notice(id: "n1", agent: "claude", project: "p", state: "waiting_input", createdMs: 1, text: "private question")],
+            [Notice(
+                id: "n1", agent: "claude", project: "p", state: "waiting_input", createdMs: 1,
+                text: "private question", session: "s1", projectId: "p1"
+            )],
             capabilities: ["remote-terminal-v1"]
         )
         #expect(host.notices.first?.text == "private question")
+        #expect(host.notices.first?.session == "s1" && host.notices.first?.projectId == "p1")
         let session = SessionInfo(
             id: "s1", project: "p", label: "shell", kind: "shell", agent: nil, agentState: nil,
             live: true, rows: 24, cols: 80, desktopAttached: false, chat: false, controller: nil
@@ -378,6 +382,60 @@ struct ManagedPolicyTests {
         #expect(host.terminals.isEmpty, "policy change closes control streams")
         #expect(model.state.ended == "scope")
         #expect(host.notices.first?.text == nil, "loaded notice text is cleared")
+        #expect(host.notices.first?.session == nil && host.notices.first?.projectId == nil)
+        #expect(host.reviewPolicyEpoch == 1, "policy change clears review cache")
+    }
+
+    @MainActor
+    @Test func noticeMetadataFollowsPolicyAndPolicyChangeClearsReviewCache() throws {
+        final class DummyEngine: RelayEngine {
+            func makeSession(roomId: String, daemonFingerprint: Data) throws -> RelaySession {
+                throw RelayEngineError.coreNotLinked
+            }
+        }
+        let pairing = Pairing(
+            relayURL: URL(string: "wss://relay.corp.example")!,
+            roomId: "AAAAAAAAAAAAAAAAAAAAAA",
+            daemonFingerprint: Data(repeating: 0, count: 32),
+            deviceId: "dev",
+            deviceName: "iPhone",
+            keyBlob: Data([1]),
+            pairedAt: Date(timeIntervalSince1970: 0)
+        )
+        let host = HostClient(
+            pairing: pairing,
+            engine: DummyEngine(),
+            store: HostStore(keychain: PolicyMemoryStore(), push: PushSecretsStore(store: PolicyMemoryStore()))
+        )
+        host.hostsInfo = HostsInfo(projects: [], sessions: [], scope: "control")
+        let notice = Notice(
+            id: "n1", agent: "claude", project: "p", state: "waiting_input", createdMs: 1,
+            text: "private question", session: "s1", projectId: "p1"
+        )
+        let allow = try ManagedPolicy.parse(dict(#"{"version": 1}"#))
+        let denyTerminal = try ManagedPolicy.parse(dict(#"{"version": 1, "disable_terminal": true}"#))
+        let denyText = try ManagedPolicy.parse(dict(#"{"version": 1, "disable_notice_text": true}"#))
+
+        host.setNotices([notice], capabilities: ["remote-terminal-v1"], policy: denyTerminal)
+        #expect(host.notices.first?.text == "private question")
+        #expect(host.notices.first?.session == nil && host.notices.first?.projectId == nil)
+
+        host.setNotices([notice], capabilities: ["remote-terminal-v1"], policy: denyText)
+        #expect(host.notices.first?.text == nil)
+        #expect(host.notices.first?.session == "s1" && host.notices.first?.projectId == "p1")
+
+        host.setNotices([notice], capabilities: ["remote-terminal-v1"], policy: allow)
+        let epoch = host.reviewPolicyEpoch
+        host.policyDidChange(policy: denyTerminal)
+        #expect(host.reviewPolicyEpoch == epoch + 1)
+        #expect(host.notices.first?.session == nil && host.notices.first?.projectId == nil)
+        #expect(host.notices.first?.text == "private question")
+
+        host.setNotices([notice], capabilities: ["remote-terminal-v1"], policy: allow)
+        host.policyDidChange(policy: denyText)
+        #expect(host.reviewPolicyEpoch == epoch + 1, "notice-only policy keeps review cache")
+        #expect(host.notices.first?.text == nil)
+        #expect(host.notices.first?.session == "s1" && host.notices.first?.projectId == "p1")
     }
 
     @Test func policyLinesShowEffectiveDetails() throws {
