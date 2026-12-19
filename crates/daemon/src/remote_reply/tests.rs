@@ -539,3 +539,37 @@ fn loopback_notice_operations_have_budgets_and_audit_only_counts() {
     }
     assert_eq!(f.get("/api/notices", Some(&token)).0, 429);
 }
+
+#[test]
+fn loopback_peek_respects_the_encoded_response_cap_and_charges_encoded_bytes() {
+    let f = fixture(false);
+    let token = f.paired();
+    let runtime = f.shared.runtime("s1").unwrap();
+    {
+        let mut rt = relock(&runtime);
+        rt.parser.screen_mut().set_size(200, 400);
+        let row = format!("{}\r\n", "\"".repeat(400));
+        for _ in 0..200 {
+            rt.parser.process(row.as_bytes());
+        }
+    }
+    let (status, body) = f.get("/api/notices/n1/screen", Some(&token));
+    assert_eq!(status, 413, "encoded peek over cap is refused");
+    assert!(body.is_empty());
+    let log = std::fs::read_to_string(f.shared.paths.data.join("relay-audit.log")).unwrap();
+    let line = log
+        .lines()
+        .rev()
+        .find(|line| line.contains("\"event\":\"peek\""))
+        .expect("peek audit");
+    let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+    let detail = entry["detail"].as_str().unwrap();
+    assert!(detail.contains("too_large"), "{detail}");
+    let bytes: usize = detail.split_whitespace().next().unwrap().parse().unwrap();
+    let max = crate::relay::limits::NoticeOp::Peek.max_response();
+    assert!(
+        bytes > max,
+        "the actual encoded bytes are charged: {detail}"
+    );
+    assert!(!log.contains("\"\"\"\"\"\""), "screen text is not logged");
+}

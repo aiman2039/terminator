@@ -246,9 +246,17 @@ async fn peek(State(ctx): State<Ctx>, headers: HeaderMap, Path(id): Path<String>
         .and_then(|session| shared.runtime(&session).ok())
         .map(|runtime| relock(&runtime).parser.screen().contents());
     if let Some(text) = screen {
-        let text = crate::relay::ops::truncate(text, crate::relay::ops::MAX_SCREEN);
+        let max = op.max_response();
+        let text = crate::relay::ops::truncate(
+            text,
+            crate::relay::ops::MAX_SCREEN.min(max.saturating_sub(512)),
+        );
         let body = serde_json::json!({ "text": text }).to_string();
         let len = body.len();
+        if len > max {
+            finish(&shared, &device, op, &id, lease, len, "too_large");
+            return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+        }
         finish(&shared, &device, op, &id, lease, len, "ok");
         ([(header::CONTENT_TYPE, "application/json")], body).into_response()
     } else {

@@ -75,14 +75,21 @@ pub(super) fn state_name(state: AgentState) -> String {
         .unwrap_or_default()
 }
 
-/// The newest hook-reported agent state of a session.
-pub(super) fn agent_state(state: &State, session: &str) -> Option<AgentState> {
+/// The newest root (not subagent) agent of a session.
+pub(crate) fn root_agent<'a>(
+    state: &'a State,
+    session: &str,
+) -> Option<&'a terminator_core::Agent> {
     state
         .agents
         .iter()
         .filter(|a| a.session_id == session && a.parent_invocation_id.is_none())
         .max_by_key(|a| a.updated)
-        .map(|a| a.state)
+}
+
+/// The newest hook-reported agent state of a session.
+pub(crate) fn agent_state(state: &State, session: &str) -> Option<AgentState> {
+    root_agent(state, session).map(|a| a.state)
 }
 
 /// Whether a chat can open for `session`: a local session whose newest

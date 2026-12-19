@@ -431,15 +431,9 @@ fn permission_allowed(
     let state = relock(&shared.state);
     let same_notice = crate::remote_reply::api::permission_session(&state, &permission.notice)
         .is_ok_and(|session| session == job.session);
-    let newest = state
-        .agents
-        .iter()
-        .filter(|agent| agent.session_id == job.session)
-        .max_by_key(|agent| agent.updated)
-        .is_some_and(|agent| {
-            agent.invocation_id == permission.invocation
-                && agent.state == AgentState::WaitingPermission
-        });
+    let newest = host::root_agent(&state, &job.session).is_some_and(|agent| {
+        agent.invocation_id == permission.invocation && agent.state == AgentState::WaitingPermission
+    });
     same_notice && newest
 }
 

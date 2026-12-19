@@ -384,16 +384,18 @@ impl Store {
         self.change(|_| {})
     }
 
-    /// The next monotonic signed pairing-frame version, saved before use.
-    pub(super) fn next_pairing_version(&mut self) -> Result<u64> {
-        self.data.pairing_version = self
-            .data
-            .pairing_version
-            .checked_add(1)
-            .context("Pairing version")?;
-        let version = self.data.pairing_version;
-        self.save()?;
-        Ok(version)
+    /// The current signed pairing-frame version.
+    pub(super) fn pairing_version(&self) -> u64 {
+        self.data.pairing_version
+    }
+
+    /// Saves a signed pairing-frame version after its frame was sent.
+    pub(super) fn set_pairing_version(&mut self, version: u64) -> Result<()> {
+        if version <= self.data.pairing_version {
+            return Ok(());
+        }
+        self.data.pairing_version = version;
+        self.save()
     }
 
     /// A device list change: a new, higher version.

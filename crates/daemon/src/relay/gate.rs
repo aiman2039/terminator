@@ -8,7 +8,7 @@
 //! after it, and the notice was not answered from a phone before.
 use std::collections::{HashMap, VecDeque};
 use terminator_core::AgentState;
-use terminator_core::remote_relay::PromptSignal;
+use terminator_core::remote_relay::{PromptSignal, prompt};
 use terminator_relay_proto::app::Permission;
 
 /// Notices answered from a phone, kept for the one-use rule.
@@ -93,12 +93,13 @@ impl Gate {
 
     /// Records one applied hook event. A reminder changes nothing.
     pub(crate) fn on_hook(&mut self, mark: &HookMark<'_>) {
-        if mark.signal == Some(&PromptSignal::Reminder) {
+        let signal = mark.signal.map(sanitize_signal);
+        if signal.as_ref() == Some(&PromptSignal::Reminder) {
             return;
         }
         // An exact duplicate request changes neither the open list nor the
         // freshness tick. A conflicting body under the same ID withholds.
-        if let Some(PromptSignal::Open { key, summary, .. }) = mark.signal
+        if let Some(PromptSignal::Open { key, summary, .. }) = signal.as_ref()
             && let Some(request_id) = mark.request_id
             && let Some(run) = self
                 .runs
@@ -113,7 +114,7 @@ impl Gate {
             && (matches!(
                 mark.state,
                 AgentState::Completed | AgentState::Failed | AgentState::Stopped
-            ) || mark.signal == Some(&PromptSignal::ClearAll))
+            ) || signal.as_ref() == Some(&PromptSignal::ClearAll))
         {
             for ((session, _), run) in &mut self.runs {
                 if session == mark.session {
@@ -131,7 +132,7 @@ impl Gate {
             .or_default();
         run.last = tick;
         run.reserved = None;
-        match mark.signal {
+        match signal.as_ref() {
             Some(PromptSignal::Open {
                 key,
                 tool,
@@ -163,7 +164,7 @@ impl Gate {
                         key: key.clone(),
                         tool: tool.clone(),
                         summary: summary.clone(),
-                        truncated: *truncated,
+                        truncated: truncated.unwrap_or(true),
                         seq: tick,
                     });
                 }
@@ -322,6 +323,56 @@ impl Gate {
             self.trim();
         }
     }
+}
+
+/// Cleans and bounds a prompt signal from any hook helper. Missing
+/// `truncated` means an older helper that did not prove sanitization or
+/// truncation: the summary is untrusted for Allow. Any change made here is
+/// also marked truncated.
+fn sanitize_signal(signal: &PromptSignal) -> PromptSignal {
+    match signal {
+        PromptSignal::Open {
+            key,
+            tool,
+            summary,
+            truncated,
+        } => {
+            let (clean_key, key_cut) = clean_key(key);
+            let key_changed = clean_key != *key;
+            let (clean_tool, tool_cut) = prompt::one_line(tool, prompt::MAX_TOOL);
+            let tool_changed = clean_tool != *tool;
+            let (clean_summary, summary_cut) = prompt::one_line(summary, prompt::MAX_SUMMARY);
+            let summary_changed = clean_summary != *summary;
+            let cut = truncated.unwrap_or(true)
+                || tool_cut
+                || summary_cut
+                || key_changed
+                || tool_changed
+                || summary_changed
+                || key_cut;
+            PromptSignal::Open {
+                key: clean_key,
+                tool: clean_tool,
+                summary: clean_summary,
+                truncated: Some(cut),
+            }
+        }
+        PromptSignal::Close { key } => PromptSignal::Close {
+            key: clean_key(key).0,
+        },
+        PromptSignal::ClearAll => PromptSignal::ClearAll,
+        PromptSignal::Reminder => PromptSignal::Reminder,
+    }
+}
+
+fn clean_key(key: &str) -> (String, bool) {
+    let clean: String = key
+        .chars()
+        .filter(|c| !c.is_control() && !terminator_relay_proto::text::is_invisible(*c))
+        .take(64)
+        .collect();
+    let cut = clean != key;
+    (clean, cut)
 }
 
 /// The fixed keys at the permission prompt: allow once, deny. Tested with

@@ -63,13 +63,8 @@ impl Shared {
         let writer = {
             let _operation = relock(&self.terminal_operations);
             if let Some((session, expected)) = expect {
-                let current = relock(&self.state)
-                    .agents
-                    .iter()
-                    .filter(|agent| agent.session_id == session)
-                    .max_by_key(|agent| agent.updated)
-                    .map(|agent| agent.state);
-                if current != Some(expected) {
+                let state = relock(&self.state);
+                if crate::relay::terminal::agent_state(&state, session) != Some(expected) {
                     return Ok(false);
                 }
             }

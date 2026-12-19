@@ -44,7 +44,7 @@ impl Engine {
                     h: &h,
                 };
                 let out = gateway::input(ctx.host.shared(), caller, env, &plain);
-                self.flush_out(out, Some((peer, transport)));
+                self.flush_out(out, Some((peer, transport)), ctx.service);
                 return None;
             }
             Kind::Output | Kind::Unknown => return None,
@@ -74,7 +74,7 @@ impl Engine {
         if let Some(response) = reply.response {
             self.send_message(peer, transport, &DaemonMessage::Response(response));
         }
-        self.flush_out(reply.out, Some((peer, transport)));
+        self.flush_out(reply.out, Some((peer, transport)), ctx.service);
         None
     }
 
@@ -155,7 +155,7 @@ impl Engine {
                 ctx.now_ms,
             ),
         );
-        self.flush_out(out, None);
+        self.flush_out(out, None, ctx.service);
     }
 
     pub(super) fn tick_terminal(&mut self, ctx: &Ctx<'_>) {
@@ -169,7 +169,7 @@ impl Engine {
             ),
         );
         self.busy = busy;
-        self.flush_out(out, None);
+        self.flush_out(out, None, ctx.service);
     }
 
     /// Encrypts gateway plaintexts. `current` is the session that is out of
@@ -178,9 +178,17 @@ impl Engine {
         &mut self,
         out: Vec<terminator_core::remote_relay::GatewayOut>,
         mut current: Option<([u8; 16], &mut Transport)>,
+        service: &crate::relay::Service,
     ) {
         for item in out {
             let peer = item.peer;
+            if !self.deferred_notices.is_empty()
+                && binary::kind(&item.plain) == Kind::Json
+                && let Ok(DaemonMessage::Response(response)) = DaemonMessage::decode(&item.plain)
+                && self.deferred_notices.contains_key(&(peer, response.id))
+            {
+                self.finish_deferred_notice(service, peer, &response, item.plain.len());
+            }
             let sealed = match current.as_mut() {
                 Some((id, transport)) if *id == peer => transport.encrypt(&item.plain).ok(),
                 _ => match self.peers.get_mut(&peer) {

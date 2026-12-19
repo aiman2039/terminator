@@ -17,6 +17,7 @@ import {
   MAX_FRAME,
   MAX_PUSH_PAYLOAD,
   NONCE_LEN,
+  PAIRING_CLOSE_GRACE_MS,
   PAIRING_MAX_MS,
   PAIRING_SKEW_MS,
   PAIRING_TRIES,
@@ -50,6 +51,8 @@ interface Attachment {
   opened_at?: number;
   /** Closed by the relay; it no longer counts as a live socket. */
   ended?: boolean;
+  /** Pairing close grace deadline for older daemon ordering. */
+  closing_at?: number;
 }
 
 interface DeviceList {
@@ -233,16 +236,25 @@ export class Room extends DurableObject<Env> {
    * timers that hibernation would lose). */
   async alarm(): Promise<void> {
     const now = Date.now();
-    let nextHello: number | undefined;
+    let nextDue: number | undefined;
     for (const ws of this.ctx.getWebSockets()) {
       const att = ws.deserializeAttachment() as Attachment | null;
-      if (!att || att.ended || att.role) continue;
+      if (!att || att.ended) continue;
+      if (att.role === "pairing" && att.closing_at !== undefined) {
+        if (now >= att.closing_at) {
+          this.sendError(ws, "pairing_closed", true);
+        } else {
+          nextDue = nextDue === undefined ? att.closing_at : Math.min(nextDue, att.closing_at);
+        }
+        continue;
+      }
+      if (att.role) continue;
       const deadline = (att.opened_at ?? now) + HELLO_DEADLINE_MS;
       if (now >= deadline) {
         this.trySend(ws, JSON.stringify({ t: "error", code: "bad_frame" }));
         this.kick(ws, 1008, "hello timeout");
       } else {
-        nextHello = nextHello === undefined ? deadline : Math.min(nextHello, deadline);
+        nextDue = nextDue === undefined ? deadline : Math.min(nextDue, deadline);
       }
     }
     const last = (await this.ctx.storage.get<number>(K_LAST_HELLO)) ?? 0;
@@ -254,13 +266,13 @@ export class Room extends DurableObject<Env> {
         await this.ctx.storage.deleteAll();
         return;
       }
-      const next = nextHello === undefined ? due : Math.min(nextHello, due);
+      const next = nextDue === undefined ? due : Math.min(nextDue, due);
       if (next > now) await this.ctx.storage.setAlarm(next);
       else await this.ctx.storage.deleteAlarm();
       return;
     }
-    if (nextHello !== undefined && nextHello > now) {
-      await this.ctx.storage.setAlarm(nextHello);
+    if (nextDue !== undefined && nextDue > now) {
+      await this.ctx.storage.setAlarm(nextDue);
     } else {
       await this.ctx.storage.deleteAlarm();
     }
@@ -271,7 +283,10 @@ export class Room extends DurableObject<Env> {
     let next = Infinity;
     for (const ws of this.ctx.getWebSockets()) {
       const a = ws.deserializeAttachment() as Attachment | null;
-      if (a && !a.ended && !a.role) {
+      if (!a || a.ended) continue;
+      if (a.role === "pairing" && a.closing_at !== undefined) {
+        if (a.closing_at < next) next = a.closing_at;
+      } else if (!a.role) {
         const deadline = (a.opened_at ?? now) + HELLO_DEADLINE_MS;
         if (deadline < next) next = deadline;
       }
@@ -386,7 +401,13 @@ export class Room extends DurableObject<Env> {
       peerOnline = daemon !== null;
       if (daemon) this.trySend(daemon, peerStateFrame(peer, true));
     }
-    ws.send(JSON.stringify({ t: "ok", peer_online: peerOnline }));
+    ws.send(
+      JSON.stringify({
+        t: "ok",
+        peer_online: peerOnline,
+        ...(role === "daemon" ? { pairing_version: true } : {}),
+      }),
+    );
   }
 
   private async touch(): Promise<void> {
@@ -474,8 +495,8 @@ export class Room extends DurableObject<Env> {
     }
   }
 
-  /** Closes all pairing WebSockets, telling the daemon each went offline
-   * before its role is cleared. */
+  /** Closes all pairing WebSockets at once, telling the daemon each went
+   * offline before its role is cleared. Used when a new slot replaces one. */
   private closePairingSockets(): void {
     for (const ws of this.sockets("pairing")) {
       const att = ws.deserializeAttachment() as Attachment | null;
@@ -487,6 +508,19 @@ export class Room extends DurableObject<Env> {
         if (daemon && peer) this.trySend(daemon, peerStateFrame(peer, false));
       }
       this.kick(ws, 1008, "pairing_closed");
+    }
+  }
+
+  /** Ends a closed slot's pairing sockets after a short grace, so an older
+   * daemon that sends `paired` after the close frame still reaches the phone. */
+  private deferClosePairingSockets(now: number): void {
+    for (const ws of this.sockets("pairing")) {
+      const att = ws.deserializeAttachment() as Attachment | null;
+      if (!att || att.ended) continue;
+      if (att.closing_at === undefined) {
+        att.closing_at = now + PAIRING_CLOSE_GRACE_MS;
+        ws.serializeAttachment(att);
+      }
     }
   }
 
@@ -508,7 +542,8 @@ export class Room extends DurableObject<Env> {
     }
     if (Object.keys(o).length === 0 || (version !== undefined && Object.keys(o).length === 1)) {
       await this.ctx.storage.delete(K_PAIRING);
-      this.closePairingSockets();
+      this.deferClosePairingSockets(Date.now());
+      await this.armAlarm(Date.now());
       if (version !== undefined) await this.ctx.storage.put(K_PAIRING_VERSION, version);
       return;
     }

@@ -540,6 +540,13 @@ fn pairing_needs_the_qr_secret_and_the_same_code_before_approve() {
     );
     assert_eq!(relay.devices.devices.len(), 1);
     assert!(!relay.slot.is_open());
+    assert!(
+        relay
+            .last_pairing
+            .as_ref()
+            .is_some_and(|slot| !slot.is_open() && slot.version.is_some()),
+        "new relay gets the versioned close frame"
+    );
     let paired = phone.messages(&mut relay);
     assert!(matches!(
         paired.as_slice(),
@@ -1032,4 +1039,122 @@ fn stored_device_names_are_sanitized_on_load_and_secrets_are_redacted() {
     drop(store);
     let reloaded = Store::load(dir.path());
     assert_eq!(reloaded.find(&id).unwrap().name, "MyiPhone");
+}
+
+#[test]
+fn critical_control_frames_wait_for_budget_and_are_retried() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let identity = f.shared.remote_relay.identity().unwrap();
+    let mut engine = Engine::new(Arc::clone(&identity));
+    let mut relay = FakeRelay::new(&identity.public_key);
+    let key = LocalSigner::generate();
+    let mut phone = paired_phone(&f, &host, (&mut engine, &mut relay), &key);
+    let device = keys::device_id(&key.public_key_bytes()).unwrap();
+    phone.messages(&mut relay);
+    let c = ctx(&f, &host, 0);
+    engine.exhaust_control_budget_for_test();
+    f.control(Control::Revoke { id: device.clone() }).unwrap();
+    engine.tick(&c);
+    relay.pump(&mut engine, &c);
+    assert!(
+        relay.devices.devices.iter().any(|d| d.id == device),
+        "a refused device list frame is not lost"
+    );
+    let _ = f.control(Control::Pair).unwrap();
+    engine.tick(&c);
+    relay.pump(&mut engine, &c);
+    assert!(!relay.slot.is_open(), "pairing waits for control budget");
+    engine.release_control_budget_for_test();
+    let later = ctx(&f, &host, 10);
+    engine.tick(&later);
+    relay.pump(&mut engine, &later);
+    assert!(relay.slot.is_open(), "the queued pairing slot is retried");
+    assert!(
+        relay.devices.devices.iter().all(|d| d.id != device),
+        "the queued device list is retried"
+    );
+    // The versioned close frame is also retried after budget exhaustion.
+    engine.exhaust_control_budget_for_test();
+    f.control(Control::Cancel).unwrap();
+    engine.tick(&later);
+    relay.pump(&mut engine, &later);
+    assert!(relay.slot.is_open());
+    engine.release_control_budget_for_test();
+    engine.tick(&later);
+    relay.pump(&mut engine, &later);
+    assert!(!relay.slot.is_open(), "the queued close is retried");
+}
+
+#[test]
+fn an_old_relay_gets_a_legacy_empty_pairing_close() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let identity = f.shared.remote_relay.identity().unwrap();
+    let mut engine = Engine::new(Arc::clone(&identity));
+    let mut relay = FakeRelay::new(&identity.public_key);
+    relay.versioned_pairing = false;
+    let key = LocalSigner::generate();
+    let mut phone = paired_phone(&f, &host, (&mut engine, &mut relay), &key);
+    phone.messages(&mut relay);
+    let closed = relay.last_pairing.clone().expect("a pairing frame");
+    assert!(!closed.is_open());
+    assert_eq!(closed.version, None, "old relay close is plain {{}}");
+    let _ = f.control(Control::Pair).unwrap();
+    let c = ctx(&f, &host, 0);
+    engine.tick(&c);
+    relay.pump(&mut engine, &c);
+    assert!(relay.slot.is_open());
+    f.control(Control::Cancel).unwrap();
+    engine.tick(&c);
+    relay.pump(&mut engine, &c);
+    let closed = relay.last_pairing.clone().expect("a close frame");
+    assert!(!closed.is_open());
+    assert_eq!(closed.version, None);
+    assert!(!relay.slot.is_open());
+}
+
+#[test]
+fn remote_input_state_check_uses_the_root_agent_not_a_subagent() {
+    let f = fixture();
+    let runtime = f.shared.runtime("s1").unwrap();
+    let root = relock(&f.shared.state).agents[0].clone();
+    assert_eq!(root.state, AgentState::WaitingInput);
+    let mut child = root.clone();
+    child.invocation_id = "a1:sub:1".into();
+    child.parent_invocation_id = Some(root.invocation_id.clone());
+    child.state = AgentState::Running;
+    child.updated = root.updated.saturating_add(10);
+    relock(&f.shared.state).agents.push(child.clone());
+    assert!(
+        f.shared
+            .forward_remote_input(&runtime, b"a", Some(("s1", AgentState::WaitingInput)),)
+            .unwrap()
+    );
+    assert_eq!(f.wait_typed(1), b"a");
+
+    {
+        let mut state = relock(&f.shared.state);
+        let running = state
+            .agents
+            .iter_mut()
+            .find(|a| a.invocation_id == root.invocation_id)
+            .unwrap();
+        running.state = AgentState::Running;
+        running.updated = root.updated.saturating_add(20);
+        let child = state
+            .agents
+            .iter_mut()
+            .find(|a| a.invocation_id == child.invocation_id)
+            .unwrap();
+        child.state = AgentState::WaitingInput;
+        child.updated = root.updated.saturating_add(30);
+    }
+    assert!(
+        !f.shared
+            .forward_remote_input(&runtime, b"b", Some(("s1", AgentState::WaitingInput)),)
+            .unwrap()
+    );
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(f.typed(), b"a");
 }

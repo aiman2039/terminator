@@ -196,3 +196,44 @@ struct HostClientOptimisticRemoveTests {
         #expect(host.notices.map(\.id) == ["n4", "n2", "n1", "n3"])
     }
 }
+
+
+@MainActor
+struct HostClientPermissionTests {
+    @Test func answerRejectsAChangedPromptBeforeSigning() async throws {
+        let host = try makeTestHost()
+        let old = Notice(
+            id: "n1", agent: "claude", project: "web", state: "waiting_permission",
+            createdMs: 10, text: nil,
+            permission: PermissionPrompt(tool: "Bash", summary: "ls", eventSeq: 1)
+        )
+        let newer = Notice(
+            id: "n1", agent: "claude", project: "web", state: "waiting_permission",
+            createdMs: 10, text: nil,
+            permission: PermissionPrompt(tool: "Bash", summary: "rm -rf build", eventSeq: 2)
+        )
+        host.setNoticesForTesting([newer], capabilities: [Capability.permissionReply])
+        do {
+            try await host.answer(old, .allowOnce)
+            Issue.record("expected a stale refusal")
+        } catch let error as RPCError {
+            #expect(error == .refused("stale"))
+        }
+    }
+
+    @Test func answerRejectsATruncatedPrompt() async throws {
+        let host = try makeTestHost()
+        let truncated = Notice(
+            id: "n1", agent: "claude", project: "web", state: "waiting_permission",
+            createdMs: 10, text: nil,
+            permission: PermissionPrompt(tool: "Bash", summary: "rm -rf …", eventSeq: 1, truncated: true)
+        )
+        host.setNoticesForTesting([truncated], capabilities: [Capability.permissionReply])
+        do {
+            try await host.answer(truncated, .allowOnce)
+            Issue.record("expected a truncated refusal")
+        } catch let error as RPCError {
+            #expect(error == .refused("truncated"))
+        }
+    }
+}

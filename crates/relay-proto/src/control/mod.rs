@@ -18,13 +18,31 @@ pub use payloads::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ControlFrame {
-    Challenge { nonce: String },
+    Challenge {
+        nonce: String,
+    },
     Hello(Hello),
-    Ok { peer_online: bool },
-    Error { code: ErrorCode },
-    Devices { list: String, sig: String },
-    Pairing { slot: String, sig: String },
-    Push { req: String, sig: String },
+    Ok {
+        peer_online: bool,
+        /// The relay accepts the versioned pairing close frame.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pairing_version: bool,
+    },
+    Error {
+        code: ErrorCode,
+    },
+    Devices {
+        list: String,
+        sig: String,
+    },
+    Pairing {
+        slot: String,
+        sig: String,
+    },
+    Push {
+        req: String,
+        sig: String,
+    },
 }
 
 /// Client hello, tagged by `role`.

@@ -35,6 +35,9 @@ export const MAX_DEVICES = 64;
 export const HELLO_DEADLINE_MS = 30_000;
 /** Most unauthenticated sockets one room accepts at the same time. */
 export const MAX_UNAUTH_SOCKETS = 32;
+/** Pairing sockets stay open this long after a close frame so an older
+ * daemon's encrypted `paired` frame can arrive first. */
+export const PAIRING_CLOSE_GRACE_MS = 1500;
 
 /** The `peer` value that stands for the daemon in frames sent to devices. */
 export const DAEMON_PEER = new Uint8Array(PEER_LEN);

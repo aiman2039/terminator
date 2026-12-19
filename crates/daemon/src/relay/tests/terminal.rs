@@ -677,6 +677,57 @@ fn unpause_resync_is_bounded_and_rate_limited() {
 }
 
 #[test]
+fn resume_resync_budget_failure_leaves_the_stream_parked() {
+    let mut r = rig(Scope::View, true);
+    let opened = r.open(Mode::View);
+    let first = response(&opened).opened.clone().unwrap().stream;
+    // Spend the device's 20 resyncs in the current minute on another stream.
+    let mut offset = 1_000;
+    for _ in 0..20 {
+        let paused = r.ask_at(PhoneOp::TermPause { stream: first }, offset);
+        assert!(response(&paused).ok, "{:?}", error(&paused));
+        let unpaused = r.ask_at(PhoneOp::TermUnpause { stream: first }, offset);
+        assert!(response(&unpaused).ok, "{:?}", error(&unpaused));
+        offset += 1_000;
+    }
+    let opened = r.open(Mode::View);
+    let second = response(&opened).opened.clone().unwrap();
+    let sent: u64 = outputs(&opened).iter().map(|o| o.bytes.len() as u64).sum();
+    assert!(
+        response(&r.ask(PhoneOp::TermAck {
+            stream: second.stream,
+            off: sent,
+        }))
+        .ok
+    );
+    r.reconnect();
+    let limited = r.ask(PhoneOp::Resume {
+        stream: second.stream,
+        resume: second.resume.clone(),
+        last_off: 0,
+    });
+    assert_eq!(error(&limited), Some(term_code::LIMIT));
+    assert!(relock(&r.f.shared.remote_relay.hub).has_stream(second.stream));
+    assert!(
+        r.f.shared.remote_relay.status().attached.is_empty(),
+        "the failed resume left the stream parked"
+    );
+    // After the resync window slides the same stream resumes.
+    let later = r.ask_at(
+        PhoneOp::Resume {
+            stream: second.stream,
+            resume: second.resume.clone(),
+            last_off: 0,
+        },
+        80_000,
+    );
+    assert!(response(&later).ok, "{:?}", error(&later));
+    assert!(outputs(&later).iter().any(|o| o.flags & flags::RESYNC != 0));
+    r.tick(80_000);
+    assert_eq!(r.f.shared.remote_relay.status().attached.len(), 1);
+}
+
+#[test]
 fn resume_of_an_already_active_unparked_stream_is_refused() {
     let mut r = rig(Scope::View, true);
     let opened = r.open(Mode::View);

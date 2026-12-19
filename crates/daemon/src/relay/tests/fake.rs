@@ -26,8 +26,11 @@ pub(super) struct FakeRelay {
     nonce: [u8; 32],
     pub devices: DeviceList,
     pub slot: PairingSlot,
+    pub last_pairing: Option<PairingSlot>,
     pub pushes: Vec<PushRequest>,
     pub conns: Vec<Conn>,
+    /// Simulate a new relay; false is an older relay without pairing versions.
+    pub versioned_pairing: bool,
     to_daemon: Vec<Out>,
 }
 
@@ -39,8 +42,10 @@ impl FakeRelay {
             nonce: keys::random_bytes(),
             devices: DeviceList::default(),
             slot: PairingSlot::closed(),
+            last_pairing: None,
             pushes: Vec::new(),
             conns: Vec::new(),
+            versioned_pairing: true,
             to_daemon: Vec::new(),
         }
     }
@@ -85,7 +90,10 @@ impl FakeRelay {
         if let ControlFrame::Hello(hello) = &frame {
             let key = control::verify_hello(hello, &self.room, &self.nonce).unwrap();
             assert_eq!(key, self.daemon_pub);
-            let ok = ControlFrame::Ok { peer_online: false };
+            let ok = ControlFrame::Ok {
+                peer_online: false,
+                pairing_version: self.versioned_pairing,
+            };
             self.to_daemon.push(Out::Text(ok.to_json().unwrap()));
             return;
         }
@@ -106,7 +114,19 @@ impl FakeRelay {
                     self.devices = list;
                 }
             }
-            Verified::Pairing(slot) => self.slot = slot,
+            Verified::Pairing(slot) => {
+                self.last_pairing = Some(slot.clone());
+                self.slot = slot.clone();
+                if !slot.is_open() {
+                    // A closed slot closes pairing sockets at once, so the
+                    // order of `paired` and the close frame matters.
+                    for conn in &mut self.conns {
+                        if conn.device.is_none() {
+                            conn.open = false;
+                        }
+                    }
+                }
+            }
             Verified::Push(push) => self.pushes.push(push),
         }
     }

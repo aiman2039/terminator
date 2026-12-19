@@ -11,7 +11,7 @@ use terminator_core::remote_relay::Connection;
 use terminator_relay_proto::app::{
     DaemonEvent, DaemonMessage, NoticeItem, PhoneOp, PhoneRequest, Response, error_code,
 };
-use terminator_relay_proto::control::{ControlFrame, devices_frame, signed_hello};
+use terminator_relay_proto::control::{ControlFrame, PairingSlot, devices_frame, signed_hello};
 use terminator_relay_proto::frame::{DataFrame, FrameKind};
 use terminator_relay_proto::keys::b64;
 use terminator_relay_proto::pairing::PairingSecret;
@@ -82,6 +82,14 @@ struct PairingRun {
     tries: u8,
 }
 
+/// A deferred notice operation waiting for its final writer response.
+struct DeferredNotice {
+    lease: Option<super::limits::NoticeLease>,
+    kind: super::limits::NoticeOp,
+    notice: String,
+    device: String,
+}
+
 pub(super) struct Engine {
     identity: Arc<Identity>,
     peers: HashMap<[u8; 16], Peer>,
@@ -89,11 +97,19 @@ pub(super) struct Engine {
     /// The relay accepted our hello on this socket.
     ready: bool,
     sent_version: Option<u64>,
+    /// The device list version was bumped for this connection.
+    bumped_version: bool,
+    /// The relay accepts the versioned pairing close frame.
+    relay_pairing_versioned: bool,
+    /// The pairing slot or close frame waiting for control budget.
+    pending_pairing: Option<PairingSlot>,
     notices: Option<Vec<NoticeItem>>,
     notices_at: u64,
     pushed_notices: VecDeque<String>,
     /// Pushes waiting for control-frame budget, one latest notice per device.
     pending_pushes: VecDeque<(String, NoticeItem)>,
+    /// Deferred notice operations waiting for their final response.
+    deferred_notices: HashMap<([u8; 16], u64), DeferredNotice>,
     /// Times of control frames sent while ready (for the relay budget).
     control_times: VecDeque<Instant>,
     outbox: Vec<Out>,
@@ -108,10 +124,14 @@ impl Engine {
             pairing: None,
             ready: false,
             sent_version: None,
+            bumped_version: false,
+            relay_pairing_versioned: false,
+            pending_pairing: None,
             notices: None,
             notices_at: 0,
             pushed_notices: VecDeque::new(),
             pending_pushes: VecDeque::new(),
+            deferred_notices: HashMap::new(),
             control_times: VecDeque::new(),
             outbox: Vec::new(),
             busy: false,
@@ -149,6 +169,16 @@ impl Engine {
         self.control_times.len() < PUSH_CONTROL_LIMIT
     }
 
+    fn can_send_control(&mut self, critical: bool) -> bool {
+        self.prune_controls(Instant::now());
+        let limit = if critical {
+            TOTAL_CONTROL_LIMIT
+        } else {
+            PUSH_CONTROL_LIMIT
+        };
+        !self.ready || self.control_times.len() < limit
+    }
+
     /// Sends one daemon control frame. Critical frames (device list, pairing
     /// slot, close) use the reserved headroom and are not dropped for push
     /// traffic. Returns false when the visible budget refused the frame.
@@ -177,6 +207,20 @@ impl Engine {
         false
     }
 
+    #[cfg(test)]
+    pub(crate) fn exhaust_control_budget_for_test(&mut self) {
+        let now = Instant::now();
+        self.control_times.clear();
+        for _ in 0..TOTAL_CONTROL_LIMIT {
+            self.control_times.push_back(now);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn release_control_budget_for_test(&mut self) {
+        self.control_times.clear();
+    }
+
     fn send_data(&mut self, peer: [u8; 16], body: Vec<u8>) {
         if let Ok(bytes) = DataFrame::data(peer, body).encode() {
             self.outbox.push(Out::Binary(bytes));
@@ -201,8 +245,22 @@ impl Engine {
         self.busy = false;
         self.ready = false;
         self.sent_version = None;
+        self.bumped_version = false;
+        self.relay_pairing_versioned = false;
+        self.pending_pairing = None;
         self.outbox.clear();
         self.pending_pushes.clear();
+        for (_, pending) in std::mem::take(&mut self.deferred_notices) {
+            if let Some(lease) = pending.lease {
+                relock(&service.notice_limits).finish(lease, 0);
+            }
+            relock(&service.audit).record(super::audit::entry(
+                &pending.device,
+                pending.kind.name(),
+                &pending.notice,
+                "connection closed",
+            ));
+        }
         self.control_times.clear();
         if let Some(run) = &mut self.pairing {
             run.peer = None;
@@ -222,8 +280,11 @@ impl Engine {
                 let hello = signed_hello(&self.identity.signer, self.room(), &nonce, true);
                 self.send_control(hello, true);
             }
-            ControlFrame::Ok { .. } => {
+            ControlFrame::Ok {
+                pairing_version, ..
+            } => {
                 self.ready = true;
+                self.relay_pairing_versioned = pairing_version;
                 ctx.service.set_connection(Connection::Connected, None);
                 self.sync_devices(ctx);
                 self.send_slot(ctx);
@@ -265,7 +326,7 @@ impl Engine {
         let pairing_peer = self.pairing.as_ref().and_then(|run| run.peer);
         if pairing_peer == Some(peer) {
             self.fail_pairing(ctx.service, "The iPhone went offline");
-            self.close_slot(ctx.service);
+            self.close_slot(ctx);
         }
     }
 
@@ -434,26 +495,47 @@ impl Engine {
                         &caller,
                     )
                 };
-                let bytes = DaemonMessage::Response(response.clone())
-                    .encode()
-                    .map_or(0, |b| b.len());
-                if let (Some(kind), Some(lease)) = (notice_op, lease) {
-                    relock(&ctx.service.notice_limits).finish(lease, bytes);
-                    let notice = notice_id(&op);
-                    let detail = format!(
-                        "{bytes} bytes{}",
-                        if response.ok {
-                            String::new()
-                        } else {
-                            format!(" {}", response.error.as_deref().unwrap_or("error"))
-                        }
-                    );
-                    relock(&ctx.service.audit).record(super::audit::entry(
-                        device,
-                        kind.name(),
-                        notice,
-                        &detail,
-                    ));
+                if response.deferred == Some(true) {
+                    if let (Some(kind), Some(lease)) = (notice_op, lease) {
+                        let notice = notice_id(&op).to_owned();
+                        relock(&ctx.service.audit).record(super::audit::entry(
+                            device,
+                            kind.name(),
+                            &notice,
+                            "queued",
+                        ));
+                        self.deferred_notices.insert(
+                            (msg.peer, id),
+                            DeferredNotice {
+                                lease: Some(lease),
+                                kind,
+                                notice,
+                                device: device.clone(),
+                            },
+                        );
+                    }
+                } else {
+                    let bytes = DaemonMessage::Response(response.clone())
+                        .encode()
+                        .map_or(0, |b| b.len());
+                    if let (Some(kind), Some(lease)) = (notice_op, lease) {
+                        relock(&ctx.service.notice_limits).finish(lease, bytes);
+                        let notice = notice_id(&op);
+                        let detail = format!(
+                            "{bytes} bytes{}",
+                            if response.ok {
+                                String::new()
+                            } else {
+                                format!(" {}", response.error.as_deref().unwrap_or("error"))
+                            }
+                        );
+                        relock(&ctx.service.audit).record(super::audit::entry(
+                            device,
+                            kind.name(),
+                            notice,
+                            &detail,
+                        ));
+                    }
                 }
                 response
             }
@@ -469,22 +551,24 @@ impl Engine {
         if !self.ready {
             return;
         }
-        if self.sent_version.is_none()
-            && let Err(error) = relock(&ctx.service.store).bump_version()
-        {
-            ctx.service.set_connection(
-                Connection::Connected,
-                Some(format!("Cannot save device list version: {error:#}")),
-            );
-            return;
+        if !self.bumped_version {
+            if let Err(error) = relock(&ctx.service.store).bump_version() {
+                ctx.service.set_connection(
+                    Connection::Connected,
+                    Some(format!("Cannot save device list version: {error:#}")),
+                );
+                return;
+            }
+            self.bumped_version = true;
         }
         let list = relock(&ctx.service.store).list();
         if self.sent_version == Some(list.version) {
             return;
         }
         let frame = devices_frame(&self.identity.signer, self.room(), &list);
-        self.send_control(frame, true);
-        self.sent_version = Some(list.version);
+        if self.send_control(frame, true) {
+            self.sent_version = Some(list.version);
+        }
         self.peers.retain(|_, peer| match peer {
             Peer::Session(_, id) => list.devices.iter().any(|d| d.id == *id),
             _ => true,
@@ -515,9 +599,10 @@ impl Engine {
             .is_some_and(|run| ctx.now_ms >= run.expires_ms)
         {
             self.fail_pairing(ctx.service, "Pairing timed out");
-            self.close_slot(ctx.service);
+            self.close_slot(ctx);
         }
         self.sync_devices(ctx);
+        self.flush_pairing(ctx);
         if self.ready && ctx.now_ms >= self.notices_at.saturating_add(NOTICES_EVERY_MS) {
             self.notices_at = ctx.now_ms;
             self.check_notices(ctx);
@@ -535,6 +620,40 @@ impl Engine {
         }
         self.tick_terminal(ctx);
         self.tick_review(ctx);
+    }
+
+    /// Finishes a deferred notice operation when its final response leaves.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "deferred completion carries peer, response, bytes and service"
+    )]
+    pub(super) fn finish_deferred_notice(
+        &mut self,
+        service: &Service,
+        peer: [u8; 16],
+        response: &Response,
+        bytes: usize,
+    ) {
+        let Some(pending) = self.deferred_notices.remove(&(peer, response.id)) else {
+            return;
+        };
+        if let Some(lease) = pending.lease {
+            relock(&service.notice_limits).finish(lease, bytes);
+        }
+        let detail = format!(
+            "{bytes} bytes{}",
+            if response.ok {
+                String::new()
+            } else {
+                format!(" {}", response.error.as_deref().unwrap_or("error"))
+            }
+        );
+        relock(&service.audit).record(super::audit::entry(
+            &pending.device,
+            pending.kind.name(),
+            &pending.notice,
+            &detail,
+        ));
     }
 
     /// A managed policy change ends active streams and replaces cached

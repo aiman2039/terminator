@@ -19,7 +19,7 @@ fn prompt(
         key: "k".into(),
         tool: "Bash".into(),
         summary: "cmd".into(),
-        truncated: false,
+        truncated: Some(false),
     };
     let mut gate = relock(&shared.remote_relay.gate);
     gate.on_hook(&HookMark {

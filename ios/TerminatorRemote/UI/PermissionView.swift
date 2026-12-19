@@ -7,19 +7,25 @@ struct PermissionView: View {
     @EnvironmentObject private var client: HostClient
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let notice: Notice
+    /// A local-only copy fixed when this screen opens. A newer list must
+    /// close the screen, never replace the prompt the user saw.
+    @State private var captured: Notice
     @State private var sending = false
     @State private var outcome: PermissionOutcome?
 
+    init(notice: Notice) {
+        _captured = State(initialValue: notice)
+    }
+
     /// The live copy: a newer list can close the request while it shows.
     private var current: Notice? {
-        client.notices.first { $0.id == notice.id }
+        client.notices.first { $0.id == captured.id }
     }
 
     private var closed: Bool {
         if outcome == .closed { return true }
         guard outcome == nil else { return false }
-        return current.map { !client.canAnswer($0) || $0.permission != notice.permission } ?? true
+        return current.map { !client.canAnswer($0) || $0.permission != captured.permission } ?? true
     }
 
     private var isDone: Bool {
@@ -28,15 +34,15 @@ struct PermissionView: View {
     }
 
     private var summary: String {
-        notice.permission?.summary ?? ""
+        captured.permission?.summary ?? ""
     }
 
     private var summaryText: String {
-        summary.isEmpty ? AgentName.title(notice) : summary
+        summary.isEmpty ? AgentName.title(captured) : summary
     }
 
     private var truncated: Bool {
-        notice.permission?.truncated ?? false
+        captured.permission?.truncated ?? false
     }
 
     var body: some View {
@@ -58,7 +64,7 @@ struct PermissionView: View {
 
                 Card {
                     VStack(alignment: .leading, spacing: 10) {
-                        Label(AgentName.title(notice), systemImage: "hand.raised.fill")
+                        Label(AgentName.title(captured), systemImage: "hand.raised.fill")
                             .font(.headline)
                             .foregroundStyle(Theme.textPrimary)
                         if !summary.isEmpty {
@@ -92,11 +98,11 @@ struct PermissionView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         DetailRow(label: "Tool", value: toolName)
                         Divider().overlay(Theme.separator)
-                        DetailRow(label: "Project", value: notice.project.isEmpty ? "—" : notice.project)
+                        DetailRow(label: "Project", value: captured.project.isEmpty ? "—" : captured.project)
                         Divider().overlay(Theme.separator)
                         DetailRow(label: "Computer", value: client.name)
                         Divider().overlay(Theme.separator)
-                        DetailRow(label: "Agent", value: AgentName.display(notice.agent))
+                        DetailRow(label: "Agent", value: AgentName.display(captured.agent))
                     }
                 }
 
@@ -131,7 +137,7 @@ struct PermissionView: View {
     }
 
     private var toolName: String {
-        let tool = notice.permission?.tool ?? ""
+        let tool = captured.permission?.tool ?? ""
         return tool.isEmpty ? "—" : tool
     }
 
@@ -184,6 +190,12 @@ struct PermissionView: View {
 
     private func send(_ choice: PermissionChoice) {
         guard !sending else { return }
+        let target = captured
+        guard current.map({ client.canAnswer($0) && $0.permission == target.permission }) ?? false else {
+            outcome = .closed
+            Announce.say(PermissionOutcome.closedText)
+            return
+        }
         if choice == .allowOnce && truncated {
             outcome = .failed(RemoteErrorText.text("truncated"))
             return
@@ -191,7 +203,7 @@ struct PermissionView: View {
         sending = true
         Task {
             do {
-                try await client.answer(current ?? notice, choice)
+                try await client.answer(target, choice)
                 outcome = .done(choice.doneText)
                 Announce.say(choice.doneText)
                 try? await Task.sleep(for: .seconds(1.2))
