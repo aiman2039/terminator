@@ -220,31 +220,33 @@ fn create_allowed(shared: &Shared, job: &CreateJob) -> Result<(), String> {
 /// Runs queued new terminals one at a time and keeps each answer.
 fn create_worker(shared: Weak<Shared>, rx: mpsc::Receiver<CreateJob>, created: Created) {
     while let Ok(job) = rx.recv() {
-        let result = match shared.upgrade() {
-            Some(shared) => {
-                let _authorization = relock(&shared.remote_relay.authorization);
-                match create_allowed(&shared, &job) {
-                    Ok(()) => {
-                        let request = Request::Create {
-                            project: job.project.clone(),
-                            cwd: None,
-                            file: None,
-                            line: None,
-                            column: None,
-                            editor: false,
-                        };
-                        match shared.handle(request) {
-                            Ok(terminator_core::Response::Created(session)) => Ok(session.id),
-                            Ok(_) => Err("unexpected answer".to_owned()),
-                            Err(error) => Err(error.to_string()),
-                        }
-                    }
-                    Err(error) => Err(error),
-                }
-            }
-            None => Err("The daemon is closing".to_owned()),
-        };
+        let result = shared.upgrade().map_or_else(
+            || Err("The daemon is closing".to_owned()),
+            |shared| create_one(&shared, &job),
+        );
         relock(&created).push((job.peer, job.request, job.device, result));
+    }
+}
+
+fn create_one(shared: &Arc<Shared>, job: &CreateJob) -> Result<String, String> {
+    let _authorization = relock(&shared.remote_relay.authorization);
+    let _file_lock = shared
+        .remote_relay
+        .lock_authorization()
+        .map_err(|error| error.to_string())?;
+    create_allowed(shared, job)?;
+    let request = Request::Create {
+        project: job.project.clone(),
+        cwd: None,
+        file: None,
+        line: None,
+        column: None,
+        editor: false,
+    };
+    match shared.handle(request) {
+        Ok(terminator_core::Response::Created(session)) => Ok(session.id),
+        Ok(_) => Err("unexpected answer".to_owned()),
+        Err(error) => Err(error.to_string()),
     }
 }
 

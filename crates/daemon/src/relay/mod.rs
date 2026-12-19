@@ -23,7 +23,9 @@ mod terminal;
 mod tests;
 
 use anyhow::{Context, Result, ensure};
+use fs2::FileExt;
 use std::collections::HashMap;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -72,6 +74,7 @@ pub(crate) struct View {
 /// Relay state shared by IPC and the worker.
 pub(crate) struct Service {
     data: PathBuf,
+    authorization_file: PathBuf,
     identity: Mutex<Option<Arc<Identity>>>,
     pub(crate) store: Mutex<Store>,
     pub(crate) view: Mutex<View>,
@@ -99,6 +102,7 @@ impl Service {
     pub(crate) fn new(data: &Path) -> Self {
         Self {
             data: data.to_path_buf(),
+            authorization_file: data.join("relay-authorization.lock"),
             identity: Mutex::new(None),
             store: Mutex::new(Store::load(data)),
             view: Mutex::new(View::default()),
@@ -115,6 +119,26 @@ impl Service {
     /// Reloads the shared device file when another generation changed it.
     pub(crate) fn refresh_store(&self) {
         relock(&self.store).reload_if_changed();
+    }
+
+    /// Takes the cross-generation authorization lock.
+    pub(crate) fn lock_authorization(&self) -> Result<AuthorizationLock> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&self.authorization_file)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(
+                &self.authorization_file,
+                std::fs::Permissions::from_mode(0o600),
+            )?;
+        }
+        file.lock_exclusive()?;
+        Ok(AuthorizationLock(file))
     }
 
     /// A fresh globally unique phone stream id.
@@ -173,6 +197,7 @@ impl Service {
             }
             Control::Revoke { id } => {
                 let _authorization = relock(&self.authorization);
+                let _file_lock = self.lock_authorization()?;
                 let removed = relock(&self.store).revoke(&id)?;
                 ensure!(removed, "No paired iPhone with this ID");
                 relock(&self.hub).invalidate(Some(&id));
@@ -180,12 +205,14 @@ impl Service {
             }
             Control::SetScope { id, scope } => {
                 let _authorization = relock(&self.authorization);
+                let _file_lock = self.lock_authorization()?;
                 relock(&self.store).set_scope(&id, scope)?;
                 relock(&self.hub).invalidate(Some(&id));
                 self.queue(Command::Note(audit::entry(&id, "scope", "", scope.wire())));
             }
             Control::StopRemote { device } => {
                 let _authorization = relock(&self.authorization);
+                let _file_lock = self.lock_authorization()?;
                 relock(&self.hub).invalidate(device.as_deref());
                 self.queue(Command::Stop { device });
             }
@@ -234,6 +261,14 @@ impl Service {
             attached,
             activity: relock(&self.audit).recent(),
         }
+    }
+}
+
+pub(crate) struct AuthorizationLock(File);
+
+impl Drop for AuthorizationLock {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.0);
     }
 }
 

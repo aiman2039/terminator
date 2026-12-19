@@ -12,6 +12,7 @@ use terminator_relay_proto::term::Mode;
 use super::control::{Job, Origin};
 use super::host;
 use super::stream::Body;
+use crate::relay::gate::Gate;
 use crate::server::{Runtime, Shared, relock};
 
 /// Writes waiting per session; more are dropped.
@@ -144,15 +145,22 @@ fn remove_writer(shared: &Weak<Shared>, session: &str, id: u64) {
 
 /// Writes one job; `false` ends the thread (session gone).
 fn write(shared: &Weak<Shared>, runtime: &Weak<Mutex<Runtime>>, job: Job) -> bool {
-    let (Some(shared), Some(runtime)) = (shared.upgrade(), runtime.upgrade()) else {
+    let Some(shared) = shared.upgrade() else {
         return false;
     };
     if job.permission.is_some() {
+        let Some(runtime) = runtime.upgrade() else {
+            finish_permission(&shared, &job, false);
+            return false;
+        };
         return write_permission(&shared, &runtime, job);
     }
+    let Some(runtime) = runtime.upgrade() else {
+        return false;
+    };
     let mut keep = true;
     for part in &job.parts {
-        if !may_write(&shared, &runtime, &job) {
+        if !may_write(&shared, &runtime, &job, None) {
             break;
         }
         if shared.forward_input(&runtime, part).is_err() {
@@ -166,8 +174,8 @@ fn write(shared: &Weak<Shared>, runtime: &Weak<Mutex<Runtime>>, job: Job) -> boo
     keep
 }
 
-/// Rechecks a permission reservation while holding the writer lock, then
-/// writes its key before the lock is released.
+/// Rechecks a permission reservation under the PTY writer lock and the
+/// gate/authorization commit locks, then writes its key before release.
 fn write_permission(shared: &Shared, runtime: &Arc<Mutex<Runtime>>, job: Job) -> bool {
     let Some(permission) = job.permission.as_ref() else {
         return false;
@@ -183,7 +191,17 @@ fn write_permission(shared: &Shared, runtime: &Arc<Mutex<Runtime>>, job: Job) ->
         Arc::clone(&rt.writer)
     };
     let mut writer = relock(&writer);
-    if !may_write(shared, runtime, &job) {
+    let gate = relock(&shared.remote_relay.gate);
+    let Ok(authorization) = shared.remote_relay.lock_authorization() else {
+        drop(gate);
+        drop(writer);
+        rollback_permission(shared, runtime, &job);
+        finish_permission(shared, &job, false);
+        return true;
+    };
+    if !may_write(shared, runtime, &job, Some(&gate)) {
+        drop(authorization);
+        drop(gate);
         drop(writer);
         rollback_permission(shared, runtime, &job);
         finish_permission(shared, &job, false);
@@ -200,6 +218,8 @@ fn write_permission(shared: &Shared, runtime: &Arc<Mutex<Runtime>>, job: Job) ->
             break;
         }
     }
+    drop(authorization);
+    drop(gate);
     drop(writer);
     release_reservation(shared, runtime);
     if ok {
@@ -238,12 +258,17 @@ fn finish_permission(shared: &Shared, job: &Job, ok: bool) {
 }
 
 /// The device, stream, notice, agent state and gate still allow this write.
-fn may_write(shared: &Shared, runtime: &Arc<Mutex<Runtime>>, job: &Job) -> bool {
+fn may_write(
+    shared: &Shared,
+    runtime: &Arc<Mutex<Runtime>>,
+    job: &Job,
+    gate: Option<&Gate>,
+) -> bool {
     runtime_open(runtime)
         && origin_allowed(shared, job)
         && device_allowed(shared, job)
         && notice_allowed(shared, job)
-        && permission_allowed(shared, runtime, job)
+        && permission_allowed(shared, runtime, job, gate)
         && expect_allowed(shared, job)
 }
 
@@ -316,18 +341,22 @@ fn notice_allowed(shared: &Shared, job: &Job) -> bool {
         .is_ok_and(|session| session == job.session)
 }
 
-fn permission_allowed(shared: &Shared, runtime: &Arc<Mutex<Runtime>>, job: &Job) -> bool {
+fn permission_allowed(
+    shared: &Shared,
+    runtime: &Arc<Mutex<Runtime>>,
+    job: &Job,
+    gate: Option<&Gate>,
+) -> bool {
     if !matches!(&job.origin, Origin::Permission) {
         return true;
     }
     let Some(permission) = &job.permission else {
         return false;
     };
-    let reserved = {
-        let gate = relock(&shared.remote_relay.gate);
-        gate.reserved((&job.session, &permission.invocation), permission.run_last)
+    let Some(gate) = gate else {
+        return false;
     };
-    if !reserved {
+    if !gate.reserved((&job.session, &permission.invocation), permission.run_last) {
         return false;
     }
     let same_input = relock(runtime).last_input == permission.tick;
@@ -381,4 +410,72 @@ fn rollback_permission(shared: &Shared, runtime: &Arc<Mutex<Runtime>>, job: &Job
         rt.last_input = permission.previous_input;
     }
     rt.inputs_in_flight = rt.inputs_in_flight.saturating_sub(1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::relay::gate::HookMark;
+    use terminator_core::remote_relay::PromptSignal;
+
+    #[test]
+    fn a_dropped_permission_job_finishes_the_gate_and_sends_stale() {
+        let (_dir, shared) = crate::relay::tests::shared_fixture();
+        let open = PromptSignal::Open {
+            key: "k".into(),
+            tool: "Bash".into(),
+            summary: "cmd".into(),
+        };
+        let (last, ticket) = {
+            let mut gate = relock(&shared.remote_relay.gate);
+            gate.on_hook(&HookMark {
+                session: "s1",
+                invocation: "inv",
+                state: AgentState::WaitingPermission,
+                signal: Some(&open),
+                fresh: true,
+            });
+            let prompt = gate.permission("n1", ("s1", "inv"), 0).unwrap();
+            let ticket = gate
+                .take("n1", ("s1", "inv"), (prompt.event_seq, 0))
+                .unwrap();
+            (ticket.last(), ticket)
+        };
+        let runtime = relock(&shared.sessions).remove("s1").unwrap();
+        let weak = Arc::downgrade(&runtime);
+        drop(runtime);
+        let job = Job {
+            parts: vec![b"1".to_vec()],
+            device: "phone".into(),
+            session: "s1".into(),
+            expect: Some(AgentState::WaitingPermission),
+            origin: Origin::Permission,
+            stop: (0, 0),
+            reserved: true,
+            permission: Some(super::super::control::PermissionJob {
+                notice: "n1".into(),
+                invocation: "inv".into(),
+                allow: true,
+                device_name: "phone".into(),
+                run_last: last,
+                tick: 1,
+                previous_input: 0,
+                ticket,
+                peer: [7; 16],
+                request: 9,
+                done: None,
+            }),
+        };
+        assert!(!write(&Arc::downgrade(&shared), &weak, job));
+        assert!(!relock(&shared.remote_relay.gate).reserved(("s1", "inv"), last));
+        let out = relock(&shared.remote_relay.hub).take_out();
+        assert!(out.iter().any(|(_, bytes)| matches!(
+            DaemonMessage::decode(bytes),
+            Ok(DaemonMessage::Response(Response {
+                id: 9,
+                ok: false,
+                ..
+            }))
+        )));
+    }
 }

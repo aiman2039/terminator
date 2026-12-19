@@ -94,6 +94,7 @@ impl Shared {
     /// still updates lifecycle but opens no prompt the phone may answer.
     pub(super) fn on_hook(&self, event: HookEvent, fresh: bool) -> Result<Outcome> {
         let _operation = relock(&self.terminal_operations);
+        let mut gate = relock(&self.remote_relay.gate);
         self.label_agent_run(&event);
         let should_os = relock(&self.state)
             .settings
@@ -116,7 +117,7 @@ impl Shared {
         drop(state);
         if applied {
             self.mark_turn(&turn.0, (&turn.1, &turn.2), turn.3);
-            relock(&self.remote_relay.gate).on_hook(&crate::relay::gate::HookMark {
+            gate.on_hook(&crate::relay::gate::HookMark {
                 session: &turn.0,
                 invocation: &turn.1,
                 state: turn.3,
@@ -124,6 +125,7 @@ impl Shared {
                 fresh,
             });
         }
+        drop(gate);
         if nid.is_some()
             && let Some(ping) = ping
             && relock(&self.ntfy_cooldown).allow(&key, now())

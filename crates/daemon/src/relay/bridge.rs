@@ -59,6 +59,7 @@ pub(crate) fn handle(shared: &Arc<Shared>, call: GatewayCall) -> anyhow::Result<
         }
         GatewayOp::Stop { device } => {
             let _authorization = relock(&service.authorization);
+            let _file_lock = service.lock_authorization()?;
             let mut hub = relock(&service.hub);
             hub.stop(&ctx.env, device.as_deref());
             ctx.record(&mut hub, &mut reply);

@@ -552,6 +552,24 @@ fn permission_reservation_is_rechecked_under_the_writer_lock() {
 }
 
 #[test]
+fn permission_key_write_waits_for_the_authorization_lock() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let mut claude = Agent::new(&f, "claude");
+    claude.ask_permission("k1");
+    let prompt = shown(&host).unwrap();
+    let guard = f.shared.remote_relay.lock_authorization().unwrap();
+    assert!(answer_from_peer(&host, true, prompt, [7; 16]).ok);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(
+        f.typed().is_empty(),
+        "the key waits for the authorization lock"
+    );
+    drop(guard);
+    assert_eq!(f.wait_typed(1), b"1");
+}
+
+#[test]
 fn keys_are_fixed_per_agent_and_never_enter() {
     for agent in ["claude", "codex"] {
         assert_eq!(key_for(agent, true), Some(&b"1"[..]));
