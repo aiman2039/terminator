@@ -162,10 +162,7 @@ struct RunInput<'a> {
 
 #[cfg(unix)]
 fn run(input: RunInput<'_>) -> Result<()> {
-    use std::os::unix::{
-        fs::{OpenOptionsExt, PermissionsExt},
-        net::UnixListener,
-    };
+    use std::os::unix::fs::OpenOptionsExt;
     let RunInput {
         ssh,
         control,
@@ -177,8 +174,8 @@ fn run(input: RunInput<'_>) -> Result<()> {
     let socket = control.with_file_name(format!("ap-{tag}.sock"));
     let log = control.with_file_name(format!("ap-{tag}.log"));
     let _files = Files(vec![socket.clone(), log.clone()]);
-    let listener = UnixListener::bind(&socket).context("Open the sign-in socket")?;
-    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
+    let listener = terminator_core::transport::bind_private_unix(&socket)
+        .context("Open the sign-in socket")?;
     listener.set_nonblocking(true)?;
     let stderr = std::fs::OpenOptions::new()
         .create_new(true)
@@ -210,7 +207,9 @@ fn run(input: RunInput<'_>) -> Result<()> {
             let _ = child.wait();
             bail!("SSH sign-in took longer than 5 minutes");
         }
-        if let Ok((stream, _)) = listener.accept() {
+        if let Ok((stream, _)) = listener.accept()
+            && terminator_core::transport::ensure_same_user_peer(&stream).is_ok()
+        {
             let sign_in = Arc::clone(sign_in);
             let _ = std::thread::Builder::new()
                 .name("ssh-askpass".into())

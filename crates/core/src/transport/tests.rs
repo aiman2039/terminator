@@ -105,7 +105,47 @@ fn accepted_unix_peer_is_the_same_user_and_other_uids_are_rejected() {
     let peer = terminator_sys::unix_peer_uid(stream.as_std()).unwrap();
     assert!(same_user(peer));
     assert!(!same_user(peer.wrapping_add(1)));
+    assert!(ensure_same_user_peer(stream.as_std()).is_ok());
     handle.join().unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn accept_skips_a_rejected_peer_and_accepts_the_next_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("skip.sock");
+    let listener = Listener::bind_ipc(&path).unwrap();
+    let Listener::Unix(unix_listener) = &listener else {
+        unreachable!("unix listener")
+    };
+    let first = {
+        let path = path.clone();
+        std::thread::spawn(move || {
+            let stream = Stream::connect_ipc(&path).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            drop(stream);
+        })
+    };
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let second = {
+        let path = path.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            Stream::connect_ipc(&path).unwrap()
+        })
+    };
+    let mut seen = 0u32;
+    let (accepted, _) = accept_unix_peer(unix_listener, |_uid| {
+        seen = seen.saturating_add(1);
+        seen == 2
+    })
+    .unwrap();
+    assert_eq!(seen, 2, "the first peer was dropped before accept returned");
+    assert!(ensure_same_user_peer(&accepted).is_ok());
+    drop(accepted);
+    first.join().unwrap();
+    let client = second.join().unwrap();
+    drop(client);
 }
 
 #[cfg(all(unix, feature = "async-client"))]

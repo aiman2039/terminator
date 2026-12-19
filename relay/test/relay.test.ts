@@ -2,7 +2,7 @@ import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare
 import { describe, expect, it } from "vitest";
 import { b64urlEncode } from "../src/b64";
 import { ctx, sha256 } from "../src/crypto";
-import { clientRateLimitKey } from "../src/protocol";
+import { clientRateLimitKey, storedRateLimitKey } from "../src/protocol";
 import {
   Client,
   connect,
@@ -419,6 +419,21 @@ describe("client ip rate-limit keys", () => {
     for (const bad of [null, "", "unknown", "999.1.1.1", "1.2.3", "2001:db8::1::2", "gggg::1"]) {
       expect(clientRateLimitKey(bad)).toBeNull();
     }
+    // Stored keys are validated, and legacy raw addresses still normalize.
+    expect(storedRateLimitKey("v4:192.0.2.1")).toBe("v4:192.0.2.1");
+    expect(storedRateLimitKey("v6:2001:db8:1:2::/64")).toBe("v6:2001:db8:1:2::/64");
+    expect(storedRateLimitKey("192.0.2.1")).toBe("v4:192.0.2.1");
+    expect(storedRateLimitKey("2001:db8:1:2::1")).toBe("v6:2001:db8:1:2::/64");
+    for (const bad of [
+      "unknown",
+      "v4:not-an-ip",
+      "v4:1.2.3.999",
+      "v6:not-a-prefix::/64",
+      "v6:2001:db8:1:2::1",
+      "v6:2001:db8:1:2::/65",
+    ]) {
+      expect(storedRateLimitKey(bad)).toBeNull();
+    }
   });
 });
 
@@ -433,6 +448,17 @@ describe("limits per IP", () => {
       headers: { Upgrade: "websocket", "CF-Connecting-IP": "unknown" },
     });
     expect(invalid.status).toBe(400);
+    // The Durable Object enforces the same check if called directly.
+    const stub = env.ROOM.get(env.ROOM.idFromName(key.id));
+    const url = `https://relay.test/v1/rooms/${key.id}/ws`;
+    const directMissing = await stub.fetch(new Request(url, {
+      headers: { Upgrade: "websocket" },
+    }));
+    expect(directMissing.status).toBe(400);
+    const directInvalid = await stub.fetch(new Request(url, {
+      headers: { Upgrade: "websocket", "CF-Connecting-IP": "v4:not-an-ip" },
+    }));
+    expect(directInvalid.status).toBe(400);
   });
 
   it("shares the 20 socket limit across one IPv6 /64", async () => {
@@ -578,6 +604,9 @@ describe("hardening", () => {
     await sync(d);
     d.send(await control(daemon, "pairing", { version: 3 }));
     await sync(d);
+    // Old unversioned daemons stay refused even after a versioned close.
+    d.send(await control(daemon, "pairing", slot));
+    expect(await d.json()).toEqual({ t: "error", code: "bad_frame" });
     // A fresh room without a version stays compatible with old unversioned daemons.
     const old = await newKey();
     const { c: d2 } = await hello("daemon", old.id, old);
@@ -626,6 +655,34 @@ describe("hardening", () => {
     expect(await pending[0].json()).toEqual({ t: "error", code: "bad_frame" });
     expect((await pending[0].closed).code).toBe(1008);
     for (const c of pending.slice(1)) c.close();
+  });
+
+  it("migrates legacy stored attachment ip keys instead of failing hello", async () => {
+    const cases: [string, string][] = [
+      ["unknown", "legacy:unknown"],
+      ["v4:not-an-ip", "legacy:unknown"],
+      ["2001:db8:1:2::1", "v6:2001:db8:1:2::/64"],
+    ];
+    for (const [stored, expected] of cases) {
+      const daemon = await newKey();
+      const { c, nonce } = await connect(daemon.id);
+      const stub = env.ROOM.get(env.ROOM.idFromName(daemon.id));
+      await runInDurableObject(stub, (_, s) => {
+        for (const ws of s.getWebSockets()) {
+          const att = ws.deserializeAttachment() as Record<string, unknown>;
+          ws.serializeAttachment({ ...att, ip: stored });
+        }
+      });
+      const sig = await sign(daemon, ctx("auth", daemon.id, nonce));
+      c.send(JSON.stringify({ t: "hello", role: "daemon", pub: daemon.pubB64, sig: b64urlEncode(sig) }));
+      expect(await c.json(), stored).toEqual({ t: "ok", peer_online: false });
+      const migrated = await runInDurableObject(stub, (_, s) => {
+        const att = s.getWebSockets()[0].deserializeAttachment() as Record<string, unknown>;
+        return att.ip;
+      });
+      expect(migrated, stored).toBe(expected);
+      c.close();
+    }
   });
 
   it("deletes per-device push seq state when a device is removed and refuses seq 0", async () => {

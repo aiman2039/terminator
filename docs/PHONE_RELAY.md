@@ -401,6 +401,16 @@ daemon with `TERMINATOR_RELAY_DEV_LOOPBACK=1` accepts the relay URL
 variable and accept only `wss://`. The phone reads the QR link itself because
 `PairingUrl::parse` accepts only `https`/`wss` relays.
 
+## Upgrade notes
+
+- **Pairing version rollback.** The relay stores the newest pairing `version` per
+  room as soon as it sees a versioned pairing frame. An older daemon that is rolled
+  back after that point sends unversioned pairing frames and receives `bad_frame`
+  in that room, so it cannot open or close pairing slots there. Existing paired
+  devices and the relay socket still work; upgrade the daemon again (or let the
+  room expire) before pairing in that room. Rooms that never saw a versioned
+  frame keep accepting unversioned pairing frames from older daemons.
+
 ## Placeholders until the end
 
 Relay URL default, Apple team id, bundle id (`com.example.terminator`), APNs key: all are

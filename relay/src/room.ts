@@ -304,6 +304,9 @@ export class Room extends DurableObject<Env> {
     if (f.t !== "hello") throw new FrameError("bad_frame", true);
     const nonce = b64urlDecode(att.nonce)!;
     const room = att.room;
+    // Migrate attachments from before per-IP keys: raw addresses normalize,
+    // and the old "unknown"/invalid fallback uses one shared legacy bucket.
+    att.ip = storedRateLimitKey(att.ip) ?? "legacy:unknown";
     let peer: Uint8Array;
     if (f.role === "daemon") {
       const pub = bytesField(f, "pub", 33);
@@ -313,9 +316,7 @@ export class Room extends DurableObject<Env> {
         throw new FrameError("bad_sig", true);
       }
       if ((await this.ctx.storage.get<string>(K_DAEMON)) === undefined) {
-        const ip = storedRateLimitKey(att.ip);
-        if (!ip) throw new FrameError("bad_frame", true);
-        const limiter = this.env.IP_LIMITER.get(this.env.IP_LIMITER.idFromName(ip));
+        const limiter = this.env.IP_LIMITER.get(this.env.IP_LIMITER.idFromName(att.ip));
         if (!(await limiter.hit("room", ROOMS_PER_IP_PER_DAY, DAY_MS))) {
           throw new FrameError("rate_limited", true);
         }

@@ -128,9 +128,19 @@ export function clientRateLimitKey(header: string | null): string | null {
   return `v6:${prefix}::/64`;
 }
 
-/** Rate-limit key for a stored attachment ip (canonical keys pass through). */
+/** Rate-limit key for a stored attachment ip; validates canonical keys too. */
 export function storedRateLimitKey(ip: string): string | null {
-  if (ip.startsWith("v4:") || ip.startsWith("v6:")) return ip;
+  if (ip.startsWith("v4:")) {
+    const key = clientRateLimitKey(ip.slice(3));
+    return key === ip ? key : null;
+  }
+  if (ip.startsWith("v6:")) {
+    if (!ip.endsWith("::/64")) return null;
+    const prefix = ip.slice(3, -5);
+    const key = clientRateLimitKey(`${prefix}::`);
+    return key === ip ? key : null;
+  }
+  // Older attachments stored a raw address or the old "unknown" fallback.
   return clientRateLimitKey(ip);
 }
 
