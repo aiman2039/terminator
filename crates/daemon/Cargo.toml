@@ -65,6 +65,7 @@ cc = "1"
 [dev-dependencies]
 alacritty_terminal = "0.26"
 zstd = "0.14.3"
+proptest.workspace = true
 
 [lints]
 workspace = true

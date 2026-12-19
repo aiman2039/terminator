@@ -36,5 +36,8 @@ zeroize = { version = "1", features = ["derive"] }
 unicode-general-category = "1"
 uniffi = { version = "0.30", optional = true }
 
+[dev-dependencies]
+proptest.workspace = true
+
 [lints]
 workspace = true
