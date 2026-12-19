@@ -200,15 +200,43 @@ struct ManagedPolicyTests {
         #expect(!ManagedPolicyStore.noticeTextAllowed(
             defaults: defaults,
             store: store,
-            now: now.addingTimeInterval(ManagedPolicyStore.managedSnapshotMaxAge + 1)
+            now: now.addingTimeInterval(ManagedPolicyStore.snapshotMaxAge + 1)
         ), "stale managed snapshot fails closed when extension cannot see MDM")
         #expect(store.publish(.unmanaged, now: now))
-        #expect(ManagedPolicyStore.noticeTextAllowed(
+        #expect(ManagedPolicyStore.noticeTextAllowed(defaults: defaults, store: store, now: now.addingTimeInterval(60)))
+        #expect(!ManagedPolicyStore.noticeTextAllowed(
             defaults: defaults,
             store: store,
-            now: now.addingTimeInterval(86_400)
-        ), "explicit unmanaged marker never expires")
+            now: now.addingTimeInterval(ManagedPolicyStore.snapshotMaxAge + 1)
+        ), "stale unmanaged snapshot fails closed without direct policy")
         #expect(store.readSnapshot()?.managed == false)
+    }
+
+    @Test func unmanagedToManagedTransitionFailsClosedInExtension() throws {
+        let store = ManagedPolicyStore(store: PolicyMemoryStore())
+        let unmanagedExtension = UserDefaults(suiteName: "ext-\(UUID().uuidString)")!
+        let now = Date(timeIntervalSince1970: 200_000)
+        #expect(store.publish(.unmanaged, now: now))
+        #expect(ManagedPolicyStore.noticeTextAllowed(defaults: unmanagedExtension, store: store, now: now.addingTimeInterval(60)))
+        let managedDisable = try ManagedPolicy.parse(dict(#"{"version": 1, "disable_notice_text": true}"#))
+        let managedAllow = try ManagedPolicy.parse(dict(#"{"version": 1, "disable_notice_text": false}"#))
+        let directDisable = UserDefaults(suiteName: "direct-\(UUID().uuidString)")!
+        directDisable.set(["version": 1, "disable_notice_text": true], forKey: ManagedPolicy.userDefaultsKey)
+        #expect(!ManagedPolicyStore.noticeTextAllowed(defaults: directDisable, store: store, now: now.addingTimeInterval(60)))
+        let directAllow = UserDefaults(suiteName: "direct-allow-\(UUID().uuidString)")!
+        directAllow.set(["version": 1, "disable_notice_text": false], forKey: ManagedPolicy.userDefaultsKey)
+        #expect(!ManagedPolicyStore.noticeTextAllowed(defaults: directAllow, store: store, now: now.addingTimeInterval(60)), "unmanaged snapshot disagrees with direct managed policy")
+        #expect(!ManagedPolicyStore.noticeTextAllowed(
+            defaults: unmanagedExtension,
+            store: store,
+            now: now.addingTimeInterval(ManagedPolicyStore.snapshotMaxAge + 1)
+        ), "old unmanaged marker after MDM change fails closed when no direct policy")
+        #expect(store.publish(managedDisable, now: now))
+        #expect(!ManagedPolicyStore.noticeTextAllowed(defaults: unmanagedExtension, store: store, now: now.addingTimeInterval(60)))
+        #expect(store.publish(managedAllow, now: now))
+        #expect(ManagedPolicyStore.noticeTextAllowed(defaults: unmanagedExtension, store: store, now: now.addingTimeInterval(60)))
+        #expect(ManagedPolicyStore.noticeTextAllowed(defaults: directAllow, store: store, now: now.addingTimeInterval(60)))
+        #expect(!ManagedPolicyStore.noticeTextAllowed(defaults: directDisable, store: store, now: now.addingTimeInterval(60)))
     }
 
     @Test func damagedSharedSnapshotFailsClosed() {

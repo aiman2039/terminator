@@ -376,10 +376,11 @@ private extension String {
 ///
 /// The snapshot carries a publish time. An extension that can read the
 /// current MDM policy directly enforces it at once and ignores snapshot age
-/// when both agree. When the extension cannot see the MDM policy, a managed
-/// snapshot is trusted only for `ManagedPolicyStore.managedSnapshotMaxAge`
-/// (5 minutes) so a policy change fails closed quickly; an explicit unmanaged
-/// marker does not expire, so unmanaged pushes keep notice text.
+/// when both agree. When the extension cannot see the MDM policy, EVERY
+/// snapshot (managed or explicit unmanaged) is trusted only for
+/// `ManagedPolicyStore.snapshotMaxAge` (5 minutes), so a policy change while
+/// the app is closed fails closed quickly. The app refreshes the snapshot
+/// while foreground so notice text in pushes stays available.
 struct ManagedPolicySnapshot: Equatable {
     var managed: Bool
     var disableNoticeText: Bool
@@ -460,10 +461,9 @@ struct ManagedPolicySnapshot: Equatable {
 
 struct ManagedPolicyStore {
     static let account = "policy.managed"
-    /// How long the extension trusts a managed snapshot when it cannot see
-    /// the current MDM policy itself. Older managed snapshots fail closed.
-    /// The explicit unmanaged marker never expires.
-    static let managedSnapshotMaxAge: TimeInterval = 5 * 60
+    /// How long the extension trusts any snapshot when it cannot see the
+    /// current MDM policy itself. Older snapshots fail closed.
+    static let snapshotMaxAge: TimeInterval = 5 * 60
     /// Accept small clock skew into the future.
     static let snapshotFutureSkew: TimeInterval = 60
 
@@ -513,19 +513,19 @@ struct ManagedPolicyStore {
         return try? ManagedPolicySnapshot.parse(data)
     }
 
-    /// True when the snapshot's publish time is within the managed freshness
-    /// window (small future clock skew accepted).
+    /// True when the snapshot's publish time is within the freshness window
+    /// (small future clock skew accepted).
     static func snapshotIsFresh(_ snapshot: ManagedPolicySnapshot, now: Date = Date()) -> Bool {
         let age = now.timeIntervalSince1970 - Double(snapshot.publishedAt)
-        return age >= -snapshotFutureSkew && age <= managedSnapshotMaxAge
+        return age >= -snapshotFutureSkew && age <= snapshotMaxAge
     }
 
     /// The extension check. The extension's own MDM policy (when visible)
     /// decides immediately and must agree with the shared snapshot. When the
-    /// extension cannot see MDM policy, an explicit unmanaged marker never
-    /// expires, while a managed snapshot is accepted only while fresh
-    /// (`managedSnapshotMaxAge`). Missing, damaged, mismatched, stale or
-    /// refused snapshots fail closed.
+    /// extension cannot see MDM policy, ANY snapshot (managed or explicit
+    /// unmanaged) is accepted only while fresh (`snapshotMaxAge`) and must
+    /// allow notice text. Missing, damaged, mismatched, stale or refused
+    /// snapshots fail closed.
     static func noticeTextAllowed(
         defaults: UserDefaults = .standard,
         store: ManagedPolicyStore,
@@ -540,9 +540,9 @@ struct ManagedPolicyStore {
             else { return false }
             return true
         }
-        guard let shared = store.readSnapshot() else { return false }
-        guard shared.managed else { return true }
-        guard shared.allowsNoticeText else { return false }
-        return snapshotIsFresh(shared, now: now)
+        guard let shared = store.readSnapshot(),
+              snapshotIsFresh(shared, now: now)
+        else { return false }
+        return !shared.managed || shared.allowsNoticeText
     }
 }

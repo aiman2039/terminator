@@ -16,7 +16,7 @@ struct TerminatorRemoteApp: App {
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
-                    client.syncPolicy()
+                    client.policyDefaultsChanged()
                 }
         }
         .onChange(of: scenePhase) { _, phase in

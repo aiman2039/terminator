@@ -45,7 +45,10 @@ final class HostsModel: ObservableObject {
     private var watchers: [AnyCancellable] = []
     private var pushToken: String?
     private var lastPolicy: ManagedPolicy?
+    private var lastPublishAt: Date?
     private var policyTask: Task<Void, Never>?
+    /// Refresh while foreground well before the extension freshness limit.
+    static let snapshotRefreshEvery: TimeInterval = ManagedPolicyStore.snapshotMaxAge / 2
 
     init(engine: RelayEngine = RelayCoreAdapter(), store: HostStore = HostStore()) {
         self.engine = engine
@@ -53,18 +56,32 @@ final class HostsModel: ObservableObject {
         let policy = ManagedPolicy.load()
         lastPolicy = policy
         policySyncFailed = !ManagedPolicyStore().publish(policy)
+        lastPublishAt = Date()
         for pairing in store.loadAll() { add(pairing) }
         selected = hosts.first?.id
     }
 
-    /// Publishes the current managed policy for the notification extension
-    /// and updates streams, notice text and expiry when the policy changed.
+    /// Publishes the snapshot only when policy changed or the extension
+    /// snapshot is near expiry, then updates streams and notice text when
+    /// policy changed. Unchanged periodic checks do no keychain write.
     func syncPolicy() {
         let policy = ManagedPolicy.load()
-        policySyncFailed = !ManagedPolicyStore().publish(policy)
-        guard policy != lastPolicy else { return }
-        lastPolicy = policy
-        hosts.forEach { $0.policyDidChange(policy: policy) }
+        let changed = policy != lastPolicy
+        if changed { lastPolicy = policy }
+        let due = lastPublishAt.map { Date().timeIntervalSince($0) >= Self.snapshotRefreshEvery } ?? true
+        if changed || due {
+            policySyncFailed = !ManagedPolicyStore().publish(policy)
+            lastPublishAt = Date()
+        }
+        if changed {
+            hosts.forEach { $0.policyDidChange(policy: policy) }
+        }
+    }
+
+    /// UserDefaults notifications call this: unrelated keys are ignored.
+    func policyDefaultsChanged() {
+        guard ManagedPolicy.load() != lastPolicy else { return }
+        syncPolicy()
     }
 
     /// Watches for policy changes while the app stays foreground: periodic
