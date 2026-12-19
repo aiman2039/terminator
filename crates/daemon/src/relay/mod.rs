@@ -15,6 +15,7 @@ pub(crate) mod gateway;
 mod ops;
 mod ops_local;
 mod ops_types;
+mod review;
 mod socket;
 mod store;
 mod stream;
@@ -57,6 +58,10 @@ pub(crate) enum Command {
     Stop {
         device: Option<String>,
     },
+    /// Cancels one device's review jobs in every live generation.
+    CancelReviewDevice {
+        device: String,
+    },
     /// An audit line from IPC; only the worker writes the log.
     Note(terminator_core::remote_relay::AuditEntry),
 }
@@ -97,6 +102,8 @@ pub(crate) struct Service {
     /// The generation that owns each phone stream (its catalog generation
     /// id, or `local` without a catalog).
     pub(crate) stream_owners: Mutex<HashMap<u32, String>>,
+    /// Blocking read-only review work (`remote-review-v1`).
+    pub(crate) review: review::worker::Worker,
     /// Notices raised by hooks, queued for an immediate push even when the
     /// desktop dismisses the notice before the next poll.
     push_notices: Mutex<VecDeque<terminator_relay_proto::app::NoticeItem>>,
@@ -120,6 +127,7 @@ impl Service {
             hub: Mutex::new(terminal::Hub::default()),
             next_stream: AtomicU32::new(u32::from_le_bytes(keys::random_bytes::<4>()) | 1),
             stream_owners: Mutex::new(HashMap::new()),
+            review: review::worker::Worker::new(),
             push_notices: Mutex::new(VecDeque::new()),
         }
     }
@@ -267,7 +275,9 @@ impl Service {
                 let removed = relock(&self.store).revoke(&id)?;
                 ensure!(removed, "No paired iPhone with this ID");
                 relock(&self.hub).invalidate(Some(&id));
+                self.review.cancel_device(&id);
                 self.queue(Command::Note(audit::entry(&id, "revoke", "", "")));
+                self.queue(Command::CancelReviewDevice { device: id });
             }
             Control::SetScope { id, scope } => {
                 let _device_lock = self.lock_device_authorization(&id)?;
@@ -275,7 +285,9 @@ impl Service {
                 let _file_lock = self.lock_authorization()?;
                 relock(&self.store).set_scope(&id, scope)?;
                 relock(&self.hub).invalidate(Some(&id));
+                self.review.cancel_device(&id);
                 self.queue(Command::Note(audit::entry(&id, "scope", "", scope.wire())));
+                self.queue(Command::CancelReviewDevice { device: id });
             }
             Control::StopRemote { device } => {
                 let _device_locks = self.lock_stop_devices(device.as_deref())?;

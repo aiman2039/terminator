@@ -8,6 +8,7 @@ struct ChatView: View {
     @ObservedObject var model: ChatModel
     @ObservedObject var host: HostClient
     let canSend: Bool
+    @EnvironmentObject private var links: LinkCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showThinking = false
     @State private var selectText = false
@@ -52,6 +53,9 @@ struct ChatView: View {
             }
         }
         .background(Theme.groupedBackground)
+        .environment(\.openURL, links.openURLAction(project: model.session.project, room: host.id))
+        .onAppear { takePendingDraft() }
+        .onChange(of: host.pendingComposerDraft) { _, _ in takePendingDraft() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 overflowMenu
@@ -95,8 +99,13 @@ struct ChatView: View {
                                 }
                             } else {
                                 ForEach(visibleTurns) { turn in
-                                    TurnView(turn: turn, selectText: selectText)
-                                        .id(turn.index)
+                                    TurnView(
+                                        turn: turn,
+                                        selectText: selectText,
+                                        project: model.session.project,
+                                        room: host.id
+                                    )
+                                    .id(turn.index)
                                 }
                             }
                             if let ended = model.store.ended {
@@ -259,6 +268,13 @@ struct ChatView: View {
         NoticeStateText.text(model.store.agentState ?? "unknown").lowercased()
     }
 
+    /// Ask agent pre-fills the draft; only Type or Type and press Enter sends it.
+    private func takePendingDraft() {
+        guard canSend, let pending = host.pendingComposerDraft else { return }
+        draft = pending
+        host.pendingComposerDraft = nil
+    }
+
     private var enterRuleText: String {
         if model.store.canSubmit {
             return "Enter is on now. Type and press Enter sends the message with Enter."
@@ -321,6 +337,8 @@ private struct ChatBottomKey: PreferenceKey {
 private struct TurnView: View {
     let turn: ChatTurn
     let selectText: Bool
+    let project: String?
+    let room: String?
 
     var body: some View {
         switch turn.role {
@@ -358,7 +376,7 @@ private struct TurnView: View {
     private func bubble(_ text: String, color: Color) -> some View {
         copyWhole(
             selectable(
-                Text(Self.markdown(text))
+                Text(LinkText.attributed(text, project: project, room: room))
                     .font(.body)
                     .foregroundStyle(Theme.textPrimary)
                     .padding(10)
@@ -414,10 +432,6 @@ private struct TurnView: View {
         }
     }
 
-    static func markdown(_ text: String) -> AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
-    }
 }
 
 /// Compact tool card: summary row is always visible; details expand on tap.

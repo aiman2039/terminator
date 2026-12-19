@@ -52,6 +52,7 @@ pub(crate) struct Env<'a> {
     pub enabled: bool,
     pub room: &'a str,
     pub now_ms: u64,
+    pub deadline_ms: u64,
 }
 
 /// The phone that sent a request.
@@ -392,6 +393,21 @@ impl Hub {
     fn audit(&self, env: &Env<'_>, device: &str, (event, session, detail): (&str, &str, &str)) {
         relock(&env.service.audit).record(audit::entry(device, event, session, detail));
     }
+}
+
+/// Runs one review operation off the hub mutex with the current access
+/// policy. Only policy denials are audited as refused.
+pub(crate) fn review_handle(
+    env: &Env<'_>,
+    caller: Caller<'_>,
+    (id, op): (u64, PhoneOp),
+) -> Response {
+    if let Err(code) = allowed(env, caller.device, Scope::View) {
+        relock(&env.service.audit).record(audit::entry(caller.device, "refused", "", code));
+        return Response::error(id, code);
+    }
+    super::review::handle(env.shared, id, &op, env.deadline_ms)
+        .unwrap_or_else(|| Response::error(id, error_code::UNSUPPORTED))
 }
 
 /// The computer switch and the device scope allow `need`.

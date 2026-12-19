@@ -131,11 +131,11 @@ the connect loop reconnects. Only a real timeout ends the session as
 `RPCError.timeout`; relay and channel errors (`revoked`, `replaced`, `relay`)
 stay as they are.
 
-Notice item: `{"id":…,"agent":…,"project":…,"state":"waiting_permission","created_ms":N,
+Notice item: `{"id":…,"agent":…,"project":…,"project_id":…?,"state":"waiting_permission","created_ms":N,
 "text":…?,"permission":{"tool":"Bash","summary":"cargo test","event_seq":N}?}`.
 `permission` is present only when the phone may answer now; `tool` and `summary` come
 only from the agent's hook input (tool name and a short line of the tool input), never
-from terminal text.
+from terminal text. `session` and `project_id` are present only with terminal access on.
 
 ### Allow and deny (`permission-reply-v1`)
 
@@ -237,6 +237,89 @@ per stream, 256 KiB of paste per minute, 5 new terminals per minute (10 per daem
 most 2 pending new terminals (4 per daemon) in an 8-entry queue; 8 streams per daemon.
 Error codes: `forbidden`, `auth`, `busy`, `limit`, `size_owned`, `no_chat`, `not_found`,
 `invalid`.
+
+### Project review (`remote-review-v1`)
+
+Read-only review with the same two opt-ins as terminal access: the computer switch
+(Settings → iPhone app → Allow terminal access) and a device scope of View or higher.
+It never writes files, the index, refs or Git state and never reads PTY text. Local
+projects run read-only Git with `GIT_OPTIONAL_LOCKS=0`, hooks off, external
+diff/textconv off, a 10 s timeout and bounded output; paths after `--`, commits through
+`rev-parse --verify`, and request paths/query/hash validated at decode. SSH projects
+answer `unsupported` in v1.
+
+Phone → daemon JSON operations:
+
+- `review_summary {project}` → `{"kind":"summary","summary":{project,name,remote,branch,head?,base?,unstaged,staged,branch_changes,chips:[{kind,number?,title,url,state?}]}}`.
+  Chips include a PR/MR only with Settings → Fetch PR metadata on, and issue
+  references (`#N`) from the last 20 commit subjects.
+- `review_changes {project,scope:"unstaged"|"staged"|"branch"}` → `{"kind":"changes",scope,changes:[{path,status,added?,deleted?}],truncated}`.
+- `review_diff {project,path,scope}` → `{"kind":"diff",path,scope,unified,truncated,binary,added,deleted}`.
+- `review_tree {project,path}` → `{"kind":"tree",path,entries:[{name,path,directory,bytes?}],truncated}`.
+- `review_search {project,query}` → `{"kind":"search",query,paths,truncated}` (file paths only).
+- `review_preview {project,path}` → `{"kind":"preview",preview:{path,text,binary,truncated,bytes,base64?,media_type?}}`.
+  Small images (at most 24 KiB) come as base64; other binary files have empty text.
+- `review_history {project,path}` → `{"kind":"history",path,commits:[{hash,short,author,date,subject}],truncated}`.
+- `review_blame {project,path}` → `{"kind":"blame",path,lines:[{line,hash,short,author,date,summary,text,uncommitted}],truncated}`.
+- `review_commit {project,hash}` → `{"kind":"commit",commit:{hash,short,author,email,date,subject,message,files,unified,truncated,chips}}`.
+
+The response field is `review` with `ok:true`. A failed review request has
+`ok:false, error:"failed"|"invalid"|"not_found"|"forbidden"|"unsupported"|"limit"` and an
+optional `message` for display. Answers are bounded for one relay data frame: text, diff,
+blame and commit text at most 24 KiB, 300 file rows, 100 search matches, 50 history
+entries, 600 blame lines and 100 commit files. Control characters in text fields are
+replaced with spaces. Result rows whose path is empty, longer than 512 characters, has a
+control character or a `.git` component are dropped instead of cut, and `truncated` is
+set. The serialized answer is trimmed until it fits one frame (with `truncated` set). A
+preview or diff request accepts a project-relative path or an absolute path inside the
+project folder; `.git` paths are refused. Review never lists or reads Git-ignored paths
+(checked with `git check-ignore --no-index`; a Git error, timeout or limit fails closed),
+including tracked files that match `.gitignore`, or hidden and key-like paths
+(dot-prefixed components, `*.pem`, `*.key`, `id_rsa*`, `credentials*`, `secrets*`):
+tree, search, changes, diff, history, blame and preview omit or refuse them. Commit views
+filter both the file list and the diff to allowed public paths before Git receives the
+pathspec. Every review Git call passes `--literal-pathspecs`, so a path such as
+`:(top).env` cannot expand pathspec magic. Preview and untracked diff open the parent
+directory without following a symlink and open regular files with `O_NOFOLLOW`,
+`O_NONBLOCK` and bounded deadline-aware reads; a filesystem race that swaps an ancestor
+directory is still possible for another local process and is documented as a residual
+limit. Blame runs with `--no-textconv`, so a repository textconv driver cannot run
+commands. PR chips call `gh` or `glab` only for exact `github.com` or `gitlab.com`
+origin hosts, and accept only `https://` URLs on that remote host; remote URL credentials
+are rejected for chips.
+
+`review_diff`, `review_tree`, `review_preview`, `review_history`, `review_blame` and
+`review_commit` also require a fresh Face ID signature (`auth`, `open_ctr`) like
+`term_open` and `chat_open`: OpenAuth kind `"review"`, session = project id, mode
+`"view"`, bound to the Noise handshake hash and a growing session counter kept per
+`(peer, handshake hash)` so a reconnect starts again at 1 (the map holds at most 64
+sessions). The daemon advertises `remote-review-auth-v1`; a missing, wrong or replayed
+signature gets `auth`. Older clients without a signature are refused for these reads;
+`review_summary`, `review_changes` and `review_search` keep the View scope check only.
+
+Review operations run on a small worker pool, not on the relay worker thread, and never
+hold the terminal hub mutex while they run or check access. One review operation has an
+8 s overall deadline and uses the remaining time for each Git or CLI call. Access (the
+current relay and terminal switches and the device scope) is checked before rate
+admission, and the worker checks the current switches and scope again before it runs.
+Policy refusals (access, rate or queue limit, and an older generation) are written to
+`relay-audit.log` (`refused` with the error code); ordinary review errors such as a
+missing project or a failed Git call are not. `review_cancel {request}` cancels a queued
+job or marks a running job to stop at the next Git/CLI call; its key is the device peer,
+the Noise handshake hash and the request id, so a reconnect cannot hit an older job. The
+app sends it only for canceled review Tasks, never for terminal, chat or notice calls.
+Turning off the computer switch or the relay cancels every queued and running review job
+of every live generation. Revoking a paired device or changing its scope sends a
+per-device cancel to every live generation. Cancellations send a failure response for the
+canceled request, including server-side cancels. Each device may submit 60 review
+operations per minute, and the queue holds at most 8 jobs. The gateway routes a review
+operation (including `HasProject`) to the live generation that owns the project, so a
+draining generation can answer; that generation runs the review on its own worker and
+waits for it, and the cancel frame reaches that worker. Review gateway calls wait longer
+than the 8 s review deadline, and a cancel that arrives before its target job is
+remembered so the late job cancels at once. An older generation that cannot answer
+`HasProject` gets `unsupported`. `terminator://file`, `path:line` and `file://` links
+route to native review; loopback http(s) never opens Safari on the phone.
 
 The daemon taps output with a bounded 1 MiB buffer that never blocks the PTY reader;
 an overflow drops the buffer and sends a resync snapshot. It flushes a stream when 16 KiB

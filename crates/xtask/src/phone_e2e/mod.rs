@@ -145,6 +145,7 @@ fn notices(phone: &mut Phone) -> Result<()> {
         "relay-ping-v1",
         "remote-terminal-v1",
         "remote-terminal-reflow-v1",
+        "remote-review-v1",
     ] {
         ensure!(caps.iter().any(|c| c == cap), "list lacks {cap}: {caps:?}");
     }

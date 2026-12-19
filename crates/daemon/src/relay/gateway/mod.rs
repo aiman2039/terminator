@@ -13,7 +13,7 @@ use super::terminal::Caller;
 use crate::server::{Shared, relock};
 
 pub(crate) use notices::{NoticeCaller, all_notices, notice_op, notice_op_from, truncate_text};
-pub(crate) use terminal::{all_gone, input, peer_gone, stop, terminal_op, tick};
+pub(crate) use terminal::{all_gone, input, peer_gone, review_op, stop, terminal_op, tick};
 
 #[derive(Clone)]
 pub(super) struct Target {
@@ -156,6 +156,7 @@ pub(super) fn base_call(op: GatewayOp) -> GatewayCall {
         terminal: false,
         room: String::new(),
         now_ms: 0,
+        deadline_ms: 0,
         preferred_stream: None,
         op,
     }
@@ -182,6 +183,7 @@ pub(super) fn make_call(
         terminal,
         room: room.to_owned(),
         now_ms,
+        deadline_ms: 0,
         preferred_stream,
         op,
     }
@@ -193,6 +195,40 @@ pub(super) fn remember_stream(shared: &Arc<Shared>, stream: u32, target: &Target
 
 pub(super) fn forget_stream(shared: &Arc<Shared>, stream: u32) {
     relock(&shared.remote_relay.stream_owners).remove(&stream);
+}
+
+fn broadcast_review_op(shared: &Arc<Shared>, op: GatewayOp) {
+    for target in live_targets(shared) {
+        let call = base_call(op.clone());
+        let _ = call_target(shared, &target, call);
+    }
+}
+
+/// Cancels one review request in every live generation's worker.
+pub(crate) fn review_cancel(shared: &Arc<Shared>, peer: [u8; 16], h: &[u8], request: u64) {
+    broadcast_review_op(
+        shared,
+        GatewayOp::ReviewCancel {
+            peer,
+            h: h.to_vec(),
+            request,
+        },
+    );
+}
+
+/// Cancels every review job in every live generation.
+pub(crate) fn cancel_all_reviews(shared: &Arc<Shared>) {
+    broadcast_review_op(shared, GatewayOp::ReviewCancelAll);
+}
+
+/// Cancels one device's review jobs in every live generation.
+pub(crate) fn cancel_device_reviews(shared: &Arc<Shared>, device: &str) {
+    broadcast_review_op(
+        shared,
+        GatewayOp::ReviewCancelDevice {
+            device: device.to_owned(),
+        },
+    );
 }
 
 pub(super) fn target_for_stream(shared: &Arc<Shared>, stream: u32) -> Option<Target> {

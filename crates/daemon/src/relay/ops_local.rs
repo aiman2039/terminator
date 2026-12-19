@@ -62,6 +62,7 @@ impl Host for LocalHost {
                     id: n.id,
                     agent: n.agent,
                     project: n.project,
+                    project_id: Some(n.project_id),
                     state: state_name(n.state),
                     created_ms: n.created.saturating_mul(1000),
                     text: n.text,

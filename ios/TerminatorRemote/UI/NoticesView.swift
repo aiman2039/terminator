@@ -4,6 +4,7 @@ import UIKit
 /// The Agents inbox of every paired computer, tagged by computer.
 struct NoticesView: View {
     @EnvironmentObject private var hosts: HostsModel
+    @EnvironmentObject private var links: LinkCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var replying: InboxItem?
     @State private var showSettings = false
@@ -198,6 +199,7 @@ struct NoticesView: View {
             .sheet(isPresented: $showSettings) {
                 SettingsView()
                     .environmentObject(hosts)
+                    .environmentObject(links)
             }
             .onChange(of: hosts.inboxNotice) { _, message in
                 if let message { Announce.say(message) }
@@ -212,7 +214,8 @@ struct NoticesView: View {
                 NoticeRow(
                     notice: item.notice,
                     answerable: host.canAnswer(item.notice),
-                    computer: computerTag(host)
+                    computer: computerTag(host),
+                    room: host.id
                 )
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -405,6 +408,8 @@ struct NoticeRow: View {
     var answerable = false
     /// The computer, when more than one is paired.
     var computer: String? = nil
+    var room: String? = nil
+    @EnvironmentObject private var links: LinkCoordinator
 
     private var stateText: String {
         NoticeStateText.text(notice.state)
@@ -462,10 +467,11 @@ struct NoticeRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: Theme.Radius.small))
             } else if let text = notice.text {
-                Text(text)
+                Text(LinkText.attributed(text, project: notice.projectId, room: room))
                     .font(.subheadline)
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(3)
+                    .environment(\.openURL, links.openURLAction(project: notice.projectId, room: room))
             }
         }
         .padding(.vertical, 4)
