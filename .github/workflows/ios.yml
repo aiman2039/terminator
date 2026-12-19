@@ -137,7 +137,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/master' }}
       # iOS cache uses the shared R2 bucket under the `ios-ci` prefix, separate
       # from the release `terminator` prefix. On trusted master pushes, the
-      # release SCCACHE_*/R2_* secrets are used when IOS_* overrides are absent.
+      # release KACHE_*/R2_* secrets are used when IOS_* overrides are absent.
       # PR jobs never receive the release R2 credentials; they use only optional
       # IOS_* (recommended: a read-only key) or fall back to rust-cache.
       # Secrets are passed only to the kache steps, so forks stay empty.
@@ -148,8 +148,8 @@ jobs:
           manifest-key: ios-ci
           s3-prefix: ios-ci
           read-only: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/master') }}
-          s3-bucket: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/master') && secrets.SCCACHE_BUCKET) || secrets.IOS_SCCACHE_BUCKET || '' }}
-          s3-endpoint: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/master') && secrets.SCCACHE_ENDPOINT) || secrets.IOS_SCCACHE_ENDPOINT || '' }}
+          s3-bucket: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/master') && secrets.KACHE_BUCKET) || secrets.IOS_KACHE_BUCKET || '' }}
+          s3-endpoint: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/master') && secrets.KACHE_ENDPOINT) || secrets.IOS_KACHE_ENDPOINT || '' }}
           s3-access-key-id: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/master') && secrets.R2_ACCESS_KEY_ID) || secrets.IOS_R2_ACCESS_KEY_ID || '' }}
           s3-secret-access-key: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/master') && secrets.R2_SECRET_ACCESS_KEY) || secrets.IOS_R2_SECRET_ACCESS_KEY || '' }}
       - name: Install XcodeGen
@@ -182,8 +182,8 @@ jobs:
         with:
           s3-prefix: ios-ci
           read-only: 'false'
-          s3-bucket: ${{ secrets.SCCACHE_BUCKET || secrets.IOS_SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT || secrets.IOS_SCCACHE_ENDPOINT }}
+          s3-bucket: ${{ secrets.KACHE_BUCKET || secrets.IOS_KACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.KACHE_ENDPOINT || secrets.IOS_KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID || secrets.IOS_R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY || secrets.IOS_R2_SECRET_ACCESS_KEY }}
       - name: Save RelayCore cache

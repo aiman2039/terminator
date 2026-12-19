@@ -6,9 +6,9 @@ on:
   # reusable-workflow call job cannot use environment.
   workflow_call:
     secrets:
-      SCCACHE_BUCKET:
+      KACHE_BUCKET:
         required: false
-      SCCACHE_ENDPOINT:
+      KACHE_ENDPOINT:
         required: false
       R2_ACCESS_KEY_ID:
         required: false
@@ -81,8 +81,8 @@ jobs:
       - uses: ./.github/actions/kache
         with:
           manifest-key: ci-clippy-${{ matrix.os }}
-          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-bucket: ${{ secrets.KACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Formatting
@@ -102,8 +102,8 @@ jobs:
       - uses: ./.github/actions/kache-save
         if: always()
         with:
-          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-bucket: ${{ secrets.KACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
@@ -164,8 +164,8 @@ jobs:
       - uses: ./.github/actions/kache
         with:
           manifest-key: ci-tests-${{ matrix.os }}
-          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-bucket: ${{ secrets.KACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       # Runs after an earlier failed step too, so the test build still
@@ -202,8 +202,8 @@ jobs:
       - uses: ./.github/actions/kache-save
         if: always()
         with:
-          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-bucket: ${{ secrets.KACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
@@ -261,8 +261,8 @@ jobs:
       - uses: ./.github/actions/kache
         with:
           manifest-key: ci-e2e-${{ matrix.os }}
-          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-bucket: ${{ secrets.KACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       # cargo test does not refresh target/debug binaries. xtask launches those.
@@ -280,8 +280,8 @@ jobs:
       - uses: ./.github/actions/kache-save
         if: always()
         with:
-          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-bucket: ${{ secrets.KACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
@@ -354,8 +354,8 @@ jobs:
       - uses: ./.github/actions/kache
         with:
           manifest-key: ci-native-gui-${{ matrix.os }}
-          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-bucket: ${{ secrets.KACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Build native fixture binaries
@@ -385,8 +385,8 @@ jobs:
       - uses: ./.github/actions/kache-save
         if: always()
         with:
-          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-bucket: ${{ secrets.KACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
@@ -418,14 +418,14 @@ jobs:
         with:
           manifest-key: ci-linux-release-check
           remote: false
-          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-bucket: ${{ secrets.KACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Release checks (host Linux, same steps as the local Docker stage)
         env:
-          KACHE_S3_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
-          KACHE_S3_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+          KACHE_S3_BUCKET: ${{ secrets.KACHE_BUCKET }}
+          KACHE_S3_ENDPOINT: ${{ secrets.KACHE_ENDPOINT }}
           KACHE_S3_REGION: auto
           KACHE_S3_PREFIX: terminator
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
