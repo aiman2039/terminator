@@ -163,9 +163,14 @@ fn terminal_requests_are_validated_on_decode() {
         r#"{"id":1,"op":"term_paste","stream":1,"text":"\u001b"}"#,
         r#"{"id":1,"op":"chat_send","chat":1,"text":" ","state":"waiting_input"}"#,
         r#"{"id":1,"op":"term_create","project":""}"#,
+        r#"{"id":1,"op":"project_add","path":""}"#,
+        r#"{"id":1,"op":"project_add","path":"/tmp/\u0000x"}"#,
     ] {
         assert!(PhoneRequest::decode(bad.as_bytes()).is_err(), "{bad}");
     }
+    let added =
+        PhoneRequest::decode(br#"{"id":3,"op":"project_add","path":"/tmp/new project"}"#).unwrap();
+    assert!(matches!(added.op, PhoneOp::ProjectAdd { path } if path == "/tmp/new project"));
     let send = br#"{"id":2,"op":"chat_send","chat":1,"text":"go\r\n","state":"completed"}"#;
     let PhoneOp::ChatSend { text, submit, .. } = PhoneRequest::decode(send).unwrap().op else {
         panic!("chat_send");

@@ -193,6 +193,10 @@ pub enum PhoneOp {
     TermCreate {
         project: String,
     },
+    /// Adds an existing local folder as a project (`remote-project-add-v1`).
+    ProjectAdd {
+        path: String,
+    },
     ChatOpen {
         session: String,
         auth: String,

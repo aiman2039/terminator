@@ -268,6 +268,53 @@ fn term_create_needs_a_local_project() {
     assert_eq!(error(&create).as_deref(), Some(error_code::NOT_FOUND));
 }
 
+#[test]
+fn project_add_adds_an_existing_folder_for_control_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("new-project");
+    std::fs::create_dir(&path).unwrap();
+    let raw = path.to_string_lossy().into_owned();
+
+    let mut r = rig(Scope::View, true);
+    let denied = r.ask(PhoneOp::ProjectAdd { path: raw.clone() });
+    assert_eq!(error(&denied).as_deref(), Some(term_code::FORBIDDEN));
+    relock(&r.f.shared.remote_relay.store)
+        .set_scope(&r.device, Scope::Control)
+        .unwrap();
+
+    let added = r.ask(PhoneOp::ProjectAdd { path: raw.clone() });
+    assert!(
+        response(&added).ok,
+        "{}",
+        response(&added).message.clone().unwrap_or_default()
+    );
+    let hosts = response(&r.ask(PhoneOp::HostsInfo)).hosts.clone().unwrap();
+    assert!(hosts.projects.iter().any(|p| p.name == "new-project"));
+    let audit = std::fs::read_to_string(r.f.shared.paths.data.join("relay-audit.log")).unwrap();
+    assert!(audit.contains("\"project_add\""), "{audit}");
+    assert!(!audit.contains("new-project"), "the path is not logged");
+
+    let missing = dir.path().join("missing");
+    let failed = r.ask(PhoneOp::ProjectAdd {
+        path: missing.to_string_lossy().into_owned(),
+    });
+    assert_eq!(error(&failed).as_deref(), Some(error_code::FAILED));
+    assert_eq!(
+        response(&failed).message.as_deref(),
+        Some("Folder not found on the computer.")
+    );
+    let relative = r.ask(PhoneOp::ProjectAdd {
+        path: "relative/folder".into(),
+    });
+    assert_eq!(error(&relative).as_deref(), Some(error_code::FAILED));
+    let file = dir.path().join("file.txt");
+    std::fs::write(&file, b"x").unwrap();
+    let not_dir = r.ask(PhoneOp::ProjectAdd {
+        path: file.to_string_lossy().into_owned(),
+    });
+    assert_eq!(error(&not_dir).as_deref(), Some(error_code::FAILED));
+}
+
 fn chat(r: &mut Rig) -> (u32, tempfile::TempDir) {
     let dir = codex_fixture(r);
     relock(&r.f.shared.state).agents[0].provider_session_id = Some(ID.into());

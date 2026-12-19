@@ -19,12 +19,16 @@ pub const CAPABILITY: &str = "remote-terminal-v1";
 /// The phone may temporarily resize a terminal to its screen and the
 /// daemon restores the desktop size when the phone leaves.
 pub const REFLOW_CAPABILITY: &str = "remote-terminal-reflow-v1";
+/// The phone may add an existing local folder as a project.
+pub const PROJECT_ADD_CAPABILITY: &str = "remote-project-add-v1";
 /// Largest typed-key payload of one input frame.
 pub const MAX_INPUT: usize = 4 * 1024;
 /// Largest paste.
 pub const MAX_PASTE: usize = 64 * 1024;
 /// Largest chat composer text.
 pub const MAX_CHAT_TEXT: usize = 16 * 1024;
+/// Largest project folder path.
+pub const MAX_PATH: usize = 4096;
 /// Largest output payload of one output frame.
 pub const MAX_OUTPUT_CHUNK: usize = 32 * 1024;
 /// Output bytes the daemon sends ahead of the phone's acknowledgement.
@@ -143,6 +147,15 @@ pub fn check_id(value: &str, what: &str) -> Result<()> {
     Ok(())
 }
 
+/// Checks a local project folder path: not empty, bounded, no control
+/// characters.
+pub fn check_path(path: &str) -> Result<()> {
+    if path.is_empty() || path.len() > MAX_PATH || path.chars().any(char::is_control) {
+        return Err(Error::Invalid("bad path".into()));
+    }
+    Ok(())
+}
+
 /// Checks a phone terminal size.
 pub fn check_size(rows: u16, cols: u16) -> Result<()> {
     if (MIN_ROWS..=MAX_ROWS).contains(&rows) && (MIN_COLS..=MAX_COLS).contains(&cols) {
@@ -194,6 +207,7 @@ pub fn validate(op: &mut PhoneOp) -> Result<()> {
         PhoneOp::TermResize { rows, cols, .. } => check_size(*rows, *cols)?,
         PhoneOp::TermPaste { text, .. } => *text = clean_paste(text)?,
         PhoneOp::TermCreate { project } => check_id(project, "project")?,
+        PhoneOp::ProjectAdd { path } => check_path(path)?,
         PhoneOp::ChatSend { text, state, .. } => {
             check_id(state, "state")?;
             *text = clean_chat(text)?;
