@@ -89,8 +89,10 @@ impl Host for LocalHost {
         seen: AgentState,
         text: &str,
         caller: &Caller<'_>,
-    ) -> Result<(), Refusal> {
+        request: u64,
+    ) -> Result<PermissionReply, Refusal> {
         let session = api::reply_session(&relock(&self.0.state), notice, seen)?;
+        let deferred = caller.peer != [0; 16];
         let mut hub = relock(&self.0.remote_relay.hub);
         hub.enqueue(
             &self.0,
@@ -101,12 +103,19 @@ impl Host for LocalHost {
                 expect: None,
                 origin: Origin::Reply {
                     notice: notice.to_owned(),
+                    peer: caller.peer,
+                    request,
                 },
                 reserved: false,
                 permission: None,
             },
         )
-        .map_err(|_| Refusal::Stale)
+        .map_err(|_| Refusal::Stale)?;
+        Ok(if deferred {
+            PermissionReply::Deferred
+        } else {
+            PermissionReply::Done
+        })
     }
 
     fn notice_action(

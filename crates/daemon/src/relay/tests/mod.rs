@@ -165,6 +165,31 @@ fn ctx<'a>(f: &'a Fixture, host: &'a SharedHost, offset_ms: u64) -> Ctx<'a> {
     }
 }
 
+/// Ticks the engine until the phone receives a response.
+fn wait_response(
+    phone: &mut Phone,
+    relay: &mut FakeRelay,
+    engine: &mut Engine,
+    c: &Ctx<'_>,
+) -> Response {
+    let deadline = std::time::Instant::now()
+        .checked_add(std::time::Duration::from_secs(5))
+        .unwrap_or_else(std::time::Instant::now);
+    loop {
+        let messages = phone.messages(relay);
+        if let Some(response) = messages.into_iter().find_map(|message| match message {
+            DaemonMessage::Response(response) => Some(response),
+            DaemonMessage::Event(_) => None,
+        }) {
+            return response;
+        }
+        assert!(std::time::Instant::now() < deadline, "no response");
+        engine.tick(c);
+        relay.pump(engine, c);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn identity_key_is_made_once_and_kept_private() {
     let dir = tempfile::tempdir().unwrap();
@@ -731,11 +756,10 @@ fn a_paired_iphone_lists_replies_dismisses_gets_pushes_and_revoke_kicks_it() {
         (&mut engine, &c),
         reply("ok\r\n", "waiting_input"),
     );
-    assert!(matches!(
-        answer.as_slice(),
-        [DaemonMessage::Response(Response { ok: true, .. })]
-    ));
+    assert!(answer.is_empty(), "reply is deferred until the writer runs");
     assert_eq!(f.wait_typed(2), b"ok", "typed without Enter");
+    let answer = wait_response(&mut phone, &mut relay, &mut engine, &c);
+    assert!(answer.ok, "{answer:?}");
     let answer = phone.ask(
         &mut relay,
         (&mut engine, &c),
@@ -995,7 +1019,11 @@ fn notice_operations_have_budgets_and_audit_only_counts() {
         state: "waiting_input".into(),
         text: "secret-reply-text".into(),
     };
-    let answer = response(phone.ask(&mut relay, (&mut engine, &c), reply)).unwrap();
+    assert!(
+        phone.ask(&mut relay, (&mut engine, &c), reply).is_empty(),
+        "reply is deferred"
+    );
+    let answer = wait_response(&mut phone, &mut relay, &mut engine, &c);
     assert!(answer.ok, "{answer:?}");
     let peek = PhoneOp::Peek {
         notice: "n1".into(),
@@ -1214,4 +1242,84 @@ fn remote_input_state_check_uses_the_root_agent_not_a_subagent() {
     );
     std::thread::sleep(std::time::Duration::from_millis(50));
     assert_eq!(f.typed(), b"a");
+}
+
+#[test]
+fn a_pairing_version_save_failure_does_not_advance_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::load(dir.path());
+    store.set_pairing_version(1).unwrap();
+    let file = dir.path().join("relay-devices.json");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert!(store.set_pairing_version(2).is_err());
+    assert_eq!(store.pairing_version(), 1);
+    std::fs::remove_dir(&file).unwrap();
+    store.set_pairing_version(2).unwrap();
+    assert_eq!(store.pairing_version(), 2);
+    assert_eq!(Store::load(dir.path()).pairing_version(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_pairing_version_save_retries_without_reusing_a_version() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let identity = f.shared.remote_relay.identity().unwrap();
+    let mut engine = Engine::new(Arc::clone(&identity));
+    let mut relay = FakeRelay::new(&identity.public_key);
+    let c = ctx(&f, &host, 0);
+    relay.daemon_connects();
+    relay.pump(&mut engine, &c);
+    assert_eq!(relock(&f.shared.remote_relay.store).pairing_version(), 1);
+    let data = f.shared.paths.data.clone();
+    let mode = std::fs::metadata(&data).unwrap().permissions().mode();
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let _ = f.control(Control::Pair).unwrap();
+    engine.tick(&c);
+    relay.pump(&mut engine, &c);
+    assert!(!relay.slot.is_open(), "save failure blocks the frame");
+    assert_eq!(
+        relay.last_pairing.as_ref().and_then(|slot| slot.version),
+        Some(1),
+        "no pairing frame was sent"
+    );
+    assert_eq!(relock(&f.shared.remote_relay.store).pairing_version(), 1);
+    assert!(
+        f.shared
+            .remote_relay
+            .status()
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("version")),
+        "{:?}",
+        f.shared.remote_relay.status().error
+    );
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(mode)).unwrap();
+    engine.tick(&c);
+    relay.pump(&mut engine, &c);
+    assert!(relay.slot.is_open(), "the pairing frame retries");
+    assert_eq!(
+        relay.last_pairing.as_ref().and_then(|slot| slot.version),
+        Some(2)
+    );
+    assert_eq!(relock(&f.shared.remote_relay.store).pairing_version(), 2);
+    f.control(Control::Cancel).unwrap();
+    engine.tick(&c);
+    relay.pump(&mut engine, &c);
+    assert_eq!(
+        relay.last_pairing.as_ref().and_then(|slot| slot.version),
+        Some(3),
+        "the close uses the next version"
+    );
+    let _ = f.control(Control::Pair).unwrap();
+    engine.tick(&c);
+    relay.pump(&mut engine, &c);
+    assert!(relay.slot.is_open());
+    assert_eq!(
+        relay.last_pairing.as_ref().and_then(|slot| slot.version),
+        Some(4),
+        "a later frame never reuses an earlier version"
+    );
 }

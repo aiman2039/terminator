@@ -29,7 +29,7 @@ impl From<Refusal> for PromptRefusal {
     }
 }
 
-/// How a permission answer was handled.
+/// How a notice operation with a terminal write was handled.
 pub(super) enum PermissionReply {
     /// Already typed, or refused, in this answer.
     Done,
@@ -67,7 +67,7 @@ pub(super) trait Host {
     /// state `seen` and its agent still waits.
     #[expect(
         clippy::too_many_arguments,
-        reason = "host reply carries notice, seen state, text and caller"
+        reason = "host reply carries notice, seen state, text, caller and request id"
     )]
     fn reply(
         &self,
@@ -75,7 +75,8 @@ pub(super) trait Host {
         seen: AgentState,
         text: &str,
         caller: &super::ops::Caller<'_>,
-    ) -> Result<(), Refusal>;
+        request: u64,
+    ) -> Result<PermissionReply, Refusal>;
     fn notice_action(
         &self,
         notice: &str,

@@ -87,7 +87,10 @@ struct PermissionView: View {
                 }
                 .contextMenu {
                     Button {
-                        UIPasteboard.general.string = summaryText
+                        UIPasteboard.general.setItems(
+                            [[UIPasteboard.typeAutomatic: summaryText]],
+                            options: [UIPasteboard.OptionsKey.localOnly: true]
+                        )
                         Announce.say("Request copied.")
                     } label: {
                         Label("Copy request", systemImage: "doc.on.doc")

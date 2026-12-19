@@ -401,13 +401,20 @@ impl Store {
         self.data.pairing_version
     }
 
-    /// Saves a signed pairing-frame version after its frame was sent.
+    /// Saves a signed pairing-frame version before its frame is sent.
+    /// A failed save leaves the in-memory version unchanged so a retry
+    /// never reuses a version the relay has already seen.
     pub(super) fn set_pairing_version(&mut self, version: u64) -> Result<()> {
         if version <= self.data.pairing_version {
             return Ok(());
         }
+        let previous = self.data.pairing_version;
         self.data.pairing_version = version;
-        self.save()
+        if let Err(error) = self.save() {
+            self.data.pairing_version = previous;
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// A device list change: a new, higher version.

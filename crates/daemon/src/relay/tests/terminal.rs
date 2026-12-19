@@ -751,6 +751,35 @@ fn resume_resync_budget_failure_leaves_the_stream_parked() {
 }
 
 #[test]
+fn resume_fails_when_resync_finds_the_runtime_gone() {
+    let mut r = rig(Scope::View, true);
+    let opened = r.open(Mode::View);
+    let open = response(&opened).opened.clone().unwrap();
+    let sent: u64 = outputs(&opened).iter().map(|o| o.bytes.len() as u64).sum();
+    assert!(
+        response(&r.ask(PhoneOp::TermAck {
+            stream: open.stream,
+            off: sent,
+        }))
+        .ok
+    );
+    r.reconnect();
+    relock(&r.f.shared.sessions).remove("s1");
+    let back = r.ask(PhoneOp::Resume {
+        stream: open.stream,
+        resume: open.resume.clone(),
+        last_off: 0,
+    });
+    assert_eq!(error(&back), Some(error_code::NOT_FOUND));
+    assert!(!relock(&r.f.shared.remote_relay.hub).has_stream(open.stream));
+    r.tick(0);
+    assert!(
+        r.f.shared.remote_relay.status().attached.is_empty(),
+        "the ended stream is not reported attached"
+    );
+}
+
+#[test]
 fn resume_of_an_already_active_unparked_stream_is_refused() {
     let mut r = rig(Scope::View, true);
     let opened = r.open(Mode::View);

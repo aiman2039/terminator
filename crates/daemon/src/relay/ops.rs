@@ -184,9 +184,8 @@ fn answer_uncapped(
             text,
         } => match parse_state(&state) {
             Some(seen) => host
-                .reply(&notice, seen, &text, caller)
-                .map_err(Into::into)
-                .map(|()| PermissionReply::Done),
+                .reply(&notice, seen, &text, caller, id)
+                .map_err(Into::into),
             None => Err(PromptRefusal::Stale),
         },
         PhoneOp::Dismiss { notice } => host
@@ -359,7 +358,16 @@ impl Host for SharedHost {
         seen: AgentState,
         text: &str,
         caller: &Caller<'_>,
-    ) -> Result<(), Refusal> {
+        request: u64,
+    ) -> Result<PermissionReply, Refusal> {
+        let forwarded = super::gateway::NoticeCaller {
+            device: caller.device,
+            name: caller.name,
+            peer: caller.peer,
+            request,
+            h: caller.h,
+            room: caller.room,
+        };
         let response = super::gateway::notice_op(
             &self.0,
             notice,
@@ -368,9 +376,13 @@ impl Host for SharedHost {
                 state: state_name(seen),
                 text: text.to_owned(),
             },
-            Some(super::gateway::NoticeCaller::from(caller)),
+            Some(forwarded),
         )?;
-        refusal(&response)
+        if response.ok && response.deferred == Some(true) {
+            return Ok(PermissionReply::Deferred);
+        }
+        refusal(&response)?;
+        Ok(PermissionReply::Done)
     }
 
     fn notice_action(

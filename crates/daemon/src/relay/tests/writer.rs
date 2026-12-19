@@ -122,6 +122,8 @@ fn a_closed_writer_is_replaced_for_new_jobs() {
         expect: None,
         origin: Origin::Reply {
             notice: "n1".into(),
+            peer: [0; 16],
+            request: 0,
         },
         reserved: false,
         permission: None,

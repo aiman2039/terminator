@@ -1,5 +1,5 @@
 //! Pairing on the engine: the slot, the QR proof, Approve and Cancel.
-use terminator_core::remote_relay::Pairing;
+use terminator_core::remote_relay::{Connection, Pairing};
 use terminator_relay_proto::app::{DaemonEvent, DaemonMessage};
 use terminator_relay_proto::control::{DeviceEntry, PairingSlot, pairing_frame};
 use terminator_relay_proto::keys::{self, b64};
@@ -197,6 +197,13 @@ impl Engine {
         }
         let store = &ctx.service.store;
         let version = relock(store).pairing_version().saturating_add(1);
+        if let Err(error) = relock(store).set_pairing_version(version) {
+            ctx.service.set_connection(
+                Connection::Connected,
+                Some(format!("Cannot save pairing version: {error:#}")),
+            );
+            return;
+        }
         let frame = pairing_frame(
             &self.identity.signer,
             self.room(),
@@ -204,7 +211,6 @@ impl Engine {
             ctx.now_ms,
         );
         if self.send_control(frame, true) {
-            let _ = relock(store).set_pairing_version(version);
             self.pending_pairing = None;
         }
     }

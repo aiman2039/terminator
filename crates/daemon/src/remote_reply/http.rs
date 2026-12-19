@@ -254,7 +254,8 @@ async fn peek(State(ctx): State<Ctx>, headers: HeaderMap, Path(id): Path<String>
         let body = serde_json::json!({ "text": text }).to_string();
         let len = body.len();
         if len > max {
-            finish(&shared, &device, op, &id, lease, len, "too_large");
+            // The refused response has an empty body: charge only what is sent.
+            finish(&shared, &device, op, &id, lease, 0, "too_large");
             return StatusCode::PAYLOAD_TOO_LARGE.into_response();
         }
         finish(&shared, &device, op, &id, lease, len, "ok");

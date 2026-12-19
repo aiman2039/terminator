@@ -26,7 +26,12 @@ pub(crate) enum Origin {
     /// Chat composer text on a chat stream.
     Chat { stream: u32 },
     /// A free text reply to one waiting notice.
-    Reply { notice: String },
+    Reply {
+        notice: String,
+        /// The relay peer and request id that wait for the final response.
+        peer: [u8; 16],
+        request: u64,
+    },
     /// An allow or deny key that the permission gate already reserved.
     Permission,
 }

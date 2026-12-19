@@ -432,12 +432,19 @@ impl Hub {
                 }
             }
         }
-        if need_resync && self.resync(env, stream).is_err() {
-            if let Some(found) = self.streams.get_mut(&stream) {
-                (found.peer, found.parked_ms, found.confirmed) = previous;
+        if need_resync {
+            if let Err(code) = self.resync(env, stream) {
+                if let Some(found) = self.streams.get_mut(&stream) {
+                    (found.peer, found.parked_ms, found.confirmed) = previous;
+                }
+                self.audit(env, caller.device, ("refused", "", code));
+                return Response::error(id, code);
             }
-            self.audit(env, caller.device, ("refused", "", term_code::LIMIT));
-            return Response::error(id, term_code::LIMIT);
+            if !self.streams.contains_key(&stream) {
+                // Resync found no live runtime and ended the stream.
+                self.audit(env, caller.device, ("refused", "", error_code::NOT_FOUND));
+                return Response::error(id, error_code::NOT_FOUND);
+            }
         }
         self.audit(env, caller.device, ("resume", &session, ""));
         let mut response = Response::ok(id);
