@@ -144,7 +144,7 @@ def main() -> int:
                 profile = candidate
                 break
         if profile is None:
-            name = f"Terminator Remote App Store {wanted_serial[-8:]}"
+            name = f"Terminator Remote App Store {bundle.split('.')[-1]} {wanted_serial[-8:]}"
             created = request(
                 token,
                 "POST",
