@@ -98,7 +98,7 @@ final class TerminalModel: ObservableObject, Identifiable {
 
     /// Keys the user typed (Return included). Sent in 30 ms batches.
     func type(_ bytes: Data) {
-        guard state.controls, !bytes.isEmpty else { return }
+        guard state.controls, host?.canControl == true, !bytes.isEmpty else { return }
         keys.add(bytes, now: Date())
         guard keyTask == nil else { return }
         keyTask = Task { [weak self] in
@@ -116,6 +116,9 @@ final class TerminalModel: ObservableObject, Identifiable {
 
     /// Paste: the caller confirms a multi-line paste first. Never adds Enter.
     func paste(_ text: String) async throws {
+        guard host?.canControl == true else {
+            throw PolicyError.refused("Full control is not allowed by policy now.")
+        }
         guard state.controls, PasteText.fits(text) else { throw RPCError.refused("invalid") }
         flushKeys()
         _ = try await host?.termCall(.paste(stream: id, text: text))
@@ -123,6 +126,9 @@ final class TerminalModel: ObservableObject, Identifiable {
 
     /// Fit to phone: only when no desktop holds the size.
     func resize(rows: Int, cols: Int) async throws {
+        guard host?.canControl == true else {
+            throw PolicyError.refused("Full control is not allowed by policy now.")
+        }
         guard reflow || state.canResize else { throw RPCError.refused("size_owned") }
         _ = try await host?.termCall(.resize(stream: id, rows: rows, cols: cols))
     }
@@ -130,7 +136,7 @@ final class TerminalModel: ObservableObject, Identifiable {
     /// Reflows the PTY to the phone after a layout or text-size change.
     /// Rapid changes (keyboard, rotation) coalesce into one resize.
     func requestResize(rows: Int, cols: Int) {
-        guard reflow, state.controls, state.ended == nil else { return }
+        guard reflow, state.controls, state.ended == nil, host?.canControl == true else { return }
         guard rows >= 4, cols >= 10 else { return }
         lastSize = (rows, cols)
         guard !state.paused else {
@@ -154,7 +160,8 @@ final class TerminalModel: ObservableObject, Identifiable {
     }
 
     private func sendDesiredSize() async {
-        guard let size = desiredSize, reflow, state.controls, state.ended == nil, !state.paused else { return }
+        guard host?.canControl == true, let size = desiredSize, reflow, state.controls,
+              state.ended == nil, !state.paused else { return }
         if state.rows == size.rows && state.cols == size.cols {
             desiredSize = nil
             return

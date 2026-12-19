@@ -7,7 +7,7 @@ private final class PolicyMemoryStore: SecretStore {
 
     func read(_ account: String) -> Data? { items[account] }
     func write(_ data: Data, account: String) throws { items[account] = data }
-    func delete(_ account: String) { items[account] = nil }
+    @discardableResult func delete(_ account: String) -> Bool { items[account] = nil; return true }
 }
 
 struct ManagedPolicyTests {
@@ -186,7 +186,17 @@ struct ManagedPolicyTests {
         store.publish(blocked)
         #expect(!ManagedPolicyStore.noticeTextAllowed(defaults: directAllow, store: store), "shared deny wins")
         store.publish(.unmanaged)
+        #expect(!ManagedPolicyStore.noticeTextAllowed(defaults: directAllow, store: store), "unmanaged snapshot disagrees with direct policy")
+        store.publish(allow)
         #expect(ManagedPolicyStore.noticeTextAllowed(defaults: directAllow, store: store))
+        let now = Date(timeIntervalSince1970: 100_000)
+        #expect(store.publish(allow, now: now))
+        #expect(ManagedPolicyStore.noticeTextAllowed(defaults: directAllow, store: store, now: now.addingTimeInterval(60)))
+        #expect(!ManagedPolicyStore.noticeTextAllowed(
+            defaults: directAllow,
+            store: store,
+            now: now.addingTimeInterval(ManagedPolicyStore.snapshotMaxAge + 1)
+        ), "stale snapshot fails closed")
         store.publish(.unmanaged)
         #expect(store.readSnapshot()?.managed == false)
     }
@@ -207,7 +217,7 @@ struct ManagedPolicyTests {
                 struct WriteFailed: Error {}
                 throw WriteFailed()
             }
-            func delete(_ account: String) { items[account] = nil }
+            @discardableResult func delete(_ account: String) -> Bool { items[account] = nil; return true }
         }
         let memory = FailingStore()
         let allow = try ManagedPolicy.parse(dict(#"{"version": 1, "disable_notice_text": false}"#))
@@ -219,6 +229,38 @@ struct ManagedPolicyTests {
         #expect(!ManagedPolicyStore.noticeTextAllowed(defaults: defaults, store: store))
     }
 
+    @Test func publishWriteFailureUsesFailClosedMarkerWhenDeleteFails() throws {
+        final class MarkerStore: SecretStore {
+            var items: [String: Data] = [:]
+            var failNextWrites = 1
+            var deleteSucceeds = false
+            func read(_ account: String) -> Data? { items[account] }
+            func write(_ data: Data, account: String) throws {
+                struct WriteFailed: Error {}
+                if failNextWrites > 0 {
+                    failNextWrites -= 1
+                    throw WriteFailed()
+                }
+                items[account] = data
+            }
+            @discardableResult func delete(_ account: String) -> Bool {
+                guard deleteSucceeds else { return false }
+                items[account] = nil
+                return true
+            }
+        }
+        let memory = MarkerStore()
+        let allow = try ManagedPolicy.parse(dict(#"{"version": 1, "disable_notice_text": false}"#))
+        let now = Date(timeIntervalSince1970: 100_000)
+        memory.items[ManagedPolicyStore.account] = ManagedPolicySnapshot.from(allow, publishedAt: now).encode()!
+        let store = ManagedPolicyStore(store: memory)
+        let defaults = UserDefaults(suiteName: "marker-\(UUID().uuidString)")!
+        #expect(!store.publish(allow, now: now))
+        let snapshot = try #require(store.readSnapshot(now: now))
+        #expect(snapshot.managed && snapshot.disableNoticeText)
+        #expect(!ManagedPolicyStore.noticeTextAllowed(defaults: defaults, store: store, now: now))
+    }
+
     @Test func localControlExpiryEnforcesPhoneOnlyPolicy() throws {
         let policy = try ManagedPolicy.parse(dict("""
         {"version": 1, "terminal_control_minutes": 30, "disable_notice_text": false}
@@ -228,6 +270,50 @@ struct ManagedPolicyTests {
         #expect(policy.localControlExpired(startedAt: start, now: start.addingTimeInterval(30 * 60)))
         let noLimit = try ManagedPolicy.parse(dict(#"{"version": 1, "terminal_control_minutes": 0}"#))
         #expect(!noLimit.localControlExpired(startedAt: start, now: start.addingTimeInterval(86_400)))
+    }
+
+    @MainActor
+    @Test func hostPolicyChangeClosesStreamsAndClearsNoticeText() throws {
+        final class DummyEngine: RelayEngine {
+            func makeSession(roomId: String, daemonFingerprint: Data) throws -> RelaySession {
+                throw RelayEngineError.coreNotLinked
+            }
+        }
+        let pairing = Pairing(
+            relayURL: URL(string: "wss://relay.corp.example")!,
+            roomId: "AAAAAAAAAAAAAAAAAAAAAA",
+            daemonFingerprint: Data(repeating: 0, count: 32),
+            deviceId: "dev",
+            deviceName: "iPhone",
+            keyBlob: Data([1]),
+            pairedAt: Date(timeIntervalSince1970: 0)
+        )
+        let host = HostClient(
+            pairing: pairing,
+            engine: DummyEngine(),
+            store: HostStore(keychain: PolicyMemoryStore(), push: PushSecretsStore(store: PolicyMemoryStore()))
+        )
+        host.hostsInfo = HostsInfo(projects: [], sessions: [], scope: "control")
+        host.setNotices(
+            [Notice(id: "n1", agent: "claude", project: "p", state: "waiting_input", createdMs: 1, text: "private question")],
+            capabilities: ["remote-terminal-v1"]
+        )
+        #expect(host.notices.first?.text == "private question")
+        let session = SessionInfo(
+            id: "s1", project: "p", label: "shell", kind: "shell", agent: nil, agentState: nil,
+            live: true, rows: 24, cols: 80, desktopAttached: false, chat: false, controller: nil
+        )
+        let opened = Opened(stream: 1, resume: "r", mode: "control", rows: 24, cols: 80, sizeOwner: "none", agent: nil)
+        let model = TerminalModel(host: host, session: session, opened: opened)
+        host.terminals[1] = model
+        #expect(model.state.controls)
+        let deny = try ManagedPolicy.parse(dict("""
+        {"version": 1, "disable_terminal": true, "disable_notice_text": true}
+        """))
+        host.policyDidChange(policy: deny)
+        #expect(host.terminals.isEmpty, "policy change closes control streams")
+        #expect(model.state.ended == "scope")
+        #expect(host.notices.first?.text == nil, "loaded notice text is cleared")
     }
 
     @Test func policyLinesShowEffectiveDetails() throws {

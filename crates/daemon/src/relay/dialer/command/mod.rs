@@ -47,7 +47,7 @@ fn spawn(program: &str, host: &str, port: u16, timeout: Duration) -> Result<Chil
         .stdout
         .take()
         .context("Dialer command has no stdout")?;
-    let child = Arc::new(Mutex::new(child));
+    let child = Arc::new(Mutex::new(Some(child)));
     let armed = Arc::new(AtomicBool::new(true));
     let (watch_tx, watch_rx) = mpsc::sync_channel::<()>(1);
     let watchdog = {
@@ -76,7 +76,7 @@ fn spawn(program: &str, host: &str, port: u16, timeout: Duration) -> Result<Chil
 }
 
 struct ChildParts {
-    child: Arc<Mutex<Child>>,
+    child: Arc<Mutex<Option<Child>>>,
     group: Option<u32>,
     watch: SyncSender<()>,
     watchdog: Option<WorkerThread>,
@@ -87,51 +87,49 @@ struct ChildParts {
 
 /// Kills the helper and its whole process tree. Unix kills the process
 /// group; Windows calls `signal_group`, which runs `taskkill /T /F`.
-fn kill_tree(child: &Arc<Mutex<Child>>, group: Option<u32>) {
+fn kill_tree(child: &Arc<Mutex<Option<Child>>>, group: Option<u32>) {
     if let Some(group) = group {
         let _ = signal_group(group, ProcSignal::Kill);
     }
-    if let Ok(mut child) = child.lock() {
+    if let Ok(mut child) = child.lock()
+        && let Some(child) = child.as_mut()
+    {
         let _ = child.kill();
     }
 }
 
-/// Waits up to `timeout` for the killed helper to exit and reaps it. If it
-/// is still alive, a detached reaper waits for it so no zombie is left.
-fn wait_or_reap(child: Arc<Mutex<Child>>, timeout: Duration) {
+/// Waits up to `timeout` for the killed helper to exit and reaps it. On
+/// timeout the child handle is moved to a detached reaper so no zombie is
+/// left even if another thread (a timed-out watchdog) still holds the Arc.
+fn wait_or_reap(child: Arc<Mutex<Option<Child>>>, timeout: Duration) {
     let deadline = Instant::now()
         .checked_add(timeout)
         .unwrap_or_else(Instant::now);
-    let mut reaped = false;
-    {
-        let Ok(mut child) = child.lock() else {
+    let orphan = {
+        let Ok(mut slot) = child.lock() else {
             return;
         };
         loop {
-            match child.try_wait() {
-                Ok(Some(_)) | Err(_) => {
-                    reaped = true;
-                    break;
-                }
+            let Some(process) = slot.as_mut() else {
+                return;
+            };
+            match process.try_wait() {
+                Ok(Some(_)) | Err(_) => return,
                 Ok(None) => {}
             }
             if Instant::now() >= deadline {
-                let _ = child.kill();
+                let _ = process.kill();
                 break;
             }
             thread::sleep(Duration::from_millis(5));
         }
-    }
-    if reaped {
-        return;
-    }
-    if let Ok(mutex) = Arc::try_unwrap(child)
-        && let Ok(mut child) = mutex.into_inner()
-    {
+        slot.take()
+    };
+    if let Some(mut orphan) = orphan {
         let _ = thread::Builder::new()
             .name("relay-dialer-reap".into())
             .spawn(move || {
-                let _ = child.wait();
+                let _ = orphan.wait();
             });
     }
 }
@@ -180,7 +178,7 @@ impl WorkerThread {
 
 /// The command dialer's stdin/stdout behind bounded non-blocking channels.
 struct ChildIo {
-    child: Option<Arc<Mutex<Child>>>,
+    child: Option<Arc<Mutex<Option<Child>>>>,
     group: Option<u32>,
     watch: Mutex<Option<SyncSender<()>>>,
     armed: Arc<AtomicBool>,
@@ -369,124 +367,4 @@ impl Drop for ChildIo {
 
 #[cfg(test)]
 #[cfg(unix)]
-mod tests {
-    use super::*;
-    use std::os::unix::fs::PermissionsExt;
-
-    fn script(dir: &std::path::Path, body: &str) -> String {
-        let path = dir.join("dialer.sh");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-        path.display().to_string()
-    }
-
-    #[test]
-    fn connected_disarms_and_finishes_the_watchdog() {
-        let dir = tempfile::tempdir().unwrap();
-        let program = script(dir.path(), "printf 'ready\\n'; sleep 30");
-        let mut io = spawn(&program, "relay.corp.test", 443, Duration::from_secs(30)).unwrap();
-        let mut buf = [0u8; 16];
-        io.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
-        let read = io.read(&mut buf).unwrap();
-        assert_eq!(buf.get(..read).unwrap(), b"ready\n");
-        io.connected();
-        let deadline = Instant::now().checked_add(Duration::from_secs(2)).unwrap();
-        while !io.watchdog.as_ref().is_some_and(WorkerThread::finished) {
-            assert!(Instant::now() < deadline, "watchdog did not exit on disarm");
-            thread::sleep(Duration::from_millis(10));
-        }
-        let started = Instant::now();
-        drop(io);
-        assert!(started.elapsed() < REAP_TIMEOUT, "drop must be bounded");
-    }
-
-    #[test]
-    fn watchdog_timeout_kills_the_process_group() {
-        let dir = tempfile::tempdir().unwrap();
-        let pidfile = dir.path().join("pid");
-        let program = script(
-            dir.path(),
-            &format!("sleep 30 & echo $! > '{}'; sleep 30", pidfile.display()),
-        );
-        let io = spawn(&program, "relay.test", 443, Duration::from_secs(2)).unwrap();
-        let deadline = Instant::now().checked_add(Duration::from_secs(3)).unwrap();
-        while !pidfile.exists() {
-            assert!(Instant::now() < deadline, "helper did not start");
-            thread::sleep(Duration::from_millis(10));
-        }
-        let pid: u32 = std::fs::read_to_string(&pidfile)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        while terminator_core::signals::process_alive(pid) {
-            assert!(
-                Instant::now() < deadline,
-                "watchdog did not kill the helper"
-            );
-            thread::sleep(Duration::from_millis(20));
-        }
-        let started = Instant::now();
-        drop(io);
-        assert!(started.elapsed() < REAP_TIMEOUT, "drop must be bounded");
-    }
-
-    #[test]
-    fn drop_reaps_the_root_without_a_zombie() {
-        let dir = tempfile::tempdir().unwrap();
-        let pidfile = dir.path().join("root-pid");
-        let program = script(
-            dir.path(),
-            &format!("echo $$ > '{}'; echo ready; sleep 30", pidfile.display()),
-        );
-        let mut io = spawn(&program, "relay.test", 443, Duration::from_secs(30)).unwrap();
-        io.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
-        let mut buf = [0u8; 16];
-        let read = io.read(&mut buf).unwrap();
-        assert_eq!(buf.get(..read).unwrap(), b"ready\n");
-        let pid: u32 = std::fs::read_to_string(&pidfile)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        let started = Instant::now();
-        drop(io);
-        assert!(started.elapsed() < Duration::from_secs(2), "drop hung");
-        let deadline = Instant::now().checked_add(Duration::from_secs(2)).unwrap();
-        while terminator_core::signals::process_alive(pid) {
-            assert!(Instant::now() < deadline, "root helper was not reaped");
-            thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    #[test]
-    fn drop_kills_the_whole_process_group_without_hanging() {
-        let dir = tempfile::tempdir().unwrap();
-        let pidfile = dir.path().join("child-pid");
-        let program = script(
-            dir.path(),
-            &format!(
-                "sleep 30 & echo $! > '{}'; echo ready; sleep 30",
-                pidfile.display()
-            ),
-        );
-        let mut io = spawn(&program, "relay.test", 443, Duration::from_secs(30)).unwrap();
-        io.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
-        let mut buf = [0u8; 16];
-        let read = io.read(&mut buf).unwrap();
-        assert_eq!(buf.get(..read).unwrap(), b"ready\n");
-        let pid: u32 = std::fs::read_to_string(&pidfile)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        let started = Instant::now();
-        drop(io);
-        assert!(started.elapsed() < Duration::from_secs(2), "drop hung");
-        let deadline = Instant::now().checked_add(Duration::from_secs(2)).unwrap();
-        while terminator_core::signals::process_alive(pid) {
-            assert!(Instant::now() < deadline, "group member survived drop");
-            thread::sleep(Duration::from_millis(20));
-        }
-    }
-}
+mod tests;

@@ -373,20 +373,29 @@ private extension String {
 /// The shared keychain snapshot of the app's managed policy. The notification
 /// extension runs in its own process, so the app publishes both the managed
 /// policy and an explicit unmanaged marker here for the extension to enforce.
+///
+/// The snapshot carries a publish time. An extension that cannot read the
+/// current MDM policy directly accepts a snapshot only while it is fresh
+/// (`ManagedPolicyStore.snapshotMaxAge`), so a policy change made while the
+/// app is closed takes effect no later than that limit; older or mismatched
+/// snapshots fail closed.
 struct ManagedPolicySnapshot: Equatable {
     var managed: Bool
     var disableNoticeText: Bool
     var disableTerminal: Bool
     var terminalControlMinutes: Int
+    /// Unix seconds when the app published this snapshot.
+    var publishedAt: Int64
 
     var allowsNoticeText: Bool { !disableNoticeText }
 
-    static func from(_ policy: ManagedPolicy) -> Self {
+    static func from(_ policy: ManagedPolicy, publishedAt: Date = Date()) -> Self {
         Self(
             managed: policy.managed,
             disableNoticeText: policy.disableNoticeText,
             disableTerminal: policy.disableTerminal,
-            terminalControlMinutes: policy.terminalControlMinutes
+            terminalControlMinutes: policy.terminalControlMinutes,
+            publishedAt: Int64(publishedAt.timeIntervalSince1970)
         )
     }
 
@@ -397,6 +406,7 @@ struct ManagedPolicySnapshot: Equatable {
             "disable_notice_text": disableNoticeText,
             "disable_terminal": disableTerminal,
             "terminal_control_minutes": terminalControlMinutes,
+            "published_at": publishedAt,
         ]
         return try? JSONSerialization.data(withJSONObject: dictionary)
     }
@@ -405,7 +415,7 @@ struct ManagedPolicySnapshot: Equatable {
         let dictionary = try ManagedPolicy.dictionary(fromData: data, name: "policy snapshot")
         try ManagedPolicy.checkKeys(dictionary, allowed: [
             "version", "managed", "disable_notice_text", "disable_terminal",
-            "terminal_control_minutes",
+            "terminal_control_minutes", "published_at",
         ], prefix: "snapshot.")
         if let version = dictionary["version"] {
             let number = try ManagedPolicy.int(version, "snapshot.version")
@@ -430,17 +440,30 @@ struct ManagedPolicySnapshot: Equatable {
         guard (0...1440).contains(minutes) else {
             throw ManagedPolicyError.invalid("snapshot.terminal_control_minutes")
         }
+        guard let published = dictionary["published_at"] else {
+            throw ManagedPolicyError.invalid("snapshot.published_at")
+        }
+        let publishedAt = try ManagedPolicy.int(published, "snapshot.published_at")
+        guard publishedAt > 0 else {
+            throw ManagedPolicyError.invalid("snapshot.published_at")
+        }
         return Self(
             managed: managed,
             disableNoticeText: disableNoticeText,
             disableTerminal: disableTerminal,
-            terminalControlMinutes: minutes
+            terminalControlMinutes: minutes,
+            publishedAt: Int64(publishedAt)
         )
     }
 }
 
 struct ManagedPolicyStore {
     static let account = "policy.managed"
+    /// How long the extension trusts a snapshot when it cannot see the
+    /// current MDM policy itself. Older snapshots fail closed.
+    static let snapshotMaxAge: TimeInterval = 60 * 60
+    /// Accept small clock skew into the future.
+    static let snapshotFutureSkew: TimeInterval = 60
 
     private let keychain: SecretStore
 
@@ -454,41 +477,66 @@ struct ManagedPolicyStore {
     }
 
     /// Publishes the current app policy or an explicit unmanaged marker.
-    /// On any write failure the old snapshot is deleted so the extension
-    /// fails closed.
+    /// On write failure the old snapshot is deleted; if deletion cannot be
+    /// confirmed, a fail-closed snapshot is written. Returns false when the
+    /// requested snapshot could not be stored.
     @discardableResult
-    func publish(_ policy: ManagedPolicy) -> Bool {
-        let snapshot = ManagedPolicySnapshot.from(policy)
+    func publish(_ policy: ManagedPolicy, now: Date = Date()) -> Bool {
+        let snapshot = ManagedPolicySnapshot.from(policy, publishedAt: now)
         guard let data = snapshot.encode() else {
-            keychain.delete(Self.account)
+            _ = keychain.delete(Self.account)
             return false
         }
         do {
             try keychain.write(data, account: Self.account)
             return true
         } catch {
-            keychain.delete(Self.account)
+            if keychain.delete(Self.account) {
+                return false
+            }
+            let closed = ManagedPolicySnapshot.from(
+                ManagedPolicy.failClosed("Shared policy could not be published."),
+                publishedAt: now
+            )
+            if let closedData = closed.encode() {
+                try? keychain.write(closedData, account: Self.account)
+            }
             return false
         }
     }
 
-    /// Reads the shared snapshot; a missing or damaged snapshot returns nil
-    /// and the extension fails closed.
-    func readSnapshot() -> ManagedPolicySnapshot? {
-        guard let data = keychain.read(Self.account) else { return nil }
-        return try? ManagedPolicySnapshot.parse(data)
+    /// Reads a fresh shared snapshot; missing, damaged or stale snapshots
+    /// return nil and the extension fails closed.
+    func readSnapshot(now: Date = Date()) -> ManagedPolicySnapshot? {
+        guard let data = keychain.read(Self.account),
+              let snapshot = try? ManagedPolicySnapshot.parse(data)
+        else { return nil }
+        let current = now.timeIntervalSince1970
+        let age = current - Double(snapshot.publishedAt)
+        guard age >= -Self.snapshotFutureSkew, age <= Self.snapshotMaxAge else {
+            return nil
+        }
+        return snapshot
     }
 
     /// The extension check requires both the extension's own MDM policy (if
-    /// managed) and an explicit shared snapshot to allow notice text. A
-    /// missing snapshot, invalid snapshot or either side refusing returns false.
+    /// managed) and a fresh explicit shared snapshot to allow notice text.
+    /// If both see a managed policy they must agree on notice text. A
+    /// missing snapshot, damaged snapshot, stale snapshot or either side
+    /// refusing returns false.
     static func noticeTextAllowed(
         defaults: UserDefaults = .standard,
-        store: ManagedPolicyStore
+        store: ManagedPolicyStore,
+        now: Date = Date()
     ) -> Bool {
         let direct = ManagedPolicy.load(defaults: defaults)
         let directAllows = direct.managed ? direct.allowsNoticeText : true
-        guard let shared = store.readSnapshot() else { return false }
+        guard let shared = store.readSnapshot(now: now) else { return false }
+        if direct.managed {
+            guard shared.managed, shared.disableNoticeText == direct.disableNoticeText else {
+                return false
+            }
+        }
         let sharedAllows = shared.managed ? shared.allowsNoticeText : true
         return directAllows && sharedAllows
     }

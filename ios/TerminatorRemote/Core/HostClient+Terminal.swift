@@ -19,27 +19,51 @@ extension HostClient {
         ManagedPolicy.load().allowsTerminal && hostsInfo?.canControl == true && !controlExpired
     }
 
-    /// Called when the app refreshes its managed policy.
-    func policyDidChange() {
+    /// Called when the app refreshes its managed policy: closes streams that
+    /// policy now forbids, clears loaded notice text, and updates the local
+    /// Full control expiry timer.
+    func policyDidChange(policy: ManagedPolicy = ManagedPolicy.load()) {
         objectWillChange.send()
-        updateControlExpiry()
+        if !policy.allowsTerminal {
+            cancelControlExpiry()
+            controlStartedAt = nil
+            controlExpired = false
+            closeStreamsForPolicy()
+        } else {
+            updateControlExpiry(policy: policy)
+        }
+        clearNoticeTextIfPolicyDenies(allowing: policy.allowsNoticeText)
     }
 
-    func updateControlExpiry() {
+    private func cancelControlExpiry() {
         controlExpiryTask?.cancel()
         controlExpiryTask = nil
-        guard hostsInfo?.canControl == true else {
+    }
+
+    private func closeStreamsForPolicy() {
+        let ids = Array(terminals.keys) + Array(chats.keys)
+        guard !ids.isEmpty else { return }
+        terminals.values.forEach { $0.end("scope") }
+        chats.values.forEach { $0.end("scope") }
+        terminals = [:]
+        chats = [:]
+        pendingCloses.formUnion(ids)
+        Task { [weak self] in await self?.flushPendingCloses() }
+    }
+
+    /// Starts the local timer only while a nonzero limit is active. A restart
+    /// of the app resets this timer; the computer policy is authoritative.
+    func updateControlExpiry(policy: ManagedPolicy? = nil) {
+        let policy = policy ?? ManagedPolicy.load()
+        cancelControlExpiry()
+        guard policy.allowsTerminal, policy.terminalControlMinutes > 0,
+              hostsInfo?.canControl == true else {
             controlStartedAt = nil
             controlExpired = false
             return
         }
         if controlStartedAt == nil { controlStartedAt = Date() }
-        let policy = ManagedPolicy.load()
-        guard let started = controlStartedAt, policy.allowsTerminal,
-              policy.terminalControlMinutes > 0 else {
-            controlExpired = false
-            return
-        }
+        guard let started = controlStartedAt else { return }
         let now = Date()
         if policy.localControlExpired(startedAt: started, now: now) {
             expireControl()
@@ -69,7 +93,7 @@ extension HostClient {
 
     func loadHosts() async throws {
         hostsInfo = try await termCall(.hostsInfo).hosts
-        updateControlExpiry()
+        policyDidChange()
     }
 
     /// Face ID, then `term_open`. `take` takes control from another iPhone.
@@ -178,6 +202,7 @@ extension HostClient {
     }
 
     func send(binary: Data) {
+        guard canControl else { return }
         enqueueOutbound { rpc in try? await rpc.send(binary: binary) }
     }
 
@@ -231,9 +256,21 @@ extension HostClient {
     /// for the next connection.
     func resumeStreams(rpc target: RPCChannel? = nil) async {
         guard let target = target ?? rpc, self.rpc === target else { return }
+        guard ManagedPolicy.load().allowsTerminal else {
+            closeStreamsForPolicy()
+            clearNoticeTextIfPolicyDenies()
+            return
+        }
+        clearNoticeTextIfPolicyDenies()
         for (stream, model) in terminals {
             guard self.rpc === target, !Task.isCancelled else { return }
             guard terminals[stream] === model else { continue }
+            if model.state.controls && !canControl {
+                model.end("scope")
+                terminals[stream] = nil
+                pendingCloses.insert(stream)
+                continue
+            }
             let request = TermRequest.resume(stream: stream, resume: model.state.resume, lastOff: model.state.resumeOffset)
             do {
                 let reply = try await target.call(term: request)

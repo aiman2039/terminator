@@ -246,15 +246,25 @@ final class HostClient: ObservableObject, Identifiable {
         status = value
     }
 
-    private func setNotices(_ items: [Notice], capabilities: [String]?) {
+    func setNotices(_ items: [Notice], capabilities: [String]?) {
         let allowText = ManagedPolicy.load().allowsNoticeText
-        notices = allowText ? items : items.map { item in
-            Notice(
-                id: item.id, agent: item.agent, project: item.project, state: item.state,
-                createdMs: item.createdMs, text: nil, permission: item.permission, session: item.session
-            )
-        }
+        notices = allowText ? items : items.map(Self.withoutText)
         self.capabilities = Set(capabilities ?? [])
+    }
+
+    /// Removes notice text already loaded in memory when policy turns it off.
+    func clearNoticeTextIfPolicyDenies(allowing allow: Bool? = nil) {
+        guard !(allow ?? ManagedPolicy.load().allowsNoticeText) else { return }
+        let stripped = notices.map(Self.withoutText)
+        if stripped != notices { notices = stripped }
+    }
+
+    private static func withoutText(_ item: Notice) -> Notice {
+        guard item.text != nil else { return item }
+        return Notice(
+            id: item.id, agent: item.agent, project: item.project, state: item.state,
+            createdMs: item.createdMs, text: nil, permission: item.permission, session: item.session
+        )
     }
 
     // MARK: Operations
