@@ -107,7 +107,7 @@ impl Engine {
         let event = DaemonMessage::Event(DaemonEvent::Paired {
             push_key: b64(&push_key[..]),
         });
-        self.send_message(peer, &mut transport, &event);
+        let _ = self.send_message(peer, &mut transport, &event);
         self.close_slot(ctx);
         self.peers.insert(peer, Peer::Session(transport, device));
         let mut view = relock(&ctx.service.view);
@@ -127,7 +127,7 @@ impl Engine {
             self.peers.remove(&peer)
         {
             let event = DaemonMessage::Event(DaemonEvent::PairingRejected);
-            self.send_message(peer, &mut transport, &event);
+            let _ = self.send_message(peer, &mut transport, &event);
         }
     }
 

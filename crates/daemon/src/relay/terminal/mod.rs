@@ -9,7 +9,7 @@ mod actions;
 mod control;
 mod create;
 mod flow;
-mod host;
+pub(crate) mod host;
 mod open;
 mod stream;
 pub(crate) mod tap;
@@ -262,9 +262,8 @@ impl Hub {
     ) -> Response {
         let result = match op {
             PhoneOp::HostsInfo => {
-                let mut response = Response::ok(id);
-                response.hosts = Some(Box::new(self.hosts_info(env, caller.device)));
-                return response;
+                let info = self.hosts_info(env, caller.device);
+                return host::hosts_response(id, info);
             }
             PhoneOp::TermOpen {
                 session,

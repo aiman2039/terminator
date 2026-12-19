@@ -72,7 +72,7 @@ impl Engine {
             return Some(plain);
         };
         if let Some(response) = reply.response {
-            self.send_message(peer, transport, &DaemonMessage::Response(response));
+            let _ = self.send_message(peer, transport, &DaemonMessage::Response(response));
         }
         self.flush_out(reply.out, Some((peer, transport)), ctx.service);
         None
@@ -91,7 +91,7 @@ impl Engine {
             ctx.service.review.cancel(peer, &h, *request);
             gateway::review_cancel(ctx.host.shared(), peer, &h, *request);
             let message = DaemonMessage::Response(terminator_relay_proto::app::Response::ok(id));
-            self.send_message(peer, transport, &message);
+            let _ = self.send_message(peer, transport, &message);
             return;
         }
         let now = if ctx.now_ms == 0 {
@@ -119,7 +119,7 @@ impl Engine {
             Err(code) => {
                 let message =
                     DaemonMessage::Response(terminator_relay_proto::app::Response::error(id, code));
-                self.send_message(peer, transport, &message);
+                let _ = self.send_message(peer, transport, &message);
             }
         }
     }
@@ -131,7 +131,7 @@ impl Engine {
                 continue;
             };
             if transport.handshake_hash() == item.h.as_slice() {
-                self.send_message(
+                let _ = self.send_message(
                     item.peer,
                     &mut transport,
                     &DaemonMessage::Response(item.response),

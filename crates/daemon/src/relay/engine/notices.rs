@@ -49,7 +49,7 @@ impl Engine {
         let peers: Vec<[u8; 16]> = self.peers.keys().copied().collect();
         for peer in peers {
             if let Some(Peer::Session(mut transport, device)) = self.peers.remove(&peer) {
-                self.send_message(peer, &mut transport, &event);
+                let _ = self.send_message(peer, &mut transport, &event);
                 self.peers.insert(peer, Peer::Session(transport, device));
             }
         }

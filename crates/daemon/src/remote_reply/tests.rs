@@ -417,6 +417,33 @@ fn tokens_are_saved_only_as_hashes_in_a_private_file() {
     assert!(again.authenticate(token.expose(), 3).is_ok());
 }
 
+#[cfg(unix)]
+#[test]
+fn device_file_refuses_a_symlink_and_tightens_permissions() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let mut pairing = Pairing::new(dir.path());
+    let (code, _) = pairing.new_code(1).unwrap();
+    let token = pairing.pair(code.expose(), "phone", 2).unwrap();
+    let file = dir.path().join("remote-reply-devices.json");
+    let real = dir.path().join("real-devices.json");
+    std::fs::rename(&file, &real).unwrap();
+    symlink(&real, &file).unwrap();
+    let mut linked = Pairing::new(dir.path());
+    assert_eq!(
+        linked.authenticate(token.expose(), 3).err(),
+        Some(Refused::Invalid),
+        "symlink device file grants no device"
+    );
+    std::fs::remove_file(&file).unwrap();
+    std::fs::rename(&real, &file).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let mut reopened = Pairing::new(dir.path());
+    assert!(reopened.authenticate(token.expose(), 4).is_ok());
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
 #[test]
 fn every_device_hash_is_compared_and_revoke_stops_a_token() {
     let dir = tempfile::tempdir().unwrap();

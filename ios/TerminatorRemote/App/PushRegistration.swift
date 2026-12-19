@@ -25,11 +25,15 @@ enum PushRegistration {
         return granted
     }
 
+    /// Stops notifications and waits for the empty APNs token to reach each
+    /// live computer before returning, so a following disconnect does not
+    /// race the clear.
     @MainActor
-    static func disable() {
+    static func disable() async {
         UserDefaults.standard.set(false, forKey: key)
         UIApplication.shared.unregisterForRemoteNotifications()
         HostsModel.shared.setPushToken("")
+        await HostsModel.shared.flushPushTokens()
     }
 
     @MainActor

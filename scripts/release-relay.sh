@@ -32,9 +32,9 @@ command -v npm >/dev/null || {
 }
 
 cd relay
-if [ ! -d node_modules ]; then
-    npm ci
-fi
+# Always install the exact lockfile dependencies; an old node_modules may be
+# stale or modified.
+npm ci
 if [ "$SKIP_CHECKS" = 0 ]; then
     npm test
     npm run typecheck

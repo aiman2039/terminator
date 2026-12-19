@@ -12,7 +12,7 @@ The Release workflow job `ios-testflight` runs the script after checks for stabl
 
 # Phone relay
 
-`scripts/release-relay.sh` tests, typechecks, and deploys the Cloudflare relay in `relay/`. Log in once with `cd relay && npx wrangler login`, or set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. `--skip-checks` deploys without tests. See `relay/README.md` for the one-time APNs secrets.
+`scripts/release-relay.sh` installs the exact lockfile dependencies with `npm ci`, tests, typechecks, and deploys the Cloudflare relay in `relay/`. Log in once with `cd relay && npx wrangler login`, or set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. `--skip-checks` deploys without tests. See `relay/README.md` for the one-time APNs secrets.
 
 # Rust development tasks
 

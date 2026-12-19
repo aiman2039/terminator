@@ -3,6 +3,8 @@ import type { Env } from "./env";
 
 /** APNs accepts a provider token for up to 60 minutes; renew after 50. */
 export const JWT_MAX_AGE_S = 50 * 60;
+/** A stalled APNs request is aborted after this long. */
+export const APNS_TIMEOUT_MS = 10_000;
 
 const enc = new TextEncoder();
 
@@ -109,9 +111,12 @@ export async function sendPush(
   apnsToken: string,
   payloadB64: string,
   room: string,
+  timeoutMs = APNS_TIMEOUT_MS,
 ): Promise<PushResult> {
   const jwt = await providerToken(env);
-  const res = await fetch(buildApnsRequest(env, apnsToken, payloadB64, jwt, room));
+  const res = await fetch(buildApnsRequest(env, apnsToken, payloadB64, jwt, room), {
+    signal: AbortSignal.timeout(timeoutMs),
+  });
   if (res.status === 200) return { status: 200 };
   let reason: string | undefined;
   try {

@@ -26,7 +26,10 @@ impl Audit {
         let file = data.join(FILE);
         let mut recent = VecDeque::new();
         // The log rotates at MAX_BYTES, so this read is bounded.
-        let text = std::fs::read(&file).unwrap_or_default();
+        let text = terminator_core::secret_file::read_secret_limited(&file, MAX_BYTES)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         for line in text.split(|byte| *byte == b'\n') {
             if let Ok(entry) = serde_json::from_slice::<AuditEntry>(line) {
                 recent.push_back(entry);
@@ -54,17 +57,16 @@ impl Audit {
         }
     }
 
-    fn append(&self, line: &[u8]) -> std::io::Result<()> {
-        let size = std::fs::metadata(&self.file).map_or(0, |m| m.len());
+    fn append(&self, line: &[u8]) -> Result<(), terminator_core::secret_file::SecretFileError> {
+        let mut file = terminator_core::secret_file::open_append_secret(&self.file)?;
+        let size = file.metadata()?.len();
         if size.saturating_add(line.len() as u64) > MAX_BYTES {
+            drop(file);
             std::fs::rename(&self.file, &self.old)?;
+            file = terminator_core::secret_file::open_append_secret(&self.file)?;
         }
-        let mut options = std::fs::OpenOptions::new();
-        options.create(true).append(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut file = options.open(&self.file)?;
-        file.write_all(line)
+        file.write_all(line)?;
+        Ok(())
     }
 
     pub(crate) fn recent(&self) -> Vec<AuditEntry> {
@@ -108,6 +110,30 @@ mod tests {
         assert!(dir.path().join(OLD).exists());
         assert!(std::fs::metadata(dir.path().join(FILE)).unwrap().len() <= MAX_BYTES);
         assert_eq!(audit.recent().len(), RECENT);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn audit_refuses_a_symlink_and_tightens_a_permissive_log() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        std::fs::write(&target, b"keep").unwrap();
+        symlink(&target, dir.path().join(FILE)).unwrap();
+        let mut audit = Audit::new(dir.path());
+        audit.record(entry("d", "term_open", "s1", "view"));
+        assert_eq!(std::fs::read(&target).unwrap(), b"keep");
+        assert_eq!(audit.recent().len(), 1);
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(FILE);
+        std::fs::write(&file, b"{}\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let mut audit = Audit::new(dir.path());
+        audit.record(entry("d", "term_open", "s2", "view"));
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(std::fs::read_to_string(&file).unwrap().contains("\"s2\""));
     }
 
     #[test]

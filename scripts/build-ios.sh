@@ -70,14 +70,16 @@ cargo xtask ios-core --debug
 
 (cd ios && xcodegen generate)
 
-# SwiftTerm 1.21.0 has a build tool plugin; skip the interactive trust prompt.
+# SwiftTerm 1.21.0 has a build tool plugin; trust its pinned fingerprint
+# instead of skipping plugin validation for every package.
+scripts/ios-trust-plugins.sh
+
 COMMON=(
     -project TerminatorRemote.xcodeproj
     -scheme TerminatorRemote
     -configuration Debug
     -derivedDataPath "$DERIVED"
     -clonedSourcePackagesDirPath "$SWIFT_PM"
-    -skipPackagePluginValidation
     ARCHS=arm64
     CODE_SIGNING_ALLOWED=NO
     CODE_SIGNING_REQUIRED=NO

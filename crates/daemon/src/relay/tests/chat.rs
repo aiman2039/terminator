@@ -114,6 +114,42 @@ fn chat_send_is_refused_when_terminal_access_turns_off() {
 }
 
 #[test]
+fn review_sessions_refuse_term_and_chat_open() {
+    let mut r = rig(Scope::Control, true);
+    let _dir = codex_fixture(&r);
+    relock(&r.f.shared.state).agents[0].provider_session_id = Some(ID.into());
+    relock(&r.f.shared.state)
+        .sessions
+        .iter_mut()
+        .find(|s| s.id == "s1")
+        .unwrap()
+        .review = true;
+    let term = r.open(Mode::View);
+    assert_eq!(
+        response(&term).error.as_deref(),
+        Some("not_found"),
+        "review session cannot open a terminal"
+    );
+    let chat = open_chat(&mut r);
+    assert_eq!(
+        response(&chat).error.as_deref(),
+        Some("not_found"),
+        "review session cannot open a chat"
+    );
+    let hosts = r.ask(PhoneOp::HostsInfo);
+    assert!(
+        response(&hosts)
+            .hosts
+            .as_ref()
+            .unwrap()
+            .sessions
+            .iter()
+            .all(|s| s.id != "s1"),
+        "review session stays hidden from hosts_info"
+    );
+}
+
+#[test]
 fn chat_tail_stops_when_closed() {
     let mut r = rig(Scope::View, true);
     let _dir = codex_fixture(&r);

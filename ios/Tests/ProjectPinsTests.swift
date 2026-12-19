@@ -15,5 +15,8 @@ struct ProjectPinsTests {
         #expect(b.all().isEmpty)
         #expect(a.toggle("p1") == ["p2"])
         #expect(ProjectPins(host: "roomA", defaults: defaults).all() == ["p2"])
+        a.clear()
+        #expect(a.all().isEmpty)
+        #expect(b.toggle("p1") == ["p1"])
     }
 }

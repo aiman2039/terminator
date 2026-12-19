@@ -121,17 +121,7 @@ impl Pairing {
 
     /// Takes the cross-process lock of the shared device file.
     fn lock(&self) -> Result<FileLock> {
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(&self.lock_file)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&self.lock_file, std::fs::Permissions::from_mode(0o600))?;
-        }
+        let file = terminator_core::secret_file::open_rw_secret(&self.lock_file)?;
         file.lock_exclusive()?;
         Ok(FileLock(file))
     }
@@ -252,7 +242,10 @@ impl Pairing {
     /// caller holds the file lock. A missing or unreadable file means no
     /// devices: a damaged file never grants access.
     fn load_locked(&mut self) -> Vec<StoredDevice> {
-        let bytes = std::fs::read(&self.file).unwrap_or_default();
+        let bytes = terminator_core::secret_file::read_secret(&self.file)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         let hash: [u8; 32] = Sha256::digest(&bytes).into();
         if self.devices.is_none() || self.hash != Some(hash) {
             let devices = serde_json::from_slice(&bytes).unwrap_or_default();
@@ -264,12 +257,7 @@ impl Pairing {
 
     fn save_locked(&mut self, devices: Vec<StoredDevice>) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(&devices)?;
-        terminator_core::atomic_write(&self.file, &bytes)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&self.file, std::fs::Permissions::from_mode(0o600))?;
-        }
+        terminator_core::secret_file::write_secret(&self.file, &bytes)?;
         self.devices = Some(devices);
         self.hash = Some(Sha256::digest(&bytes).into());
         Ok(())
