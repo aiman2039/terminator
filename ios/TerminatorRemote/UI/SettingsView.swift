@@ -57,6 +57,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .onAppear { ManagedPolicyStore().publish(ManagedPolicy.load()) }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -98,17 +99,34 @@ struct SettingsView: View {
         var lines: [String] = []
         if policy.relay.disabled {
             lines.append("Relay connections: disabled")
-        } else if let url = policy.relay.managedURL {
-            lines.append("Managed relay: \(url)")
+        } else {
+            if let url = policy.relay.managedURL {
+                lines.append("Managed relay: \(url)")
+            }
+            if policy.relay.requireManaged {
+                lines.append("Managed relay: required")
+            }
         }
         if !policy.relay.allowHosts.isEmpty {
             lines.append("Allowed relay hosts: \(policy.relay.allowHosts.joined(separator: ", "))")
         }
+        if !policy.relay.allowURLs.isEmpty {
+            lines.append("Allowed relay URLs: \(policy.relay.allowURLs.joined(separator: ", "))")
+        }
         if !policy.relay.denyHosts.isEmpty {
             lines.append("Denied relay hosts: \(policy.relay.denyHosts.joined(separator: ", "))")
         }
+        if !policy.relay.denyURLs.isEmpty {
+            lines.append("Denied relay URLs: \(policy.relay.denyURLs.joined(separator: ", "))")
+        }
+        if policy.disablePhonePage {
+            lines.append("Phone page: disabled")
+        }
         if policy.disableTerminal {
             lines.append("Terminal access: disabled")
+        }
+        if policy.terminalControlMinutes > 0 {
+            lines.append("Full control expires after \(policy.terminalControlMinutes) minutes on the computer")
         }
         if policy.disableNoticeText {
             lines.append("Notice text: off")

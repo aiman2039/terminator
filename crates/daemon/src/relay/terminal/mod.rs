@@ -375,10 +375,10 @@ fn allowed(env: &Env<'_>, device: &str, need: Scope) -> Result<(), &'static str>
         return Err(term_code::FORBIDDEN);
     }
     let store = relock(&env.service.store);
-    let Some(found) = store.find(device) else {
+    if store.find(device).is_none() {
         return Err(error_code::NOT_FOUND);
-    };
-    if found.scope < need {
+    }
+    if store.scope(device) < need {
         return Err(term_code::FORBIDDEN);
     }
     Ok(())

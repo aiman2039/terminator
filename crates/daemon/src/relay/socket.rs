@@ -50,6 +50,7 @@ pub(super) fn run(weak: &Weak<Shared>) {
         }
         let service = &shared.remote_relay;
         let effective = EffectivePolicy::load();
+        service.sync_policy(&effective);
         if !relay_allowed(&shared, &mut engine, &mut link, &effective.policy) {
             drop(shared);
             std::thread::sleep(Duration::from_secs(1));

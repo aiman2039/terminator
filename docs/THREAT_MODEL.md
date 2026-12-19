@@ -69,9 +69,9 @@ Push payloads are encrypted with a per-device ChaCha20-Poly1305 key. The key is 
 
 ## Managed policy
 
-A managed policy file is read from the OS path or `TERMINATOR_POLICY_FILE`. Unknown keys, bad values, or an unreadable explicit file fail closed: relay, phone page, terminal access and notice text turn off. The daemon enforces the policy, and Settings refuses edits that policy forbids. The policy file must be owned by an administrator and not writable by the user.
+A managed policy file is read from the OS path or `TERMINATOR_POLICY_FILE`. Unknown keys, bad values, symlinks, user-owned or group/other writable files, or an unreadable explicit file fail closed: relay, phone page, terminal access and notice text turn off. The daemon enforces the policy, and Settings refuses edits that policy forbids. URL and host rules use canonical comparison so case, trailing slashes, default ports and trailing dots cannot bypass them. The parser cache refreshes from file metadata at most once per second, and the GUI paint path reads only the in-memory cache.
 
-On iPhone, MDM sets the `TerminatorManagedPolicy` UserDefaults key. The app parses the same schema with strict keys and fails closed on an invalid policy. Pairing and connection stop for refused relay URLs. Terminal and notice text are off when policy disables them.
+On iPhone, MDM sets the `TerminatorManagedPolicy` UserDefaults key. The app parses the same schema with strict keys and fails closed on an invalid policy. Pairing and connection stop for refused relay URLs. Terminal and notice text are off when policy disables them. The app publishes the managed notice-text decision into the shared keychain group, and the notification service extension enforces it in its own process.
 
 ## Network and dialer
 

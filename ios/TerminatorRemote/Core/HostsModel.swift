@@ -45,8 +45,14 @@ final class HostsModel: ObservableObject {
     init(engine: RelayEngine = RelayCoreAdapter(), store: HostStore = HostStore()) {
         self.engine = engine
         self.store = store
+        ManagedPolicyStore().publish(ManagedPolicy.load())
         for pairing in store.loadAll() { add(pairing) }
         selected = hosts.first?.id
+    }
+
+    /// Publishes the current managed policy for the notification extension.
+    func syncPolicy() {
+        ManagedPolicyStore().publish(ManagedPolicy.load())
     }
 
     func host(_ id: String?) -> HostClient? {

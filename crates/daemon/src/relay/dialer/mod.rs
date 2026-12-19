@@ -30,22 +30,38 @@ pub(super) enum Dialer {
     Command { program: String, timeout: Duration },
 }
 
-/// Picks the dialer from managed policy first, then the environment.
+/// Picks the dialer. A managed policy owns the dialer completely: the
+/// `TERMINATOR_RELAY_DIALER*` environment variables are ignored, so a local
+/// process cannot override a corporate dialer or its timeout.
 pub(super) fn select(effective: &EffectivePolicy) -> Result<Dialer> {
+    select_with_env(
+        effective,
+        EnvDialer {
+            mode: std::env::var(ENV_MODE).ok(),
+            proxy: std::env::var(ENV_PROXY).ok(),
+            command: std::env::var(ENV_COMMAND).ok(),
+            timeout: std::env::var(ENV_TIMEOUT).ok(),
+        },
+    )
+}
+
+struct EnvDialer {
+    mode: Option<String>,
+    proxy: Option<String>,
+    command: Option<String>,
+    timeout: Option<String>,
+}
+
+fn select_with_env(effective: &EffectivePolicy, env: EnvDialer) -> Result<Dialer> {
     ensure!(
         effective.error.is_none(),
         "Managed policy is invalid: {}",
         effective.error.as_deref().unwrap_or_default()
     );
-    if effective.policy.dialer.mode != DialerMode::Os {
+    if effective.managed() {
         return from_policy(&effective.policy);
     }
-    from_env(
-        std::env::var(ENV_MODE).ok(),
-        std::env::var(ENV_PROXY).ok(),
-        std::env::var(ENV_COMMAND).ok(),
-        std::env::var(ENV_TIMEOUT).ok(),
-    )
+    from_env(env.mode, env.proxy, env.command, env.timeout)
 }
 
 fn from_policy(policy: &Policy) -> Result<Dialer> {
@@ -397,7 +413,7 @@ mod tests {
         .unwrap();
         let effective = EffectivePolicy {
             policy,
-            source: None,
+            source: Some(std::path::PathBuf::from("/etc/terminator/policy.toml")),
             error: None,
         };
         assert!(matches!(select(&effective).unwrap(), Dialer::Proxy { .. }));
@@ -407,5 +423,77 @@ mod tests {
             error: Some("bad policy".into()),
         };
         assert!(select(&invalid).is_err());
+    }
+
+    #[test]
+    fn managed_policy_dialer_ignores_environment_overrides_and_keeps_timeout() {
+        let os_policy = EffectivePolicy {
+            policy: Policy::parse("version = 1\n[dialer]\ntimeout_seconds = 30\n").unwrap(),
+            source: Some("/etc/terminator/policy.toml".into()),
+            error: None,
+        };
+        let selected = select_with_env(
+            &os_policy,
+            EnvDialer {
+                mode: Some("proxy".into()),
+                proxy: Some("http://evil.proxy:3128".into()),
+                command: None,
+                timeout: Some("3".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            selected,
+            Dialer::Os {
+                timeout: Duration::from_secs(30)
+            }
+        );
+        let proxy_policy = EffectivePolicy {
+            policy: Policy::parse(
+                "version = 1\n[dialer]\nmode = \"proxy\"\nproxy = \"http://proxy.corp.test:3128\"\ntimeout_seconds = 45\n",
+            )
+            .unwrap(),
+            source: Some("/etc/terminator/policy.toml".into()),
+            error: None,
+        };
+        let selected = select_with_env(
+            &proxy_policy,
+            EnvDialer {
+                mode: Some("command".into()),
+                proxy: Some("http://evil.proxy:3128".into()),
+                command: Some("/bin/evil".into()),
+                timeout: Some("1".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            selected,
+            Dialer::Proxy {
+                proxy: "http://proxy.corp.test:3128".into(),
+                timeout: Duration::from_secs(45)
+            }
+        );
+    }
+
+    #[test]
+    fn unmanaged_install_still_uses_environment_overrides() {
+        let unmanaged = EffectivePolicy::default();
+        let selected = select_with_env(
+            &unmanaged,
+            EnvDialer {
+                mode: Some("proxy".into()),
+                proxy: Some("http://proxy.local:3128".into()),
+                command: None,
+                timeout: Some("7".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            selected,
+            Dialer::Proxy {
+                proxy: "http://proxy.local:3128".into(),
+                timeout: Duration::from_secs(7)
+            }
+        );
     }
 }

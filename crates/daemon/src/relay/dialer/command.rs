@@ -1,114 +1,226 @@
 //! Command dialer: an administrator-supplied helper that bridges stdin/stdout
-//! to the relay. It gets only `HOST PORT` in argv; no secrets.
+//! to the relay. It gets only `HOST PORT` in argv; no secrets. The helper runs
+//! in its own process group; teardown kills the group and joins threads with a
+//! bounded wait so a hung helper can never stall the daemon.
 use anyhow::{Context, Result};
 use std::io::{self, Read, Write};
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use terminator_core::signals::{ProcSignal, signal_group};
 
 use super::super::stream::{Conn, Io};
 use super::validate_command;
 
 const CHILD_CHUNK: usize = 16 * 1024;
 const CHILD_QUEUE: usize = 64;
+const JOIN_TIMEOUT: Duration = Duration::from_millis(250);
+const REAP_TIMEOUT: Duration = Duration::from_millis(500);
 
 pub(super) fn connect(program: &str, host: &str, port: u16, timeout: Duration) -> Result<Io> {
+    Ok(Io::new(spawn(program, host, port, timeout)?))
+}
+
+fn spawn(program: &str, host: &str, port: u16, timeout: Duration) -> Result<ChildIo> {
     validate_command(program)?;
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .arg(host)
         .arg(port.to_string())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command
         .spawn()
         .with_context(|| format!("Cannot start dialer command {program}"))?;
+    let group = child.id();
     let stdin = child.stdin.take().context("Dialer command has no stdin")?;
     let stdout = child
         .stdout
         .take()
         .context("Dialer command has no stdout")?;
     let child = Arc::new(Mutex::new(child));
-    let disarmed = Arc::new(AtomicBool::new(false));
-    {
+    let (watch_tx, watch_rx) = mpsc::sync_channel::<()>(1);
+    let watchdog = {
         let child = Arc::clone(&child);
-        let disarmed = Arc::clone(&disarmed);
-        let _ = thread::Builder::new()
-            .name("relay-dialer-watchdog".into())
-            .spawn(move || {
-                thread::sleep(timeout);
-                if disarmed.load(Ordering::Acquire) {
-                    return;
-                }
-                if let Ok(mut child) = child.lock() {
-                    let _ = child.kill();
-                }
-            });
+        WorkerThread::spawn("relay-dialer-watchdog".into(), move || {
+            match watch_rx.recv_timeout(timeout) {
+                Ok(()) | Err(RecvTimeoutError::Disconnected) => {}
+                Err(RecvTimeoutError::Timeout) => kill_tree(&child, Some(group)),
+            }
+        })
+    };
+    Ok(ChildIo::new(ChildParts {
+        child,
+        group: Some(group),
+        watch: watch_tx,
+        watchdog,
+        stdin,
+        stdout,
+    }))
+}
+
+struct ChildParts {
+    child: Arc<Mutex<Child>>,
+    group: Option<u32>,
+    watch: SyncSender<()>,
+    watchdog: Option<WorkerThread>,
+    stdin: ChildStdin,
+    stdout: ChildStdout,
+}
+
+/// Kills the helper and its whole process group.
+fn kill_tree(child: &Arc<Mutex<Child>>, group: Option<u32>) {
+    #[cfg(unix)]
+    if let Some(group) = group {
+        let _ = signal_group(group, ProcSignal::Kill);
     }
-    Ok(Io::new(ChildIo::new(child, disarmed, stdin, stdout)))
+    #[cfg(not(unix))]
+    let _ = group;
+    if let Ok(mut child) = child.lock() {
+        let _ = child.kill();
+    }
+}
+
+/// Reaps the helper for at most `timeout` so teardown cannot hang.
+fn reap_bounded(child: &Arc<Mutex<Child>>, timeout: Duration) {
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .unwrap_or_else(Instant::now);
+    let Ok(mut child) = child.lock() else {
+        return;
+    };
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => return,
+            Ok(None) => {}
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            return;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A worker thread with a bounded join.
+struct WorkerThread {
+    done: Receiver<()>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl WorkerThread {
+    fn spawn(name: String, work: impl FnOnce() + Send + 'static) -> Option<Self> {
+        let (tx, rx) = mpsc::sync_channel::<()>(1);
+        let handle = thread::Builder::new()
+            .name(name)
+            .spawn(move || {
+                work();
+                let _ = tx.send(());
+            })
+            .ok()?;
+        Some(Self {
+            done: rx,
+            handle: Some(handle),
+        })
+    }
+
+    fn join(mut self, timeout: Duration) {
+        match self.done.recv_timeout(timeout) {
+            Ok(()) | Err(RecvTimeoutError::Disconnected) => {
+                if let Some(handle) = self.handle.take() {
+                    let _ = handle.join();
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                // Detach: the thread is bounded by the killed process and closed pipes.
+                self.handle.take();
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn finished(&self) -> bool {
+        self.handle.as_ref().is_none_or(JoinHandle::is_finished)
+    }
 }
 
 /// The command dialer's stdin/stdout behind bounded non-blocking channels.
 struct ChildIo {
     child: Arc<Mutex<Child>>,
-    disarmed: Arc<AtomicBool>,
+    group: Option<u32>,
+    watch: Mutex<Option<SyncSender<()>>>,
+    watchdog: Option<WorkerThread>,
     stdin: Option<SyncSender<Vec<u8>>>,
     stdout: Option<Receiver<Vec<u8>>>,
     pending: Vec<u8>,
     read_timeout_ms: AtomicU64,
-    reader: Option<JoinHandle<()>>,
-    writer: Option<JoinHandle<()>>,
+    reader: Option<WorkerThread>,
+    writer: Option<WorkerThread>,
 }
 
 impl ChildIo {
-    fn new(
-        child: Arc<Mutex<Child>>,
-        disarmed: Arc<AtomicBool>,
-        mut stdin: std::process::ChildStdin,
-        mut stdout: std::process::ChildStdout,
-    ) -> Self {
+    fn new(parts: ChildParts) -> Self {
+        let ChildParts {
+            child,
+            group,
+            watch,
+            watchdog,
+            stdin,
+            stdout,
+        } = parts;
+        let mut stdin = stdin;
+        let mut stdout = stdout;
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(CHILD_QUEUE);
         let (out_tx, out_rx) = mpsc::sync_channel::<Vec<u8>>(CHILD_QUEUE);
-        let reader = thread::Builder::new()
-            .name("relay-dialer-read".into())
-            .spawn(move || {
-                let mut buf = [0u8; CHILD_CHUNK];
-                loop {
-                    match stdout.read(&mut buf) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            let Some(part) = buf.get(..n) else {
-                                break;
-                            };
-                            if out_tx.send(part.to_vec()).is_err() {
-                                break;
-                            }
+        let reader = WorkerThread::spawn("relay-dialer-read".into(), move || {
+            let mut buf = [0u8; CHILD_CHUNK];
+            loop {
+                match stdout.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        let Some(part) = buf.get(..n) else {
+                            break;
+                        };
+                        if out_tx.send(part.to_vec()).is_err() {
+                            break;
                         }
                     }
                 }
-            })
-            .ok();
-        let writer = thread::Builder::new()
-            .name("relay-dialer-write".into())
-            .spawn(move || {
-                while let Ok(chunk) = rx.recv() {
-                    if stdin.write_all(&chunk).is_err() || stdin.flush().is_err() {
-                        break;
-                    }
+            }
+        });
+        let writer = WorkerThread::spawn("relay-dialer-write".into(), move || {
+            while let Ok(chunk) = rx.recv() {
+                if stdin.write_all(&chunk).is_err() || stdin.flush().is_err() {
+                    break;
                 }
-            })
-            .ok();
+            }
+        });
         Self {
             child,
-            disarmed,
+            group,
+            watch: Mutex::new(Some(watch)),
+            watchdog,
             stdin: Some(tx),
             stdout: Some(out_rx),
             pending: Vec::new(),
             read_timeout_ms: AtomicU64::new(u64::MAX),
             reader,
             writer,
+        }
+    }
+
+    fn disarm_watchdog(&self) {
+        if let Ok(mut watch) = self.watch.lock() {
+            watch.take();
         }
     }
 
@@ -143,13 +255,13 @@ impl Read for ChildIo {
         } else {
             match stdout.recv_timeout(Duration::from_millis(timeout_ms)) {
                 Ok(chunk) => chunk,
-                Err(mpsc::RecvTimeoutError::Timeout) => {
+                Err(RecvTimeoutError::Timeout) => {
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
                         "dialer read timeout",
                     ));
                 }
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err(RecvTimeoutError::Disconnected) => {
                     return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
                 }
             }
@@ -198,24 +310,121 @@ impl Conn for ChildIo {
     }
 
     fn connected(&self) {
-        self.disarmed.store(true, Ordering::Release);
+        self.disarm_watchdog();
     }
 }
 
 impl Drop for ChildIo {
     fn drop(&mut self) {
-        self.disarmed.store(true, Ordering::Release);
+        self.disarm_watchdog();
         self.stdin.take();
         self.stdout.take();
-        if let Ok(mut child) = self.child.lock() {
-            let _ = child.kill();
-            let _ = child.wait();
+        kill_tree(&self.child, self.group);
+        reap_bounded(&self.child, REAP_TIMEOUT);
+        if let Some(watchdog) = self.watchdog.take() {
+            watchdog.join(JOIN_TIMEOUT);
         }
         if let Some(writer) = self.writer.take() {
-            let _ = writer.join();
+            writer.join(JOIN_TIMEOUT);
         }
         if let Some(reader) = self.reader.take() {
-            let _ = reader.join();
+            reader.join(JOIN_TIMEOUT);
+        }
+    }
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn script(dir: &std::path::Path, body: &str) -> String {
+        let path = dir.join("dialer.sh");
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        path.display().to_string()
+    }
+
+    #[test]
+    fn connected_disarms_and_finishes_the_watchdog() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = script(dir.path(), "printf 'ready\\n'; sleep 30");
+        let mut io = spawn(&program, "relay.corp.test", 443, Duration::from_secs(30)).unwrap();
+        let mut buf = [0u8; 16];
+        io.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let read = io.read(&mut buf).unwrap();
+        assert_eq!(buf.get(..read).unwrap(), b"ready\n");
+        io.connected();
+        let deadline = Instant::now().checked_add(Duration::from_secs(2)).unwrap();
+        while !io.watchdog.as_ref().is_some_and(WorkerThread::finished) {
+            assert!(Instant::now() < deadline, "watchdog did not exit on disarm");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let started = Instant::now();
+        drop(io);
+        assert!(started.elapsed() < REAP_TIMEOUT, "drop must be bounded");
+    }
+
+    #[test]
+    fn watchdog_timeout_kills_the_process_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("pid");
+        let program = script(
+            dir.path(),
+            &format!("sleep 30 & echo $! > '{}'; sleep 30", pidfile.display()),
+        );
+        let io = spawn(&program, "relay.test", 443, Duration::from_secs(2)).unwrap();
+        let deadline = Instant::now().checked_add(Duration::from_secs(3)).unwrap();
+        while !pidfile.exists() {
+            assert!(Instant::now() < deadline, "helper did not start");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let pid: u32 = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        while terminator_core::signals::process_alive(pid) {
+            assert!(
+                Instant::now() < deadline,
+                "watchdog did not kill the helper"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        let started = Instant::now();
+        drop(io);
+        assert!(started.elapsed() < REAP_TIMEOUT, "drop must be bounded");
+    }
+
+    #[test]
+    fn drop_kills_the_whole_process_group_without_hanging() {
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("child-pid");
+        let program = script(
+            dir.path(),
+            &format!(
+                "sleep 30 & echo $! > '{}'; echo ready; sleep 30",
+                pidfile.display()
+            ),
+        );
+        let mut io = spawn(&program, "relay.test", 443, Duration::from_secs(30)).unwrap();
+        io.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let mut buf = [0u8; 16];
+        let read = io.read(&mut buf).unwrap();
+        assert_eq!(buf.get(..read).unwrap(), b"ready\n");
+        let pid: u32 = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let started = Instant::now();
+        drop(io);
+        assert!(started.elapsed() < Duration::from_secs(2), "drop hung");
+        let deadline = Instant::now().checked_add(Duration::from_secs(2)).unwrap();
+        while terminator_core::signals::process_alive(pid) {
+            assert!(Instant::now() < deadline, "group member survived drop");
+            thread::sleep(Duration::from_millis(20));
         }
     }
 }

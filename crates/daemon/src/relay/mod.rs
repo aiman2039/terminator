@@ -88,6 +88,8 @@ pub(crate) struct Service {
     /// The generation that owns each phone stream (its catalog generation
     /// id, or `local` without a catalog).
     pub(crate) stream_owners: Mutex<HashMap<u32, String>>,
+    /// Last policy applied to stored device scopes.
+    applied_policy: Mutex<Option<(bool, u32, bool, bool)>>,
 }
 
 impl Service {
@@ -105,13 +107,40 @@ impl Service {
             hub: Mutex::new(terminal::Hub::default()),
             next_stream: AtomicU32::new(u32::from_le_bytes(keys::random_bytes::<4>()) | 1),
             stream_owners: Mutex::new(HashMap::new()),
+            applied_policy: Mutex::new(None),
         }
     }
 
     /// True when managed policy turns terminal access off or fails closed.
     pub(crate) fn policy_blocks_terminal(&self) -> bool {
         let effective = terminator_core::policy::EffectivePolicy::load();
-        effective.policy.disable_terminal || effective.error.is_some()
+        policy_blocks_terminal_value(&effective.policy, effective.error.is_some())
+    }
+
+    /// Applies the current managed policy to stored Full control devices
+    /// whenever the policy value changes.
+    pub(crate) fn sync_policy(&self, effective: &terminator_core::policy::EffectivePolicy) {
+        let key = (
+            effective.error.is_some(),
+            effective.policy.terminal_control_minutes,
+            effective.policy.disable_terminal,
+            effective.policy.relay.disabled,
+        );
+        {
+            let mut applied = relock(&self.applied_policy);
+            if applied.as_ref() == Some(&key) {
+                return;
+            }
+            *applied = Some(key);
+        }
+        let minutes = if effective.error.is_some() {
+            0
+        } else {
+            effective.policy.terminal_control_minutes
+        };
+        let mut store = relock(&self.store);
+        store.reload_if_changed();
+        let _ = store.reconcile_policy(terminator_core::now(), minutes);
     }
 
     /// Reloads the shared device file when another generation changed it.
@@ -186,7 +215,9 @@ impl Service {
             Control::SetScope { id, scope } => {
                 let effective = terminator_core::policy::EffectivePolicy::load();
                 ensure!(
-                    !(effective.policy.disable_terminal || effective.error.is_some())
+                    !(effective.policy.disable_terminal
+                        || effective.policy.relay.disabled
+                        || effective.error.is_some())
                         || scope == terminator_core::remote_relay::Scope::Notices,
                     "Terminal access is disabled by your organization"
                 );
@@ -250,6 +281,13 @@ impl Service {
             activity: relock(&self.audit).recent(),
         }
     }
+}
+
+pub(super) fn policy_blocks_terminal_value(
+    policy: &terminator_core::policy::Policy,
+    error: bool,
+) -> bool {
+    error || policy.disable_terminal || policy.relay.disabled
 }
 
 pub(crate) fn now_ms() -> u64 {

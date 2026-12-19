@@ -2,15 +2,27 @@
 //!
 //! Unmanaged installs have no policy file and keep the shipping defaults.
 //! An administrator places one strict TOML file at the platform path (or
-//! points `TERMINATOR_POLICY_FILE` at it). Unknown keys, a bad value or an
-//! unreadable explicit file fail closed: remote features are off and the
-//! error is visible in Settings.
+//! points `TERMINATOR_POLICY_FILE` at it). Unknown keys, a bad value, a
+//! symlink, a file not owned by root, a group/other writable file or a bad
+//! explicit path fail closed: remote features are off and the error is
+//! visible in Settings.
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 use crate::Settings;
 use crate::remote_relay::Options as RelayOptions;
 use crate::remote_reply::Options as ReplyOptions;
+
+mod file;
+mod summary;
+mod url;
+
+pub use file::platform_policy_path;
+use file::{Trust, global_poll, load_from_path, with_cache};
+use url::{
+    canonical_host, canonical_url, relay_key, same_relay_url, valid_host, valid_proxy,
+    valid_relay_url,
+};
 
 /// The daemon and GUI honor managed policy and advertise it.
 pub const CAPABILITY: &str = "managed-policy-v1";
@@ -20,6 +32,8 @@ pub const ENV_POLICY_FILE: &str = "TERMINATOR_POLICY_FILE";
 const POLICY_VERSION: u32 = 1;
 const MAX_TIMEOUT_SECS: u32 = 120;
 const DEFAULT_TIMEOUT_SECS: u32 = 10;
+/// How often the cached policy looks at the file metadata again.
+pub(super) const REFRESH_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Why a policy file or value was rejected.
 #[derive(Debug, thiserror::Error)]
@@ -30,8 +44,20 @@ pub enum PolicyError {
     Toml(#[from] toml_edit::de::Error),
     #[error("Managed policy file is not valid UTF-8")]
     Utf8,
+    #[error("Managed policy file is missing")]
+    Missing,
     #[error("Managed policy file cannot be read")]
     Read,
+    #[error("Managed policy file must be a regular file")]
+    NotRegular,
+    #[error("Managed policy file is a broken symlink")]
+    BrokenSymlink,
+    #[error("Managed policy file must not be a symlink")]
+    Symlink,
+    #[error("Managed policy file must be owned by root")]
+    Owner,
+    #[error("Managed policy file must not be group or other writable")]
+    Writable,
     #[error("relay.require_managed needs relay.managed_url")]
     RequireManagedWithoutUrl,
     #[error("Managed policy relay URL is not a valid wss:// URL")]
@@ -203,24 +229,36 @@ impl Policy {
         Ok(())
     }
 
-    /// True when `url` is a relay URL this policy allows.
+    /// True when `url` is a relay URL this policy allows. URL and host
+    /// comparison is canonical: case, trailing slashes, default ports and
+    /// trailing host dots cannot bypass a deny rule or skip an allow rule.
     #[must_use]
     pub fn relay_allowed(&self, url: &str) -> bool {
         if self.relay.disabled {
             return false;
         }
-        if let Some(managed) = &self.relay.managed_url
-            && url != managed
-        {
+        let Some(key) = relay_key(url) else {
             return false;
+        };
+        if let Some(managed) = &self.relay.managed_url {
+            let Some(managed_key) = relay_key(managed) else {
+                return false;
+            };
+            if key != managed_key {
+                return false;
+            }
         }
-        let host = host_of(url).unwrap_or_default();
-        if self.relay.deny_urls.iter().any(|u| u == url)
+        let canonical = key.canonical();
+        if self
+            .relay
+            .deny_urls
+            .iter()
+            .any(|u| canonical_url(u).as_deref() == Some(canonical.as_str()))
             || self
                 .relay
                 .deny_hosts
                 .iter()
-                .any(|h| h.eq_ignore_ascii_case(host))
+                .any(|h| canonical_host(h).as_deref() == Some(key.host.as_str()))
         {
             return false;
         }
@@ -228,12 +266,15 @@ impl Policy {
         if !allow_listed {
             return true;
         }
-        self.relay.allow_urls.iter().any(|u| u == url)
+        self.relay
+            .allow_urls
+            .iter()
+            .any(|u| canonical_url(u).as_deref() == Some(canonical.as_str()))
             || self
                 .relay
                 .allow_hosts
                 .iter()
-                .any(|h| h.eq_ignore_ascii_case(host))
+                .any(|h| canonical_host(h).as_deref() == Some(key.host.as_str()))
     }
 
     /// The relay URL after policy: the managed URL when set, else `current`.
@@ -287,7 +328,7 @@ impl Policy {
         }
         let managed_url = &self.relay.managed_url;
         if let Some(managed) = managed_url
-            && relay.relay_url != *managed
+            && !same_relay_url(&relay.relay_url, managed)
         {
             return Some("The relay URL is managed by your organization.".into());
         }
@@ -353,104 +394,39 @@ impl EffectivePolicy {
         self.source.is_some() || self.error.is_some()
     }
 
-    /// Loads the platform policy file, or `TERMINATOR_POLICY_FILE` when set.
+    /// Loads the policy through the short-refresh cache. No file is read
+    /// unless the metadata changed or one refresh interval elapsed.
     #[must_use]
     pub fn load() -> Self {
-        if let Some(explicit) = std::env::var_os(ENV_POLICY_FILE) {
-            let path = PathBuf::from(explicit);
-            return Self::load_explicit(&path);
-        }
-        let path = platform_policy_path();
-        Self::load_optional(&path)
+        global_poll(false)
     }
 
-    /// Loads a named file; a missing or invalid file fails closed.
+    /// Forces a fresh read now. Call off the GUI paint path (startup,
+    /// opening Settings, daemon hot-path breakpoints).
+    #[must_use]
+    pub fn refresh() -> Self {
+        global_poll(true)
+    }
+
+    /// Returns the last loaded policy from memory only. No disk access.
+    #[must_use]
+    pub fn cached() -> Self {
+        with_cache(|cache| cache.cached())
+    }
+
+    /// Loads a named file with strict validation; a missing or invalid file
+    /// fails closed.
     #[must_use]
     pub fn load_explicit(path: &Path) -> Self {
-        match Self::read(path) {
-            Ok(policy) => Self {
-                policy,
-                source: Some(path.to_path_buf()),
-                error: None,
-            },
-            Err(error) => Self {
-                policy: Policy::restrictive(),
-                source: Some(path.to_path_buf()),
-                error: Some(error.to_string()),
-            },
-        }
+        load_from_path(path, true, Trust::Strict)
     }
 
-    /// Loads an optional file; a missing file means unmanaged defaults.
-    /// Any other read error (for example permissions) fails closed.
+    /// Loads an optional file with strict validation; a missing file means
+    /// unmanaged defaults, any other error fails closed.
     #[must_use]
     pub fn load_optional(path: &Path) -> Self {
-        match std::fs::metadata(path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
-            _ => Self::load_explicit(path),
-        }
+        load_from_path(path, false, Trust::Strict)
     }
-
-    fn read(path: &Path) -> Result<Policy, PolicyError> {
-        let bytes = std::fs::read(path).map_err(|_| PolicyError::Read)?;
-        let text = String::from_utf8(bytes).map_err(|_| PolicyError::Utf8)?;
-        Policy::parse(&text)
-    }
-}
-
-/// The platform path of the managed policy file.
-#[must_use]
-pub fn platform_policy_path() -> PathBuf {
-    if cfg!(target_os = "macos") {
-        PathBuf::from("/Library/Application Support/Terminator/policy.toml")
-    } else if cfg!(target_os = "windows") {
-        std::env::var_os("ProgramData")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
-            .join("Terminator")
-            .join("policy.toml")
-    } else {
-        PathBuf::from("/etc/terminator/policy.toml")
-    }
-}
-
-fn valid_relay_url(url: &str) -> bool {
-    RelayOptions {
-        enabled: true,
-        relay_url: url.to_owned(),
-        ..RelayOptions::default()
-    }
-    .problem()
-    .is_none()
-}
-
-fn valid_host(host: &str) -> bool {
-    (1..=253).contains(&host.len())
-        && host
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-}
-
-fn valid_proxy(proxy: &str) -> bool {
-    let Ok(url) = url::Url::parse(proxy) else {
-        return false;
-    };
-    url.scheme() == "http"
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.host_str().is_some()
-        && url.port().is_some()
-        && (url.path() == "/" || url.path().is_empty())
-        && url.query().is_none()
-        && url.fragment().is_none()
-}
-
-fn host_of(url: &str) -> Option<&str> {
-    let rest = url
-        .strip_prefix("wss://")
-        .or_else(|| url.strip_prefix("ws://"))?;
-    let authority = rest.split('/').next()?;
-    Some(authority.split(':').next().unwrap_or(authority))
 }
 
 #[cfg(test)]

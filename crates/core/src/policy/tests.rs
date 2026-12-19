@@ -1,5 +1,9 @@
+#[cfg(unix)]
+use super::file::FileAttrs;
+use super::file::{PolicyCache, SourceSpec, check_file_attrs, read_checked};
 use super::*;
 use crate::remote_relay::Options as RelayOptions;
+use std::time::{Duration, Instant};
 
 fn managed(text: &str) -> Policy {
     Policy::parse(text).unwrap()
@@ -166,6 +170,205 @@ fn dialer_policy_validates_proxy_and_command_forms() {
         "version = 1\n[dialer]\nmode = \"command\"\ncommand = \"/usr/local/bin/corp-dialer\"\n",
     );
     assert_eq!(command.dialer.timeout(), std::time::Duration::from_secs(10));
+}
+
+#[test]
+fn relay_rules_use_canonical_url_and_host_comparison() {
+    let policy = managed(
+        "version = 1\n[relay]\nmanaged_url = \"wss://relay.corp.test/base\"\ndeny_hosts = [\"blocked.corp.test\"]\ndeny_urls = [\"wss://denied.corp.test:443/private/\"]\n",
+    );
+    for same in [
+        "wss://relay.corp.test/base",
+        "wss://RELAY.CORP.TEST/base/",
+        "wss://relay.corp.test.:443/base",
+        "wss://relay.corp.test:443/base/",
+    ] {
+        assert!(policy.relay_allowed(same), "{same}");
+    }
+    for other in [
+        "wss://relay.corp.test/base/other",
+        "wss://relay.corp.test:8443/base",
+        "wss://evil.relay.corp.test/base",
+    ] {
+        assert!(!policy.relay_allowed(other), "{other}");
+    }
+    for denied in [
+        "wss://BLOCKED.corp.test",
+        "wss://blocked.corp.test.:443/",
+        "wss://blocked.corp.test:8443/path",
+    ] {
+        assert!(!policy.relay_allowed(denied), "{denied}");
+    }
+    assert!(!policy.relay_allowed("wss://denied.corp.test/private"));
+    assert!(!policy.relay_allowed("wss://DENIED.CORP.TEST.:443/private/"));
+
+    let allowed = managed(
+        "version = 1\n[relay]\nallow_hosts = [\"relay.corp.test.\"]\nallow_urls = [\"wss://other.corp.test/base\"]\n",
+    );
+    for ok in [
+        "wss://RELAY.CORP.TEST.:443/",
+        "wss://relay.corp.test:8443/any",
+        "wss://OTHER.corp.test:443/base/",
+    ] {
+        assert!(allowed.relay_allowed(ok), "{ok}");
+    }
+    assert!(!allowed.relay_allowed("wss://other.corp.test/other"));
+    assert!(!allowed.relay_allowed("wss://sub.relay.corp.test/"));
+}
+
+#[test]
+fn policy_file_checks_reject_symlinks_and_non_regular_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let policy = dir.path().join("policy.toml");
+    std::fs::write(&policy, "version = 1\n").unwrap();
+    assert!(read_checked(&policy, Trust::Unchecked).unwrap().is_some());
+    let directory = read_checked(dir.path(), Trust::Unchecked);
+    assert!(matches!(directory, Err(PolicyError::NotRegular)));
+
+    #[cfg(unix)]
+    {
+        let broken = dir.path().join("broken-policy.toml");
+        std::os::unix::fs::symlink(dir.path().join("missing.toml"), &broken).unwrap();
+        let effective = EffectivePolicy::load_optional(&broken);
+        assert!(effective.managed());
+        assert!(
+            effective
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("symlink")),
+            "{:?}",
+            effective.error
+        );
+        let linked = dir.path().join("linked-policy.toml");
+        std::os::unix::fs::symlink(&policy, &linked).unwrap();
+        let effective = EffectivePolicy::load_explicit(&linked);
+        assert!(
+            effective
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("symlink"))
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn policy_file_ownership_and_mode_checks() {
+    assert!(matches!(
+        check_file_attrs(FileAttrs {
+            uid: 1000,
+            mode: 0o644
+        }),
+        Err(PolicyError::Owner)
+    ));
+    assert!(matches!(
+        check_file_attrs(FileAttrs {
+            uid: 0,
+            mode: 0o664
+        }),
+        Err(PolicyError::Writable)
+    ));
+    assert!(matches!(
+        check_file_attrs(FileAttrs {
+            uid: 0,
+            mode: 0o646
+        }),
+        Err(PolicyError::Writable)
+    ));
+    assert!(
+        check_file_attrs(FileAttrs {
+            uid: 0,
+            mode: 0o644
+        })
+        .is_ok()
+    );
+}
+
+#[test]
+fn policy_cache_serves_memory_and_refreshes_on_change_or_interval() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("policy.toml");
+    std::fs::write(&path, "version = 1\ndisable_terminal = true\n").unwrap();
+    let mut cache = PolicyCache::default();
+    let start = Instant::now();
+    let first = cache.poll(
+        SourceSpec {
+            path: path.clone(),
+            explicit: true,
+            trust: Trust::Unchecked,
+        },
+        start,
+        false,
+    );
+    assert!(first.policy.disable_terminal);
+    std::fs::write(&path, "version = 1\ndisable_terminal = false\n").unwrap();
+    let early = start.checked_add(Duration::from_millis(200)).unwrap();
+    let cached = cache.poll(
+        SourceSpec {
+            path: path.clone(),
+            explicit: true,
+            trust: Trust::Unchecked,
+        },
+        early,
+        false,
+    );
+    assert!(
+        cached.policy.disable_terminal,
+        "no refresh inside the interval"
+    );
+    let later = start.checked_add(Duration::from_secs(2)).unwrap();
+    let fresh = cache.poll(
+        SourceSpec {
+            path: path.clone(),
+            explicit: true,
+            trust: Trust::Unchecked,
+        },
+        later,
+        false,
+    );
+    assert!(!fresh.policy.disable_terminal, "metadata change refreshed");
+    std::fs::remove_file(&path).unwrap();
+    assert!(
+        !cache.cached().policy.disable_terminal,
+        "cached is memory only"
+    );
+    std::fs::write(&path, "version = 1\ndisable_template = true\n").unwrap();
+    let forced = cache.poll(
+        SourceSpec {
+            path,
+            explicit: true,
+            trust: Trust::Unchecked,
+        },
+        later,
+        true,
+    );
+    assert!(forced.error.is_some(), "forced refresh reads the bad file");
+}
+
+#[test]
+fn effective_policy_summary_lists_all_restrictions() {
+    let policy = managed(
+        "version = 1\ndisable_phone_page = true\ndisable_terminal = true\ndisable_notice_text = true\nterminal_control_minutes = 15\n[relay]\ndisabled = true\nallow_hosts = [\"a.test\"]\ndeny_hosts = [\"b.test\"]\n[dialer]\nmode = \"proxy\"\nproxy = \"http://proxy.test:3128\"\ntimeout_seconds = 20\n",
+    );
+    let effective = EffectivePolicy {
+        policy,
+        source: Some(PathBuf::from("/etc/terminator/policy.toml")),
+        error: None,
+    };
+    let lines = effective.summary_lines().join("\n");
+    for expected in [
+        "Relay: disabled",
+        "Allowed relay hosts: a.test",
+        "Denied relay hosts: b.test",
+        "Phone page: disabled",
+        "iPhone terminal access: disabled",
+        "Full control expires after 15 minutes",
+        "Notice text in apps and pushes: disabled",
+        "Relay dialer: HTTP CONNECT proxy",
+        "Policy file: /etc/terminator/policy.toml",
+    ] {
+        assert!(lines.contains(expected), "{expected} missing in\n{lines}");
+    }
 }
 
 #[test]

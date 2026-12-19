@@ -56,6 +56,10 @@ struct ManagedPolicy: Equatable {
     var disablePhonePage = false
     var disableTerminal = false
     var disableNoticeText = false
+    /// Daemon-enforced Full control expiry in minutes; 0 means no expiry.
+    /// The computer rejects control opens and ends streams after the time;
+    /// this app shows the reduced scope the computer reports.
+    var terminalControlMinutes = 0
     /// Present only when a managed value exists and is invalid.
     var failure: String?
     /// True when a managed key exists (valid or invalid).
@@ -121,6 +125,7 @@ struct ManagedPolicy: Equatable {
             guard (0...1440).contains(number) else {
                 throw ManagedPolicyError.invalid("terminal_control_minutes")
             }
+            policy.terminalControlMinutes = number
         }
         if let relayValue = dictionary["relay"] {
             policy.relay = try parseRelay(relayValue)
@@ -169,7 +174,7 @@ struct ManagedPolicy: Equatable {
         if mode == "proxy", !Self.validProxy(proxy) {
             throw ManagedPolicyError.invalid("dialer.proxy")
         }
-        if mode == "command", (!command.hasPrefix("/") || command.contains("\n") || command.contains("\0")) {
+        if mode == "command", (!command.hasPrefix("/") || hasControlOrInvalidPath(command)) {
             throw ManagedPolicyError.invalid("dialer.command")
         }
     }
@@ -195,7 +200,7 @@ struct ManagedPolicy: Equatable {
         for url in urls where Self.normalizeURL(url) == nil {
             throw ManagedPolicyError.invalid("relay URL must be wss://HOST[:PORT][/PATH]")
         }
-        for host in relay.allowHosts + relay.denyHosts where !Self.validHost(host) {
+        for host in relay.allowHosts + relay.denyHosts where Self.canonicalHost(host) == nil {
             throw ManagedPolicyError.invalid("relay host list has a bad host name")
         }
         if let managedURL = relay.managedURL, !relayAllows(managedURL) {
@@ -203,20 +208,22 @@ struct ManagedPolicy: Equatable {
         }
     }
 
-    /// True when `url` is an allowed relay URL under this policy.
+    /// True when `url` is an allowed relay URL under this policy. Comparison
+    /// is canonical: case, trailing slashes, default ports and trailing host
+    /// dots cannot bypass a deny rule or skip an allow rule.
     func relayAllows(_ url: String) -> Bool {
-        guard !relay.disabled, let normalized = Self.normalizeURL(url) else { return false }
+        guard !relay.disabled, let normalized = Self.normalizeURL(url),
+              let host = Self.hostKey(normalized) else { return false }
         if let managed = relay.managedURL {
             guard let normalizedManaged = Self.normalizeURL(managed), normalized == normalizedManaged else {
                 return false
             }
         }
-        let host = Self.host(of: normalized) ?? ""
         if relay.denyURLs.contains(where: { Self.normalizeURL($0) == normalized }) { return false }
-        if relay.denyHosts.contains(where: { $0.caseInsensitiveCompare(host) == .orderedSame }) { return false }
+        if relay.denyHosts.contains(where: { Self.canonicalHost($0) == host }) { return false }
         if relay.allowURLs.isEmpty && relay.allowHosts.isEmpty { return true }
         if relay.allowURLs.contains(where: { Self.normalizeURL($0) == normalized }) { return true }
-        return relay.allowHosts.contains { $0.caseInsensitiveCompare(host) == .orderedSame }
+        return relay.allowHosts.contains { Self.canonicalHost($0) == host }
     }
 
     /// Why a relay URL is refused, or nil when it is allowed.
@@ -269,21 +276,34 @@ struct ManagedPolicy: Equatable {
 
     private static func bool(_ value: Any?, _ name: String, default fallback: Bool) throws -> Bool {
         guard let value else { return fallback }
-        guard let flag = value as? Bool else { throw ManagedPolicyError.invalid(name) }
-        return flag
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
+            throw ManagedPolicyError.invalid(name)
+        }
+        return number.boolValue
     }
 
+    /// Accepts only integer numbers: booleans, floats and out-of-range values fail.
     private static func int(_ value: Any, _ name: String) throws -> Int {
-        if let number = value as? Int { return number }
-        if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
-            return number.intValue
-        }
-        throw ManagedPolicyError.invalid(name)
+        guard let number = value as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID(),
+              !CFNumberIsFloatType(number)
+        else { throw ManagedPolicyError.invalid(name) }
+        let raw = number.int64Value
+        guard number.compare(NSNumber(value: raw)) == .orderedSame,
+              let result = Int(exactly: raw)
+        else { throw ManagedPolicyError.invalid(name) }
+        return result
     }
 
     private static func string(_ value: Any, _ name: String) throws -> String {
-        guard let text = value as? String else { throw ManagedPolicyError.invalid(name) }
+        guard let text = value as? String, !text.containsControl else {
+            throw ManagedPolicyError.invalid(name)
+        }
         return text
+    }
+
+    private static func hasControlOrInvalidPath(_ text: String) -> Bool {
+        text.isEmpty || text.containsControl
     }
 
     private static func strings(_ value: Any?, _ name: String) throws -> [String] {
@@ -292,29 +312,110 @@ struct ManagedPolicy: Equatable {
         return try list.map { try string($0, name) }
     }
 
-    private static func validHost(_ host: String) -> Bool {
-        guard !host.isEmpty, host.utf8.count <= 253 else { return false }
-        return host.utf8.allSatisfy { byte in
-            (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90)
-                || (byte >= 97 && byte <= 122) || byte == 46 || byte == 45
+    private static func canonicalHost(_ host: String) -> String? {
+        let trimmed = String(host.reversed().drop(while: { $0 == "." }).reversed())
+        guard !trimmed.isEmpty else { return nil }
+        let lowered = trimmed.lowercased()
+        guard lowered.utf8.count <= 253 else { return nil }
+        let labels = lowered.split(separator: ".", omittingEmptySubsequences: false)
+        for label in labels {
+            guard !label.isEmpty, label.utf8.count <= 63,
+                  !label.hasPrefix("-"), !label.hasSuffix("-"),
+                  label.utf8.allSatisfy({ byte in
+                      (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90)
+                          || (byte >= 97 && byte <= 122) || byte == 45
+                  })
+            else { return nil }
         }
+        return lowered
     }
 
     /// Normalizes `wss://HOST[:PORT][/PATH]`; nil for anything else.
     static func normalizeURL(_ text: String) -> String? {
-        guard var parts = URLComponents(string: text), let host = parts.host, validHost(host),
+        guard !text.containsControlOrWhitespace,
+              let parts = URLComponents(string: text), let rawHost = parts.host,
               parts.scheme?.lowercased() == "wss", parts.user == nil, parts.password == nil,
-              parts.query == nil, parts.fragment == nil
+              parts.query == nil, parts.fragment == nil,
+              let host = canonicalHost(rawHost)
         else { return nil }
-        parts.scheme = "wss"
-        let loweredHost = host.lowercased()
-        parts.host = loweredHost
-        if parts.path.hasSuffix("/") { parts.path.removeLast() }
-        guard let url = parts.url else { return nil }
-        return url.absoluteString
+        let port = parts.port ?? 443
+        guard (1...65535).contains(port), !parts.path.containsControlOrWhitespace else { return nil }
+        var path = parts.path
+        while path.hasSuffix("/") { path.removeLast() }
+        if !path.isEmpty && !path.hasPrefix("/") { return nil }
+        return "wss://\(host):\(port)\(path)"
     }
 
-    private static func host(of normalized: String) -> String? {
-        URLComponents(string: normalized)?.host?.lowercased()
+    private static func hostKey(_ normalized: String) -> String? {
+        URLComponents(string: normalized)?.host.flatMap(canonicalHost)
+    }
+}
+
+private extension String {
+    var containsControl: Bool {
+        unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+    }
+
+    var containsControlOrWhitespace: Bool {
+        unicodeScalars.contains {
+            CharacterSet.controlCharacters.contains($0) || CharacterSet.whitespaces.contains($0)
+        }
+    }
+}
+
+/// The shared keychain snapshot of the app's managed policy. The notification
+/// extension runs in its own process, so the app publishes the notice-text
+/// decision here for the extension to enforce.
+struct ManagedPolicyStore {
+    static let account = "policy.managed"
+
+    private let keychain: SecretStore
+
+    init(bundle: Bundle = .main) {
+        let group = bundle.object(forInfoDictionaryKey: PushSecretsStore.groupInfoKey) as? String
+        keychain = KeychainStore(service: "terminator-remote.policy", accessGroup: group)
+    }
+
+    init(store: SecretStore) {
+        keychain = store
+    }
+
+    /// Publishes the current app policy, or deletes the snapshot when unmanaged.
+    func publish(_ policy: ManagedPolicy) {
+        guard policy.managed else {
+            keychain.delete(Self.account)
+            return
+        }
+        let snapshot: [String: Any] = [
+            "version": 1,
+            "disable_notice_text": policy.disableNoticeText,
+            "disable_terminal": policy.disableTerminal,
+            "terminal_control_minutes": policy.terminalControlMinutes,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: snapshot) else { return }
+        try? keychain.write(data, account: Self.account)
+    }
+
+    /// Reads the shared snapshot; a damaged snapshot fails closed.
+    func read() -> ManagedPolicy? {
+        guard let data = keychain.read(Self.account) else { return nil }
+        do {
+            return try ManagedPolicy.parse(data)
+        } catch {
+            return ManagedPolicy.failClosed("Shared policy snapshot is invalid.")
+        }
+    }
+
+    /// The extension check: its own MDM policy first, then the app snapshot.
+    /// No managed source means the shipping default (notice text off unless
+    /// the user also opted in on the computer).
+    static func noticeTextAllowed(
+        defaults: UserDefaults = .standard,
+        store: ManagedPolicyStore
+    ) -> Bool {
+        let direct = ManagedPolicy.load(defaults: defaults)
+        if direct.managed { return direct.allowsNoticeText }
+        guard let shared = store.read() else { return true }
+        return shared.allowsNoticeText
     }
 }

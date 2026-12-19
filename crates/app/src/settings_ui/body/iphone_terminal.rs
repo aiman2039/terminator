@@ -21,7 +21,7 @@ impl App {
         if !self.iphone_terminal_supported() {
             return;
         }
-        let effective = terminator_core::policy::EffectivePolicy::load();
+        let effective = terminator_core::policy::EffectivePolicy::cached();
         let terminal_disabled = effective.policy.disable_terminal || effective.error.is_some();
         let options = &mut self.settings_draft.remote_relay;
         settings_row(SettingsRowInput {

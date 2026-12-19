@@ -61,7 +61,7 @@ impl App {
     }
 
     fn phone_page_rows(&mut self, ui: &mut egui::Ui) {
-        let effective = terminator_core::policy::EffectivePolicy::load();
+        let effective = terminator_core::policy::EffectivePolicy::cached();
         let page_disabled = effective.policy.disable_phone_page || effective.error.is_some();
         let text_disabled = effective.policy.disable_notice_text || effective.error.is_some();
         let options = &mut self.settings_draft.remote_reply;
@@ -113,7 +113,7 @@ impl App {
     fn phone_pairing_row(&mut self, ui: &mut egui::Ui) {
         let mut pair = false;
         let code = self.phone_pairing.code.clone();
-        let effective = terminator_core::policy::EffectivePolicy::load();
+        let effective = terminator_core::policy::EffectivePolicy::cached();
         let allowed = !effective.policy.disable_phone_page && effective.error.is_none();
         settings_row(SettingsRowInput {
             ui,

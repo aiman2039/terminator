@@ -71,7 +71,7 @@ impl App {
     }
 
     fn iphone_option_rows(&mut self, ui: &mut egui::Ui) {
-        let effective = terminator_core::policy::EffectivePolicy::load();
+        let effective = terminator_core::policy::EffectivePolicy::cached();
         let relay_disabled = effective.policy.relay.disabled || effective.error.is_some();
         let text_disabled = effective.policy.disable_notice_text || effective.error.is_some();
         let url_locked = effective.policy.relay.managed_url.is_some() || effective.error.is_some();
@@ -135,7 +135,7 @@ impl App {
             .map(|s| s.pairing.clone())
             .unwrap_or_default();
         let url = self.phone_pairing.relay.url.clone();
-        let effective = terminator_core::policy::EffectivePolicy::load();
+        let effective = terminator_core::policy::EffectivePolicy::cached();
         let enabled = self.state.settings.remote_relay.enabled
             && effective
                 .policy

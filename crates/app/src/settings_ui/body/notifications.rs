@@ -194,7 +194,7 @@ impl App {
     }
 
     fn ntfy_server_rows(&mut self, ui: &mut egui::Ui) {
-        let effective = terminator_core::policy::EffectivePolicy::load();
+        let effective = terminator_core::policy::EffectivePolicy::cached();
         let text_disabled = effective.policy.disable_notice_text || effective.error.is_some();
         let options = &mut self.settings_draft.ntfy_options;
         settings_row(SettingsRowInput {

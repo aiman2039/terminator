@@ -244,6 +244,42 @@ impl Store {
         self.set_scope_until(id, scope, None)
     }
 
+    /// Reconciles existing Full control devices with the current managed
+    /// policy: clamps their expiry to now + minutes, clears an old expiry when
+    /// the policy has no limit, and downgrades expired Full control to View.
+    pub(super) fn reconcile_policy(&mut self, at: u64, minutes: u32) -> Result<bool> {
+        let mut changed = false;
+        for device in &mut self.data.devices {
+            if device.scope != Scope::Control {
+                if device.scope_expires.is_some() {
+                    device.scope_expires = None;
+                    changed = true;
+                }
+                continue;
+            }
+            if device.scope_expires.is_some_and(|expires| at >= expires) {
+                device.scope = Scope::View;
+                device.scope_expires = None;
+                changed = true;
+                continue;
+            }
+            let target = if minutes == 0 {
+                None
+            } else {
+                let limit = at.saturating_add(u64::from(minutes).saturating_mul(60));
+                Some(device.scope_expires.map_or(limit, |old| old.min(limit)))
+            };
+            if device.scope_expires != target {
+                device.scope_expires = target;
+                changed = true;
+            }
+        }
+        if changed {
+            self.save()?;
+        }
+        Ok(changed)
+    }
+
     /// Sets a scope and, for Full control, an optional Unix expiry time.
     /// Changing to a lower scope clears the expiry.
     pub(super) fn set_scope_until(

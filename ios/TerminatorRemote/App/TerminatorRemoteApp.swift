@@ -18,7 +18,9 @@ struct TerminatorRemoteApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
-            case .active: client.connectAll()
+            case .active:
+                client.syncPolicy()
+                client.connectAll()
             case .background: client.disconnectAll()
             default: break
             }

@@ -258,7 +258,7 @@ pub(crate) fn start_shared(input: StartInput) -> Started {
         paths,
         auth,
     } = input;
-    let effective = terminator_core::policy::EffectivePolicy::load();
+    let effective = terminator_core::policy::EffectivePolicy::refresh();
     effective.policy.apply_to_settings(&mut state.settings);
     if let Some(error) = &effective.error
         && state.degraded.is_none()

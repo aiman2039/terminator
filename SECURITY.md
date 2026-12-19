@@ -8,7 +8,7 @@ https://github.com/aiman2039/terminator/security/advisories/new
 
 This link opens a private advisory. Only the maintainers can see it. Do not open a public issue for a vulnerability.
 
-If private reporting is not available, open a draft security advisory in this repository. A dedicated security email is not configured yet. Replace this paragraph with a real contact address before you publish a formal security contact.
+If private reporting is not available, open a draft security advisory in this repository through GitHub's Security tab. No public issue is needed.
 
 Include:
 

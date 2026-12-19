@@ -2,6 +2,14 @@ import Foundation
 import Testing
 @testable import TerminatorRemote
 
+private final class PolicyMemoryStore: SecretStore {
+    var items: [String: Data] = [:]
+
+    func read(_ account: String) -> Data? { items[account] }
+    func write(_ data: Data, account: String) throws { items[account] = data }
+    func delete(_ account: String) { items[account] = nil }
+}
+
 struct ManagedPolicyTests {
     private func dict(_ text: String) throws -> [String: Any] {
         let object = try JSONSerialization.jsonObject(with: Data(text.utf8))
@@ -88,5 +96,114 @@ struct ManagedPolicyTests {
         #expect(policy.managed && policy.failure == nil)
         #expect(policy.disableNoticeText)
         #expect(!policy.allowsNoticeText)
+    }
+
+    @Test func canonicalRelayComparisonBlocksBypasses() throws {
+        let policy = try ManagedPolicy.parse(dict("""
+        {
+          "version": 1,
+          "relay": {
+            "managed_url": "wss://relay.corp.test/base",
+            "deny_hosts": ["blocked.corp.test"],
+            "deny_urls": ["wss://denied.corp.test:443/private/"]
+          }
+        }
+        """))
+        for same in [
+            "wss://relay.corp.test/base",
+            "wss://RELAY.CORP.TEST/base/",
+            "wss://relay.corp.test.:443/base",
+            "wss://relay.corp.test:443/base/",
+        ] {
+            #expect(policy.relayAllows(same), "\(same)")
+        }
+        for other in [
+            "wss://relay.corp.test/base/other",
+            "wss://relay.corp.test:8443/base",
+        ] {
+            #expect(!policy.relayAllows(other), "\(other)")
+        }
+        for denied in [
+            "wss://BLOCKED.corp.test",
+            "wss://blocked.corp.test.:443/",
+            "wss://blocked.corp.test:8443/path",
+            "wss://DENIED.corp.test.:443/private/",
+        ] {
+            #expect(!policy.relayAllows(denied), "\(denied)")
+        }
+        let allow = try ManagedPolicy.parse(dict("""
+        {"version": 1, "relay": {"allow_hosts": ["relay.corp.test."], "allow_urls": ["wss://other.corp.test/base"]}}
+        """))
+        #expect(allow.relayAllows("wss://RELAY.CORP.TEST.:443/"))
+        #expect(allow.relayAllows("wss://OTHER.corp.test:443/base/"))
+        #expect(!allow.relayAllows("wss://other.corp.test/other"))
+    }
+
+    @Test func strictIntegerBooleanAndControlCharacterParsing() {
+        for bad in [
+            #"{"version": true}"#,
+            #"{"version": 1.0}"#,
+            #"{"version": 1.5}"#,
+            #"{"version": "1"}"#,
+            #"{"version": 1, "disable_terminal": 1}"#,
+            #"{"version": 1, "disable_terminal": 0}"#,
+            #"{"version": 1, "disable_terminal": "true"}"#,
+            #"{"version": 1, "relay": {"disabled": 1}}"#,
+            #"{"version": 1, "terminal_control_minutes": 1.5}"#,
+            #"{"version": 1, "terminal_control_minutes": 1441}"#,
+            #"{"version": 1, "dialer": {"mode": "command", "command": "/bin/dialer\u0001"}}"#,
+            #"{"version": 1, "relay": {"allow_hosts": ["relay.\u0000test"]}}"#,
+        ] {
+            #expect(throws: (any Error).self) { try ManagedPolicy.parse(dict(bad)) }
+        }
+        let good = try? ManagedPolicy.parse(dict("""
+        {"version": 1, "terminal_control_minutes": 30, "dialer": {"mode": "command", "command": "/opt/dialer with space"}}
+        """))
+        #expect(good?.terminalControlMinutes == 30)
+    }
+
+    @Test func sharedPolicySnapshotEnforcesNoticeTextInExtension() throws {
+        let store = ManagedPolicyStore(store: PolicyMemoryStore())
+        let defaults = UserDefaults(suiteName: "ext-\(UUID().uuidString)")!
+        #expect(ManagedPolicyStore.noticeTextAllowed(defaults: defaults, store: store), "unmanaged default")
+        let off = try ManagedPolicy.parse(dict(#"{"version": 1, "disable_notice_text": false}"#))
+        store.publish(off)
+        #expect(ManagedPolicyStore.noticeTextAllowed(defaults: defaults, store: store))
+        let blocked = try ManagedPolicy.parse(dict(#"{"version": 1, "disable_notice_text": true}"#))
+        store.publish(blocked)
+        #expect(!ManagedPolicyStore.noticeTextAllowed(defaults: defaults, store: store))
+        let directOff = UserDefaults(suiteName: "direct-\(UUID().uuidString)")!
+        directOff.set(["version": 1, "disable_notice_text": true], forKey: ManagedPolicy.userDefaultsKey)
+        let empty = ManagedPolicyStore(store: PolicyMemoryStore())
+        #expect(!ManagedPolicyStore.noticeTextAllowed(defaults: directOff, store: empty))
+        store.publish(.unmanaged)
+        #expect(store.read() == nil)
+    }
+
+    @Test func damagedSharedSnapshotFailsClosed() {
+        let memory = PolicyMemoryStore()
+        memory.items[ManagedPolicyStore.account] = Data("{broken".utf8)
+        let store = ManagedPolicyStore(store: memory)
+        let defaults = UserDefaults(suiteName: "damaged-\(UUID().uuidString)")!
+        #expect(!ManagedPolicyStore.noticeTextAllowed(defaults: defaults, store: store))
+    }
+
+    @Test func policyLinesShowEffectiveDetails() throws {
+        let policy = try ManagedPolicy.parse(dict("""
+        {
+          "version": 1, "disable_phone_page": true, "disable_terminal": true,
+          "disable_notice_text": true, "terminal_control_minutes": 30,
+          "relay": { "disabled": true, "allow_hosts": ["a.test"], "deny_urls": ["wss://b.test"] }
+        }
+        """))
+        let lines = SettingsView.policyLines(policy).joined(separator: "\n")
+        for expected in [
+            "Relay connections: disabled", "Allowed relay hosts: a.test",
+            "Denied relay URLs: wss://b.test", "Phone page: disabled",
+            "Terminal access: disabled", "Full control expires after 30 minutes",
+            "Notice text: off",
+        ] {
+            #expect(lines.contains(expected), "\(expected) missing in \(lines)")
+        }
     }
 }

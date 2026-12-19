@@ -22,7 +22,7 @@ Place one strict TOML file at the platform path:
 | Linux | `/etc/terminator/policy.toml` |
 | Windows | `%ProgramData%\Terminator\policy.toml` |
 
-`TERMINATOR_POLICY_FILE` overrides the path. When this variable is set, a missing file also fails closed. The file must be administrator-owned and not writable by users.
+`TERMINATOR_POLICY_FILE` overrides the path. When this variable is set, a missing file also fails closed. On Unix, the policy file must be a regular file owned by root (`uid 0`) with no group or other write bits (`chmod 0644`). Symlinks, broken symlinks, non-regular files, user-owned files and group/other writable files fail closed. The daemon and GUI cache the parsed policy and refresh it from file metadata at most once per second; opening Settings refreshes it off the paint path.
 
 Example:
 
@@ -83,7 +83,9 @@ Use MDM to set the `TerminatorManagedPolicy` UserDefaults key for the app bundle
 }
 ```
 
-The app rejects unknown keys and bad values and fails closed: it blocks relay connections, pairing, terminal access and notice text. Settings shows "Managed by your organization" and the effective policy. Pairing links with a refused relay host fail before connecting.
+The app rejects unknown keys and bad values and fails closed: it blocks relay connections, pairing, terminal access and notice text. Settings shows "Managed by your organization" and the effective policy. Pairing links with a refused relay host fail before connecting. Relay URL and host matching is canonical: case, trailing slashes, default ports and trailing host dots do not bypass allow or deny rules.
+
+`terminal_control_minutes` is enforced by the computer: it clamps existing Full control devices when policy loads or changes, rejects control operations after expiry and ends open control streams. The iPhone shows the reduced scope from the computer and lists the expiry in Settings. The app publishes its managed notice-text decision to the shared keychain group so the notification service extension suppresses notice text in pushes too.
 
 ## Metadata visibility
 
@@ -115,4 +117,4 @@ The Security workflow uploads the SBOM files as an artifact. Install `cargo-cycl
 
 ## Vulnerability reporting
 
-Use GitHub private vulnerability reporting. See [`SECURITY.md`](../SECURITY.md). No security email is configured in the repository yet.
+Use GitHub private vulnerability reporting. See [`SECURITY.md`](../SECURITY.md).
