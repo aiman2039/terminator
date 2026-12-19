@@ -1,20 +1,31 @@
+import AVFoundation
 import SwiftUI
 import UIKit
 import VisionKit
 
-/// Camera QR scanner. Calls `onScan` once with the first `terminator://pair` payload.
+/// Camera QR scanner. Calls `onScan` once with the first `terminator://pair`
+/// payload, or `onFailure` when the camera is off or does not start.
 struct QRScannerView: UIViewControllerRepresentable {
     let onScan: (String) -> Void
+    var onFailure: ((String) -> Void)? = nil
+
+    init(onScan: @escaping (String) -> Void, onFailure: ((String) -> Void)? = nil) {
+        self.onScan = onScan
+        self.onFailure = onFailure
+    }
 
     static var isAvailable: Bool {
         DataScannerViewController.isSupported && DataScannerViewController.isAvailable
     }
 
     func makeUIViewController(context: Context) -> ScannerHostController {
-        ScannerHostController(delegate: context.coordinator)
+        let controller = ScannerHostController(delegate: context.coordinator)
+        controller.onFailure = onFailure
+        return controller
     }
 
     func updateUIViewController(_ controller: ScannerHostController, context: Context) {
+        controller.onFailure = onFailure
         controller.startIfNeeded()
     }
 
@@ -51,6 +62,8 @@ final class ScannerHostController: UIViewController {
     private let scanner: DataScannerViewController
     private var retry: DispatchWorkItem?
     private var attempts = 0
+    private var reported = false
+    var onFailure: ((String) -> Void)?
 
     init(delegate: DataScannerViewControllerDelegate) {
         scanner = DataScannerViewController(
@@ -70,6 +83,7 @@ final class ScannerHostController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        view.backgroundColor = .black
         addChild(scanner)
         scanner.view.frame = view.bounds
         scanner.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -90,6 +104,14 @@ final class ScannerHostController: UIViewController {
 
     func startIfNeeded() {
         guard viewIfLoaded?.window != nil, !scanner.isScanning else { return }
+        if !DataScannerViewController.isSupported {
+            report("This iPhone cannot scan QR codes. Paste the pairing link instead.")
+            return
+        }
+        if let message = cameraMessage() {
+            report(message)
+            return
+        }
         do {
             try scanner.startScanning()
             retry?.cancel()
@@ -97,12 +119,39 @@ final class ScannerHostController: UIViewController {
         } catch {
             // The camera may still be starting or permission may be pending:
             // retry a few times while the view is on screen.
-            guard attempts < 25 else { return }
+            guard attempts < 25 else {
+                report("The camera did not start. Check camera access in Settings.")
+                return
+            }
             attempts += 1
             retry?.cancel()
             let work = DispatchWorkItem { [weak self] in self?.startIfNeeded() }
             retry = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+        }
+    }
+
+    /// A plain message when camera access is off or restricted.
+    private func cameraMessage() -> String? {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .denied, .restricted:
+            return "Camera access is off. Turn on Camera for Terminator Remote in Settings."
+        case .notDetermined:
+            return nil
+        case .authorized:
+            return nil
+        @unknown default:
+            return nil
+        }
+    }
+
+    private func report(_ message: String) {
+        guard !reported else { return }
+        reported = true
+        retry?.cancel()
+        retry = nil
+        DispatchQueue.main.async { [weak self] in
+            self?.onFailure?(message)
         }
     }
 

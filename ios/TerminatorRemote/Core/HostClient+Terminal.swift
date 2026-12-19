@@ -12,15 +12,26 @@ extension HostClient {
         capabilities.contains(TermCapability.reflow)
     }
 
+    /// Refreshes `hosts_info`. The old data stays visible while this runs and
+    /// when it fails; a failure is thrown so the view can show a retry banner.
     func loadHosts() async throws {
-        hostsInfo = try await termCall(.hostsInfo).hosts
+        if isLoadingHosts { return }
+        isLoadingHosts = true
+        defer { isLoadingHosts = false }
+        let info = try await termCall(.hostsInfo).hosts
+        hostsInfo = info
     }
 
     /// Face ID, then `term_open`. `take` takes control from another iPhone.
-    func openTerminal(_ session: SessionInfo, control: Bool, take: Bool = false) async throws -> TerminalModel {
+    func openTerminal(
+        _ session: SessionInfo,
+        control: Bool,
+        take: Bool = false,
+        stage: (@MainActor (LoadStage) -> Void)? = nil
+    ) async throws -> TerminalModel {
         let controls = control && !session.viewOnly
         let mode = controls ? "control" : "view"
-        let (auth, ctr) = try await signOpen(kind: "term", session: session.id, mode: mode)
+        let (auth, ctr) = try await signOpen(kind: "term", session: session.id, mode: mode, stage: stage)
         let reply = try await termCall(.termOpen(session: session.id, mode: mode, take: take, auth: auth, openCtr: ctr))
         guard let opened = reply.opened else { throw RPCError.refused("invalid") }
         let model = TerminalModel(
@@ -37,8 +48,11 @@ extension HostClient {
     }
 
     /// Face ID, then `chat_open`.
-    func openChat(_ session: SessionInfo) async throws -> ChatModel {
-        let (auth, ctr) = try await signOpen(kind: "chat", session: session.id, mode: "view")
+    func openChat(
+        _ session: SessionInfo,
+        stage: (@MainActor (LoadStage) -> Void)? = nil
+    ) async throws -> ChatModel {
+        let (auth, ctr) = try await signOpen(kind: "chat", session: session.id, mode: "view", stage: stage)
         let reply = try await termCall(.chatOpen(session: session.id, auth: auth, openCtr: ctr))
         guard let opened = reply.opened else { throw RPCError.refused("invalid") }
         let model = ChatModel(host: self, session: session, opened: opened)
@@ -111,9 +125,16 @@ extension HostClient {
     }
 
     /// A fresh Face ID signature bound to this Noise session and a new counter.
-    private func signOpen(kind: String, session: String, mode: String) async throws -> (String, UInt64) {
+    private func signOpen(
+        kind: String,
+        session: String,
+        mode: String,
+        stage: (@MainActor (LoadStage) -> Void)?
+    ) async throws -> (String, UInt64) {
+        stage?(.faceID)
         let key = try await DeviceKey.freshKey(blob: pairing.keyBlob, reason: "Open a terminal on \(name)")
         guard rpc != nil, let hash = handshakeHash else { throw RPCError.closed }
+        stage?(.connecting)
         let ctr = openCounter.next()
         let message = OpenAuthMessage.bytes(
             roomId: pairing.roomId, handshakeHash: hash, kind: kind, session: session, mode: mode, openCtr: ctr
