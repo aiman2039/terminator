@@ -180,6 +180,7 @@ enum TermRequest: Equatable {
     case resize(stream: UInt32, rows: Int, cols: Int)
     case paste(stream: UInt32, text: String)
     case create(project: String)
+    case projectAdd(path: String)
     case chatOpen(session: String, auth: String, openCtr: UInt64)
     case chatClose(chat: UInt32)
     case chatSend(chat: UInt32, text: String, submit: Bool, state: String)
@@ -198,6 +199,7 @@ enum TermRequest: Equatable {
         case let .resize(stream, rows, cols): return ["op": "term_resize", "stream": stream, "rows": rows, "cols": cols]
         case let .paste(stream, text): return ["op": "term_paste", "stream": stream, "text": text]
         case let .create(project): return ["op": "term_create", "project": project]
+        case let .projectAdd(path): return ["op": "project_add", "path": path]
         case let .chatOpen(session, auth, ctr):
             return ["op": "chat_open", "session": session, "auth": auth, "open_ctr": ctr]
         case let .chatClose(chat): return ["op": "chat_close", "chat": chat]

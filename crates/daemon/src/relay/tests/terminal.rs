@@ -287,6 +287,7 @@ fn terminal_ops_refused_without_computer_toggle() {
     let caps = response(&list).capabilities.clone().unwrap();
     assert!(!caps.iter().any(|c| c == "remote-terminal-v1"));
     assert!(!caps.iter().any(|c| c == "remote-terminal-reflow-v1"));
+    assert!(!caps.iter().any(|c| c == "remote-project-add-v1"));
     assert!(response(&list).items.as_ref().unwrap()[0].session.is_none());
 }
 
@@ -302,6 +303,7 @@ fn notices_scope_cannot_open_terminal() {
     let caps = response(&list).capabilities.as_ref().unwrap();
     assert!(caps.iter().any(|c| c == "remote-terminal-v1"));
     assert!(caps.iter().any(|c| c == "remote-terminal-reflow-v1"));
+    assert!(caps.iter().any(|c| c == "remote-project-add-v1"));
 }
 
 #[test]

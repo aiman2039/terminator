@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- iPhone app: Projects has a New project button (and empty-state action) that adds an existing folder on the computer by absolute path (`remote-project-add-v1`, Full control). The daemon canonicalizes the folder, checks it is a directory, and rejects missing, relative or non-folder paths with a message. Needs a computer with `remote-project-add-v1`.
 - Settings → iPhone app now shows Terminal access, the per-iPhone scope and Activity (the session service did not announce `remote-terminal-v1`). Activity keeps its recent lines across a session service restart. Settings search finds "iphone", "phone page", "terminal access", "relay" and "scope".
 - Devices tool window: without Xcode it says "iOS: simctl not found. Install Xcode…" in place of a raw `xcrun` error.
 - iPhone app relay (Settings → Notifications → iPhone app, off by default): the daemon keeps one outbound encrypted WSS connection to your relay (`wss://` only). Pair iPhone shows a QR code for 10 minutes; when the app scans it, both sides show a 6-digit code and only Approve adds the iPhone. Paired iPhones list notices, peek, dismiss, snooze and type a one-line reply without Enter (a reply to a changed notice is refused). New notices send an end-to-end encrypted push; notice text only with its own opt-in. Revoke closes the device at once. Also `terminator-hook relay pair|devices|revoke ID|status`. The loopback phone page stays.

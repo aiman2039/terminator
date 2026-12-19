@@ -189,7 +189,8 @@ Allow and deny send only the fixed keys above.
 Off by default. Two opt-ins, both checked by the daemon on every operation (never by the
 relay): Settings → iPhone "Allow terminal access" (`Options::terminal`) on that computer,
 and the device scope in `relay-devices.json` (`notices` by default, `view`, `control`).
-The daemon lists `remote-terminal-v1` and `remote-terminal-reflow-v1` in `capabilities` only while the switch is on.
+The daemon lists `remote-terminal-v1`, `remote-terminal-reflow-v1` and
+`remote-project-add-v1` in `capabilities` only while the switch is on.
 Without the switch or with a too low scope the answer is `forbidden`.
 
 Binary transport messages: a plaintext that starts with `{` is JSON. `0x01` is terminal
@@ -230,6 +231,13 @@ Phone → daemon (JSON, `id` as above):
   program asked for it, never an added Enter. The app asks before a multi-line paste.
 - `term_create {project}` (Full control): a new local shell; `ok`, then
   `{"op":"term_created","request":ID,"session"|"error":…}`.
+- `project_add {path}` (`remote-project-add-v1`, Full control): adds an existing local
+  folder as a project. `path` must be an absolute folder path on the computer, at most
+  4096 bytes with no control characters. The daemon canonicalizes the folder and adds
+  it like New project on the desktop; a non-folder or missing folder answers `failed`
+  with a `message`. `ok` means the project was added (or the existing project was
+  selected again). Rate limit: 5 per device and 10 per daemon per minute. The audit log
+  records `project_add` without the path.
 - `chat_open {session, auth, open_ctr}` (`auth` with `kind` "chat", mode "view") →
   `{"opened":{stream,resume,agent}}` then `chat_turns`. Only for a session whose newest
   hook report carries a Claude Code or Codex conversation id; else `no_chat`.

@@ -7,6 +7,7 @@ import Foundation
 enum TermCapability {
     static let terminal = "remote-terminal-v1"
     static let reflow = "remote-terminal-reflow-v1"
+    static let projectAdd = "remote-project-add-v1"
 }
 
 enum TermWireError: Error, Equatable {

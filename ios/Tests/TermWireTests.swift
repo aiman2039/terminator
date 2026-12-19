@@ -19,7 +19,11 @@ struct TermWireTests {
         #expect(try json(.resume(stream: 1, resume: "r", lastOff: 9))["last_off"] as? Int == 9)
         #expect(try json(.ack(stream: 1, off: 5))["op"] as? String == "term_ack")
         #expect(try json(.create(project: "p"))["op"] as? String == "term_create")
+        let add = try json(.projectAdd(path: "/tmp/new project"))
+        #expect(add["op"] as? String == "project_add")
+        #expect(add["path"] as? String == "/tmp/new project")
         #expect(try json(.chatClose(chat: 4))["chat"] as? Int == 4)
+        #expect(TermCapability.projectAdd == "remote-project-add-v1")
     }
 
     @Test func hostsInfoAndOpenedDecode() throws {

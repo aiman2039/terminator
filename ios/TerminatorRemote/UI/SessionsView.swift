@@ -64,6 +64,103 @@ private struct ProjectHostScreen: View {
     }
 }
 
+/// Adds an existing folder on the computer as a local project.
+private struct AddProjectSheet: View {
+    @ObservedObject var host: HostClient
+    var onAdded: (ProjectInfo?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var path = ""
+    @State private var busy = false
+    @State private var error: String?
+    @FocusState private var fieldFocused: Bool
+
+    private var trimmedPath: String {
+        path.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Spacing.large) {
+                    Text("Enter the path of a folder on \(host.name). Terminator adds it as a new project.")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.textSecondary)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Folder path")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Theme.textSecondary)
+                        TextField("/Users/you/project", text: $path)
+                            .font(.body.monospaced())
+                            .textFieldStyle(.roundedBorder)
+                            .focused($fieldFocused)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .submitLabel(.done)
+                            .onSubmit { create() }
+                            .accessibilityLabel("Folder path")
+                            .accessibilityHint("An absolute folder path on the computer.")
+                    }
+                    if let error {
+                        InlineBanner(
+                            text: error,
+                            icon: "exclamationmark.triangle.fill",
+                            tone: .danger,
+                            dismiss: { self.error = nil }
+                        )
+                    }
+                }
+                .padding(Theme.Spacing.large)
+            }
+            .background(Theme.groupedBackground)
+            .navigationTitle("New project")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .frame(minHeight: Theme.tapTarget)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        create()
+                    } label: {
+                        if busy {
+                            ProgressView()
+                        } else {
+                            Text("Add")
+                        }
+                    }
+                    .disabled(busy || trimmedPath.isEmpty)
+                    .frame(minHeight: Theme.tapTarget)
+                }
+            }
+            .task {
+                try? await Task.sleep(for: .milliseconds(180))
+                fieldFocused = true
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func create() {
+        guard !busy, !trimmedPath.isEmpty else { return }
+        error = nil
+        busy = true
+        Task {
+            do {
+                let project = try await host.addProject(path: trimmedPath)
+                busy = false
+                if let project { Announce.say("\(project.name) added.") }
+                onAdded(project)
+                dismiss()
+            } catch {
+                busy = false
+                self.error = RemoteError.describe(error)
+            }
+        }
+    }
+}
+
 /// Projects of one computer, from `hosts_info`.
 private struct ProjectListView: View {
     @ObservedObject var host: HostClient
@@ -75,6 +172,7 @@ private struct ProjectListView: View {
     @State private var pinned: Set<String> = []
     @State private var error: String?
     @State private var showSettings = false
+    @State private var showAddProject = false
     @State private var opened: OpenedScreen?
 
     private var pins: ProjectPins { ProjectPins(host: host.id) }
@@ -122,6 +220,19 @@ private struct ProjectListView: View {
                 }
             } else if let info {
                 hostSummarySection(info: info)
+                if host.terminalAccess && !host.canControl
+                    && host.capabilities.contains(TermCapability.projectAdd) {
+                    Section {
+                        InlineBanner(
+                            text: "View only. Turn on Full control for this iPhone on the computer to create projects.",
+                            icon: "eye",
+                            tone: .neutral
+                        )
+                        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                    }
+                }
                 if let error {
                     Section {
                         InlineBanner(
@@ -194,19 +305,7 @@ private struct ProjectListView: View {
                             .padding(.vertical, 12)
                             .listRowBackground(Color.clear)
                         } else {
-                            EmptyStateView(
-                                icon: trimmedQuery.isEmpty ? "folder" : "magnifyingglass",
-                                title: trimmedQuery.isEmpty ? "No projects" : "No matches",
-                                message: trimmedQuery.isEmpty
-                                    ? (info.projects.isEmpty
-                                        ? "This computer has no projects."
-                                        : "No projects with an available folder.")
-                                    : "No project matches “\(trimmedQuery)”.",
-                                actionTitle: trimmedQuery.isEmpty ? nil : "Clear search",
-                                action: trimmedQuery.isEmpty ? nil : { query = "" }
-                            )
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
+                            emptyProjectsState(info)
                         }
                     }
                 }
@@ -295,6 +394,16 @@ private struct ProjectListView: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
+                if host.canAddProject {
+                    Button { showAddProject = true } label: {
+                        Image(systemName: "plus")
+                            .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
+                    }
+                    .accessibilityLabel("New project")
+                    .accessibilityHint("Adds a folder on the computer as a project.")
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { showSettings = true } label: {
                     Image(systemName: "gearshape")
                         .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
@@ -306,6 +415,13 @@ private struct ProjectListView: View {
             SettingsView()
                 .environmentObject(hosts)
                 .environmentObject(links)
+        }
+        .sheet(isPresented: $showAddProject) {
+            AddProjectSheet(host: host) { project in
+                if let project {
+                    path = [ProjectRoute(projectId: project.id, tab: nil, path: nil, line: nil)]
+                }
+            }
         }
         .fullScreenCover(item: $opened) { screen in
             SessionScreen(host: host, opened: screen)
@@ -345,6 +461,35 @@ private struct ProjectListView: View {
             .padding(.vertical, 4)
             .accessibilityElement(children: .combine)
             .listRowBackground(Color.clear)
+        }
+    }
+
+    @ViewBuilder
+    private func emptyProjectsState(_ info: HostsInfo) -> some View {
+        if trimmedQuery.isEmpty && info.projects.isEmpty && host.canAddProject {
+            EmptyStateView(
+                icon: "folder",
+                title: "No projects",
+                message: "Add a folder on the computer to create your first project.",
+                actionTitle: "New project",
+                action: { showAddProject = true }
+            )
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        } else {
+            EmptyStateView(
+                icon: trimmedQuery.isEmpty ? "folder" : "magnifyingglass",
+                title: trimmedQuery.isEmpty ? "No projects" : "No matches",
+                message: trimmedQuery.isEmpty
+                    ? (info.projects.isEmpty
+                        ? "This computer has no projects."
+                        : "No projects with an available folder.")
+                    : "No project matches “\(trimmedQuery)”.",
+                actionTitle: trimmedQuery.isEmpty ? nil : "Clear search",
+                action: trimmedQuery.isEmpty ? nil : { query = "" }
+            )
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
     }
 

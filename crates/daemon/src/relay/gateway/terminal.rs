@@ -61,6 +61,7 @@ fn is_terminal(op: &PhoneOp) -> bool {
             | PhoneOp::TermResize { .. }
             | PhoneOp::TermPaste { .. }
             | PhoneOp::TermCreate { .. }
+            | PhoneOp::ProjectAdd { .. }
             | PhoneOp::ChatOpen { .. }
             | PhoneOp::ChatClose { .. }
             | PhoneOp::ChatSend { .. }
@@ -153,7 +154,7 @@ fn terminal_op_with(
             session_target(shared, session).unwrap_or_else(|| local_target(shared)),
             Some(shared.remote_relay.next_stream_id()),
         )
-    } else if matches!(op, PhoneOp::TermCreate { .. }) {
+    } else if matches!(op, PhoneOp::TermCreate { .. } | PhoneOp::ProjectAdd { .. }) {
         (local_target(shared), None)
     } else if let Some(stream) = stream_of_op(&op) {
         (
