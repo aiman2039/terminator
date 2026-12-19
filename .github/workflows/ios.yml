@@ -115,10 +115,12 @@ jobs:
           cache-workspace-crates: true
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/master' }}
-      # Dedicated iOS cache bucket/prefix, separate from the release cache.
-      # Secrets are passed only to the kache steps and stay empty on forks, so
-      # the build falls back to rust-cache when they are absent. Owner-authored
-      # PRs are read-only; only a trusted push to master writes this cache.
+      # iOS cache uses the shared R2 bucket under the `ios-ci` prefix, separate
+      # from the release `terminator` prefix. Optional IOS_* secrets override
+      # the shared SCCACHE_*/R2_* credentials. Secrets are passed only to the
+      # kache steps and stay empty on forks, so the build falls back to
+      # rust-cache when they are absent. Owner-authored PRs are read-only; only
+      # a trusted push to master writes this cache.
       - name: Enable kache (iOS cache)
         if: steps.relay_core_cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/kache
@@ -126,10 +128,10 @@ jobs:
           manifest-key: ios-ci
           s3-prefix: ios-ci
           read-only: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/master') }}
-          s3-bucket: ${{ secrets.IOS_SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.IOS_SCCACHE_ENDPOINT }}
-          s3-access-key-id: ${{ secrets.IOS_R2_ACCESS_KEY_ID }}
-          s3-secret-access-key: ${{ secrets.IOS_R2_SECRET_ACCESS_KEY }}
+          s3-bucket: ${{ secrets.IOS_SCCACHE_BUCKET || secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.IOS_SCCACHE_ENDPOINT || secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.IOS_R2_ACCESS_KEY_ID || secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.IOS_R2_SECRET_ACCESS_KEY || secrets.R2_SECRET_ACCESS_KEY }}
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Restore SwiftPM cache
@@ -154,10 +156,10 @@ jobs:
         with:
           s3-prefix: ios-ci
           read-only: 'false'
-          s3-bucket: ${{ secrets.IOS_SCCACHE_BUCKET }}
-          s3-endpoint: ${{ secrets.IOS_SCCACHE_ENDPOINT }}
-          s3-access-key-id: ${{ secrets.IOS_R2_ACCESS_KEY_ID }}
-          s3-secret-access-key: ${{ secrets.IOS_R2_SECRET_ACCESS_KEY }}
+          s3-bucket: ${{ secrets.IOS_SCCACHE_BUCKET || secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.IOS_SCCACHE_ENDPOINT || secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.IOS_R2_ACCESS_KEY_ID || secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.IOS_R2_SECRET_ACCESS_KEY || secrets.R2_SECRET_ACCESS_KEY }}
       - name: Save RelayCore cache
         if: steps.relay_core_cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/master'
         continue-on-error: true
