@@ -28,7 +28,11 @@ impl Hub {
         };
         // A parked stream the phone never confirmed was an open response
         // that did not arrive. Do not hold its device slot for PARK_MS.
-        let park_ms = if stream.confirmed { PARK_MS } else { 0 };
+        let park_ms = if stream.confirmed {
+            PARK_MS
+        } else {
+            super::UNCONFIRMED_PARK_MS
+        };
         if stream
             .parked_ms
             .is_some_and(|at| env.now_ms.saturating_sub(at) >= park_ms)
@@ -144,7 +148,7 @@ impl Hub {
     }
 
     /// Writes the open streams into the status and the snapshot.
-    fn publish(&mut self, env: &Env<'_>) {
+    pub(crate) fn publish(&mut self, env: &Env<'_>) {
         let attached: Vec<Attachment> = self
             .streams
             .values()

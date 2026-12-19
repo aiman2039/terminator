@@ -492,11 +492,13 @@ fn peer_online_replaces_a_stale_noise_session() {
 }
 
 #[test]
-fn an_unconfirmed_open_does_not_stay_parked() {
+fn an_unconfirmed_open_gets_only_a_short_grace() {
     let mut r = rig(Scope::View, true);
     r.open(Mode::View);
     r.drop_offline();
-    r.tick(0);
+    r.tick(1_000);
+    assert!(r.engine.busy(), "still parked during the short grace");
+    r.tick(6_000);
     assert!(
         !r.engine.busy(),
         "the lost open response frees the device slot"

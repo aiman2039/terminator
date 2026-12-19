@@ -333,8 +333,10 @@ fn relay_turn_off_clears_streams_of_draining_generations() {
     gateway::tick(active, (false, true, &f.room, 1));
     assert_eq!(f.old.shared.remote_relay.status().attached.len(), 1);
     socket::cleanup_streams(active);
-    gateway::tick(active, (false, true, &f.room, 1));
-    assert!(f.old.shared.remote_relay.status().attached.is_empty());
+    assert!(
+        f.old.shared.remote_relay.status().attached.is_empty(),
+        "AllGone publishes cleared attachments without another tick"
+    );
 }
 
 #[test]

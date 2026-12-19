@@ -17,12 +17,26 @@ struct RPCHandlers: Sendable {
     var output: @Sendable (TermOutputFrame) async -> Void = { _ in }
 }
 
+private final class RequestIdGenerator: @unchecked Sendable {
+    private let lock = NSLock()
+    private var next: Int = 1
+
+    func nextId() -> Int {
+        lock.withLock {
+            let id = next
+            next += 1
+            return id
+        }
+    }
+}
+
 /// Request ids and responses over one open `SecureChannel`.
 actor RPCChannel {
     static let timeout: Duration = .seconds(15)
+    /// One counter for the app, so ids stay growing across reconnects.
+    private static let requestIds = RequestIdGenerator()
 
     private let channel: SecureChannel
-    private var nextId = 1
     private var pending: [Int: CheckedContinuation<(IncomingMessage, Data), Error>] = [:]
     private var closed = false
 
@@ -34,6 +48,7 @@ actor RPCChannel {
     private var outbound: [Outbound] = []
     private var draining = false
     private var sendExpired = false
+    private var sendToken = 0
 
     init(_ channel: SecureChannel) {
         self.channel = channel
@@ -42,9 +57,7 @@ actor RPCChannel {
     /// Reserves a request id before a call starts, so a late event can be
     /// matched to this request.
     func reserveId() -> Int {
-        let id = nextId
-        nextId += 1
-        return id
+        Self.requestIds.nextId()
     }
 
     /// Sends one request and waits for its response; `ok:false` throws `refused`.
@@ -75,8 +88,7 @@ actor RPCChannel {
     /// Sends a request without waiting for its answer (acks).
     func post(term request: TermRequest) async {
         guard !closed else { return }
-        let id = nextId
-        nextId += 1
+        let id = reserveId()
         var object = request.object()
         object["id"] = id
         guard let body = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return }
@@ -148,13 +160,18 @@ actor RPCChannel {
 
     /// A write that hangs for the request timeout closes the session.
     private func sendFrame(_ data: Data) async throws {
+        sendToken &+= 1
+        let token = sendToken
         sendExpired = false
         let timer = Task { [weak self] in
             try? await Task.sleep(for: Self.timeout)
             guard !Task.isCancelled else { return }
-            await self?.sendExpiredNow()
+            await self?.expireSend(token)
         }
-        defer { timer.cancel() }
+        defer {
+            timer.cancel()
+            if sendToken == token { sendToken &+= 1 }
+        }
         do {
             try await channel.send(data)
         } catch {
@@ -163,7 +180,8 @@ actor RPCChannel {
         }
     }
 
-    private func sendExpiredNow() {
+    private func expireSend(_ token: Int) {
+        guard token == sendToken else { return }
         sendExpired = true
         shutdown()
     }

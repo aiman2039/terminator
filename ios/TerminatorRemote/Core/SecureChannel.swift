@@ -30,16 +30,45 @@ enum HelloRole {
 
 /// Relay hello plus the Noise handshake, then encrypted application messages.
 actor SecureChannel {
+    static let relayHelloTimeout: Duration = .seconds(15)
     static let handshakeTimeout: Duration = .seconds(15)
     private let socket: RelaySocket
     private let roomId: String
     private let session: RelaySession
-    private var handshakeTimedOut = false
+    private var timeoutToken = 0
+    private var timeoutFired = false
 
     init(socketURL: URL, roomId: String, session: RelaySession) {
         socket = RelaySocket(url: socketURL)
         self.roomId = roomId
         self.session = session
+    }
+
+    /// Starts a timer for one phase. Old timers cannot fire for a new phase.
+    private func startTimeout(_ duration: Duration) -> (token: Int, timer: Task<Void, Never>) {
+        timeoutToken &+= 1
+        let token = timeoutToken
+        timeoutFired = false
+        let timer = Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled else { return }
+            await self?.expireTimeout(token)
+        }
+        return (token, timer)
+    }
+
+    /// Ends a phase timer and returns true when that timer fired.
+    private func endTimeout(_ phase: (token: Int, timer: Task<Void, Never>)) -> Bool {
+        phase.timer.cancel()
+        let fired = timeoutFired
+        if timeoutToken == phase.token { timeoutToken &+= 1 }
+        return fired
+    }
+
+    private func expireTimeout(_ token: Int) {
+        guard token == timeoutToken else { return }
+        timeoutFired = true
+        socket.close()
     }
 
     /// Returns the handshake hash `h`. Calls `waiting` when the computer is offline.
@@ -50,46 +79,52 @@ actor SecureChannel {
         waiting: @escaping @Sendable () async -> Void
     ) async throws -> Data {
         socket.resume()
-        guard case let .challenge(nonce) = try await nextControl() else { throw ChannelError.unexpectedFrame }
-        switch role {
-        case .device:
-            let signature = try signer.sign(RelayContext.bytes("auth", roomId: roomId, nonce))
-            try await socket.send(text: Hello.device(publicKey: signer.publicKey, signature: signature))
-        case let .pairing(token):
-            try await socket.send(text: Hello.pairing(token: token))
-        }
-        switch try await nextControl() {
-        case let .ok(peerOnline):
-            if !peerOnline {
-                await waiting()
-                try await waitForPeer()
+        let helloPhase = startTimeout(Self.relayHelloTimeout)
+        var peerOnline: Bool?
+        do {
+            guard case let .challenge(nonce) = try await nextControl() else { throw ChannelError.unexpectedFrame }
+            switch role {
+            case .device:
+                let signature = try signer.sign(RelayContext.bytes("auth", roomId: roomId, nonce))
+                try await socket.send(text: Hello.device(publicKey: signer.publicKey, signature: signature))
+            case let .pairing(token):
+                try await socket.send(text: Hello.pairing(token: token))
             }
-        case let .error(code):
-            throw ChannelError.relay(code)
-        case .challenge:
-            throw ChannelError.unexpectedFrame
+            switch try await nextControl() {
+            case let .ok(online):
+                peerOnline = online
+            case let .error(code):
+                throw ChannelError.relay(code)
+            case .challenge:
+                throw ChannelError.unexpectedFrame
+            }
+        } catch {
+            let fired = endTimeout(helloPhase)
+            if fired { throw RPCError.timeout }
+            throw error
         }
-        handshakeTimedOut = false
-        let timer = Task { [weak self] in
-            try? await Task.sleep(for: Self.handshakeTimeout)
-            guard !Task.isCancelled else { return }
-            await self?.handshakeExpired()
+        if endTimeout(helloPhase) { throw RPCError.timeout }
+        guard let peerOnline else { throw ChannelError.unexpectedFrame }
+        if !peerOnline {
+            await waiting()
+            try await waitForPeer()
         }
-        defer { timer.cancel() }
+
+        let handshakePhase = startTimeout(Self.handshakeTimeout)
+        var hash: Data?
         do {
             try await sendFrame(session.start())
             let result = try session.finish(message2: try await nextData(), signer: signer, pairing: pairing)
             try await sendFrame(result.message3)
-            return result.handshakeHash
+            hash = result.handshakeHash
         } catch {
-            if handshakeTimedOut { throw RPCError.timeout }
+            let fired = endTimeout(handshakePhase)
+            if fired { throw RPCError.timeout }
             throw error
         }
-    }
-
-    private func handshakeExpired() {
-        handshakeTimedOut = true
-        socket.close()
+        if endTimeout(handshakePhase) { throw RPCError.timeout }
+        guard let hash else { throw RPCError.closed }
+        return hash
     }
 
     func send(_ plaintext: Data) async throws {

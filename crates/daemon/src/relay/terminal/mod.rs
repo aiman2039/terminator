@@ -33,6 +33,8 @@ const PER_DAEMON: usize = 8;
 const OPENS_PER_MINUTE: usize = 10;
 /// A disconnected stream waits this long for `resume`.
 const PARK_MS: u64 = 120_000;
+/// A stream whose open response was never confirmed gets only a short grace.
+const UNCONFIRMED_PARK_MS: u64 = 5_000;
 
 /// What one hub call may use.
 pub(crate) struct Env<'a> {
