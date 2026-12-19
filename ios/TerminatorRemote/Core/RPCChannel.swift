@@ -3,6 +3,8 @@ import Foundation
 enum RPCError: Error, Equatable {
     /// `{"ok":false,"error":code}` from the daemon.
     case refused(String)
+    /// `{"ok":false,"error":code,"message":text}` from the daemon.
+    case refusedMessage(code: String, message: String)
     case timeout
     case closed
 }
@@ -128,7 +130,13 @@ actor RPCChannel {
                 self.expire(id, closeOnTimeout: closeOnTimeout)
             }
         }
-        if reply.0.ok == false { throw RPCError.refused(reply.0.error ?? "unknown") }
+        if reply.0.ok == false {
+            let code = reply.0.error ?? "unknown"
+            if let message = reply.0.message, !message.isEmpty {
+                throw RPCError.refusedMessage(code: code, message: message)
+            }
+            throw RPCError.refused(code)
+        }
         return (id, reply.0, reply.1)
     }
 

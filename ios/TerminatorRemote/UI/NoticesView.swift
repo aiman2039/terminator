@@ -3,12 +3,14 @@ import SwiftUI
 /// The Agents inbox of every paired computer, tagged by computer.
 struct NoticesView: View {
     @EnvironmentObject private var hosts: HostsModel
+    @EnvironmentObject private var links: LinkCoordinator
     @State private var replying: InboxItem?
     @State private var showSettings = false
     @State private var actionError: String?
+    @State private var path: [InboxItem] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 ForEach(hosts.hosts) { host in
                     HostStatusRow(host: host)
@@ -16,7 +18,12 @@ struct NoticesView: View {
                 ForEach(hosts.inbox) { item in
                     if let host = hosts.host(item.host) {
                         NavigationLink(value: item) {
-                            NoticeRow(notice: item.notice, answerable: host.canAnswer(item.notice), computer: computerTag(host))
+                            NoticeRow(
+                                notice: item.notice,
+                                answerable: host.canAnswer(item.notice),
+                                computer: computerTag(host),
+                                room: host.id
+                            )
                         }
                         .swipeActions(edge: .trailing) {
                             Button("Dismiss", role: .destructive) { act { try await host.dismiss(item.notice) } }
@@ -60,14 +67,45 @@ struct NoticesView: View {
                 }
             }
             .sheet(isPresented: $showSettings) {
-                SettingsView()
+                SettingsView().environmentObject(links)
             }
             .alert("Not done", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(actionError ?? "")
             }
+            .task { await takePendingNotice() }
+            .onChange(of: hosts.pendingRoute) { _, _ in
+                Task { await takePendingNotice() }
+            }
         }
+    }
+
+    /// A `terminator://notice` link or notification tap switches the inbox
+    /// and pushes the matching notice; a missing notice shows an error screen.
+    private func takePendingNotice() async {
+        guard let route = hosts.pendingRoute, case let .notice(id) = route.destination else { return }
+        func match() -> InboxItem? {
+            hosts.inbox.first { item in
+                item.notice.id == id && (route.room == nil || item.host == route.room)
+            }
+        }
+        if let item = match() {
+            path = [item]
+            hosts.pendingRoute = nil
+            return
+        }
+        let host = hosts.host(route.room) ?? hosts.host(hosts.selected) ?? hosts.hosts.first
+        if let host {
+            await host.refresh()
+            if let item = match() {
+                path = [item]
+                hosts.pendingRoute = nil
+                return
+            }
+        }
+        hosts.pendingRoute = nil
+        hosts.routeError = "This notice is gone or it is on another computer."
     }
 
     /// The computer name, only when more than one is paired.
@@ -133,6 +171,8 @@ struct NoticeRow: View {
     var answerable = false
     /// The computer, when more than one is paired.
     var computer: String? = nil
+    var room: String? = nil
+    @EnvironmentObject private var links: LinkCoordinator
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -167,7 +207,10 @@ struct NoticeRow: View {
                     .font(.system(.callout, design: .monospaced))
                     .lineLimit(2)
             } else if let text = notice.text {
-                Text(text).font(.body).lineLimit(3)
+                Text(LinkText.attributed(text, project: notice.projectId, room: room))
+                    .font(.body)
+                    .lineLimit(4)
+                    .environment(\.openURL, links.openURLAction(project: notice.projectId, room: room))
             }
         }
     }

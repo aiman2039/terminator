@@ -1,0 +1,138 @@
+//! Read-only project review for the iPhone (`remote-review-v1`).
+//!
+//! Access is enforced by the terminal hub: the computer switch and a device
+//! scope of View or higher. Local projects run read-only Git; SSH projects
+//! have a clean boundary here and answer `unsupported` until a remote
+//! backend is wired.
+mod chips;
+mod history;
+mod run;
+mod status;
+mod tree;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use terminator_relay_proto::app::{PhoneOp, Response, error_code};
+use terminator_relay_proto::review::Payload;
+
+use crate::server::{Shared, relock};
+
+enum Project {
+    Local { name: String, path: PathBuf },
+    Remote,
+}
+
+/// True for every review operation.
+pub(crate) fn is_review(op: &PhoneOp) -> bool {
+    matches!(
+        op,
+        PhoneOp::ReviewSummary { .. }
+            | PhoneOp::ReviewChanges { .. }
+            | PhoneOp::ReviewDiff { .. }
+            | PhoneOp::ReviewTree { .. }
+            | PhoneOp::ReviewSearch { .. }
+            | PhoneOp::ReviewPreview { .. }
+            | PhoneOp::ReviewHistory { .. }
+            | PhoneOp::ReviewBlame { .. }
+            | PhoneOp::ReviewCommit { .. }
+    )
+}
+
+/// Handles one review operation; `None` for any other operation.
+pub(crate) fn handle(shared: &Arc<Shared>, id: u64, op: &PhoneOp) -> Option<Response> {
+    if !is_review(op) {
+        return None;
+    }
+    Some(execute(shared, id, op))
+}
+
+fn project_of(shared: &Shared, id: &str) -> Option<Project> {
+    let state = relock(&shared.state);
+    if let Some(project) = state.projects.iter().find(|project| project.id == id) {
+        return Some(Project::Local {
+            name: project.name.clone(),
+            path: project.path.clone(),
+        });
+    }
+    state
+        .remote_projects
+        .iter()
+        .find(|project| project.id == id)
+        .map(|_| Project::Remote)
+}
+
+fn execute(shared: &Arc<Shared>, id: u64, op: &PhoneOp) -> Response {
+    let project_id = project_id_of(op).unwrap_or_default();
+    let project = match project_of(shared, project_id) {
+        Some(project) => project,
+        None => {
+            return Response::failed(id, error_code::NOT_FOUND, "Project not found.");
+        }
+    };
+    let (name, path) = match project {
+        Project::Remote => {
+            return Response::failed(
+                id,
+                error_code::UNSUPPORTED,
+                "Review is not available for SSH projects yet.",
+            );
+        }
+        Project::Local { name, path } => (name, path),
+    };
+    if !path.is_dir() {
+        return Response::failed(id, error_code::NOT_FOUND, "Project folder not found.");
+    }
+    let repo = match run::Repo::open(&path) {
+        Ok(repo) => repo,
+        Err(error) => return Response::failed(id, error_code::FAILED, clean(&error.to_string())),
+    };
+    let pr_metadata = relock(&shared.state).settings.pr_metadata;
+    match run_op(&repo, &name, op, pr_metadata) {
+        Ok(payload) => Response::with_review(id, payload),
+        Err(error) => Response::failed(id, error_code::FAILED, clean(&error.to_string())),
+    }
+}
+
+fn project_id_of(op: &PhoneOp) -> Option<&str> {
+    match op {
+        PhoneOp::ReviewSummary { project }
+        | PhoneOp::ReviewChanges { project, .. }
+        | PhoneOp::ReviewDiff { project, .. }
+        | PhoneOp::ReviewTree { project, .. }
+        | PhoneOp::ReviewSearch { project, .. }
+        | PhoneOp::ReviewPreview { project, .. }
+        | PhoneOp::ReviewHistory { project, .. }
+        | PhoneOp::ReviewBlame { project, .. }
+        | PhoneOp::ReviewCommit { project, .. } => Some(project),
+        _ => None,
+    }
+}
+
+fn run_op(
+    repo: &run::Repo,
+    name: &str,
+    op: &PhoneOp,
+    pr_metadata: bool,
+) -> anyhow::Result<Payload> {
+    match op {
+        PhoneOp::ReviewSummary { project } => status::summary(repo, project, name, pr_metadata),
+        PhoneOp::ReviewChanges { scope, .. } => status::changes(repo, *scope),
+        PhoneOp::ReviewDiff { path, scope, .. } => status::diff(repo, *scope, path),
+        PhoneOp::ReviewTree { path, .. } => tree::tree(repo, path),
+        PhoneOp::ReviewSearch { query, .. } => tree::search(repo, query),
+        PhoneOp::ReviewPreview { path, .. } => tree::preview(repo, path),
+        PhoneOp::ReviewHistory { path, .. } => history::history(repo, path),
+        PhoneOp::ReviewBlame { path, .. } => history::blame(repo, path),
+        PhoneOp::ReviewCommit { hash, .. } => history::commit(repo, hash),
+        _ => anyhow::bail!("Not a review operation"),
+    }
+}
+
+fn clean(text: &str) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("Review failed");
+    line.chars().filter(|c| !c.is_control()).take(200).collect()
+}

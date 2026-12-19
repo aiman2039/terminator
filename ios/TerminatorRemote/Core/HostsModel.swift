@@ -24,6 +24,18 @@ extension Pairing: Identifiable {
     }
 }
 
+enum RootTab: Hashable {
+    case inbox
+    case projects
+}
+
+/// A session opened from outside (deep link or Ask agent).
+struct PresentedSession: Identifiable {
+    let id = UUID()
+    let host: HostClient
+    let screen: OpenedScreen
+}
+
 /// All paired computers, the pairing flow and the unified inbox.
 @MainActor
 final class HostsModel: ObservableObject {
@@ -35,6 +47,12 @@ final class HostsModel: ObservableObject {
     @Published var openedLink: PairingLink?
     /// The computer the Terminals tab shows.
     @Published var selected: String?
+    @Published var selectedTab: RootTab = .inbox
+    /// A deep link waiting for its screen to push it.
+    @Published var pendingRoute: AppRoute?
+    /// A link or missing route error shown as its own screen.
+    @Published var routeError: String?
+    @Published var presentedSession: PresentedSession?
 
     private let engine: RelayEngine
     private let store: HostStore
@@ -90,6 +108,92 @@ final class HostsModel: ObservableObject {
         if let pushToken { client.setPushToken(pushToken) }
         hosts.append(client)
         rewatch()
+    }
+
+    /// Routes one `terminator://` link or pressed notification.
+    func route(_ route: AppRoute) {
+        guard let host = hostForRoute(route.room) else {
+            routeError = route.room == nil
+                ? "Pair a computer before you open this link."
+                : "This link is for a computer that is not paired with this iPhone."
+            return
+        }
+        selected = host.id
+        switch route.destination {
+        case let .pair(link):
+            openedLink = link
+            selectedTab = .inbox
+        case let .session(id):
+            selectedTab = .projects
+            Task { await openSession(host: host, sessionID: id) }
+        case .notice:
+            selectedTab = .inbox
+            pendingRoute = route
+        case let .project(id, tab, path, line):
+            selectedTab = .projects
+            pendingRoute = AppRoute(
+                room: route.room,
+                destination: .project(id: id, tab: tab, path: path, line: line)
+            )
+        case let .file(project, path, line, column):
+            selectedTab = .projects
+            let resolved = project ?? host.hostsInfo?.projects.first?.id
+            guard let resolved else {
+                routeError = "This file link has no project. Open it from a project in Review."
+                return
+            }
+            pendingRoute = AppRoute(
+                room: route.room,
+                destination: .project(id: resolved, tab: .files, path: path, line: line ?? column)
+            )
+        }
+    }
+
+    /// A notification tap routes by room and notice, after a refresh.
+    func openNotification(room: String?, notice: String?) {
+        guard let notice, !notice.isEmpty else { return }
+        route(AppRoute(room: room, destination: .notice(notice)))
+    }
+
+    private func hostForRoute(_ room: String?) -> HostClient? {
+        if let room {
+            return host(room)
+        }
+        if hosts.count == 1 { return hosts.first }
+        return host(selected) ?? hosts.first
+    }
+
+    private func openSession(host: HostClient, sessionID: String) async {
+        if host.terminalAccess && host.hostsInfo == nil {
+            try? await host.loadHosts()
+        }
+        guard let info = host.hostsInfo,
+              let session = info.sessions.first(where: { $0.id == sessionID })
+        else {
+            routeError = "This session is not open on the computer."
+            return
+        }
+        presentedSession = PresentedSession(
+            host: host,
+            screen: OpenedScreen(session: session, control: info.canControl)
+        )
+    }
+
+    /// Ask agent pre-fills a live chat composer; it never sends.
+    /// Returns false when there is no controlled chat session to open.
+    @discardableResult
+    func askAgent(host: HostClient, projectID: String, prompt: String) -> Bool {
+        guard let info = host.hostsInfo, info.canControl,
+              let session = info.sessions.first(where: {
+                  $0.project == projectID && $0.kind == "agent" && $0.chat && $0.live
+              })
+        else { return false }
+        host.pendingComposerDraft = prompt
+        presentedSession = PresentedSession(
+            host: host,
+            screen: OpenedScreen(session: session, control: true)
+        )
+        return true
     }
 
     /// A change in any computer redraws the inbox.

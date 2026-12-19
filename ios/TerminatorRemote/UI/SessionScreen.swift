@@ -50,8 +50,8 @@ struct SessionScreen: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { close() } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 17, weight: .semibold))
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .semibold))
                     }
                     .accessibilityLabel("Close")
                 }
@@ -107,6 +107,7 @@ struct SessionScreen: View {
         } else if pane == .terminal, let terminal {
             TerminalScreen(
                 model: terminal,
+                host: host,
                 canTakeControl: fullControl,
                 takeControl: { Task { await reopenControl() } }
             )

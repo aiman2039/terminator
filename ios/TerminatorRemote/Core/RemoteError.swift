@@ -26,6 +26,7 @@ enum RemoteError {
         case DataFrame.Failure.tooLarge: return "The relay sent a frame that is too large."
         case let ChannelError.relay(code): return relayText(code)
         case let RPCError.refused(code): return TermErrorText.text(code) ?? RemoteErrorText.text(code)
+        case let RPCError.refusedMessage(_, message): return message
         case RPCError.timeout: return RemoteErrorText.text("timeout")
         case RPCError.closed: return "Not connected."
         default: return error.localizedDescription

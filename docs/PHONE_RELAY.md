@@ -129,11 +129,11 @@ the connect loop reconnects. Only a real timeout ends the session as
 `RPCError.timeout`; relay and channel errors (`revoked`, `replaced`, `relay`)
 stay as they are.
 
-Notice item: `{"id":…,"agent":…,"project":…,"state":"waiting_permission","created_ms":N,
+Notice item: `{"id":…,"agent":…,"project":…,"project_id":…?,"state":"waiting_permission","created_ms":N,
 "text":…?,"permission":{"tool":"Bash","summary":"cargo test","event_seq":N}?}`.
 `permission` is present only when the phone may answer now; `tool` and `summary` come
 only from the agent's hook input (tool name and a short line of the tool input), never
-from terminal text.
+from terminal text. `session` and `project_id` are present only with terminal access on.
 
 ### Allow and deny (`permission-reply-v1`)
 
@@ -227,6 +227,39 @@ previews to 4 KiB), `chat_end {chat,reason}`, `term_created`. Notice items carry
 Limits per device: 4 streams and chats, 10 opens per minute, 50 input frames per second
 per stream, 256 KiB of paste per minute; 8 streams per daemon. Error codes: `forbidden`,
 `auth`, `busy`, `limit`, `size_owned`, `no_chat`, `not_found`, `invalid`.
+
+### Project review (`remote-review-v1`)
+
+Read-only review with the same two opt-ins as terminal access: the computer switch
+(Settings → iPhone app → Allow terminal access) and a device scope of View or higher.
+It never writes files, the index, refs or Git state and never reads PTY text. Local
+projects run read-only Git with `GIT_OPTIONAL_LOCKS=0`, hooks off, external
+diff/textconv off, a 10 s timeout and bounded output; paths after `--`, commits through
+`rev-parse --verify`, and request paths/query/hash validated at decode. SSH projects
+answer `unsupported` in v1.
+
+Phone → daemon JSON operations:
+
+- `review_summary {project}` → `{"kind":"summary","summary":{project,name,remote,branch,head?,base?,unstaged,staged,branch_changes,chips:[{kind,number?,title,url,state?}]}}`.
+  Chips include a PR/MR only with Settings → Fetch PR metadata on, and issue
+  references (`#N`) from the last 20 commit subjects.
+- `review_changes {project,scope:"unstaged"|"staged"|"branch"}` → `{"kind":"changes",scope,changes:[{path,status,added?,deleted?}],truncated}`.
+- `review_diff {project,path,scope}` → `{"kind":"diff",path,scope,unified,truncated,binary,added,deleted}`.
+- `review_tree {project,path}` → `{"kind":"tree",path,entries:[{name,path,directory,bytes?}],truncated}`.
+- `review_search {project,query}` → `{"kind":"search",query,paths,truncated}` (file paths only).
+- `review_preview {project,path}` → `{"kind":"preview",preview:{path,text,binary,truncated,bytes,base64?,media_type?}}`.
+  Small images (at most 24 KiB) come as base64; other binary files have empty text.
+- `review_history {project,path}` → `{"kind":"history",path,commits:[{hash,short,author,date,subject}],truncated}`.
+- `review_blame {project,path}` → `{"kind":"blame",path,lines:[{line,hash,short,author,date,summary,text,uncommitted}],truncated}`.
+- `review_commit {project,hash}` → `{"kind":"commit",commit:{hash,short,author,email,date,subject,message,files,unified,truncated,chips}}`.
+
+The response field is `review` with `ok:true`. A failed review request has
+`ok:false, error:"failed"|"invalid"|"not_found"|"forbidden"|"unsupported"` and an optional
+`message` for display. Answers are bounded for one relay data frame: text, diff, blame
+and commit text at most 24 KiB, 300 file rows, 100 search matches, 50 history entries,
+600 blame lines and 100 commit files. A preview or diff request accepts a project-relative
+path or an absolute path inside the project folder. `terminator://file`, `path:line` and
+`file://` links route to native review; loopback http(s) never opens Safari on the phone.
 
 The daemon taps output with a bounded 1 MiB buffer that never blocks the PTY reader;
 an overflow drops the buffer and sends a resync snapshot. It flushes a stream when 16 KiB

@@ -7,6 +7,7 @@ struct ChatView: View {
     @ObservedObject var model: ChatModel
     @ObservedObject var host: HostClient
     let canSend: Bool
+    @EnvironmentObject private var links: LinkCoordinator
     @State private var showThinking = false
     @State private var selectText = false
     @State private var draft = ""
@@ -24,7 +25,13 @@ struct ChatView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         ForEach(model.store.visible(showThinking: showThinking)) { turn in
-                            TurnView(turn: turn, selectText: selectText).id(turn.index)
+                            TurnView(
+                                turn: turn,
+                                selectText: selectText,
+                                project: model.session.project,
+                                room: host.id
+                            )
+                            .id(turn.index)
                         }
                         if let ended = model.store.ended {
                             Text(TermErrorText.ended(ended)).font(.footnote).foregroundStyle(.secondary)
@@ -50,6 +57,9 @@ struct ChatView: View {
             }
             if canSend { composer }
         }
+        .environment(\.openURL, links.openURLAction(project: model.session.project, room: host.id))
+        .onAppear { takePendingDraft() }
+        .onChange(of: host.pendingComposerDraft) { _, _ in takePendingDraft() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Toggle(isOn: $selectText) { Image(systemName: "text.cursor") }
@@ -86,6 +96,13 @@ struct ChatView: View {
         (model.store.agentState ?? "unknown").replacingOccurrences(of: "_", with: " ")
     }
 
+    /// Ask agent pre-fills the draft; only Send or Send and submit sends it.
+    private func takePendingDraft() {
+        guard canSend, let pending = host.pendingComposerDraft else { return }
+        draft = pending
+        host.pendingComposerDraft = nil
+    }
+
     private func send(submit: Bool) {
         sending = true
         Task {
@@ -105,6 +122,8 @@ struct ChatView: View {
 private struct TurnView: View {
     let turn: ChatTurn
     let selectText: Bool
+    let project: String?
+    let room: String?
     @State private var expanded = false
 
     var body: some View {
@@ -141,7 +160,7 @@ private struct TurnView: View {
     private func bubble(_ text: String, color: Color) -> some View {
         copyWhole(
             selectable(
-                Text(Self.markdown(text))
+                Text(LinkText.attributed(text, project: project, room: room))
                     .padding(10)
                     .background(color, in: RoundedRectangle(cornerRadius: 12))
             ),
@@ -204,8 +223,4 @@ private struct TurnView: View {
         }
     }
 
-    static func markdown(_ text: String) -> AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
-    }
 }

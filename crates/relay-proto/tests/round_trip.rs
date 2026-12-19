@@ -128,6 +128,7 @@ fn pairing_then_paired_session_exchanges_app_messages() {
         state: "waiting_input".into(),
         agent: "claude".into(),
         project: "terminator".into(),
+        project_id: None,
         created_ms: 1,
         text: None,
         permission: None,

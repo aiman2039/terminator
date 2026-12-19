@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var hosts: HostsModel
+    @EnvironmentObject private var links: LinkCoordinator
     @Environment(\.dismiss) private var dismiss
     @State private var pushOn = PushRegistration.enabled
     @State private var forgetting: HostClient?
@@ -34,6 +35,34 @@ struct SettingsView: View {
                         .onChange(of: pushOn) { _, on in setPush(on) }
                 } footer: {
                     Text("Alerts are encrypted on the computer. Notice text shows only if you allow it there.")
+                }
+                Section {
+                    Label("Web links", systemImage: "safari")
+                    Text("http and https links open with the system browser, so Universal Links open their app. Copy or Open in Safari from a link prompt.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Text("Local addresses (localhost, 127.0.0.1, ::1, 0.0.0.0) never open Safari on this iPhone.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    if links.preferences.trustedSchemes.isEmpty {
+                        Text("No trusted link schemes. Other apps ask before they open.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(links.preferences.trustedSchemes.sorted(), id: \.self) { scheme in
+                            HStack {
+                                Text("\(scheme)://")
+                                    .font(.system(.footnote, design: .monospaced))
+                                Spacer()
+                                Button("Remove") { links.untrust(scheme) }
+                                    .buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Links")
+                } footer: {
+                    Text("Trusted link schemes open without a question. Links never allow or deny a permission from the iPhone.")
                 }
                 Section {
                     Label("Face ID protects the key of this iPhone", systemImage: "faceid")

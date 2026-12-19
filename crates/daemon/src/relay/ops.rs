@@ -67,6 +67,7 @@ pub(super) fn capabilities(terminal: bool) -> Vec<String> {
     if terminal {
         out.push(terminator_relay_proto::term::CAPABILITY.to_owned());
         out.push(terminator_relay_proto::term::REFLOW_CAPABILITY.to_owned());
+        out.push(terminator_relay_proto::review::CAPABILITY.to_owned());
     }
     out
 }
@@ -133,6 +134,7 @@ pub(super) fn with_sessions(mut items: Vec<NoticeItem>, terminal: bool) -> Vec<N
     if !terminal {
         for item in &mut items {
             item.session = None;
+            item.project_id = None;
         }
     }
     items
@@ -267,6 +269,7 @@ impl Host for LocalHost {
                     id: n.id,
                     agent: n.agent,
                     project: n.project,
+                    project_id: Some(n.project_id),
                     state: state_name(n.state),
                     created_ms: n.created.saturating_mul(1000),
                     text: n.text,

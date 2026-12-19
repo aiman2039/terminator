@@ -32,6 +32,12 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let info = response.notification.request.content.userInfo
+        let room = info["r"] as? String
+        let notice = info["notice"] as? String
         await HostsModel.shared.refreshAll()
+        await MainActor.run {
+            HostsModel.shared.openNotification(room: room, notice: notice)
+        }
     }
 }

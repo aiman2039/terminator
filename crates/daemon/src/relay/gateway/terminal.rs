@@ -64,7 +64,7 @@ fn is_terminal(op: &PhoneOp) -> bool {
             | PhoneOp::ChatOpen { .. }
             | PhoneOp::ChatClose { .. }
             | PhoneOp::ChatSend { .. }
-    )
+    ) || crate::relay::review::is_review(op)
 }
 
 /// Handles a terminal or chat phone operation. `None` means the operation is

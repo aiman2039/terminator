@@ -5,8 +5,10 @@ import UIKit
 /// control adds the keyboard, the key bar, Paste and Resize to phone.
 struct TerminalScreen: View {
     @ObservedObject var model: TerminalModel
+    let host: HostClient
     let canTakeControl: Bool
     let takeControl: () -> Void
+    @EnvironmentObject private var links: LinkCoordinator
     @StateObject private var bar = KeyBarState()
     @StateObject private var viewport = TerminalViewport()
     @State private var pasteText: String?
@@ -26,7 +28,8 @@ struct TerminalScreen: View {
                 viewport: viewport,
                 phoneSize: $phoneSize,
                 textScale: textScale,
-                onScaleChange: setTextScale
+                onScaleChange: setTextScale,
+                openLink: handleLink
             )
             .id(model.id)
             if model.state.controls {
@@ -111,6 +114,13 @@ struct TerminalScreen: View {
         Menu {
             Button { askPaste() } label: { Label("Paste", systemImage: "doc.on.clipboard") }
                 .disabled(!model.state.controls)
+            Button {
+                if let text = viewport.selectedText() {
+                    handleLink(text)
+                } else {
+                    links.showToast("Select a link or path:line first.")
+                }
+            } label: { Label("Open Link from Selection", systemImage: "link") }
             if model.reflow {
                 Menu {
                     ForEach(TerminalTextScale.presets, id: \.self) { value in
@@ -143,6 +153,15 @@ struct TerminalScreen: View {
     private func setTextScale(_ value: Double) {
         textScale = value
         TerminalTextScale.save(value)
+    }
+
+    /// Links and `path:line` from the terminal never reach the PTY.
+    private func handleLink(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.lowercased().hasPrefix("terminator-mark:") { return }
+        if !links.openText(trimmed, project: model.session.project, room: host.id) {
+            links.showToast("Not a link or path:line.")
+        }
     }
 
     private func send(_ key: BarKey) {

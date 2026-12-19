@@ -58,6 +58,8 @@ struct HostsInfo: Decodable, Equatable {
     let scope: String
 
     var canControl: Bool { scope == "control" }
+    /// View or Full control: read-only review is allowed.
+    var canView: Bool { scope == "view" || scope == "control" }
 }
 
 /// `term_open`, `chat_open` and `resume` result.
@@ -101,6 +103,14 @@ struct ChatTurn: Decodable, Hashable, Identifiable {
     let unified: String?
 
     var id: UInt64 { index }
+}
+
+/// What the full-screen session view opens.
+struct OpenedScreen: Identifiable {
+    let session: SessionInfo
+    let control: Bool
+
+    var id: String { session.id }
 }
 
 /// Terminal and chat fields of a daemon message (responses and events).

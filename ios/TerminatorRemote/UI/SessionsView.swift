@@ -6,33 +6,65 @@ struct ProjectsView: View {
     @EnvironmentObject private var hosts: HostsModel
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let host = hosts.host(hosts.selected) ?? hosts.hosts.first {
-                    if let block = host.pairing.blocked {
-                        BlockedView(host: host, block: block)
-                    } else {
-                        ProjectListView(host: host).id(host.id)
-                    }
+        Group {
+            if let host = hosts.host(hosts.selected) ?? hosts.hosts.first {
+                if let block = host.pairing.blocked {
+                    BlockedView(host: host, block: block)
+                } else {
+                    ProjectListView(host: host).id(host.id)
                 }
             }
         }
     }
 }
 
+/// A pushed project screen, optionally with a tab, file and line.
+struct ProjectRoute: Hashable {
+    let projectId: String
+    let tab: AppTab?
+    let path: String?
+    let line: Int?
+}
+
 /// Projects of one computer, from `hosts_info`.
 private struct ProjectListView: View {
     @ObservedObject var host: HostClient
     @EnvironmentObject private var hosts: HostsModel
+    @EnvironmentObject private var links: LinkCoordinator
     @State private var query = ""
     @State private var pinned: Set<String> = []
     @State private var error: String?
     @State private var showSettings = false
+    @State private var path: [ProjectRoute] = []
 
     private var pins: ProjectPins { ProjectPins(host: host.id) }
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
+        NavigationStack(path: $path) {
+            projectList
+                .navigationDestination(for: ProjectRoute.self) { route in
+                    if let info = host.hostsInfo,
+                       let project = info.projects.first(where: { $0.id == route.projectId }) {
+                        ProjectScreen(
+                            host: host,
+                            project: project,
+                            initialTab: route.tab ?? .sessions,
+                            initialPath: route.path,
+                            initialLine: route.line
+                        )
+                    } else {
+                        Text("This project is not on the computer.")
+                            .foregroundStyle(.secondary)
+                            .padding()
+                    }
+                }
+        }
+        .task(id: hosts.pendingRoute) { await handlePendingRoute() }
+        .onChange(of: host.hostsInfo) { _, _ in takePendingRoute() }
+    }
+
+    private var projectList: some View {
         VStack(spacing: 0) {
             if host.terminalAccess && host.hostsInfo != nil {
                 filterBar
@@ -65,9 +97,7 @@ private struct ProjectListView: View {
                         }
                         ForEach(visibleProjects(info)) { project in
                             HStack(spacing: 6) {
-                                NavigationLink {
-                                    ProjectScreen(host: host, project: project)
-                                } label: {
+                                NavigationLink(value: ProjectRoute(projectId: project.id, tab: nil, path: nil, line: nil)) {
                                     ProjectCard(project: project, sessions: info.sessions.filter { $0.project == project.id && $0.live })
                                 }
                                 .buttonStyle(.plain)
@@ -132,7 +162,9 @@ private struct ProjectListView: View {
                     .accessibilityLabel("Settings")
             }
         }
-        .sheet(isPresented: $showSettings) { SettingsView() }
+        .sheet(isPresented: $showSettings) {
+            SettingsView().environmentObject(links)
+        }
     }
 
     private var filterBar: some View {
@@ -222,6 +254,38 @@ private struct ProjectListView: View {
             self.error = RemoteError.describe(error)
         }
     }
+
+    /// A `terminator://project` or `file` link switches host, then pushes.
+    private func handlePendingRoute() async {
+        guard let route = hosts.pendingRoute,
+              case .project = route.destination
+        else { return }
+        if host.terminalAccess && host.hostsInfo == nil {
+            do {
+                try await host.loadHosts()
+            } catch {
+                hosts.pendingRoute = nil
+                hosts.routeError = RemoteError.describe(error)
+                return
+            }
+        }
+        takePendingRoute()
+    }
+
+    private func takePendingRoute() {
+        guard let route = hosts.pendingRoute,
+              case let .project(id, tab, filePath, line) = route.destination
+        else { return }
+        guard route.room == nil || route.room == host.id else { return }
+        guard let info = host.hostsInfo else { return }
+        guard info.projects.contains(where: { $0.id == id }) else {
+            hosts.pendingRoute = nil
+            hosts.routeError = "This project is not on the computer."
+            return
+        }
+        hosts.pendingRoute = nil
+        path = [ProjectRoute(projectId: id, tab: tab, path: filePath, line: line)]
+    }
 }
 
 /// One project card on the Projects tab.
@@ -304,13 +368,36 @@ private struct ProjectIcon: View {
     }
 }
 
-/// All open terminals of one project, plus the New Terminal action.
+private struct InitialFileTarget: Identifiable, Hashable {
+    let id = UUID()
+    let path: String
+    let line: Int?
+}
+
+/// All open terminals of one project, plus the New Terminal action, and the
+/// review Changes and Files tabs when the computer supports `remote-review-v1`.
 private struct ProjectScreen: View {
     @ObservedObject var host: HostClient
     let project: ProjectInfo
+    @EnvironmentObject private var links: LinkCoordinator
+    @State private var tab: AppTab
+    @State private var initialFile: InitialFileTarget?
     @State private var opened: OpenedScreen?
     @State private var createError: String?
     @State private var loadError: String?
+
+    init(
+        host: HostClient,
+        project: ProjectInfo,
+        initialTab: AppTab = .sessions,
+        initialPath: String? = nil,
+        initialLine: Int? = nil
+    ) {
+        self.host = host
+        self.project = project
+        _tab = State(initialValue: initialTab)
+        _initialFile = State(initialValue: initialPath.map { InitialFileTarget(path: $0, line: initialLine) })
+    }
 
     /// The button stays busy until `term_created` arrives or the request fails.
     private var creating: Bool { host.createPending }
@@ -322,6 +409,68 @@ private struct ProjectScreen: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            if host.reviewCapability {
+                Picker("Project view", selection: $tab) {
+                    Text("Sessions").tag(AppTab.sessions)
+                    Text("Changes").tag(AppTab.changes)
+                    Text("Files").tag(AppTab.files)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(Color(uiColor: .systemGroupedBackground))
+            }
+            switch tab {
+            case .sessions:
+                sessionsContent
+            case .changes:
+                ScrollView {
+                    ReviewChangesView(host: host, project: project)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                }
+                .background(Color(uiColor: .systemGroupedBackground))
+            case .files:
+                ScrollView {
+                    ReviewFilesView(host: host, project: project)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                }
+                .background(Color(uiColor: .systemGroupedBackground))
+            }
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle(project.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            openCreated()
+            await load()
+            openCreated()
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                StatusPill(text: canControl ? "Full control" : "View only", color: canControl ? .green : .gray)
+            }
+        }
+        .fullScreenCover(item: $opened) { screen in
+            SessionScreen(host: host, opened: screen)
+                .environmentObject(links)
+        }
+        .navigationDestination(item: $initialFile) { target in
+            ReviewFileScreen(
+                host: host,
+                project: project,
+                path: target.path,
+                line: target.line,
+                initialMode: .file
+            )
+        }
+        .onChange(of: host.createdSession) { _, _ in openCreated() }
+        .onChange(of: host.hostsInfo) { _, _ in openCreated() }
+    }
+
+    private var sessionsContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 if !host.terminalAccess {
@@ -387,25 +536,7 @@ private struct ProjectScreen: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
         }
-        .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle(project.name)
-        .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
-        .task {
-            openCreated()
-            await load()
-            openCreated()
-        }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                StatusPill(text: canControl ? "Full control" : "View only", color: canControl ? .green : .gray)
-            }
-        }
-        .fullScreenCover(item: $opened) { screen in
-            SessionScreen(host: host, opened: screen)
-        }
-        .onChange(of: host.createdSession) { _, _ in openCreated() }
-        .onChange(of: host.hostsInfo) { _, _ in openCreated() }
     }
 
     private func infoCard(_ text: String, icon: String) -> some View {
@@ -533,14 +664,6 @@ private struct SessionCard: View {
                 .strokeBorder(Color.primary.opacity(0.06))
         )
     }
-}
-
-/// What the full-screen session view opens.
-struct OpenedScreen: Identifiable {
-    let session: SessionInfo
-    let control: Bool
-
-    var id: String { session.id }
 }
 
 /// A compact status pill used in lists and navigation bars.

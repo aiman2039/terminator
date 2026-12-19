@@ -188,6 +188,7 @@ impl Hub {
             | PhoneOp::TermClose { .. }
             | PhoneOp::ChatOpen { .. }
             | PhoneOp::ChatClose { .. } => Scope::View,
+            op if super::review::is_review(op) => Scope::View,
             _ => return None,
         };
         if let Err(code) = allowed(env, caller.device, need) {
@@ -203,6 +204,10 @@ impl Hub {
         caller: Caller<'_>,
         (id, op): (u64, PhoneOp),
     ) -> Response {
+        if super::review::is_review(&op) {
+            return super::review::handle(env.shared, id, &op)
+                .unwrap_or_else(|| Response::error(id, error_code::UNSUPPORTED));
+        }
         let result = match op {
             PhoneOp::HostsInfo => {
                 let mut response = Response::ok(id);

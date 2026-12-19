@@ -5,6 +5,8 @@ struct Notice: Decodable, Identifiable, Hashable {
     let id: String
     let agent: String
     let project: String
+    /// The project id, for routing to review (only while terminal access is on).
+    let projectId: String?
     let state: String
     let createdMs: Int64?
     /// Only present when notice text is opted in on the computer.
@@ -20,11 +22,12 @@ struct Notice: Decodable, Identifiable, Hashable {
 
     init(
         id: String, agent: String, project: String, state: String, createdMs: Int64?, text: String?,
-        permission: PermissionPrompt? = nil, session: String? = nil
+        permission: PermissionPrompt? = nil, session: String? = nil, projectId: String? = nil
     ) {
         self.id = id
         self.agent = agent
         self.project = project
+        self.projectId = projectId
         self.state = state
         self.createdMs = createdMs
         self.text = text
@@ -34,6 +37,7 @@ struct Notice: Decodable, Identifiable, Hashable {
 
     private enum Keys: String, CodingKey {
         case id, agent, project, state, text, permission, session
+        case projectId = "project_id"
         case createdMs = "created_ms"
     }
 
@@ -46,6 +50,7 @@ struct Notice: Decodable, Identifiable, Hashable {
         }
         agent = try c.decodeIfPresent(String.self, forKey: .agent) ?? "agent"
         project = try c.decodeIfPresent(String.self, forKey: .project) ?? ""
+        projectId = try? c.decodeIfPresent(String.self, forKey: .projectId)
         state = try c.decodeIfPresent(String.self, forKey: .state) ?? ""
         // The daemon sends 0 when it has no time.
         createdMs = try c.decodeIfPresent(Int64.self, forKey: .createdMs).flatMap { $0 > 0 ? $0 : nil }
@@ -122,6 +127,16 @@ enum AppRequest: Equatable {
     case allow(notice: String, eventSeq: UInt64)
     /// Deny: the computer presses Esc.
     case deny(notice: String, eventSeq: UInt64)
+    /// Read-only project review (`remote-review-v1`).
+    case reviewSummary(project: String)
+    case reviewChanges(project: String, scope: ReviewScope)
+    case reviewDiff(project: String, path: String, scope: ReviewScope)
+    case reviewTree(project: String, path: String)
+    case reviewSearch(project: String, query: String)
+    case reviewPreview(project: String, path: String)
+    case reviewHistory(project: String, path: String)
+    case reviewBlame(project: String, path: String)
+    case reviewCommit(project: String, hash: String)
 
     func json(id: Int) throws -> Data {
         var object: [String: Any] = ["id": id]
@@ -156,6 +171,42 @@ enum AppRequest: Equatable {
             object["op"] = "deny"
             object["notice"] = notice
             object["event_seq"] = eventSeq
+        case let .reviewSummary(project):
+            object["op"] = "review_summary"
+            object["project"] = project
+        case let .reviewChanges(project, scope):
+            object["op"] = "review_changes"
+            object["project"] = project
+            object["scope"] = scope.rawValue
+        case let .reviewDiff(project, path, scope):
+            object["op"] = "review_diff"
+            object["project"] = project
+            object["path"] = path
+            object["scope"] = scope.rawValue
+        case let .reviewTree(project, path):
+            object["op"] = "review_tree"
+            object["project"] = project
+            object["path"] = path
+        case let .reviewSearch(project, query):
+            object["op"] = "review_search"
+            object["project"] = project
+            object["query"] = query
+        case let .reviewPreview(project, path):
+            object["op"] = "review_preview"
+            object["project"] = project
+            object["path"] = path
+        case let .reviewHistory(project, path):
+            object["op"] = "review_history"
+            object["project"] = project
+            object["path"] = path
+        case let .reviewBlame(project, path):
+            object["op"] = "review_blame"
+            object["project"] = project
+            object["path"] = path
+        case let .reviewCommit(project, hash):
+            object["op"] = "review_commit"
+            object["project"] = project
+            object["hash"] = hash
         }
         return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }
@@ -173,9 +224,13 @@ struct IncomingMessage: Decodable, Equatable {
     let pushKey: String?
     /// `notices` and `list`: what the computer supports.
     let capabilities: [String]?
+    /// `remote-review-v1` result.
+    let review: ReviewPayload?
+    /// Human-readable reason for a failed request.
+    let message: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, ok, error, op, items, screen, capabilities
+        case id, ok, error, op, items, screen, capabilities, review, message
         case pushKey = "push_key"
     }
 
@@ -191,6 +246,8 @@ enum RemoteErrorText {
         case "stale": return "The notice changed on the computer. Nothing was typed."
         case "not_found": return "The notice is gone."
         case "unsupported_agent": return "This agent cannot be answered from the iPhone. Nothing was sent."
+        case "unsupported": return ReviewErrorText.text("unsupported") ?? "Not supported."
+        case "forbidden": return ReviewErrorText.text("forbidden") ?? "Not allowed."
         case "timeout": return "The computer did not answer."
         default: return "The computer refused: \(code)."
         }
