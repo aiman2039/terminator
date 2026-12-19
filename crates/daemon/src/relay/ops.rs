@@ -5,7 +5,8 @@
 //! device signature (`permission-reply-v2`, see `gate`), never Enter.
 use std::sync::Arc;
 use terminator_core::{AgentState, Dismissal};
-use terminator_relay_proto::app::{NoticeItem, PhoneOp, Response, error_code};
+use terminator_relay_proto::app::{NoticeItem, PermissionAuth, PhoneOp, Response, error_code};
+use terminator_relay_proto::keys::{self, unb64};
 
 pub(super) use super::ops_local::LocalHost;
 pub(super) use super::ops_types::{
@@ -183,9 +184,8 @@ fn answer_uncapped(
             text,
         } => match parse_state(&state) {
             Some(seen) => host
-                .reply(&notice, seen, &text, caller)
-                .map_err(Into::into)
-                .map(|()| PermissionReply::Done),
+                .reply(&notice, seen, &text, caller, id)
+                .map_err(Into::into),
             None => Err(PromptRefusal::Stale),
         },
         PhoneOp::Dismiss { notice } => host
@@ -275,6 +275,26 @@ pub(crate) fn record_answer(shared: &Shared, notice: &str, allow: bool, device: 
         .store(true, std::sync::atomic::Ordering::Release);
 }
 
+/// Checks the fresh device signature over (room, h, notice, event, allow)
+/// against the active generation's stored device key.
+pub(super) fn verify_permission(shared: &Shared, answer: &Answer<'_>, caller: &Caller<'_>) -> bool {
+    shared.remote_relay.refresh_store();
+    let key = relock(&shared.remote_relay.store)
+        .find(caller.device)
+        .and_then(|device| unb64(&device.public_key).ok());
+    caller.device == answer.device_id
+        && key.is_some_and(|key| {
+            let auth = PermissionAuth {
+                notice: answer.notice,
+                event_seq: answer.event_seq,
+                allow: answer.allow,
+            };
+            auth.verify(&key, (caller.room, caller.h), answer.auth)
+                .is_ok()
+                && keys::device_id(&key).is_ok_and(|id| id == caller.device)
+        })
+}
+
 /// The active relay generation as the host: notices and notice operations
 /// come from every live owner, and streams route to the session owner.
 pub(super) struct SharedHost(pub Arc<Shared>);
@@ -338,7 +358,16 @@ impl Host for SharedHost {
         seen: AgentState,
         text: &str,
         caller: &Caller<'_>,
-    ) -> Result<(), Refusal> {
+        request: u64,
+    ) -> Result<PermissionReply, Refusal> {
+        let forwarded = super::gateway::NoticeCaller {
+            device: caller.device,
+            name: caller.name,
+            peer: caller.peer,
+            request,
+            h: caller.h,
+            room: caller.room,
+        };
         let response = super::gateway::notice_op(
             &self.0,
             notice,
@@ -347,9 +376,13 @@ impl Host for SharedHost {
                 state: state_name(seen),
                 text: text.to_owned(),
             },
-            Some(super::gateway::NoticeCaller::from(caller)),
+            Some(forwarded),
         )?;
-        refusal(&response)
+        if response.ok && response.deferred == Some(true) {
+            return Ok(PermissionReply::Deferred);
+        }
+        refusal(&response)?;
+        Ok(PermissionReply::Done)
     }
 
     fn notice_action(
@@ -387,6 +420,10 @@ impl Host for SharedHost {
         answer: &Answer<'_>,
         caller: &Caller<'_>,
     ) -> Result<PermissionReply, PromptRefusal> {
+        // Verify before routing: an older draining owner may ignore `auth`.
+        if !verify_permission(&self.0, answer, caller) {
+            return Err(PromptRefusal::Auth);
+        }
         let op = if answer.allow {
             PhoneOp::Allow {
                 notice: answer.notice.to_owned(),

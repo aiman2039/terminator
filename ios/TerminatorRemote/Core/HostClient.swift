@@ -419,7 +419,7 @@ final class HostClient: ObservableObject, Identifiable {
     /// `RPCError.refused("stale")` when the request closed on the computer;
     /// nothing was sent then.
     func answer(_ notice: Notice, _ choice: PermissionChoice) async throws {
-        guard canAnswer(notice), let prompt = notice.permission else {
+        guard let prompt = notice.permission, currentMatches(notice) else {
             throw RPCError.refused("stale")
         }
         if choice == .allowOnce && prompt.truncated {
@@ -437,6 +437,10 @@ final class HostClient: ObservableObject, Identifiable {
         guard let current = rpc, self.rpc === current, let hash = handshakeHash else {
             throw RPCError.closed
         }
+        // Sign the fixed prompt the user saw, and only if it is still current.
+        guard currentMatches(notice) else {
+            throw RPCError.refused("stale")
+        }
         let message = PermissionAuthMessage.bytes(
             roomId: pairing.roomId,
             handshakeHash: hash,
@@ -450,6 +454,12 @@ final class HostClient: ObservableObject, Identifiable {
         }
         defer { Task { await refresh() } }
         _ = try await call(request)
+    }
+
+    /// The live notice is still the exact permission prompt shown.
+    private func currentMatches(_ notice: Notice) -> Bool {
+        guard let live = notices.first(where: { $0.id == notice.id }) else { return false }
+        return canAnswer(notice) && live.permission == notice.permission && canAnswer(live)
     }
 
     func peek(_ notice: Notice) async throws -> String {

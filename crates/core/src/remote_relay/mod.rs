@@ -79,19 +79,47 @@ pub(crate) fn loopback_problem(url: &str) -> Option<&'static str> {
     (!valid).then_some("Relay URL must be ws://127.0.0.1:PORT[/PATH]")
 }
 
-/// True when `ip` is a local, link-local, unspecified or IPv4-mapped
-/// address the relay client must not connect to outside the debug loopback.
+/// True when `ip` is not a public unicast address the relay client must not
+/// connect to outside the debug loopback: loopback, private, CGNAT,
+/// link-local, multicast, documentation, unspecified, reserved and
+/// IPv4-mapped ranges.
 #[must_use]
 pub fn blocked_resolved_ip(ip: std::net::IpAddr) -> bool {
     match ip {
-        std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_link_local() || v4.is_unspecified(),
-        std::net::IpAddr::V6(v6) => {
-            v6.is_loopback() || v6.is_unspecified() || v6.to_ipv4().is_some() || {
-                let first = v6.segments().first().copied().unwrap_or_default();
-                first & 0xffc0 == 0xfe80
-            }
-        }
+        std::net::IpAddr::V4(v4) => blocked_ipv4(v4),
+        std::net::IpAddr::V6(v6) => blocked_ipv6(v6),
     }
+}
+
+fn blocked_ipv4(v4: std::net::Ipv4Addr) -> bool {
+    let o = v4.octets();
+    v4.is_loopback()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_private()
+        || v4.is_multicast()
+        || v4.is_broadcast()
+        || o[0] == 0
+        || (o[0] == 100 && (o[1] & 0xc0) == 64)
+        || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+        || (o[0] == 192 && o[1] == 0 && o[2] == 2)
+        || (o[0] == 198 && (o[1] == 18 || o[1] == 19))
+        || (o[0] == 198 && o[1] == 51 && o[2] == 100)
+        || (o[0] == 203 && o[1] == 0 && o[2] == 113)
+        || o[0] >= 224
+}
+
+fn blocked_ipv6(v6: std::net::Ipv6Addr) -> bool {
+    let s = v6.segments();
+    if v6.is_unspecified() || v6.is_loopback() || v6.is_multicast() || v6.to_ipv4().is_some() {
+        return true;
+    }
+    let first = s[0];
+    (first & 0xe000) != 0x2000
+        || (first & 0xffc0) == 0xfe80
+        || (first & 0xffc0) == 0xfec0
+        || (first & 0xfe00) == 0xfc00
+        || (first == 0x2001 && s[1] == 0x0db8)
 }
 
 fn host_blocked(host: &url::Host<&str>) -> bool {

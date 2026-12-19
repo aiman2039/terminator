@@ -143,7 +143,7 @@ fn permission_prompts_open_close_and_clear_from_hook_input_only() {
             key: key.clone(),
             tool: "Bash".into(),
             summary: "rm -rf build".into(),
-            truncated: false
+            truncated: Some(false)
         })
     );
     for name in ["PostToolUse", "PostToolUseFailure"] {
@@ -763,7 +763,7 @@ fn truncated_permission_summary_sets_the_flag_and_bidi_is_stripped() {
         summary.chars().count(),
         terminator_core::remote_relay::prompt::MAX_SUMMARY
     );
-    assert!(truncated);
+    assert_eq!(truncated, Some(true));
 }
 
 #[test]

@@ -88,12 +88,26 @@ fn relay_url_rejects_private_hosts_bad_paths_and_credentials() {
         "wss://localhost./relay",
         "wss://app.localhost",
         "wss://127.0.0.1",
+        "wss://127.1",
+        "wss://127.0.1",
+        "wss://2130706433",
+        "wss://0x7f000001",
+        "wss://0177.0.0.1",
         "wss://127.1.2.3:8443",
         "wss://0.0.0.0",
+        "wss://10.0.0.1",
+        "wss://172.16.0.1",
+        "wss://192.168.1.1",
+        "wss://100.64.0.1",
         "wss://169.254.10.1",
+        "wss://224.0.0.1",
         "wss://[::1]",
         "wss://[::]",
         "wss://[fe80::1]",
+        "wss://[fc00::1]",
+        "wss://[fd12::1]",
+        "wss://[ff02::1]",
+        "wss://[2001:db8::1]",
         "wss://[::ffff:127.0.0.1]",
         "wss://user:pass@relay.example.com",
         "wss://relay.example.com/?x=1",
@@ -106,8 +120,14 @@ fn relay_url_rejects_private_hosts_bad_paths_and_credentials() {
         options.relay_url = bad.into();
         assert!(options.problem().is_some(), "{bad}");
     }
-    options.relay_url = "wss://relay.example.com:8443/base".into();
-    assert_eq!(options.problem(), None);
+    for good in [
+        "wss://relay.example.com:8443/base",
+        "wss://1.1.1.1",
+        "wss://[2606:4700:4700::1111]",
+    ] {
+        options.relay_url = good.into();
+        assert_eq!(options.problem(), None, "{good}");
+    }
 }
 
 #[test]
@@ -117,15 +137,26 @@ fn blocked_resolved_ip_covers_loopback_link_local_unspecified_and_mapped() {
         "127.0.0.1",
         "169.254.1.1",
         "0.0.0.0",
+        "10.0.0.1",
+        "172.16.0.1",
+        "192.168.1.1",
+        "100.64.0.1",
+        "224.0.0.1",
+        "255.255.255.255",
         "::1",
         "::",
         "fe80::1",
+        "fc00::1",
+        "fd12::1",
+        "fec0::1",
+        "ff02::1",
+        "2001:db8::1",
         "::ffff:127.0.0.1",
     ] {
         let ip: IpAddr = bad.parse().unwrap();
         assert!(blocked_resolved_ip(ip), "{bad}");
     }
-    for good in ["8.8.8.8", "2001:4860:4860::8888"] {
+    for good in ["1.1.1.1", "8.8.8.8", "2001:4860:4860::8888"] {
         let ip: IpAddr = good.parse().unwrap();
         assert!(!blocked_resolved_ip(ip), "{good}");
     }

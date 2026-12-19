@@ -27,6 +27,19 @@ function peerState(peer: Uint8Array, online: boolean): Uint8Array {
   return new Uint8Array([2, ...peer, online ? 1 : 0]);
 }
 
+async function expirePairingGrace(daemonId: string): Promise<void> {
+  const stub = env.ROOM.get(env.ROOM.idFromName(daemonId));
+  await runInDurableObject(stub, (_, s) => {
+    for (const ws of s.getWebSockets()) {
+      const att = ws.deserializeAttachment() as Record<string, unknown> | null;
+      if (att?.role === "pairing" && typeof att.closing_at === "number") {
+        ws.serializeAttachment({ ...att, closing_at: Date.now() - 1 });
+      }
+    }
+  });
+  expect(await runDurableObjectAlarm(stub)).toBe(true);
+}
+
 describe("routing", () => {
   it("rejects bad paths and room ids", async () => {
     expect((await SELF.fetch("https://relay.test/")).status).toBe(404);
@@ -43,7 +56,7 @@ describe("daemon hello", () => {
   it("creates the room and reports no peer", async () => {
     const daemon = await newKey();
     const { reply } = await hello("daemon", daemon.id, daemon);
-    expect(reply).toEqual({ t: "ok", peer_online: false });
+    expect(reply).toEqual({ t: "ok", peer_online: false, pairing_version: true });
   });
 
   it("refuses a bad signature", async () => {
@@ -580,8 +593,11 @@ describe("hardening", () => {
     expect(second.reply.t).toBe("ok");
     expect((await d.binary())[17]).toBe(1);
     d.send(await control(daemon, "pairing", {}));
-    expect((await d.binary())[0]).toBe(2);
     await sync(d);
+    // The pairing socket stays open for the grace period.
+    expect(await second.c.quiet(50)).toBe(true);
+    await expirePairingGrace(daemon.id);
+    expect((await d.binary())[0]).toBe(2);
     expect(await second.c.json()).toEqual({ t: "error", code: "pairing_closed" });
     expect((await second.c.closed).code).toBe(1008);
   });
@@ -613,6 +629,55 @@ describe("hardening", () => {
     d2.send(await control(old, "pairing", slot));
     await sync(d2);
     expect((await helloPairing(old.id, token)).reply.t).toBe("ok");
+  });
+
+  it("delivers paired before a versioned close and keeps old daemon ordering working", async () => {
+    for (const oldOrder of [false, true]) {
+      const daemon = await newKey();
+      const { c: d } = await hello("daemon", daemon.id, daemon);
+      const token = crypto.getRandomValues(new Uint8Array(32));
+      const slot = { version: 1, token_hash: b64urlEncode(await sha256(token)), expires_ms: Date.now() + 60_000 };
+      d.send(await control(daemon, "pairing", slot));
+      await sync(d);
+      const { c: p, reply } = await helloPairing(daemon.id, token);
+      expect(reply.t).toBe("ok");
+      const online = await d.binary();
+      expect(online[0]).toBe(2);
+      const peer = online.subarray(1, 17);
+      const paired = dataFrame(peer, "paired-push-key");
+      if (oldOrder) {
+        // An older daemon sends the close frame before its encrypted paired frame.
+        d.send(await control(daemon, "pairing", { version: 2 }));
+        d.send(paired);
+      } else {
+        d.send(paired);
+        d.send(await control(daemon, "pairing", { version: 2 }));
+      }
+      expect(await p.binary()).toEqual(paired);
+      await sync(d);
+      await expirePairingGrace(daemon.id);
+      expect(await p.json()).toEqual({ t: "error", code: "pairing_closed" });
+      expect((await p.closed).code).toBe(1008);
+    }
+  });
+
+  it("accepts the legacy empty close and keeps the grace period", async () => {
+    const daemon = await newKey();
+    const { c: d } = await hello("daemon", daemon.id, daemon);
+    const token = crypto.getRandomValues(new Uint8Array(32));
+    const slot = { token_hash: b64urlEncode(await sha256(token)), expires_ms: Date.now() + 60_000 };
+    d.send(await control(daemon, "pairing", slot));
+    await sync(d);
+    const { c: p, reply } = await helloPairing(daemon.id, token);
+    expect(reply.t).toBe("ok");
+    const online = await d.binary();
+    const peer = online.subarray(1, 17);
+    d.send(await control(daemon, "pairing", {}));
+    d.send(dataFrame(peer, "paired"));
+    expect(await p.binary()).toEqual(dataFrame(peer, "paired"));
+    await expirePairingGrace(daemon.id);
+    expect(await p.json()).toEqual({ t: "error", code: "pairing_closed" });
+    expect((await p.closed).code).toBe(1008);
   });
 
   it("keeps pairing slot versions monotonic and rejects replays", async () => {
@@ -675,7 +740,7 @@ describe("hardening", () => {
       });
       const sig = await sign(daemon, ctx("auth", daemon.id, nonce));
       c.send(JSON.stringify({ t: "hello", role: "daemon", pub: daemon.pubB64, sig: b64urlEncode(sig) }));
-      expect(await c.json(), stored).toEqual({ t: "ok", peer_online: false });
+      expect(await c.json(), stored).toEqual({ t: "ok", peer_online: false, pairing_version: true });
       const migrated = await runInDurableObject(stub, (_, s) => {
         const att = s.getWebSockets()[0].deserializeAttachment() as Record<string, unknown>;
         return att.ip;

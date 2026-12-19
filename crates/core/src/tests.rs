@@ -656,7 +656,7 @@ fn permission_request(seq: u64, request_id: Option<&str>, key: &str, summary: &s
         key: key.into(),
         tool: "Bash".into(),
         summary: summary.into(),
-        truncated: false,
+        truncated: Some(false),
     });
     e
 }

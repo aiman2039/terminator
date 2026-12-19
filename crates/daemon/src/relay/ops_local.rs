@@ -1,11 +1,10 @@
 //! One generation's own phone host, for notices and sessions it owns.
 use std::sync::{Arc, Mutex};
 use terminator_core::{AgentState, State, now};
-use terminator_relay_proto::app::{NoticeItem, PermissionAuth};
-use terminator_relay_proto::keys::{self, unb64};
+use terminator_relay_proto::app::NoticeItem;
 
 use super::gate::{self, Closed};
-use super::ops::{Caller, MAX_ITEMS};
+use super::ops::{Caller, MAX_ITEMS, verify_permission};
 use super::ops_types::{Answer, Host, PermissionReply, PromptRefusal, state_name};
 use super::terminal::{Origin, Pending, PermissionJob};
 use crate::remote_reply::api::{self, Refusal};
@@ -90,8 +89,10 @@ impl Host for LocalHost {
         seen: AgentState,
         text: &str,
         caller: &Caller<'_>,
-    ) -> Result<(), Refusal> {
+        request: u64,
+    ) -> Result<PermissionReply, Refusal> {
         let session = api::reply_session(&relock(&self.0.state), notice, seen)?;
+        let deferred = caller.peer != [0; 16];
         let mut hub = relock(&self.0.remote_relay.hub);
         hub.enqueue(
             &self.0,
@@ -102,12 +103,19 @@ impl Host for LocalHost {
                 expect: None,
                 origin: Origin::Reply {
                     notice: notice.to_owned(),
+                    peer: caller.peer,
+                    request,
                 },
                 reserved: false,
                 permission: None,
             },
         )
-        .map_err(|_| Refusal::Stale)
+        .map_err(|_| Refusal::Stale)?;
+        Ok(if deferred {
+            PermissionReply::Deferred
+        } else {
+            PermissionReply::Done
+        })
     }
 
     fn notice_action(
@@ -133,22 +141,7 @@ impl Host for LocalHost {
     ) -> Result<PermissionReply, PromptRefusal> {
         let shared = &self.0;
         // Verify the fresh device signature over (room, h, notice, event, allow).
-        shared.remote_relay.refresh_store();
-        let key = relock(&shared.remote_relay.store)
-            .find(caller.device)
-            .and_then(|device| unb64(&device.public_key).ok());
-        let signed = caller.device == answer.device_id
-            && key.is_some_and(|key| {
-                let auth = PermissionAuth {
-                    notice: answer.notice,
-                    event_seq: answer.event_seq,
-                    allow: answer.allow,
-                };
-                auth.verify(&key, (caller.room, caller.h), answer.auth)
-                    .is_ok()
-                    && keys::device_id(&key).is_ok_and(|id| id == caller.device)
-            });
-        if !signed {
+        if !verify_permission(shared, answer, caller) {
             return Err(PromptRefusal::Auth);
         }
         // Hook events and client input take this lock too: nothing can
