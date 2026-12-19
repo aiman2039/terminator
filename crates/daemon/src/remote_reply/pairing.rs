@@ -10,7 +10,6 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
-    time::SystemTime,
 };
 use subtle::ConstantTimeEq;
 use terminator_core::remote_reply::{CODE_TTL_SECS, Device, Secret};
@@ -84,32 +83,13 @@ struct StoredDevice {
     hash: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Stamp {
-    modified: Option<SystemTime>,
-    len: u64,
-}
-
-fn stamp_of(file: &Path) -> Stamp {
-    match std::fs::metadata(file) {
-        Ok(meta) => Stamp {
-            modified: meta.modified().ok(),
-            len: meta.len(),
-        },
-        Err(_) => Stamp {
-            modified: None,
-            len: 0,
-        },
-    }
-}
-
 /// Pairing state of one daemon. Devices live in the shared data directory.
 pub(super) struct Pairing {
     file: PathBuf,
     lock_file: PathBuf,
     code: Option<(Secret, u64)>,
     devices: Option<Vec<StoredDevice>>,
-    stamp: Option<Stamp>,
+    hash: Option<[u8; 32]>,
     last_seen: HashMap<String, u64>,
     pair_limit: Limiter,
     token_limit: Limiter,
@@ -130,7 +110,7 @@ impl Pairing {
             lock_file: data.join(DEVICE_LOCK),
             code: None,
             devices: None,
-            stamp: None,
+            hash: None,
             last_seen: HashMap::new(),
             // 5 wrong codes in 5 minutes burn the code and lock pairing.
             pair_limit: Limiter::new(5, 300, 300),
@@ -264,18 +244,16 @@ impl Pairing {
             .collect()
     }
 
-    /// The saved devices, reloaded when another generation changed the
-    /// file. The caller holds the file lock. A missing or unreadable file
-    /// means no devices: a damaged file never grants access.
+    /// The saved devices, reloaded when the file content changed. The
+    /// caller holds the file lock. A missing or unreadable file means no
+    /// devices: a damaged file never grants access.
     fn load_locked(&mut self) -> Vec<StoredDevice> {
-        let stamp = stamp_of(&self.file);
-        if self.devices.is_none() || self.stamp != Some(stamp) {
-            let devices = std::fs::read(&self.file)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-                .unwrap_or_default();
+        let bytes = std::fs::read(&self.file).unwrap_or_default();
+        let hash: [u8; 32] = Sha256::digest(&bytes).into();
+        if self.devices.is_none() || self.hash != Some(hash) {
+            let devices = serde_json::from_slice(&bytes).unwrap_or_default();
             self.devices = Some(devices);
-            self.stamp = Some(stamp_of(&self.file));
+            self.hash = Some(hash);
         }
         self.devices.clone().unwrap_or_default()
     }
@@ -289,7 +267,7 @@ impl Pairing {
             std::fs::set_permissions(&self.file, std::fs::Permissions::from_mode(0o600))?;
         }
         self.devices = Some(devices);
-        self.stamp = Some(stamp_of(&self.file));
+        self.hash = Some(Sha256::digest(&bytes).into());
         Ok(())
     }
 }

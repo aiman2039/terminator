@@ -221,24 +221,27 @@ fn create_allowed(shared: &Shared, job: &CreateJob) -> Result<(), String> {
 fn create_worker(shared: Weak<Shared>, rx: mpsc::Receiver<CreateJob>, created: Created) {
     while let Ok(job) = rx.recv() {
         let result = match shared.upgrade() {
-            Some(shared) => match create_allowed(&shared, &job) {
-                Ok(()) => {
-                    let request = Request::Create {
-                        project: job.project.clone(),
-                        cwd: None,
-                        file: None,
-                        line: None,
-                        column: None,
-                        editor: false,
-                    };
-                    match shared.handle(request) {
-                        Ok(terminator_core::Response::Created(session)) => Ok(session.id),
-                        Ok(_) => Err("unexpected answer".to_owned()),
-                        Err(error) => Err(error.to_string()),
+            Some(shared) => {
+                let _authorization = relock(&shared.remote_relay.authorization);
+                match create_allowed(&shared, &job) {
+                    Ok(()) => {
+                        let request = Request::Create {
+                            project: job.project.clone(),
+                            cwd: None,
+                            file: None,
+                            line: None,
+                            column: None,
+                            editor: false,
+                        };
+                        match shared.handle(request) {
+                            Ok(terminator_core::Response::Created(session)) => Ok(session.id),
+                            Ok(_) => Err("unexpected answer".to_owned()),
+                            Err(error) => Err(error.to_string()),
+                        }
                     }
+                    Err(error) => Err(error),
                 }
-                Err(error) => Err(error),
-            },
+            }
             None => Err("The daemon is closing".to_owned()),
         };
         relock(&created).push((job.peer, job.request, job.device, result));

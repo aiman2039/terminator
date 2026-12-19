@@ -58,6 +58,7 @@ pub(crate) fn handle(shared: &Arc<Shared>, call: GatewayCall) -> anyhow::Result<
             ctx.record(&mut hub, &mut reply);
         }
         GatewayOp::Stop { device } => {
+            let _authorization = relock(&service.authorization);
             let mut hub = relock(&service.hub);
             hub.stop(&ctx.env, device.as_deref());
             ctx.record(&mut hub, &mut reply);
@@ -121,11 +122,11 @@ impl BridgeCtx<'_> {
             } else {
                 self.caller_name.to_owned()
             };
-            ops::answer(
+            ops::answer_from(
                 &LocalHost(Arc::clone(self.shared)),
                 (id, op),
                 (self.include_text, self.terminal),
-                (self.caller.device, &name),
+                (self.caller.device, &name, self.caller.peer),
             )
         }));
     }

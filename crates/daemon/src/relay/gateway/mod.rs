@@ -12,7 +12,7 @@ use terminator_core::{Paths, Request, Response as CoreResponse};
 use super::terminal::Caller;
 use crate::server::{Shared, relock};
 
-pub(crate) use notices::{all_notices, notice_op, truncate_text};
+pub(crate) use notices::{NoticeCaller, all_notices, notice_op, notice_op_from, truncate_text};
 pub(crate) use terminal::{all_gone, input, peer_gone, stop, terminal_op, tick};
 
 #[derive(Clone)]

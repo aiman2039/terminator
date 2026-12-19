@@ -13,6 +13,8 @@ mod engine;
 pub(crate) mod gate;
 pub(crate) mod gateway;
 mod ops;
+mod ops_local;
+mod ops_types;
 mod socket;
 mod store;
 mod stream;
@@ -77,6 +79,8 @@ pub(crate) struct Service {
     /// Open permission prompts from hooks. Lock after `terminal_operations`
     /// and `state`, before a session runtime.
     pub(crate) gate: Mutex<gate::Gate>,
+    /// Serializes authorization changes with a queued new terminal.
+    pub(crate) authorization: Mutex<()>,
     /// `relay-audit.log`; the worker writes it.
     pub(crate) audit: Mutex<audit::Audit>,
     /// Phone terminal and chat streams of this generation. Kept across
@@ -100,6 +104,7 @@ impl Service {
             view: Mutex::new(View::default()),
             commands: Mutex::new(Vec::new()),
             gate: Mutex::new(gate::Gate::default()),
+            authorization: Mutex::new(()),
             audit: Mutex::new(audit::Audit::new(data)),
             hub: Mutex::new(terminal::Hub::default()),
             next_stream: AtomicU32::new(u32::from_le_bytes(keys::random_bytes::<4>()) | 1),
@@ -167,17 +172,20 @@ impl Service {
                 relock(&self.view).pairing = Pairing::Idle;
             }
             Control::Revoke { id } => {
+                let _authorization = relock(&self.authorization);
                 let removed = relock(&self.store).revoke(&id)?;
                 ensure!(removed, "No paired iPhone with this ID");
                 relock(&self.hub).invalidate(Some(&id));
                 self.queue(Command::Note(audit::entry(&id, "revoke", "", "")));
             }
             Control::SetScope { id, scope } => {
+                let _authorization = relock(&self.authorization);
                 relock(&self.store).set_scope(&id, scope)?;
                 relock(&self.hub).invalidate(Some(&id));
                 self.queue(Command::Note(audit::entry(&id, "scope", "", scope.wire())));
             }
             Control::StopRemote { device } => {
+                let _authorization = relock(&self.authorization);
                 relock(&self.hub).invalidate(device.as_deref());
                 self.queue(Command::Stop { device });
             }

@@ -66,12 +66,21 @@ fn shown(host: &SharedHost) -> Option<(String, u64)> {
 }
 
 fn answer(host: &SharedHost, allow: bool, (notice, event_seq): (String, u64)) -> Response {
+    answer_from_peer(host, allow, (notice, event_seq), [0; 16])
+}
+
+fn answer_from_peer(
+    host: &SharedHost,
+    allow: bool,
+    (notice, event_seq): (String, u64),
+    peer: [u8; 16],
+) -> Response {
     let op = if allow {
         PhoneOp::Allow { notice, event_seq }
     } else {
         PhoneOp::Deny { notice, event_seq }
     };
-    ops::answer(host, (9, op), (false, false), ("", "Test iPhone"))
+    ops::answer_from(host, (9, op), (false, false), ("", "Test iPhone", peer))
 }
 
 fn stale(response: &Response) -> bool {
@@ -288,7 +297,7 @@ fn a_permission_answer_never_waits_on_a_full_pty() {
     let prompt = shown(&host).unwrap();
     let (unblock, _started) = blocking_writer(&f.shared, "s1", f.typed.clone());
     let start = std::time::Instant::now();
-    assert!(answer(&host, true, prompt).ok);
+    assert!(answer_from_peer(&host, true, prompt, [7; 16]).ok);
     assert!(
         start.elapsed() < std::time::Duration::from_secs(1),
         "the relay worker must not wait for the PTY"
@@ -297,6 +306,20 @@ fn a_permission_answer_never_waits_on_a_full_pty() {
     assert!(f.typed().is_empty(), "the key waits in the writer queue");
     unblock.open();
     assert_eq!(f.wait_typed(1), b"1");
+    let out = relock(&f.shared.remote_relay.hub).take_out();
+    assert!(
+        out.iter().any(|(_, bytes)| matches!(
+            terminator_relay_proto::app::DaemonMessage::decode(bytes),
+            Ok(terminator_relay_proto::app::DaemonMessage::Response(
+                Response {
+                    id: 9,
+                    ok: true,
+                    ..
+                }
+            ))
+        )),
+        "the writer sends the final ok response"
+    );
 }
 
 #[test]
@@ -316,13 +339,27 @@ fn a_queued_permission_key_is_bound_to_its_prompt() {
     let mut claude = Agent::new(&f, "claude");
     claude.ask_permission("k1");
     let prompt = shown(&host).unwrap();
-    assert!(answer(&host, true, prompt).ok);
+    assert!(answer_from_peer(&host, true, prompt, [7; 16]).ok);
     // A new prompt of the same run opens before the old key is written.
     claude.hook(AgentState::WaitingPermission, Some(open("k2")));
     unblock.open();
     assert_eq!(f.wait_typed(2), b"ok");
     std::thread::sleep(std::time::Duration::from_millis(50));
     assert_eq!(f.typed(), b"ok", "the old key must not answer a new prompt");
+    let out = relock(&f.shared.remote_relay.hub).take_out();
+    assert!(
+        out.iter().any(|(_, bytes)| matches!(
+            terminator_relay_proto::app::DaemonMessage::decode(bytes),
+            Ok(terminator_relay_proto::app::DaemonMessage::Response(
+                Response {
+                    id: 9,
+                    ok: false,
+                    ..
+                }
+            ))
+        )),
+        "the writer sends a stale final response"
+    );
 }
 
 #[test]
@@ -395,7 +432,7 @@ fn a_stopped_queued_permission_key_rolls_back_its_prompt() {
     let mut claude = Agent::new(&f, "claude");
     claude.ask_permission("k1");
     let prompt = shown(&host).unwrap();
-    assert!(answer(&host, true, prompt.clone()).ok);
+    assert!(answer_from_peer(&host, true, prompt.clone(), [7; 16]).ok);
     relock(&f.shared.remote_relay.hub).invalidate(None);
     unblock.open();
     assert_eq!(f.wait_typed(2), b"ok");
@@ -416,6 +453,102 @@ fn gate_take_rollback_restores_the_prompt() {
     assert!(gate.reserved(("s", "i"), ticket.last()));
     gate.rollback("n", ("s", "i"), ticket);
     assert!(gate.permission("n", ("s", "i"), 0).is_some());
+}
+
+#[test]
+fn gate_rollback_under_another_take_keeps_the_other_used() {
+    let mut gate = Gate::default();
+    let k1 = open("k1");
+    let k2 = open("k2");
+    gate.on_hook(&HookMark {
+        session: "s",
+        invocation: "one",
+        state: AgentState::WaitingPermission,
+        signal: Some(&k1),
+        fresh: true,
+    });
+    gate.on_hook(&HookMark {
+        session: "s",
+        invocation: "two",
+        state: AgentState::WaitingPermission,
+        signal: Some(&k2),
+        fresh: true,
+    });
+    let p1 = gate.permission("n1", ("s", "one"), 0).unwrap();
+    let p2 = gate.permission("n2", ("s", "two"), 0).unwrap();
+    let t1 = gate.take("n1", ("s", "one"), (p1.event_seq, 0)).unwrap();
+    let t2 = gate.take("n2", ("s", "two"), (p2.event_seq, 0)).unwrap();
+    let t2_last = t2.last();
+    gate.rollback("n1", ("s", "one"), t1);
+    assert!(gate.permission("n1", ("s", "one"), 0).is_some());
+    assert!(gate.reserved(("s", "two"), t2_last));
+    gate.rollback("n2", ("s", "two"), t2);
+    assert!(!gate.reserved(("s", "two"), t2_last));
+    assert!(gate.permission("n2", ("s", "two"), 0).is_some());
+}
+
+#[test]
+fn gate_trim_keeps_a_reserved_run() {
+    let mut gate = Gate::default();
+    let k = open("k1");
+    gate.on_hook(&HookMark {
+        session: "s",
+        invocation: "reserved",
+        state: AgentState::WaitingPermission,
+        signal: Some(&k),
+        fresh: true,
+    });
+    let prompt = gate.permission("n1", ("s", "reserved"), 0).unwrap();
+    let ticket = gate
+        .take("n1", ("s", "reserved"), (prompt.event_seq, 0))
+        .unwrap();
+    let last = ticket.last();
+    for n in 0..600 {
+        let name = format!("other{n}");
+        gate.on_hook(&HookMark {
+            session: "s",
+            invocation: &name,
+            state: AgentState::Running,
+            signal: None,
+            fresh: true,
+        });
+    }
+    assert!(
+        gate.reserved(("s", "reserved"), last),
+        "trim must keep a reserved run"
+    );
+}
+
+#[test]
+fn permission_reservation_is_rechecked_under_the_writer_lock() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let mut claude = Agent::new(&f, "claude");
+    claude.ask_permission("k1");
+    let prompt = shown(&host).unwrap();
+    let runtime = f.shared.runtime("s1").unwrap();
+    let writer = Arc::clone(&relock(&runtime).writer);
+    let held = relock(&writer);
+    assert!(answer_from_peer(&host, true, prompt, [7; 16]).ok);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    claude.hook(AgentState::WaitingPermission, Some(open("k2")));
+    drop(held);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(
+        f.typed().is_empty(),
+        "the key is checked under the writer lock"
+    );
+    let out = relock(&f.shared.remote_relay.hub).take_out();
+    assert!(out.iter().any(|(_, bytes)| matches!(
+        terminator_relay_proto::app::DaemonMessage::decode(bytes),
+        Ok(terminator_relay_proto::app::DaemonMessage::Response(
+            Response {
+                id: 9,
+                ok: false,
+                ..
+            }
+        ))
+    )));
 }
 
 #[test]

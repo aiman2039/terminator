@@ -41,6 +41,11 @@ pub(crate) struct PermissionJob {
     pub tick: u64,
     pub previous_input: u64,
     pub ticket: Ticket,
+    /// The relay peer and request id that wait for the final response.
+    pub peer: [u8; 16],
+    pub request: u64,
+    /// Test callers wait for the final result on this channel.
+    pub done: Option<std::sync::mpsc::SyncSender<Result<(), ()>>>,
 }
 
 /// A write for the session writer queue.

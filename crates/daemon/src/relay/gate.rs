@@ -50,6 +50,8 @@ struct Run {
     /// Tick of the newest hook event of this run that counts.
     last: u64,
     open: Vec<Open>,
+    /// The prompt tick whose key is reserved for a queued writer.
+    reserved: Option<u64>,
 }
 
 /// One hook event as the gate sees it.
@@ -88,6 +90,7 @@ impl Gate {
             .entry((mark.session.to_owned(), mark.invocation.to_owned()))
             .or_default();
         run.last = tick;
+        run.reserved = None;
         match mark.signal {
             Some(PromptSignal::Open { key, tool, summary }) if mark.fresh => run.open.push(Open {
                 key: key.clone(),
@@ -116,7 +119,8 @@ impl Gate {
         if self.runs.len() <= RUNS {
             return;
         }
-        self.runs.retain(|_, run| !run.open.is_empty());
+        self.runs
+            .retain(|_, run| run.reserved.is_some() || !run.open.is_empty());
     }
 
     #[cfg(test)]
@@ -174,6 +178,7 @@ impl Gate {
         };
         let open = std::mem::take(&mut entry.open);
         let last = entry.last;
+        entry.reserved = Some(last);
         let removed = if self.used.len() >= USED {
             self.used.pop_front()
         } else {
@@ -189,14 +194,24 @@ impl Gate {
 
     /// Restores what `take` changed when its key is not written.
     pub(crate) fn rollback(&mut self, notice: &str, run: (&str, &str), ticket: Ticket) {
-        if let Some(entry) = self.runs.get_mut(&(run.0.to_owned(), run.1.to_owned())) {
-            entry.open = ticket.open;
+        if let Some(entry) = self.runs.get_mut(&(run.0.to_owned(), run.1.to_owned()))
+            && entry.reserved == Some(ticket.last)
+        {
+            if entry.open.is_empty() {
+                entry.open = ticket.open;
+            }
+            entry.reserved = None;
         }
-        if self.used.back().is_some_and(|n| n == notice) {
-            self.used.pop_back();
+        let mut removed = false;
+        if let Some(position) = self.used.iter().position(|n| n == notice) {
+            self.used.remove(position);
+            removed = true;
         }
-        if let Some(removed) = ticket.removed {
-            self.used.push_front(removed);
+        if removed && let Some(evicted) = ticket.removed {
+            self.used.push_front(evicted);
+            while self.used.len() > USED {
+                self.used.pop_back();
+            }
         }
     }
 
@@ -204,7 +219,19 @@ impl Gate {
     pub(crate) fn reserved(&self, run: (&str, &str), last: u64) -> bool {
         self.runs
             .get(&(run.0.to_owned(), run.1.to_owned()))
-            .is_some_and(|entry| entry.last == last && entry.open.is_empty())
+            .is_some_and(|entry| {
+                entry.last == last && entry.open.is_empty() && entry.reserved == Some(last)
+            })
+    }
+
+    /// Ends a reservation after its key write succeeded or failed.
+    pub(crate) fn finish(&mut self, run: (&str, &str), last: u64) {
+        if let Some(entry) = self.runs.get_mut(&(run.0.to_owned(), run.1.to_owned()))
+            && entry.reserved == Some(last)
+        {
+            entry.reserved = None;
+            self.trim();
+        }
     }
 }
 

@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use terminator_core::AgentState;
 use terminator_core::remote_relay::Scope;
+use terminator_relay_proto::app::{DaemonMessage, Response, error_code};
 use terminator_relay_proto::term::Mode;
 
 use super::control::{Job, Origin};
@@ -146,53 +147,94 @@ fn write(shared: &Weak<Shared>, runtime: &Weak<Mutex<Runtime>>, job: Job) -> boo
     let (Some(shared), Some(runtime)) = (shared.upgrade(), runtime.upgrade()) else {
         return false;
     };
+    if job.permission.is_some() {
+        return write_permission(&shared, &runtime, job);
+    }
     let mut keep = true;
-    let mut attempted = false;
-    let mut wrote_all = true;
     for part in &job.parts {
         if !may_write(&shared, &runtime, &job) {
-            wrote_all = false;
             break;
         }
-        attempted = true;
-        let result: Result<(), anyhow::Error> = if job.reserved {
-            // The permission gate already reserved the input tick and count.
-            let writer = Arc::clone(&relock(&runtime).writer);
-            let mut writer = relock(&writer);
-            writer
-                .write_all(part)
-                .and_then(|()| writer.flush())
-                .map_err(anyhow::Error::from)
-        } else {
-            shared.forward_input(&runtime, part)
-        };
-        if result.is_err() {
+        if shared.forward_input(&runtime, part).is_err() {
             keep = false;
-            wrote_all = false;
             break;
         }
     }
-    if job.permission.is_some() {
-        if !attempted {
-            rollback_permission(&shared, &runtime, &job);
-        } else {
-            release_reservation(&shared, &runtime);
-            if keep
-                && wrote_all
-                && let Some(permission) = &job.permission
-            {
-                crate::relay::ops::record_answer(
-                    &shared,
-                    &permission.notice,
-                    permission.allow,
-                    &permission.device_name,
-                );
-            }
-        }
-    } else if job.reserved {
+    if job.reserved {
         release_reservation(&shared, &runtime);
     }
     keep
+}
+
+/// Rechecks a permission reservation while holding the writer lock, then
+/// writes its key before the lock is released.
+fn write_permission(shared: &Shared, runtime: &Arc<Mutex<Runtime>>, job: Job) -> bool {
+    let Some(permission) = job.permission.as_ref() else {
+        return false;
+    };
+    let writer = {
+        let rt = relock(runtime);
+        if rt.ended || rt.closing {
+            drop(rt);
+            rollback_permission(shared, runtime, &job);
+            finish_permission(shared, &job, false);
+            return true;
+        }
+        Arc::clone(&rt.writer)
+    };
+    let mut writer = relock(&writer);
+    if !may_write(shared, runtime, &job) {
+        drop(writer);
+        rollback_permission(shared, runtime, &job);
+        finish_permission(shared, &job, false);
+        return true;
+    }
+    let mut ok = true;
+    for part in &job.parts {
+        if writer
+            .write_all(part)
+            .and_then(|()| writer.flush())
+            .is_err()
+        {
+            ok = false;
+            break;
+        }
+    }
+    drop(writer);
+    release_reservation(shared, runtime);
+    if ok {
+        crate::relay::ops::record_answer(
+            shared,
+            &permission.notice,
+            permission.allow,
+            &permission.device_name,
+        );
+    }
+    finish_permission(shared, &job, ok);
+    ok
+}
+
+fn finish_permission(shared: &Shared, job: &Job, ok: bool) {
+    let Some(permission) = &job.permission else {
+        return;
+    };
+    {
+        let mut gate = relock(&shared.remote_relay.gate);
+        gate.finish((&job.session, &permission.invocation), permission.run_last);
+    }
+    if let Some(done) = &permission.done {
+        let _ = done.send(if ok { Ok(()) } else { Err(()) });
+        return;
+    }
+    let response = if ok {
+        Response::ok(permission.request)
+    } else {
+        Response::error(permission.request, error_code::STALE)
+    };
+    if let Ok(bytes) = DaemonMessage::Response(response).encode() {
+        let mut hub = relock(&shared.remote_relay.hub);
+        hub.send(permission.peer, bytes);
+    }
 }
 
 /// The device, stream, notice, agent state and gate still allow this write.
@@ -285,7 +327,11 @@ fn permission_allowed(shared: &Shared, runtime: &Arc<Mutex<Runtime>>, job: &Job)
         let gate = relock(&shared.remote_relay.gate);
         gate.reserved((&job.session, &permission.invocation), permission.run_last)
     };
-    if !reserved || relock(runtime).last_input != permission.tick {
+    if !reserved {
+        return false;
+    }
+    let same_input = relock(runtime).last_input == permission.tick;
+    if !same_input {
         return false;
     }
     let state = relock(&shared.state);

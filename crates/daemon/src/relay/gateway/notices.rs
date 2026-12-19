@@ -64,11 +64,37 @@ fn notice_target(shared: &Arc<Shared>, notice: &str) -> Option<Target> {
     target_from_paths(shared, &paths)
 }
 
+pub(crate) struct NoticeCaller<'a> {
+    pub device: &'a str,
+    pub name: &'a str,
+    pub peer: [u8; 16],
+    pub request: u64,
+}
+
 pub(crate) fn notice_op(
     shared: &Arc<Shared>,
     notice: &str,
     op: PhoneOp,
     (device, name): (&str, &str),
+) -> Result<PhoneResponse, Refusal> {
+    notice_op_from(
+        shared,
+        notice,
+        op,
+        NoticeCaller {
+            device,
+            name,
+            peer: [0; 16],
+            request: 0,
+        },
+    )
+}
+
+pub(crate) fn notice_op_from(
+    shared: &Arc<Shared>,
+    notice: &str,
+    op: PhoneOp,
+    caller: NoticeCaller<'_>,
 ) -> Result<PhoneResponse, Refusal> {
     // The owner index reads persisted state; a hook notice can be in its
     // owner's memory a moment before it reaches disk. Try every live owner
@@ -85,11 +111,12 @@ pub(crate) fn notice_op(
     let mut not_found = None;
     for target in targets {
         let mut call = base_call(terminator_core::remote_relay::GatewayOp::Phone {
-            id: 0,
+            id: caller.request,
             op: op.clone(),
         });
-        device.clone_into(&mut call.caller.device);
-        name.clone_into(&mut call.caller.name);
+        caller.device.clone_into(&mut call.caller.device);
+        caller.name.clone_into(&mut call.caller.name);
+        call.caller.peer = caller.peer;
         let Ok(reply) = call_target(shared, &target, call) else {
             continue;
         };

@@ -454,6 +454,26 @@ fn concurrent_pairing_writes_keep_every_device() {
 }
 
 #[test]
+fn device_cache_reloads_on_content_change_with_the_same_stamp() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut pairing = Pairing::new(dir.path());
+    let (code, _) = pairing.new_code(1).unwrap();
+    let token = pairing.pair(code.expose(), "phone", 2).unwrap();
+    assert!(pairing.authenticate(token.expose(), 3).is_ok());
+    let file = dir.path().join("remote-reply-devices.json");
+    let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
+    let len = usize::try_from(std::fs::metadata(&file).unwrap().len()).unwrap();
+    std::fs::write(&file, vec![b' '; len]).unwrap();
+    let file = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+    file.set_times(std::fs::FileTimes::new().set_modified(modified))
+        .unwrap();
+    assert_eq!(
+        pairing.authenticate(token.expose(), 4).err(),
+        Some(Refused::Invalid)
+    );
+}
+
+#[test]
 fn no_token_or_code_reaches_logs_or_debug_output() {
     let dir = tempfile::tempdir().unwrap();
     let service = Service::new(dir.path());

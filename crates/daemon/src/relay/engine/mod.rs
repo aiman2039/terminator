@@ -306,15 +306,17 @@ impl Engine {
                     .find(device)
                     .map(|d| d.name.clone())
                     .unwrap_or_default();
-                ops::answer(
+                ops::answer_from(
                     ctx.host,
                     (id, op),
                     (ctx.include_text, ctx.terminal),
-                    (device, &name),
+                    (device, &name, msg.peer),
                 )
             }
         };
-        self.send_message(msg.peer, transport, &DaemonMessage::Response(response));
+        if response.deferred != Some(true) {
+            self.send_message(msg.peer, transport, &DaemonMessage::Response(response));
+        }
     }
 
     /// Sends a changed device list and ends sessions of removed devices.
