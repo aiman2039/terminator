@@ -143,12 +143,19 @@ struct ReviewChangesView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 30)
         } else if changes.isEmpty {
-            Text("No \(scope.title.lowercased()) changes.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("No \(scope.title.lowercased()) changes.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                if changesTruncated {
+                    Text("Some changes were omitted because their paths are too long or invalid.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
         } else {
             VStack(spacing: 8) {
                 ForEach(changes) { change in
@@ -380,12 +387,19 @@ struct ReviewFilesView: View {
         } else if loading && entries.isEmpty {
             ProgressView("Loading files…").frame(maxWidth: .infinity).padding(.vertical, 30)
         } else if entries.isEmpty {
-            Text("This folder is empty.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("This folder has no listed files.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                if truncated {
+                    Text("Some entries were omitted because their paths are too long or invalid.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
         } else {
             LazyVStack(spacing: 6) {
                 ForEach(entries) { entry in
@@ -442,7 +456,12 @@ struct ReviewFilesView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                if result.truncated { Text("first matches").font(.caption2).foregroundStyle(.secondary) }
+                if result.truncated { Text("truncated").font(.caption2).foregroundStyle(.secondary) }
+            }
+            if result.paths.isEmpty && result.truncated {
+                Text("Some files were omitted because their paths are too long or invalid.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             LazyVStack(spacing: 6) {
                 ForEach(result.paths, id: \.self) { item in

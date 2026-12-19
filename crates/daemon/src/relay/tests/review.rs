@@ -62,6 +62,7 @@ fn payload(msgs: &[Msg]) -> &Payload {
 }
 
 fn ask_review(r: &mut crate::relay::tests::terminal::Rig, op: PhoneOp) -> Vec<Msg> {
+    let debug = format!("{op:?}");
     let mut msgs = r.ask(op);
     let deadline = std::time::Instant::now()
         .checked_add(std::time::Duration::from_secs(5))
@@ -72,7 +73,8 @@ fn ask_review(r: &mut crate::relay::tests::terminal::Rig, op: PhoneOp) -> Vec<Ms
     {
         assert!(
             std::time::Instant::now() < deadline,
-            "review worker timed out"
+            "review worker timed out: {debug} msgs={}",
+            msgs.len()
         );
         std::thread::sleep(std::time::Duration::from_millis(2));
         msgs.extend(r.tick(0));
@@ -106,6 +108,15 @@ fn review_needs_terminal_access_and_view_scope() {
             .error
             .as_deref(),
         Some("forbidden")
+    );
+    assert!(
+        r.f.shared
+            .remote_relay
+            .status()
+            .activity
+            .iter()
+            .any(|entry| entry.event == "refused" && entry.detail == "forbidden"),
+        "refused review was not audited"
     );
     let list = r.ask(PhoneOp::List);
     assert!(
@@ -556,6 +567,17 @@ fn review_jobs_are_queued_and_rate_limited_per_device() {
         },
     );
     assert_eq!(review_response(&msgs).error.as_deref(), Some("limit"));
+    assert!(
+        limited
+            .f
+            .shared
+            .remote_relay
+            .status()
+            .activity
+            .iter()
+            .any(|entry| entry.event == "refused" && entry.detail == "limit"),
+        "rate-limited review was not audited"
+    );
 }
 
 #[test]
@@ -624,6 +646,8 @@ fn review_worker_reads_the_current_switch_before_running() {
         device: r.device.clone(),
         h: Vec::new(),
         include_text: false,
+        terminal: true,
+        cross_generation: false,
         room: "room".into(),
         now_ms: now,
         deadline_ms: crate::relay::review::worker::deadline_from(now),

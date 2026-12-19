@@ -9,6 +9,15 @@ use super::{Ctx, Engine, Peer};
 use crate::relay::gateway;
 use crate::relay::terminal::Caller;
 
+/// One review operation or cancel frame decoded from a phone session.
+struct ReviewAsk {
+    peer: [u8; 16],
+    device: String,
+    h: Vec<u8>,
+    id: u64,
+    op: PhoneOp,
+}
+
 impl Engine {
     /// Handles typed keys and terminal operations; returns the plaintext
     /// when it is a notice operation for the caller.
@@ -20,11 +29,6 @@ impl Engine {
     ) -> Option<Vec<u8>> {
         let h = transport.handshake_hash().to_vec();
         let device_name = device.clone();
-        let caller = Caller {
-            peer,
-            device: &device_name,
-            h: &h,
-        };
         let env = (
             ctx.include_text,
             ctx.terminal,
@@ -34,6 +38,11 @@ impl Engine {
         match binary::kind(&plain) {
             Kind::Json => {}
             Kind::Input => {
+                let caller = Caller {
+                    peer,
+                    device: &device_name,
+                    h: &h,
+                };
                 let out = gateway::input(ctx.host.shared(), caller, env, &plain);
                 self.flush_out(out, Some((peer, transport)));
                 return None;
@@ -43,42 +52,22 @@ impl Engine {
         let Ok(PhoneRequest { id, op }) = PhoneRequest::decode(&plain) else {
             return Some(plain);
         };
-        if let PhoneOp::ReviewCancel { request } = &op {
-            ctx.service.review.cancel(peer, *request);
-            let message = DaemonMessage::Response(terminator_relay_proto::app::Response::ok(id));
-            self.send_message(peer, transport, &message);
-            return None;
-        }
-        if crate::relay::review::is_review(&op) {
-            let now = if ctx.now_ms == 0 {
-                crate::relay::now_ms()
-            } else {
-                ctx.now_ms
-            };
-            let job = crate::relay::review::worker::Job {
-                shared: std::sync::Arc::downgrade(ctx.host.shared()),
+        if crate::relay::review::is_review(&op) || matches!(op, PhoneOp::ReviewCancel { .. }) {
+            let ask = ReviewAsk {
                 peer,
                 device: device_name,
-                h: h.clone(),
-                include_text: ctx.include_text,
-                room: self.identity.room_id.clone(),
-                now_ms: now,
-                deadline_ms: crate::relay::review::worker::deadline_from(now),
+                h,
                 id,
                 op,
-                cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             };
-            match ctx.service.review.submit(job, now) {
-                Ok(()) => self.busy = true,
-                Err(code) => {
-                    let message = DaemonMessage::Response(
-                        terminator_relay_proto::app::Response::error(id, code),
-                    );
-                    self.send_message(peer, transport, &message);
-                }
-            }
+            self.review_request(transport, ctx, ask);
             return None;
         }
+        let caller = Caller {
+            peer,
+            device: &device_name,
+            h: &h,
+        };
         let Some(reply) = gateway::terminal_op(ctx.host.shared(), caller, env, (id, op)) else {
             return Some(plain);
         };
@@ -87,6 +76,54 @@ impl Engine {
         }
         self.flush_out(reply.out, Some((peer, transport)));
         None
+    }
+
+    /// Handles a review operation or cancel on the relay worker thread.
+    fn review_request(&mut self, transport: &mut Transport, ctx: &Ctx<'_>, ask: ReviewAsk) {
+        let ReviewAsk {
+            peer,
+            device,
+            h,
+            id,
+            op,
+        } = ask;
+        if let PhoneOp::ReviewCancel { request } = &op {
+            ctx.service.review.cancel(peer, &h, *request);
+            gateway::review_cancel(ctx.host.shared(), peer, &h, *request);
+            let message = DaemonMessage::Response(terminator_relay_proto::app::Response::ok(id));
+            self.send_message(peer, transport, &message);
+            return;
+        }
+        let now = if ctx.now_ms == 0 {
+            crate::relay::now_ms()
+        } else {
+            ctx.now_ms
+        };
+        let audit_device = device.clone();
+        let job = crate::relay::review::worker::Job {
+            shared: std::sync::Arc::downgrade(ctx.host.shared()),
+            peer,
+            device,
+            h,
+            include_text: ctx.include_text,
+            terminal: false,
+            cross_generation: false,
+            room: self.identity.room_id.clone(),
+            now_ms: now,
+            deadline_ms: crate::relay::review::worker::deadline_from(now),
+            id,
+            op,
+            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+        match ctx.service.review.submit(job, now) {
+            Ok(()) => self.busy = true,
+            Err(code) => {
+                crate::relay::review::record_refusal(ctx.host.shared(), &audit_device, code);
+                let message =
+                    DaemonMessage::Response(terminator_relay_proto::app::Response::error(id, code));
+                self.send_message(peer, transport, &message);
+            }
+        }
     }
 
     /// Sends finished review answers to the phone session that asked.

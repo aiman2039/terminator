@@ -22,6 +22,9 @@ use terminator_relay_proto::term::error_code as term_code;
 
 use crate::server::{Shared, relock};
 
+/// Longest total time for one review operation (wall clock).
+pub(crate) const OVERALL_MS: u64 = run::OVERALL_MS;
+
 enum Project {
     Local { name: String, path: PathBuf },
     Remote,
@@ -68,13 +71,26 @@ pub(crate) fn access(shared: &Shared, device: &str) -> Result<Options, &'static 
     if !options.enabled || !options.terminal {
         return Err(term_code::FORBIDDEN);
     }
+    access_scope(shared, device)?;
+    Ok(options)
+}
+
+/// Checks only the shared device scope. A cross-generation job was already
+/// checked against the active generation's switch before dispatch.
+pub(crate) fn access_scope(shared: &Shared, device: &str) -> Result<(), &'static str> {
     shared.remote_relay.refresh_store();
     let store = relock(&shared.remote_relay.store);
     match store.find(device) {
-        Some(found) if found.scope >= Scope::View => Ok(options),
+        Some(found) if found.scope >= Scope::View => Ok(()),
         Some(_) => Err(term_code::FORBIDDEN),
         None => Err(error_code::NOT_FOUND),
     }
+}
+
+/// Records one refused review request in relay-audit.log.
+pub(crate) fn record_refusal(shared: &Shared, device: &str, code: &str) {
+    relock(&shared.remote_relay.audit)
+        .record(crate::relay::audit::entry(device, "refused", "", code));
 }
 
 fn project_of(shared: &Shared, id: &str) -> Option<Project> {
@@ -114,7 +130,7 @@ fn execute(shared: &Arc<Shared>, id: u64, op: &PhoneOp, deadline_ms: u64) -> Res
         return Response::failed(id, error_code::NOT_FOUND, "Project folder not found.");
     }
     let deadline_ms = if deadline_ms == 0 {
-        crate::relay::now_ms().saturating_add(run::OVERALL_MS)
+        crate::relay::now_ms().saturating_add(OVERALL_MS)
     } else {
         deadline_ms
     };

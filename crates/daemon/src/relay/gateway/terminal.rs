@@ -132,6 +132,7 @@ fn terminal_op_with(
     let review_project = crate::relay::review::project_id(&op);
     let route = review_project.map(|project| review_target(shared, project));
     if matches!(route, Some(ReviewTarget::Unsupported)) {
+        crate::relay::review::record_refusal(shared, caller.device, error_code::UNSUPPORTED);
         return Some(GatewayReply {
             response: Some(PhoneResponse::failed(
                 id,

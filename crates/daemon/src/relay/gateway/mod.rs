@@ -197,6 +197,26 @@ pub(super) fn forget_stream(shared: &Arc<Shared>, stream: u32) {
     relock(&shared.remote_relay.stream_owners).remove(&stream);
 }
 
+/// Cancels one review request in every live generation's worker.
+pub(crate) fn review_cancel(shared: &Arc<Shared>, peer: [u8; 16], h: &[u8], request: u64) {
+    for target in live_targets(shared) {
+        let call = base_call(GatewayOp::ReviewCancel {
+            peer,
+            h: h.to_vec(),
+            request,
+        });
+        let _ = call_target(shared, &target, call);
+    }
+}
+
+/// Cancels every review job in every live generation.
+pub(crate) fn cancel_all_reviews(shared: &Arc<Shared>) {
+    for target in live_targets(shared) {
+        let call = base_call(GatewayOp::ReviewCancelAll);
+        let _ = call_target(shared, &target, call);
+    }
+}
+
 pub(super) fn target_for_stream(shared: &Arc<Shared>, stream: u32) -> Option<Target> {
     let key = relock(&shared.remote_relay.stream_owners)
         .get(&stream)

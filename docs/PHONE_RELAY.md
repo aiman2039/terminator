@@ -257,24 +257,31 @@ The response field is `review` with `ok:true`. A failed review request has
 `ok:false, error:"failed"|"invalid"|"not_found"|"forbidden"|"unsupported"|"limit"` and an
 optional `message` for display. Answers are bounded for one relay data frame: text, diff,
 blame and commit text at most 24 KiB, 300 file rows, 100 search matches, 50 history
-entries, 600 blame lines and 100 commit files. Paths in result rows are at most 512
-characters, control characters are replaced, and the serialized answer is trimmed until
-it fits one frame (with `truncated` set). A preview or diff request accepts a
-project-relative path or an absolute path inside the project folder; `.git` paths are
-refused. Remote URL credentials are rejected for chips.
+entries, 600 blame lines and 100 commit files. Control characters in text fields are
+replaced with spaces. Result rows whose path is empty, longer than 512 characters, has a
+control character or a `.git` component are dropped instead of cut, and `truncated` is
+set. The serialized answer is trimmed until it fits one frame (with `truncated` set). A
+preview or diff request accepts a project-relative path or an absolute path inside the
+project folder; `.git` paths are refused. Remote URL credentials are rejected for chips.
 
 Review operations run on a small worker pool, not on the relay worker thread. One review
 operation has an 8 s overall deadline and uses the remaining time for each Git or CLI
 call. Access (the current relay and terminal switches and the device scope) is checked
 before rate admission, and the worker checks the current switches and scope again before
-it runs. `review_cancel {request}` cancels a queued job or marks a running job to stop at
-the next Git/CLI call; the app sends it when a review Task is cancelled. Each device may
-submit 60 review operations per minute, and the queue holds at most 8 jobs. The gateway
-routes a review operation (including `HasProject`) to the live generation that owns the
-project, so a draining generation can answer; an older generation that cannot answer
-`HasProject` gets `unsupported`. Result rows with an oversize or control path are dropped
-with `truncated` instead of cutting the path. `terminator://file`, `path:line` and
-`file://` links route to native review; loopback http(s) never opens Safari on the phone.
+it runs. Every refused review request is written to `relay-audit.log` (`refused` with the
+error code). `review_cancel {request}` cancels a queued job or marks a running job to stop
+at the next Git/CLI call; its key is the device peer, the Noise handshake hash and the
+request id, so a reconnect cannot hit an older job. The app sends it only for canceled
+review Tasks, never for terminal, chat or notice calls. Turning off the computer switch or
+the relay cancels every queued and running review job of every live generation. Revoking
+a paired device or changing its scope cancels that device's review jobs. Each
+device may submit 60 review operations per minute, and the queue holds at most 8 jobs. The
+gateway routes a review operation (including `HasProject`) to the live generation that
+owns the project, so a draining generation can answer; that generation runs the review on
+its own worker and waits for it, and the cancel frame reaches that worker. An older
+generation that cannot answer `HasProject` gets `unsupported`. `terminator://file`,
+`path:line` and `file://` links route to native review; loopback http(s) never opens Safari
+on the phone.
 
 The daemon taps output with a bounded 1 MiB buffer that never blocks the PTY reader;
 an overflow drops the buffer and sends a resync snapshot. It flushes a stream when 16 KiB

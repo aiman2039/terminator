@@ -57,6 +57,14 @@ pub enum GatewayOp {
     HasProject {
         project: String,
     },
+    /// Cancels one review request in one Noise session.
+    ReviewCancel {
+        peer: [u8; 16],
+        h: Vec<u8>,
+        request: u64,
+    },
+    /// Cancels every queued and running review job of this generation.
+    ReviewCancelAll,
 }
 
 /// One plaintext for a phone, before the active generation encrypts it.

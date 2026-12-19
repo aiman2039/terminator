@@ -206,8 +206,13 @@ impl Hub {
         (id, op): (u64, PhoneOp),
     ) -> Response {
         if super::review::is_review(&op) {
-            return super::review::handle(env.shared, id, &op, env.deadline_ms)
+            let response = super::review::handle(env.shared, id, &op, env.deadline_ms)
                 .unwrap_or_else(|| Response::error(id, error_code::UNSUPPORTED));
+            if !response.ok {
+                let code = response.error.as_deref().unwrap_or(error_code::FAILED);
+                super::review::record_refusal(env.shared, caller.device, code);
+            }
+            return response;
         }
         let result = match op {
             PhoneOp::HostsInfo => {

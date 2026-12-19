@@ -221,7 +221,13 @@ struct ReviewFileScreen: View {
         if loading && history.isEmpty {
             ProgressView("Loading history…").frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if history.isEmpty {
-            Text("No commits touch this file.").font(.footnote).foregroundStyle(.secondary).padding(20)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("No commits touch this file.").font(.footnote).foregroundStyle(.secondary)
+                if historyTruncated {
+                    Text("History was truncated on the phone.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .padding(20)
         } else {
             ScrollView {
                 LazyVStack(spacing: 8) {

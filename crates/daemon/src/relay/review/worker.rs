@@ -7,8 +7,9 @@ use super::access;
 use super::run::{OVERALL_MS, set_cancel};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, Weak, mpsc};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 use terminator_relay_proto::app::{PhoneOp, Response, error_code};
 use terminator_relay_proto::term::error_code as term_code;
 
@@ -30,6 +31,10 @@ pub(crate) struct Job {
     pub device: String,
     pub h: Vec<u8>,
     pub include_text: bool,
+    /// Current switch at dispatch, used only for cross-generation jobs.
+    pub terminal: bool,
+    /// True when a draining generation runs this job for the active one.
+    pub cross_generation: bool,
     pub room: String,
     pub now_ms: u64,
     pub deadline_ms: u64,
@@ -46,8 +51,27 @@ pub(crate) struct Done {
     pub response: Response,
 }
 
-type JobKey = ([u8; 16], u64);
-type JobFlag = Arc<AtomicBool>;
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct JobKey {
+    peer: [u8; 16],
+    h: Vec<u8>,
+    id: u64,
+}
+
+impl JobKey {
+    fn of(job: &Job) -> Self {
+        Self {
+            peer: job.peer,
+            h: job.h.clone(),
+            id: job.id,
+        }
+    }
+}
+
+struct Running {
+    device: String,
+    flag: Arc<AtomicBool>,
+}
 
 #[derive(Default)]
 struct Queue {
@@ -60,7 +84,8 @@ struct Inner {
     cv: Condvar,
     done: Mutex<VecDeque<Done>>,
     rate: Mutex<HashMap<String, VecDeque<u64>>>,
-    running: Mutex<HashMap<JobKey, JobFlag>>,
+    running: Mutex<HashMap<JobKey, Running>>,
+    waiters: Mutex<HashMap<JobKey, mpsc::SyncSender<Response>>>,
     stop: AtomicBool,
 }
 
@@ -76,6 +101,10 @@ impl Default for Worker {
     }
 }
 
+fn canceled(id: u64) -> Response {
+    Response::failed(id, error_code::FAILED, "Review canceled.")
+}
+
 impl Worker {
     pub(crate) fn new() -> Self {
         Self {
@@ -85,14 +114,15 @@ impl Worker {
                 done: Mutex::new(VecDeque::new()),
                 rate: Mutex::new(HashMap::new()),
                 running: Mutex::new(HashMap::new()),
+                waiters: Mutex::new(HashMap::new()),
                 stop: AtomicBool::new(false),
             }),
             threads: Mutex::new(Vec::new()),
         }
     }
 
-    /// Checks current access, then queues a review job. Returns a policy
-    /// error before touching the rate limit or queue when access is denied.
+    /// Checks current access, then queues a review job. Refusals happen
+    /// before the rate limit and queue.
     pub(crate) fn submit(&self, job: Job, now_ms: u64) -> Result<(), &'static str> {
         {
             let Some(shared) = job.shared.upgrade() else {
@@ -109,11 +139,53 @@ impl Worker {
             return Err(term_code::LIMIT);
         }
         queue.pending = queue.pending.saturating_add(1);
-        let key = (job.peer, job.id);
-        relock(&self.inner.running).insert(key, Arc::clone(&job.cancel));
+        let key = JobKey::of(&job);
+        relock(&self.inner.running).insert(
+            key,
+            Running {
+                device: job.device.clone(),
+                flag: Arc::clone(&job.cancel),
+            },
+        );
         queue.jobs.push_back(job);
         self.inner.cv.notify_one();
         Ok(())
+    }
+
+    /// Runs one job on this generation's worker and waits for its response.
+    /// Used when another generation calls the owner over IPC.
+    pub(crate) fn execute_sync(&self, job: Job) -> Response {
+        if !self.ensure_threads() {
+            return Response::error(job.id, term_code::LIMIT);
+        }
+        let id = job.id;
+        let key = JobKey::of(&job);
+        let flag = Arc::clone(&job.cancel);
+        let (tx, rx) = mpsc::sync_channel(1);
+        {
+            let mut queue = relock(&self.inner.queue);
+            if queue.pending >= MAX_PENDING {
+                return Response::error(id, term_code::LIMIT);
+            }
+            queue.pending = queue.pending.saturating_add(1);
+            relock(&self.inner.running).insert(
+                key.clone(),
+                Running {
+                    device: job.device.clone(),
+                    flag: Arc::clone(&flag),
+                },
+            );
+            relock(&self.inner.waiters).insert(key.clone(), tx);
+            queue.jobs.push_back(job);
+            self.inner.cv.notify_one();
+        }
+        let wait = Duration::from_millis(OVERALL_MS.saturating_add(2_000));
+        if let Ok(response) = rx.recv_timeout(wait) {
+            return response;
+        }
+        flag.store(true, Ordering::Release);
+        relock(&self.inner.waiters).remove(&key);
+        Response::failed(id, error_code::FAILED, "Review timed out.")
     }
 
     fn record_rate(&self, device: &str, now_ms: u64) -> Result<(), &'static str> {
@@ -133,24 +205,81 @@ impl Worker {
         Ok(())
     }
 
-    /// Cancels a queued job or marks a running job for cancellation.
-    pub(crate) fn cancel(&self, peer: [u8; 16], id: u64) {
+    /// Cancels one request in one Noise session.
+    pub(crate) fn cancel(&self, peer: [u8; 16], h: &[u8], id: u64) {
+        let key = JobKey {
+            peer,
+            h: h.to_vec(),
+            id,
+        };
         let mut queue = relock(&self.inner.queue);
-        let queued = queue
-            .jobs
-            .iter()
-            .position(|job| job.peer == peer && job.id == id);
+        let queued = queue.jobs.iter().position(|job| JobKey::of(job) == key);
         if let Some(index) = queued {
-            queue.jobs.remove(index);
+            let Some(job) = queue.jobs.remove(index) else {
+                return;
+            };
             queue.pending = queue.pending.saturating_sub(1);
             drop(queue);
-            relock(&self.inner.running).remove(&(peer, id));
+            relock(&self.inner.running).remove(&key);
+            if let Some(tx) = relock(&self.inner.waiters).remove(&key) {
+                let _ = tx.send(canceled(job.id));
+            }
             return;
         }
         drop(queue);
-        if let Some(flag) = relock(&self.inner.running).get(&(peer, id)) {
-            flag.store(true, Ordering::Release);
+        if let Some(running) = relock(&self.inner.running).get(&key) {
+            running.flag.store(true, Ordering::Release);
         }
+    }
+
+    fn cancel_where(&self, should_cancel: impl Fn(&str) -> bool) -> bool {
+        let removed: Vec<Job> = {
+            let mut queue = relock(&self.inner.queue);
+            let mut kept = VecDeque::new();
+            let mut removed = Vec::new();
+            while let Some(job) = queue.jobs.pop_front() {
+                if should_cancel(&job.device) {
+                    removed.push(job);
+                } else {
+                    kept.push_back(job);
+                }
+            }
+            queue.jobs = kept;
+            queue.pending = queue.pending.saturating_sub(removed.len());
+            removed
+        };
+        let mut changed = !removed.is_empty();
+        {
+            let mut running = relock(&self.inner.running);
+            for job in &removed {
+                if let Some(entry) = running.remove(&JobKey::of(job)) {
+                    entry.flag.store(true, Ordering::Release);
+                }
+            }
+            for entry in running.values() {
+                if should_cancel(&entry.device) && !entry.flag.swap(true, Ordering::AcqRel) {
+                    changed = true;
+                }
+            }
+        }
+        let mut waiters = relock(&self.inner.waiters);
+        for job in removed {
+            if let Some(tx) = waiters.remove(&JobKey::of(&job)) {
+                let _ = tx.send(canceled(job.id));
+            }
+        }
+        changed
+    }
+
+    /// Cancels every queued and running review job. True when anything
+    /// changed from live to canceled.
+    pub(crate) fn cancel_all(&self) -> bool {
+        self.cancel_where(|_| true)
+    }
+
+    /// Cancels queued and running jobs of one device.
+    pub(crate) fn cancel_device(&self, device: &str) -> bool {
+        self.cancel_where(|job_device| job_device == device)
     }
 
     /// True while a job runs or a finished response waits to be sent.
@@ -201,26 +330,23 @@ fn worker_loop(inner: Arc<Inner>) {
     loop {
         let job = next_job(&inner);
         let Some(job) = job else { return };
-        let key = (job.peer, job.id);
+        let key = JobKey::of(&job);
         let response = if job.cancel.load(Ordering::Acquire) {
-            None
+            canceled(job.id)
         } else if !job.deadline_ms_is_open() {
-            Some(Response::failed(
-                job.id,
-                error_code::FAILED,
-                "Review timed out.",
-            ))
+            Response::failed(job.id, error_code::FAILED, "Review timed out.")
         } else {
-            Some(execute(&job))
+            execute(&job)
         };
         {
             let mut queue = relock(&inner.queue);
             queue.pending = queue.pending.saturating_sub(1);
         }
         relock(&inner.running).remove(&key);
-        if let Some(response) = response
-            && !job.cancel.load(Ordering::Acquire)
-        {
+        let waiter = relock(&inner.waiters).remove(&key);
+        if let Some(tx) = waiter {
+            let _ = tx.send(response);
+        } else if !job.cancel.load(Ordering::Acquire) {
             relock(&inner.done).push_back(Done {
                 peer: job.peer,
                 h: job.h.clone(),
@@ -255,15 +381,24 @@ fn next_job(inner: &Inner) -> Option<Job> {
 /// Runs one job against the current switch and scope. The current options
 /// replace the snapshot taken when the request arrived.
 pub(crate) fn execute_for(shared: &Arc<Shared>, job: &Job) -> Response {
-    let options = match access(shared, &job.device) {
-        Ok(options) => options,
-        Err(code) => {
-            let message = if code == term_code::FORBIDDEN {
-                "Review is not allowed on the computer."
-            } else {
-                "The paired device is gone."
-            };
-            return Response::failed(job.id, code, message);
+    let (terminal, include_text) = if job.cross_generation {
+        if let Err(code) = super::access_scope(shared, &job.device) {
+            super::record_refusal(shared, &job.device, code);
+            return Response::failed(job.id, code, "The paired device is gone.");
+        }
+        (job.terminal, job.include_text)
+    } else {
+        match access(shared, &job.device) {
+            Ok(options) => (options.terminal, job.include_text),
+            Err(code) => {
+                super::record_refusal(shared, &job.device, code);
+                let message = if code == term_code::FORBIDDEN {
+                    "Review is not allowed on the computer."
+                } else {
+                    "The paired device is gone."
+                };
+                return Response::failed(job.id, code, message);
+            }
         }
     };
     let caller = Caller {
@@ -271,23 +406,32 @@ pub(crate) fn execute_for(shared: &Arc<Shared>, job: &Job) -> Response {
         device: &job.device,
         h: &job.h,
     };
-    let env = (
-        job.include_text,
-        options.terminal,
-        job.room.as_str(),
-        job.now_ms,
-    );
     let previous = set_cancel(Some(Arc::clone(&job.cancel)));
-    let reply = gateway::review_op(
-        shared,
-        caller,
-        env,
-        (job.id, job.op.clone(), job.deadline_ms),
-    );
-    set_cancel(previous);
-    reply
+    let response = if job.cross_generation {
+        let env = crate::relay::terminal::Env {
+            shared,
+            service: &shared.remote_relay,
+            enabled: terminal,
+            room: &job.room,
+            now_ms: job.now_ms,
+            deadline_ms: job.deadline_ms,
+        };
+        let response =
+            relock(&shared.remote_relay.hub).handle(&env, caller, (job.id, job.op.clone()));
+        response.unwrap_or_else(|| Response::error(job.id, error_code::INVALID))
+    } else {
+        let env = (include_text, terminal, job.room.as_str(), job.now_ms);
+        gateway::review_op(
+            shared,
+            caller,
+            env,
+            (job.id, job.op.clone(), job.deadline_ms),
+        )
         .and_then(|reply| reply.response)
         .unwrap_or_else(|| Response::error(job.id, error_code::INVALID))
+    };
+    set_cancel(previous);
+    response
 }
 
 fn execute(job: &Job) -> Response {
@@ -303,55 +447,5 @@ pub(crate) fn deadline_from(now_ms: u64) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn job(id: u64, peer: [u8; 16], device: &str) -> Job {
-        Job {
-            shared: Weak::new(),
-            peer,
-            device: device.into(),
-            h: Vec::new(),
-            include_text: false,
-            room: "room".into(),
-            now_ms: 0,
-            deadline_ms: 0,
-            id,
-            op: PhoneOp::ReviewSummary {
-                project: "p1".into(),
-            },
-            cancel: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    #[test]
-    fn cancel_removes_a_queued_job_and_marks_a_running_one() {
-        let worker = Worker::new();
-        let queued = job(7, [1; 16], "d");
-        let flag = Arc::clone(&queued.cancel);
-        {
-            let mut queue = relock(&worker.inner.queue);
-            queue.jobs.push_back(queued);
-            queue.pending = 1;
-        }
-        relock(&worker.inner.running).insert(([1; 16], 7), Arc::clone(&flag));
-        worker.cancel([1; 16], 7);
-        assert!(relock(&worker.inner.queue).jobs.is_empty());
-        assert_eq!(relock(&worker.inner.queue).pending, 0);
-        assert!(!relock(&worker.inner.running).contains_key(&([1; 16], 7)));
-        assert!(!flag.load(Ordering::Acquire));
-
-        let running = job(8, [2; 16], "d");
-        let running_flag = Arc::clone(&running.cancel);
-        relock(&worker.inner.running).insert(([2; 16], 8), Arc::clone(&running_flag));
-        worker.cancel([2; 16], 8);
-        assert!(running_flag.load(Ordering::Acquire));
-    }
-
-    #[test]
-    fn dropping_a_worker_detaches_without_joining() {
-        let worker = Worker::new();
-        assert!(worker.ensure_threads());
-        drop(worker);
-    }
-}
+#[path = "worker_tests.rs"]
+mod tests;

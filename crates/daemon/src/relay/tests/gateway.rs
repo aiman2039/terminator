@@ -439,6 +439,15 @@ fn older_generation_without_has_project_answers_unsupported() {
     let response = reply.response.unwrap();
     assert_eq!(response.error.as_deref(), Some("unsupported"));
     assert!(response.review.is_none());
+    assert!(
+        f.active
+            .shared
+            .remote_relay
+            .status()
+            .activity
+            .iter()
+            .any(|entry| entry.event == "refused" && entry.detail == "unsupported")
+    );
 }
 
 #[test]
