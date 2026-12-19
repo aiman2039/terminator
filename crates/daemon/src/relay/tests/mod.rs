@@ -183,6 +183,62 @@ fn identity_key_is_made_once_and_kept_private() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn identity_refuses_a_symlink_and_tightens_a_permissive_key_file() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let signer = LocalSigner::generate();
+    let target = dir.path().join("real-key");
+    std::fs::write(&target, signer.secret_bytes()).unwrap();
+    symlink(&target, dir.path().join("relay-identity.key")).unwrap();
+    assert!(
+        Identity::load_or_create(dir.path()).is_err(),
+        "symlink identity is refused"
+    );
+    assert_eq!(std::fs::read(&target).unwrap(), signer.secret_bytes());
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("relay-identity.key");
+    std::fs::write(&file, signer.secret_bytes()).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let identity = Identity::load_or_create(dir.path()).unwrap();
+    assert_eq!(identity.public_key, signer.public_key_bytes());
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+#[cfg(unix)]
+#[test]
+fn device_store_refuses_a_symlink_and_tightens_a_permissive_file() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::load(dir.path());
+    let phone = LocalSigner::generate();
+    let id = store
+        .add(
+            DeviceEntry::new(&phone.public_key_bytes(), "iPhone").unwrap(),
+            5,
+            &[9; 32],
+        )
+        .unwrap();
+    let file = dir.path().join("relay-devices.json");
+    let real = dir.path().join("real-devices.json");
+    std::fs::rename(&file, &real).unwrap();
+    symlink(&real, &file).unwrap();
+    assert!(
+        Store::load(dir.path()).find(&id).is_none(),
+        "symlink devices file grants no device"
+    );
+    std::fs::remove_file(&file).unwrap();
+    std::fs::rename(&real, &file).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let loaded = Store::load(dir.path());
+    assert!(loaded.find(&id).is_some());
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
 #[test]
 fn device_changes_raise_the_list_version_and_survive_a_reload() {
     let dir = tempfile::tempdir().unwrap();

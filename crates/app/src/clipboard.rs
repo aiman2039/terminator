@@ -2,6 +2,88 @@
 use anyhow::{Context, Result, ensure};
 use std::path::Path;
 
+/// A secret copied to the general clipboard on macOS, with the pasteboard
+/// change count it was written at. Clearing is allowed only while the count
+/// still matches, so a later user copy is never destroyed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SecretClipboard {
+    #[cfg(target_os = "macos")]
+    change_count: isize,
+}
+
+#[cfg(target_os = "macos")]
+const CONCEALED_TYPE: &str = "org.nspasteboard.ConcealedType";
+#[cfg(target_os = "macos")]
+const TRANSIENT_TYPE: &str = "org.nspasteboard.TransientType";
+/// The value of `NSPasteboardTypeString`; avoids an unsafe extern static.
+#[cfg(target_os = "macos")]
+const STRING_TYPE: &str = "public.utf8-plain-text";
+
+/// Writes `text` to the macOS pasteboard with the community concealed and
+/// transient marker types. Other platforms return `None` and use the normal
+/// egui copy path.
+#[cfg(target_os = "macos")]
+pub(crate) fn copy_secret(text: &str) -> Option<SecretClipboard> {
+    let pasteboard = objc2_app_kit::NSPasteboard::generalPasteboard();
+    write_secret_to(&pasteboard, text).map(|change_count| SecretClipboard { change_count })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn copy_secret(_text: &str) -> Option<SecretClipboard> {
+    None
+}
+
+/// Clears the macOS pasteboard only while its change count still matches
+/// the secret write. Returns true when it cleared.
+#[cfg(target_os = "macos")]
+pub(crate) fn clear_secret_if_unchanged(lease: SecretClipboard) -> bool {
+    let pasteboard = objc2_app_kit::NSPasteboard::generalPasteboard();
+    clear_secret_in(&pasteboard, lease.change_count)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn clear_secret_if_unchanged(_lease: SecretClipboard) -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn write_secret_to(pasteboard: &objc2_app_kit::NSPasteboard, text: &str) -> Option<isize> {
+    use objc2::rc::Retained;
+    use objc2::runtime::ProtocolObject;
+    use objc2_app_kit::{NSPasteboardItem, NSPasteboardWriting};
+    use objc2_foundation::{NSArray, NSData, NSString};
+
+    let item = NSPasteboardItem::new();
+    let string = NSString::from_str(text);
+    let string_type = NSString::from_str(STRING_TYPE);
+    if !item.setString_forType(&string, &string_type) {
+        return None;
+    }
+    let empty = NSData::new();
+    for marker in [CONCEALED_TYPE, TRANSIENT_TYPE] {
+        let kind = NSString::from_str(marker);
+        if !item.setData_forType(&empty, &kind) {
+            return None;
+        }
+    }
+    let writer: Retained<ProtocolObject<dyn NSPasteboardWriting>> =
+        ProtocolObject::from_retained(item);
+    let objects = NSArray::from_retained_slice(&[writer]);
+    pasteboard.clearContents();
+    pasteboard
+        .writeObjects(&objects)
+        .then(|| pasteboard.changeCount())
+}
+
+#[cfg(target_os = "macos")]
+fn clear_secret_in(pasteboard: &objc2_app_kit::NSPasteboard, change_count: isize) -> bool {
+    if pasteboard.changeCount() != change_count {
+        return false;
+    }
+    pasteboard.clearContents();
+    true
+}
+
 pub fn read_paste() -> Result<Option<String>> {
     let mut clipboard = arboard::Clipboard::new().context("Cannot open clipboard")?;
     // Match Orca: text wins when both text and image formats are available.
@@ -322,5 +404,49 @@ mod tests {
         let mut events = vec![Event::Paste(String::new())];
         assert_eq!(take_image_paste(&mut events, Modifiers::CTRL), 0);
         assert_eq!(events.len(), 1);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn secret_pasteboard_marker_types_and_change_count_clear() {
+        use objc2_app_kit::NSPasteboard;
+        use objc2_foundation::NSString;
+
+        let name = NSString::from_str(&format!("org.terminator.test.{}", terminator_core::id()));
+        let pasteboard = NSPasteboard::pasteboardWithName(&name);
+        let string_type = NSString::from_str(STRING_TYPE);
+        let link = "terminator://pair?room=abc&s=secret";
+        let lease = write_secret_to(&pasteboard, link).unwrap();
+        let types: Vec<String> = pasteboard
+            .types()
+            .unwrap()
+            .iter()
+            .map(|kind| kind.to_string())
+            .collect();
+        assert!(types.contains(&CONCEALED_TYPE.to_owned()), "{types:?}");
+        assert!(types.contains(&TRANSIENT_TYPE.to_owned()), "{types:?}");
+        assert_eq!(
+            pasteboard.stringForType(&string_type).unwrap().to_string(),
+            link
+        );
+        assert!(clear_secret_in(&pasteboard, lease));
+        assert!(
+            pasteboard
+                .stringForType(&string_type)
+                .is_none_or(|text| text.to_string().is_empty())
+        );
+
+        let first = write_secret_to(&pasteboard, link).unwrap();
+        let user = NSString::from_str("user text");
+        pasteboard.clearContents();
+        assert!(pasteboard.setString_forType(&user, &string_type));
+        assert!(
+            !clear_secret_in(&pasteboard, first),
+            "a newer user clipboard is preserved"
+        );
+        assert_eq!(
+            pasteboard.stringForType(&string_type).unwrap().to_string(),
+            "user text"
+        );
     }
 }

@@ -132,8 +132,8 @@ shlex = "2"
 whisper-rs = { version = "0.16", optional = true, features = ["metal"] }
 dispatch2 = "0.3.1"
 objc2 = "0.6.4"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSBundle", "NSString", "NSUserDefaults", "NSProcessInfo", "NSFileManager", "NSURL", "NSError"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSAlert", "NSDockTile", "NSMenu", "NSMenuItem"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSData", "NSString", "NSUserDefaults", "NSProcessInfo", "NSFileManager", "NSURL", "NSError"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSAlert", "NSDockTile", "NSMenu", "NSMenuItem", "NSPasteboard", "NSPasteboardItem"] }
 
 [lints]
 workspace = true

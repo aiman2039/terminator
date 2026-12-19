@@ -249,13 +249,12 @@ fn all_hosts(
         reply.response = first_error;
         return reply;
     }
-    let mut response = PhoneResponse::ok(id);
-    response.hosts = Some(Box::new(HostsInfo {
+    let info = HostsInfo {
         projects: local_projects.unwrap_or(projects),
         sessions,
         scope: scope.wire().to_owned(),
-    }));
-    reply.response = Some(response);
+    };
+    reply.response = Some(crate::relay::terminal::host::hosts_response(id, info));
     reply
 }
 

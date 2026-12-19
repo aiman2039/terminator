@@ -27,15 +27,26 @@ impl Identity {
     /// Reads `$data/relay-identity.key`, or makes a new key there (0600).
     pub(super) fn load_or_create(data: &Path) -> Result<Self> {
         let file = data.join(IDENTITY_FILE);
-        let signer = match std::fs::read(&file) {
-            Ok(bytes) => LocalSigner::from_secret_bytes(&bytes)
-                .map_err(|_| anyhow::anyhow!("The relay identity key file is damaged"))?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let signer = LocalSigner::generate();
-                terminator_core::atomic_write(&file, &signer.secret_bytes())?;
-                signer
+        let signer = if let Some(bytes) = terminator_core::secret_file::read_secret(&file)
+            .context("Cannot read the relay identity key")?
+        {
+            LocalSigner::from_secret_bytes(&bytes)
+                .map_err(|_| anyhow::anyhow!("The relay identity key file is damaged"))?
+        } else {
+            let signer = LocalSigner::generate();
+            match terminator_core::secret_file::create_secret(&file, &signer.secret_bytes()) {
+                Ok(()) => signer,
+                Err(error) if error.is_already_exists() => {
+                    let bytes = terminator_core::secret_file::read_secret(&file)
+                        .context("Cannot read the relay identity key")?
+                        .ok_or_else(|| anyhow::anyhow!("The relay identity key disappeared"))?;
+                    LocalSigner::from_secret_bytes(&bytes)
+                        .map_err(|_| anyhow::anyhow!("The relay identity key file is damaged"))?
+                }
+                Err(error) => {
+                    return Err(error).context("Cannot create the relay identity key");
+                }
             }
-            Err(error) => return Err(error).context("Cannot read the relay identity key"),
         };
         let public_key = signer.public_key_bytes();
         let room_id = keys::room_id(&public_key)?;
@@ -97,7 +108,7 @@ struct Stamp {
 }
 
 fn stamp_of(file: &Path) -> Stamp {
-    match std::fs::metadata(file) {
+    match std::fs::symlink_metadata(file) {
         Ok(meta) => Stamp {
             modified: meta.modified().ok(),
             len: meta.len(),
@@ -115,8 +126,9 @@ impl Store {
     pub(super) fn load(data: &Path) -> Self {
         let file = data.join(DEVICES_FILE);
         let stamp = stamp_of(&file);
-        let data = std::fs::read(&file)
+        let data = terminator_core::secret_file::read_secret(&file)
             .ok()
+            .flatten()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         Self {
@@ -133,8 +145,9 @@ impl Store {
         if self.stamp == Some(stamp) {
             return;
         }
-        let data = std::fs::read(&self.file)
+        let data = terminator_core::secret_file::read_secret(&self.file)
             .ok()
+            .flatten()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         self.data = data;
@@ -340,8 +353,9 @@ impl Store {
 
     fn save(&mut self) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(&self.data)?;
-        // `atomic_write` makes the file 0600.
-        terminator_core::atomic_write(&self.file, &bytes)?;
+        // The shared helper refuses links and other owners, and makes the
+        // file 0600.
+        terminator_core::secret_file::write_secret(&self.file, &bytes)?;
         self.stamp = Some(stamp_of(&self.file));
         Ok(())
     }

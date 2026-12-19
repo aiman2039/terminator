@@ -1,6 +1,14 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { apnsHost, buildApnsRequest, JWT_MAX_AGE_S, providerToken, resetJwtCache } from "../src/apns";
+import {
+  APNS_TIMEOUT_MS,
+  apnsHost,
+  buildApnsRequest,
+  JWT_MAX_AGE_S,
+  providerToken,
+  resetJwtCache,
+  sendPush,
+} from "../src/apns";
 import { b64urlDecode, b64urlEncode } from "../src/b64";
 import { control, roomWithDevice, sync } from "./helpers";
 
@@ -61,6 +69,26 @@ describe("APNs request", () => {
     expect(await providerToken(env, t0 + (JWT_MAX_AGE_S - 1) * 1000)).toBe(a);
     const b = await providerToken(env, t0 + JWT_MAX_AGE_S * 1000);
     expect(b).not.toBe(a);
+  });
+
+  it("passes an abort signal and times out a stalled APNs fetch", async () => {
+    expect(APNS_TIMEOUT_MS).toBeGreaterThan(0);
+    const seen: (AbortSignal | undefined)[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) => {
+      const signal = (init as RequestInit | undefined)?.signal ?? undefined;
+      seen.push(signal);
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    });
+    try {
+      await expect(sendPush(env, TOKEN, "AA", "room", 5)).rejects.toThrow();
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).toBeInstanceOf(AbortSignal);
+      expect(seen[0]?.aborted).toBe(true);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });
 

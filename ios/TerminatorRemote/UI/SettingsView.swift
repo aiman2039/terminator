@@ -213,11 +213,16 @@ struct SettingsView: View {
 
     private func forget() {
         guard let host = forgetting else { return }
-        if hosts.hosts.count == 1, pushOn { PushRegistration.disable() }
-        hosts.forget(host)
         forgetting = nil
-        Announce.say("Computer forgotten.")
-        if hosts.hosts.isEmpty { dismiss() }
+        let lastHostPush = hosts.hosts.count == 1 && pushOn
+        Task {
+            if lastHostPush {
+                await PushRegistration.disable()
+            }
+            await hosts.forget(host)
+            Announce.say("Computer forgotten.")
+            if hosts.hosts.isEmpty { dismiss() }
+        }
     }
 
     private func setPush(_ on: Bool) {
@@ -235,8 +240,10 @@ struct SettingsView: View {
         } else {
             pushOn = false
             permissionError = nil
-            PushRegistration.disable()
-            Task { await refreshPermission() }
+            Task {
+                await PushRegistration.disable()
+                await refreshPermission()
+            }
         }
     }
 

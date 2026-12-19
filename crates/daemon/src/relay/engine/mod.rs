@@ -14,7 +14,7 @@ use terminator_relay_proto::control::{ControlFrame, devices_frame, signed_hello}
 use terminator_relay_proto::frame::{DataFrame, FrameKind};
 use terminator_relay_proto::keys::b64;
 use terminator_relay_proto::pairing::PairingSecret;
-use terminator_relay_proto::session::{DaemonHandshake, Expect, Transport};
+use terminator_relay_proto::session::{DaemonHandshake, Expect, MAX_PLAINTEXT, Transport};
 
 mod notices;
 mod pairing;
@@ -33,6 +33,14 @@ const NOTICES_EVERY_MS: u64 = 1_000;
 pub(super) enum Out {
     Text(String),
     Binary(Vec<u8>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SendError {
+    Encode,
+    TooLarge,
+    Encrypt,
+    Frame,
 }
 
 /// What one engine call may use.
@@ -132,14 +140,36 @@ impl Engine {
         }
     }
 
-    fn send_message(&mut self, peer: [u8; 16], transport: &mut Transport, message: &DaemonMessage) {
-        if let Some(sealed) = message
-            .encode()
-            .ok()
-            .and_then(|m| transport.encrypt(&m).ok())
-        {
-            self.send_data(peer, sealed);
+    /// Encrypts and queues one message. A message that cannot be encoded,
+    /// is too large for one frame, or cannot be encrypted is logged and
+    /// returned as an error instead of being dropped without a trace.
+    pub(super) fn send_message(
+        &mut self,
+        peer: [u8; 16],
+        transport: &mut Transport,
+        message: &DaemonMessage,
+    ) -> Result<(), SendError> {
+        let plain = message.encode().map_err(|_| {
+            crate::console::Console::err(format_args!("relay: message encode failed"));
+            SendError::Encode
+        })?;
+        if plain.len() > MAX_PLAINTEXT {
+            crate::console::Console::err(format_args!(
+                "relay: dropped oversized message ({} bytes, limit {MAX_PLAINTEXT})",
+                plain.len()
+            ));
+            return Err(SendError::TooLarge);
         }
+        let sealed = transport.encrypt(&plain).map_err(|_| {
+            crate::console::Console::err(format_args!("relay: message encryption failed"));
+            SendError::Encrypt
+        })?;
+        let bytes = DataFrame::data(peer, sealed).encode().map_err(|_| {
+            crate::console::Console::err(format_args!("relay: data frame encode failed"));
+            SendError::Frame
+        })?;
+        self.outbox.push(Out::Binary(bytes));
+        Ok(())
     }
 
     /// The socket closed: sessions end, a phone waiting for Approve too.
@@ -281,7 +311,7 @@ impl Engine {
             items,
             capabilities: ops::capabilities(ctx.terminal),
         });
-        self.send_message(msg.peer, &mut transport, &event);
+        let _ = self.send_message(msg.peer, &mut transport, &event);
         self.peers
             .insert(msg.peer, Peer::Session(transport, bind.device_id));
         self.publish_online(ctx.service);
@@ -318,7 +348,7 @@ impl Engine {
             }
         };
         if response.deferred != Some(true) {
-            self.send_message(msg.peer, transport, &DaemonMessage::Response(response));
+            let _ = self.send_message(msg.peer, transport, &DaemonMessage::Response(response));
         }
     }
 

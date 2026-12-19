@@ -86,6 +86,10 @@ final class HostClient: ObservableObject, Identifiable {
     var createTimeout: Task<Void, Never>?
     private var pushToken: String?
     private var pushTokenSent = false
+    private var pushTokenTask: Task<Void, Never>?
+    /// Test hook replacing the live RPC APNs clear.
+    var pushClearForTesting: (() async -> Void)?
+    static let pushClearTimeout: Duration = .seconds(2)
     static let heartbeatEvery: Duration = .seconds(10)
     static let heartbeatTimeout: Duration = .seconds(8)
 
@@ -469,7 +473,13 @@ final class HostClient: ObservableObject, Identifiable {
     func setPushToken(_ token: String) {
         pushToken = token
         pushTokenSent = false
-        Task { await sendPushTokenIfNeeded() }
+        pushTokenTask?.cancel()
+        pushTokenTask = Task { await sendPushTokenIfNeeded() }
+    }
+
+    /// Waits for the queued APNs token update, best effort.
+    func waitForPushToken() async {
+        await pushTokenTask?.value
     }
 
     private func sendPushTokenIfNeeded() async {
@@ -478,13 +488,31 @@ final class HostClient: ObservableObject, Identifiable {
 
     private func sendPushTokenIfNeeded(rpc target: RPCChannel?) async {
         guard let token = pushToken, !pushTokenSent, let target, self.rpc === target else { return }
-        if (try? await target.call(.apns(token: token))) != nil, self.rpc === target {
+        let clearing = token.isEmpty
+        let timeout = clearing ? Self.pushClearTimeout : RPCChannel.timeout
+        if (try? await target.call(
+            .apns(token: token),
+            timeout: timeout,
+            closeOnTimeout: !clearing
+        )) != nil, self.rpc === target {
             pushTokenSent = true
         }
     }
 
-    /// Deletes this pairing on this iPhone. Revoke it on the computer too.
-    func forget() {
+    /// Deletes this pairing on this iPhone. Before disconnecting, a live
+    /// connection best-effort asks the computer to stop pushes for this device.
+    func forget() async {
+        if pairing.blocked == nil, status == .online {
+            if let clear = pushClearForTesting {
+                await clear()
+            } else if let current = rpc {
+                _ = try? await current.call(
+                    .apns(token: ""),
+                    timeout: Self.pushClearTimeout,
+                    closeOnTimeout: false
+                )
+            }
+        }
         disconnect()
         endStreams("closed")
         pendingCloses.removeAll()
@@ -496,6 +524,7 @@ final class HostClient: ObservableObject, Identifiable {
         createdError = nil
         pendingComposerDraft = nil
         store.forget(pairing.roomId)
+        ProjectPins(host: pairing.roomId).clear()
         notices = []
     }
 }

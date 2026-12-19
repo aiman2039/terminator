@@ -12,6 +12,7 @@ on:
       - 'Cargo.lock'
       - '.cargo/config.toml'
       - 'rust-toolchain.toml'
+      - 'scripts/ios-trust-plugins.sh'
       - '.github/workflows/ios.yml'
   push:
     branches: [master]
@@ -23,6 +24,7 @@ on:
       - 'Cargo.lock'
       - '.cargo/config.toml'
       - 'rust-toolchain.toml'
+      - 'scripts/ios-trust-plugins.sh'
       - '.github/workflows/ios.yml'
   workflow_dispatch:
 
@@ -193,6 +195,8 @@ jobs:
       - name: Generate the Xcode project
         working-directory: ios
         run: xcodegen generate
+      - name: Trust the pinned SwiftTerm plugin
+        run: scripts/ios-trust-plugins.sh
       # One build produces the app and the test bundle for the test step.
       - name: Build for testing (iOS Simulator, no signing)
         working-directory: ios
@@ -207,7 +211,6 @@ jobs:
             -destination "platform=iOS Simulator,id=$UDID" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SwiftPM" \
-            -skipPackagePluginValidation \
             ARCHS=arm64 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \

@@ -92,6 +92,45 @@ fn the_first_read_takes_only_the_last_two_mebibytes_from_a_line_start() {
     assert_eq!(texts(&tail), ["first kept"]);
 }
 
+#[cfg(unix)]
+#[test]
+fn tail_refuses_symlinks_and_non_regular_files() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real.jsonl");
+    append(&real, &user("original"));
+    let mut tail = Tail::new(Agent::Claude);
+    assert!(tail.poll(&real, NEVER).unwrap());
+    assert_eq!(texts(&tail), ["original"]);
+
+    let link = dir.path().join("t.jsonl");
+    let other = dir.path().join("other.jsonl");
+    append(&other, &user("secret"));
+    symlink(&other, &link).unwrap();
+    assert!(tail.poll(&link, NEVER).is_err(), "symlink is refused");
+    assert_eq!(texts(&tail), ["original"], "symlink target is never read");
+
+    let mut fresh = Tail::new(Agent::Claude);
+    assert!(fresh.poll(&link, NEVER).is_err());
+    assert!(texts(&fresh).is_empty());
+
+    let folder = dir.path().join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    assert!(tail.poll(&folder, NEVER).is_err(), "folder is refused");
+
+    let fifo = dir.path().join("fifo.jsonl");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .is_ok_and(|status| status.success());
+    if made {
+        assert!(
+            tail.poll(&fifo, NEVER).is_err(),
+            "FIFO is refused without blocking"
+        );
+    }
+}
+
 #[test]
 fn a_start_inside_a_line_drops_only_that_line() {
     let mut tail = Tail::new(Agent::Claude);

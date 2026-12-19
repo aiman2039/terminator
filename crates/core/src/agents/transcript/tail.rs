@@ -3,13 +3,68 @@
 //! bytes. A partial last line waits for its end. A file that got shorter
 //! starts over.
 use super::{Agent, INITIAL_BYTES, LINE_BYTES, READ_PER_POLL, Transcript};
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::SystemTime;
 
 /// Read size of one chunk.
 const CHUNK: usize = 256 * 1024;
+
+/// Opens the transcript file without following a link and checks the
+/// opened descriptor is a regular file. A symlink, folder or FIFO is an
+/// error and is never read or blocked on.
+#[cfg(unix)]
+fn open_transcript(path: &Path) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Transcript is not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+#[cfg(windows)]
+const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+
+#[cfg(windows)]
+fn open_transcript(path: &Path) -> std::io::Result<File> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.file_type().is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Transcript is not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn open_transcript(path: &Path) -> std::io::Result<File> {
+    let file = File::open(path)?;
+    if !file.metadata()?.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Transcript is not a regular file",
+        ));
+    }
+    Ok(file)
+}
 
 /// True when the byte before `offset` is a line end.
 fn after_line_end(file: &mut File, offset: u64) -> std::io::Result<bool> {
@@ -53,7 +108,7 @@ impl Tail {
     /// may have changed. Blocking: call it off the GUI thread. `stop` ends
     /// the read early; the next poll goes on from there.
     pub fn poll(&mut self, path: &Path, stop: &dyn Fn() -> bool) -> std::io::Result<bool> {
-        let mut file = File::open(path)?;
+        let mut file = open_transcript(path)?;
         let meta = file.metadata()?;
         let (len, modified) = (meta.len(), meta.modified().ok());
         if self.stamp == Some((len, modified)) {

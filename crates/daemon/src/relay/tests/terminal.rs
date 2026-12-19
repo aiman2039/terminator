@@ -243,6 +243,29 @@ fn error(msgs: &[Msg]) -> Option<&str> {
 }
 
 #[test]
+fn oversized_response_is_refused_instead_of_silently_dropped() {
+    let mut r = rig(Scope::View, true);
+    let oversized = DaemonMessage::Response(Response {
+        screen: Some("x".repeat(terminator_relay_proto::session::MAX_PLAINTEXT)),
+        ..Response::ok(41)
+    });
+    let result = r
+        .engine
+        .send_message([1; 16], &mut r.phone.transport, &oversized);
+    assert!(
+        matches!(result, Err(crate::relay::engine::SendError::TooLarge)),
+        "{result:?}"
+    );
+    assert!(r.take().is_empty(), "no frame was dropped silently");
+    let small = DaemonMessage::Response(Response::ok(42));
+    assert!(
+        r.engine
+            .send_message([1; 16], &mut r.phone.transport, &small)
+            .is_ok()
+    );
+}
+
+#[test]
 fn terminal_ops_refused_without_computer_toggle() {
     let mut r = rig(Scope::Control, false);
     assert_eq!(
