@@ -431,15 +431,17 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
-          mkdir -p "$RUNNER_TEMP/linux-release-check"
+          mkdir -p "$RUNNER_TEMP/linux-release-check" "$RUNNER_TEMP/linux-release-check-cache/kache"
           kache="$(sh scripts/kache-docker-args.sh \
             "$RUNNER_TEMP/linux-release-check-kache-config.toml" \
-            "$RUNNER_TEMP/linux-release-check-kache")"
+            "$RUNNER_TEMP/linux-release-check-cache/kache" \
+            /cache/kache)"
           # shellcheck disable=SC2086 # docker arguments without spaces in paths.
           docker run --rm --init $kache \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/src" \
             --mount "type=bind,src=$RUNNER_TEMP/linux-release-check,dst=/artifacts" \
-            -e CARGO_TARGET_DIR=/build -e RUNNER_TEMP=/artifacts -e CARGO_TERM_COLOR \
+            --mount "type=bind,src=$RUNNER_TEMP/linux-release-check-cache,dst=/cache" \
+            -e CARGO_TARGET_DIR=/cache/build -e RUNNER_TEMP=/artifacts -e CARGO_TERM_COLOR \
             terminator-release-linux:ci \
             bash -euo pipefail -c 'git config --global --add safe.directory /src
               status=0; bash scripts/release-check.sh --only gui,package || status=$?
@@ -460,6 +462,8 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: linux-release-check
-          path: ${{ runner.temp }}/linux-release-check
+          path: |
+            ${{ runner.temp }}/linux-release-check
+            !${{ runner.temp }}/linux-release-check/package
           if-no-files-found: warn
           retention-days: 14
