@@ -553,9 +553,6 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
-    env:
-      ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-      ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -573,11 +570,14 @@ jobs:
           cache-workspace-crates: true
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/master' }}
-      # Trusted release job: compiled Rust outputs use kache on R2 with the
-      # existing release secrets. Without them the action is a no-op fallback.
+      # Trusted release job: compiled Rust outputs use the main release cache
+      # on R2 with the existing release secrets and prefix. Secrets are passed
+      # only to this kache step and the save step below. Without them the action
+      # is a no-op fallback.
       - uses: ./.github/actions/kache
         with:
           manifest-key: ios-testflight
+          s3-prefix: terminator
           s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
           s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -606,6 +606,7 @@ jobs:
           restore-keys: |
             ios-swiftpm-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
       - name: Write the App Store Connect key
+        id: asc_key
         env:
           ASC_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
         run: |
@@ -616,14 +617,22 @@ jobs:
           fi
           printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
           chmod 600 "$RUNNER_TEMP/AuthKey.p8"
-          echo "ASC_KEY_FILE=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+          echo "file=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_OUTPUT"
       - name: Archive and upload to TestFlight
         env:
           IOS_SWIFT_PM_CACHE: ${{ runner.temp }}/SwiftPM
+          ASC_KEY_FILE: ${{ steps.asc_key.outputs.file }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: scripts/release-ios.sh --build "$TERMINATOR_BUILD_NUMBER"
-      - uses: ./.github/actions/kache-save
+      - name: Remove the App Store Connect key
         if: always()
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
+      - uses: ./.github/actions/kache-save
+        if: always() && needs.prepare.outputs.tag != '' && (github.ref == 'refs/heads/master' || github.ref_type == 'tag')
         with:
+          s3-prefix: terminator
+          read-only: 'false'
           s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
           s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
