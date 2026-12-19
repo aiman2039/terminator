@@ -51,6 +51,10 @@ final class HostClient: ObservableObject, Identifiable {
     var createTimeout: Task<Void, Never>?
     private var pushToken: String?
     private var pushTokenSent = false
+    /// The current session missed a heartbeat: report it as a timeout.
+    private var heartbeatTimedOut = false
+    static let heartbeatEvery: Duration = .seconds(4)
+    static let heartbeatTimeout: Duration = .seconds(3)
 
     init(pairing: Pairing, engine: RelayEngine, store: HostStore) {
         self.pairing = pairing
@@ -143,12 +147,17 @@ final class HostClient: ObservableObject, Identifiable {
         let rpc = RPCChannel(channel)
         self.rpc = rpc
         self.sendChain = nil
+        heartbeatTimedOut = false
         handshakeHash = hash
         pushTokenSent = false
         openCounter = OpenCounter()
         status = .online
         online()
+        let heartbeat = Task { [weak self] in
+            await self?.runHeartbeat(rpc)
+        }
         defer {
+            heartbeat.cancel()
             if self.rpc === rpc {
                 self.rpc = nil
                 self.handshakeHash = nil
@@ -159,10 +168,34 @@ final class HostClient: ObservableObject, Identifiable {
         Task { [weak self] in
             await self?.afterOnline(rpc)
         }
-        try await withTaskCancellationHandler {
-            try await rpc.run(handlers())
-        } onCancel: {
-            Task { await rpc.shutdown() }
+        do {
+            try await withTaskCancellationHandler {
+                try await rpc.run(handlers())
+            } onCancel: {
+                Task { await rpc.shutdown() }
+            }
+        } catch {
+            if heartbeatTimedOut { throw RPCError.timeout }
+            throw error
+        }
+    }
+
+    /// Pings the computer through the Noise session. A sleeping or dead
+    /// computer stops answering; close the session so the loop reconnects.
+    private func runHeartbeat(_ rpc: RPCChannel) async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: Self.heartbeatEvery)
+            guard !Task.isCancelled, self.rpc === rpc else { return }
+            do {
+                _ = try await rpc.call(.list, timeout: Self.heartbeatTimeout)
+            } catch RPCError.refused {
+                continue
+            } catch {
+                guard self.rpc === rpc else { return }
+                heartbeatTimedOut = true
+                await rpc.shutdown()
+                return
+            }
         }
     }
 

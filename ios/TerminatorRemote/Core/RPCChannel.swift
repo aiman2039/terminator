@@ -61,8 +61,8 @@ actor RPCChannel {
     }
 
     /// Sends one request and waits for its response; `ok:false` throws `refused`.
-    func call(_ request: AppRequest) async throws -> IncomingMessage {
-        try await exchange { try request.json(id: $0) }.message
+    func call(_ request: AppRequest, timeout: Duration = RPCChannel.timeout) async throws -> IncomingMessage {
+        try await exchange(timeout: timeout) { try request.json(id: $0) }.message
     }
 
     /// A terminal or chat request; returns its terminal fields.
@@ -105,6 +105,7 @@ actor RPCChannel {
 
     private func exchange(
         id reservedId: Int? = nil,
+        timeout: Duration = RPCChannel.timeout,
         _ body: (Int) throws -> Data
     ) async throws -> (id: Int, message: IncomingMessage, raw: Data) {
         guard !closed else { throw RPCError.closed }
@@ -114,7 +115,7 @@ actor RPCChannel {
             pending[id] = continuation
             enqueue(.request(id: id, data: data))
             Task {
-                try? await Task.sleep(for: Self.timeout)
+                try? await Task.sleep(for: timeout)
                 self.expire(id)
             }
         }

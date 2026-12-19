@@ -116,7 +116,10 @@ private struct TurnView: View {
             tool
         case "diff":
             DisclosureGroup(turn.path ?? "Diff") {
-                Text(turn.unified ?? "").font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                Text(turn.unified ?? "").font(.system(.caption, design: .monospaced))
+                    .contextMenu {
+                        Button { copy(turn.unified ?? "") } label: { Label("Copy", systemImage: "doc.on.doc") }
+                    }
             }
         default:
             Text(turn.text ?? "").font(.footnote).foregroundStyle(.secondary)
@@ -125,9 +128,15 @@ private struct TurnView: View {
 
     private func bubble(_ text: String, color: Color) -> some View {
         Text(Self.markdown(text))
-            .textSelection(.enabled)
             .padding(10)
             .background(color, in: RoundedRectangle(cornerRadius: 12))
+            .contextMenu {
+                Button { copy(text) } label: { Label("Copy", systemImage: "doc.on.doc") }
+            }
+    }
+
+    private func copy(_ text: String) {
+        UIPasteboard.general.string = text
     }
 
     @ViewBuilder private var tool: some View {
@@ -142,7 +151,12 @@ private struct TurnView: View {
                             .foregroundStyle(tool.error == true ? .red : .primary)
                     }
                 }
-                .textSelection(.enabled)
+                .contextMenu {
+                    let text = [tool.inputPreview, tool.resultPreview]
+                        .compactMap { $0 }
+                        .joined(separator: "\n")
+                    Button { copy(text) } label: { Label("Copy", systemImage: "doc.on.doc") }
+                }
             } label: {
                 Label("\(tool.name) \(tool.summary ?? "")", systemImage: tool.error == true ? "xmark.octagon" : "wrench")
                     .font(.callout)
