@@ -65,7 +65,7 @@ def make_token(key_file: str, key_id: str, issuer_id: str) -> str:
 
 
 def request(token: str, method: str, path: str, body=None):
-    url = f"{API}{path}"
+    url = path if path.startswith("https://") else f"{API}{path}"
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method)
     req.add_header("Authorization", f"Bearer {token}")
@@ -76,6 +76,16 @@ def request(token: str, method: str, path: str, body=None):
     except urllib.error.HTTPError as error:
         detail = error.read().decode(errors="replace")
         raise SystemExit(f"App Store Connect {method} {path} failed: {error.code} {detail}") from error
+
+
+def get_all(token: str, path: str) -> list:
+    items = []
+    page = path
+    while page:
+        payload = request(token, "GET", page)
+        items.extend(payload.get("data", []))
+        page = payload.get("links", {}).get("next")
+    return items
 
 
 def normalize_serial(serial: str) -> str:
@@ -111,9 +121,8 @@ def main() -> int:
     for bundle in args.bundle:
         query = urllib.parse.urlencode(
             {
-                "filter[bundleId]": bundle,
                 "filter[profileType]": "IOS_APP_STORE",
-                "include": "certificates",
+                "include": "bundleId,certificates",
                 "limit": 200,
             }
         )
@@ -123,10 +132,15 @@ def main() -> int:
             raise SystemExit(f"bundle id {bundle} is not registered in the Apple Developer portal")
         bundle_id = matches[0]["id"]
 
-        profiles = request(token, "GET", f"/v1/profiles?{query}").get("data", [])
+        profiles = get_all(token, f"/v1/profiles?{query}")
         profile = None
         for candidate in profiles:
-            if cert_id in [c.get("id") for c in candidate.get("relationships", {}).get("certificates", {}).get("data", [])]:
+            relationships = candidate.get("relationships", {})
+            linked_bundle = relationships.get("bundleId", {}).get("data", {}).get("id")
+            if linked_bundle != bundle_id:
+                continue
+            cert_ids = [c.get("id") for c in relationships.get("certificates", {}).get("data", [])]
+            if cert_id in cert_ids:
                 profile = candidate
                 break
         if profile is None:
