@@ -553,9 +553,6 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
-    env:
-      ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-      ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -567,12 +564,49 @@ jobs:
           targets: aarch64-apple-ios, aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          prefix-key: v1-rust-ios
           shared-key: ios
           cache-bin: false
+          cache-workspace-crates: true
+          cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/master' }}
+      # Trusted release job: compiled Rust outputs use the main release cache
+      # on R2 with the existing release secrets and prefix. Secrets are passed
+      # only to this kache step and the save step below. Without them the action
+      # is a no-op fallback.
+      - uses: ./.github/actions/kache
+        with:
+          manifest-key: ios-testflight
+          s3-prefix: terminator
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Install XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_ANALYTICS: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
         run: brew install xcodegen
+      - name: Show Xcode
+        id: xcode
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          version="$(xcodebuild -version | tr '\n' '-' | tr -d ' ')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/SwiftPM" "$HOME/Library/Caches/org.swift.swiftpm"
+      - name: Restore SwiftPM cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ${{ runner.temp }}/SwiftPM
+            ~/Library/Caches/org.swift.swiftpm
+          key: ios-swiftpm-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('ios/project.yml') }}
+          restore-keys: |
+            ios-swiftpm-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
       - name: Write the App Store Connect key
+        id: asc_key
         env:
           ASC_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
         run: |
@@ -583,9 +617,26 @@ jobs:
           fi
           printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
           chmod 600 "$RUNNER_TEMP/AuthKey.p8"
-          echo "ASC_KEY_FILE=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+          echo "file=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_OUTPUT"
       - name: Archive and upload to TestFlight
+        env:
+          IOS_SWIFT_PM_CACHE: ${{ runner.temp }}/SwiftPM
+          ASC_KEY_FILE: ${{ steps.asc_key.outputs.file }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: scripts/release-ios.sh --build "$TERMINATOR_BUILD_NUMBER"
+      - name: Remove the App Store Connect key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
+      - uses: ./.github/actions/kache-save
+        if: always() && needs.prepare.outputs.tag != '' && (github.ref == 'refs/heads/master' || github.ref_type == 'tag')
+        with:
+          s3-prefix: terminator
+          read-only: 'false'
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
   upload-draft:
     # Build in parallel with validation, but never upload unvalidated assets.

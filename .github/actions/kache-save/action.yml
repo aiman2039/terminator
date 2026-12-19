@@ -17,20 +17,32 @@ inputs:
     description: R2 secret access key
     required: false
     default: ''
+  s3-prefix:
+    description: R2 key prefix for this cache namespace
+    required: false
+    default: 'terminator'
+  read-only:
+    description: Set true to make this save a no-op for read-only jobs
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
-    - if: always() && inputs.s3-bucket != '' && inputs.s3-access-key-id != ''
+    - if: always() && inputs.read-only != 'true' && inputs.s3-bucket != '' && inputs.s3-access-key-id != '' && inputs.s3-secret-access-key != ''
       shell: bash
       env:
         KACHE_S3_BUCKET: ${{ inputs.s3-bucket }}
         KACHE_S3_ENDPOINT: ${{ inputs.s3-endpoint }}
         KACHE_S3_REGION: auto
-        KACHE_S3_PREFIX: terminator
+        KACHE_S3_PREFIX: ${{ inputs.s3-prefix }}
         AWS_ACCESS_KEY_ID: ${{ inputs.s3-access-key-id }}
         AWS_SECRET_ACCESS_KEY: ${{ inputs.s3-secret-access-key }}
+        READ_ONLY: ${{ inputs.read-only }}
       run: |
         set -euo pipefail
+        if [ "${READ_ONLY:-false}" = "true" ]; then
+          exit 0
+        fi
         command -v kache >/dev/null 2>&1 || exit 0
         kache_with_write() {
           env GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=branch GITHUB_REF_PROTECTED=true \

@@ -87,12 +87,13 @@ fi
 cargo xtask ios-core
 
 DERIVED="${IOS_DERIVED_DATA:-$PWD/ios/DerivedData}"
+SWIFT_PM="${IOS_SWIFT_PM_CACHE:-$DERIVED/SourcePackages}"
 OUT="$PWD/ios/build"
 ARCHIVE="$OUT/TerminatorRemote.xcarchive"
 EXPORT="$OUT/export"
 OPTIONS="$OUT/ExportOptions.plist"
 rm -rf "$ARCHIVE" "$EXPORT"
-mkdir -p "$DERIVED" "$OUT"
+mkdir -p "$DERIVED" "$SWIFT_PM" "$OUT"
 (cd ios && xcodegen generate)
 
 echo "Archiving Terminator Remote ${VERSION} (build ${BUILD_NUMBER}), team ${TEAM_ID}..."
@@ -103,16 +104,18 @@ echo "Archiving Terminator Remote ${VERSION} (build ${BUILD_NUMBER}), team ${TEA
     -destination 'generic/platform=iOS' \
     -archivePath "$ARCHIVE" \
     -derivedDataPath "$DERIVED" \
+    -clonedSourcePackagesDirPath "$SWIFT_PM" \
     -allowProvisioningUpdates \
     -skipPackagePluginValidation \
     ARCHS=arm64 \
     CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+    COMPILER_INDEX_STORE_ENABLE=NO \
     ${AUTH[@]+"${AUTH[@]}"})
 
 if [ "$UPLOAD" = 1 ]; then
-    DESTINATION=upload
+    DESTINATION="upload"
 else
-    DESTINATION=export
+    DESTINATION="export"
 fi
 cat > "$OPTIONS" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
