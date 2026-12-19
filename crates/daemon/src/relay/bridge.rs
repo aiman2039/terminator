@@ -125,7 +125,7 @@ impl BridgeCtx<'_> {
                 &LocalHost(Arc::clone(self.shared)),
                 (id, op),
                 (self.include_text, self.terminal),
-                &name,
+                (self.caller.device, &name),
             )
         }));
     }

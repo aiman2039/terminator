@@ -8,6 +8,7 @@ use terminator_core::{AgentState, Dismissal, State, now};
 use terminator_relay_proto::app::{NoticeItem, PERMISSION_REPLY, PhoneOp, Response, error_code};
 
 use super::gate::{self, Closed};
+use super::terminal::{Origin, Pending};
 use crate::remote_reply::api::{self, Refusal};
 use crate::server::{Shared, relock};
 
@@ -35,11 +36,21 @@ impl From<Refusal> for PromptRefusal {
     }
 }
 
+/// One free text reply to a notice.
+pub(super) struct NoticeReply<'a> {
+    pub device: &'a str,
+    pub notice: &'a str,
+    pub seen: AgentState,
+    pub text: &'a str,
+}
+
 /// One answer to a permission prompt.
 pub(super) struct Answer<'a> {
     pub notice: &'a str,
     pub event_seq: u64,
     pub allow: bool,
+    /// The paired device id, for revoke cancellation.
+    pub device_id: &'a str,
     /// The paired iPhone's name, for the inbox.
     pub device: &'a str,
 }
@@ -48,9 +59,9 @@ pub(super) struct Answer<'a> {
 pub(super) trait Host {
     fn notices(&self, include_text: bool) -> Vec<NoticeItem>;
     fn peek(&self, notice: &str) -> Result<String, Refusal>;
-    /// Types `text` without Enter, only while the notice is still open in
-    /// state `seen` and its agent still waits.
-    fn reply(&self, notice: &str, seen: AgentState, text: &str) -> Result<(), Refusal>;
+    /// Types `text` without Enter, only while the notice still waits for
+    /// input and its agent still waits.
+    fn reply(&self, reply: &NoticeReply<'_>) -> Result<(), Refusal>;
     fn notice_action(&self, notice: &str, action: &str) -> Result<(), Refusal>;
     /// Sends the agent's allow-once or deny key, only while the gate holds.
     fn permission(&self, answer: &Answer<'_>) -> Result<(), PromptRefusal>;
@@ -69,13 +80,13 @@ pub(super) fn capabilities(terminal: bool) -> Vec<String> {
     out
 }
 
-/// Answers one validated phone operation from `device` (its name). `Apns`
-/// is the caller's.
+/// Answers one validated phone operation from `device` (its id and its
+/// name). `Apns` is the caller's.
 pub(super) fn answer(
     host: &dyn Host,
     (id, op): (u64, PhoneOp),
     (include_text, terminal): (bool, bool),
-    device: &str,
+    (device_id, device): (&str, &str),
 ) -> Response {
     let allow = matches!(op, PhoneOp::Allow { .. });
     let done = match op {
@@ -98,7 +109,14 @@ pub(super) fn answer(
             state,
             text,
         } => match parse_state(&state) {
-            Some(seen) => host.reply(&notice, seen, &text).map_err(Into::into),
+            Some(seen) => host
+                .reply(&NoticeReply {
+                    device: device_id,
+                    notice: &notice,
+                    seen,
+                    text: &text,
+                })
+                .map_err(Into::into),
             None => Err(PromptRefusal::Stale),
         },
         PhoneOp::Dismiss { notice } => host.notice_action(&notice, "dismiss").map_err(Into::into),
@@ -112,6 +130,7 @@ pub(super) fn answer(
                 notice: &notice,
                 event_seq,
                 allow,
+                device_id,
                 device,
             }),
         // Apns is the engine's; terminal and chat ops are the hub's.
@@ -281,12 +300,21 @@ impl Host for LocalHost {
         Ok(text)
     }
 
-    fn reply(&self, notice: &str, seen: AgentState, text: &str) -> Result<(), Refusal> {
-        let session = api::reply_session(&relock(&self.0.state), notice, seen)?;
-        let runtime = self.0.runtime(&session).map_err(|_| Refusal::Stale)?;
-        self.0
-            .forward_input(&runtime, text.as_bytes())
-            .map_err(|_| Refusal::Stale)
+    fn reply(&self, reply: &NoticeReply<'_>) -> Result<(), Refusal> {
+        let session = api::reply_session(&relock(&self.0.state), reply.notice, reply.seen)?;
+        let mut hub = relock(&self.0.remote_relay.hub);
+        hub.enqueue(
+            &self.0,
+            Pending {
+                parts: vec![reply.text.as_bytes().to_vec()],
+                device: reply.device.to_owned(),
+                session,
+                expect: Some(AgentState::WaitingInput),
+                origin: Origin::Reply,
+                reserved: false,
+            },
+        )
+        .map_err(|_| Refusal::Stale)
     }
 
     fn notice_action(&self, notice: &str, action: &str) -> Result<(), Refusal> {
@@ -307,12 +335,12 @@ impl Host for LocalHost {
         let operation = relock(&shared.terminal_operations);
         let (session, invocation, agent) = {
             let state = relock(&shared.state);
-            api::reply_session(&state, answer.notice, AgentState::WaitingPermission)?;
+            api::permission_session(&state, answer.notice)?;
             prompt_run(&state, answer.notice).ok_or(PromptRefusal::Stale)?
         };
         let key = gate::key_for(&agent, answer.allow).ok_or(PromptRefusal::UnsupportedAgent)?;
         let runtime = shared.runtime(&session).map_err(|_| PromptRefusal::Stale)?;
-        let writer = {
+        {
             let mut gate = relock(&shared.remote_relay.gate);
             let mut rt = relock(&runtime);
             if rt.ended || rt.closing {
@@ -323,12 +351,27 @@ impl Host for LocalHost {
                 .map_err(|Closed::Stale| PromptRefusal::Stale)?;
             rt.last_input = gate.next_tick();
             rt.inputs_in_flight = rt.inputs_in_flight.saturating_add(1);
-            Arc::clone(&rt.writer)
+        }
+        let queued = {
+            let mut hub = relock(&shared.remote_relay.hub);
+            hub.enqueue(
+                shared,
+                Pending {
+                    parts: vec![key.to_vec()],
+                    device: answer.device_id.to_owned(),
+                    session,
+                    expect: Some(AgentState::WaitingPermission),
+                    origin: Origin::Permission,
+                    reserved: true,
+                },
+            )
         };
+        if queued.is_err() {
+            let mut rt = relock(&runtime);
+            rt.inputs_in_flight = rt.inputs_in_flight.saturating_sub(1);
+            return Err(PromptRefusal::Stale);
+        }
         drop(operation);
-        shared
-            .write_reserved(&runtime, &writer, key)
-            .map_err(|_| PromptRefusal::Stale)?;
         self.record_answer(answer);
         Ok(())
     }
@@ -377,7 +420,7 @@ impl Host for SharedHost {
             PhoneOp::Peek {
                 notice: notice.to_owned(),
             },
-            "",
+            ("", ""),
         )?;
         if response.ok {
             Ok(response.screen.unwrap_or_default())
@@ -386,16 +429,16 @@ impl Host for SharedHost {
         }
     }
 
-    fn reply(&self, notice: &str, seen: AgentState, text: &str) -> Result<(), Refusal> {
+    fn reply(&self, reply: &NoticeReply<'_>) -> Result<(), Refusal> {
         let response = super::gateway::notice_op(
             &self.0,
-            notice,
+            reply.notice,
             PhoneOp::Reply {
-                notice: notice.to_owned(),
-                state: state_name(seen),
-                text: text.to_owned(),
+                notice: reply.notice.to_owned(),
+                state: state_name(reply.seen),
+                text: reply.text.to_owned(),
             },
-            "",
+            (reply.device, ""),
         )?;
         refusal(&response)
     }
@@ -416,7 +459,7 @@ impl Host for SharedHost {
                 notice: notice.to_owned(),
             }
         };
-        let response = super::gateway::notice_op(&self.0, notice, op, "")?;
+        let response = super::gateway::notice_op(&self.0, notice, op, ("", ""))?;
         refusal(&response)
     }
 
@@ -432,8 +475,13 @@ impl Host for SharedHost {
                 event_seq: answer.event_seq,
             }
         };
-        let response = super::gateway::notice_op(&self.0, answer.notice, op, answer.device)
-            .map_err(|_| PromptRefusal::Stale)?;
+        let response = super::gateway::notice_op(
+            &self.0,
+            answer.notice,
+            op,
+            (answer.device_id, answer.device),
+        )
+        .map_err(|_| PromptRefusal::Stale)?;
         prompt_refusal(&response)
     }
 }

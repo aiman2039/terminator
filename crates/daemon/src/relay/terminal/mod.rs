@@ -20,6 +20,8 @@ use terminator_core::remote_relay::{Attachment, Scope};
 use terminator_relay_proto::app::{DaemonEvent, DaemonMessage, PhoneOp, Response, error_code};
 use terminator_relay_proto::term::{Mode, end_reason, error_code as term_code};
 
+pub(crate) use control::{Origin, Pending};
+
 use super::Service;
 use super::audit;
 use super::chat::Reader;
@@ -71,8 +73,12 @@ pub(crate) struct Hub {
     /// Desktop size of each session a phone temporarily reflowed.
     saved_sizes: HashMap<String, (u16, u16)>,
     created: actions::Created,
+    creates: actions::CreateState,
     /// Stream id requested by the active gateway for the next open.
     preferred: Option<u32>,
+    /// Desktop Stop epochs; queued writes of an older epoch are cancelled.
+    all_stops: u64,
+    stops: HashMap<String, u64>,
 }
 
 impl Drop for Hub {
@@ -321,8 +327,20 @@ impl Hub {
         }
     }
 
+    /// Cancels queued writes of one device, or of all.
+    pub(crate) fn invalidate(&mut self, device: Option<&str>) {
+        match device {
+            Some(device) => {
+                let epoch = self.stops.entry(device.to_owned()).or_default();
+                *epoch = epoch.saturating_add(1);
+            }
+            None => self.all_stops = self.all_stops.saturating_add(1),
+        }
+    }
+
     /// Desktop Stop: ends the streams of one device, or of all.
     pub(crate) fn stop(&mut self, env: &Env<'_>, device: Option<&str>) {
+        self.invalidate(device);
         let ids: Vec<u32> = self
             .streams
             .iter()

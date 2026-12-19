@@ -1,6 +1,6 @@
 //! Allow and deny from the iPhone (`permission-reply-v1`): one fixed key,
 //! only while the hook-reported prompt is provably the one the phone shows.
-use super::{Fixture, fixture};
+use super::{Fixture, blocking_writer, fixture};
 use crate::relay::gate::{Gate, HookMark, key_for};
 use crate::relay::ops::{self, Host, SharedHost};
 use crate::server::relock;
@@ -71,7 +71,7 @@ fn answer(host: &SharedHost, allow: bool, (notice, event_seq): (String, u64)) ->
     } else {
         PhoneOp::Deny { notice, event_seq }
     };
-    ops::answer(host, (9, op), (false, false), "Test iPhone")
+    ops::answer(host, (9, op), (false, false), ("", "Test iPhone"))
 }
 
 fn stale(response: &Response) -> bool {
@@ -103,7 +103,7 @@ fn allow_sends_exactly_one_and_the_notice_is_used_once() {
     );
 
     assert!(answer(&host, true, prompt.clone()).ok);
-    assert_eq!(f.typed(), b"1");
+    assert_eq!(f.wait_typed(1), b"1");
     let state = relock(&f.shared.state);
     let notice = state
         .notifications
@@ -120,6 +120,7 @@ fn allow_sends_exactly_one_and_the_notice_is_used_once() {
 
     assert!(stale(&answer(&host, true, prompt.clone())));
     assert!(stale(&answer(&host, false, prompt)));
+    std::thread::sleep(std::time::Duration::from_millis(50));
     assert_eq!(f.typed(), b"1", "a second use sends nothing");
     no_enter(&f);
 }
@@ -131,7 +132,7 @@ fn deny_sends_exactly_escape() {
     Agent::new(&f, "codex").ask_permission("k1");
     let prompt = shown(&host).unwrap();
     assert!(answer(&host, false, prompt).ok);
-    assert_eq!(f.typed(), ESC);
+    assert_eq!(f.wait_typed(1), ESC);
     // A deny fires no hook: the daemon closed the notice itself.
     assert!(shown(&host).is_none());
 }
@@ -248,8 +249,54 @@ fn a_reply_still_never_sends_enter() {
         .validated()
         .unwrap()
         .op;
-    assert!(ops::answer(&host, (1, reply), (false, false), "").ok);
-    assert_eq!(f.typed(), b"go");
+    assert!(ops::answer(&host, (1, reply), (false, false), ("", "")).ok);
+    assert_eq!(f.wait_typed(2), b"go");
+}
+
+#[test]
+fn a_waiting_permission_notice_refuses_a_text_reply() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    Agent::new(&f, "codex").ask_permission("k1");
+    let notice = relock(&f.shared.state)
+        .notifications
+        .iter()
+        .rfind(|n| n.state == AgentState::WaitingPermission)
+        .unwrap()
+        .id
+        .clone();
+    let reply = PhoneOp::Reply {
+        notice,
+        state: "waiting_permission".into(),
+        text: "1".into(),
+    };
+    let response = ops::answer(&host, (1, reply), (false, false), ("", "Test iPhone"));
+    assert!(stale(&response));
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(f.typed().is_empty(), "a text reply never answers a prompt");
+    // Only the permission gate may answer it, with its fixed key.
+    let prompt = shown(&host).unwrap();
+    assert!(answer(&host, true, prompt).ok);
+    assert_eq!(f.wait_typed(1), b"1");
+}
+
+#[test]
+fn a_permission_answer_never_waits_on_a_full_pty() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    Agent::new(&f, "codex").ask_permission("k1");
+    let prompt = shown(&host).unwrap();
+    let (unblock, _started) = blocking_writer(&f.shared, "s1", f.typed.clone());
+    let start = std::time::Instant::now();
+    assert!(answer(&host, true, prompt).ok);
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(1),
+        "the relay worker must not wait for the PTY"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(f.typed().is_empty(), "the key waits in the writer queue");
+    unblock.open();
+    assert_eq!(f.wait_typed(1), b"1");
 }
 
 #[test]

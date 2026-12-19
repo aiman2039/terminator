@@ -169,13 +169,18 @@ impl Service {
             Control::Revoke { id } => {
                 let removed = relock(&self.store).revoke(&id)?;
                 ensure!(removed, "No paired iPhone with this ID");
+                relock(&self.hub).invalidate(Some(&id));
                 self.queue(Command::Note(audit::entry(&id, "revoke", "", "")));
             }
             Control::SetScope { id, scope } => {
                 relock(&self.store).set_scope(&id, scope)?;
+                relock(&self.hub).invalidate(Some(&id));
                 self.queue(Command::Note(audit::entry(&id, "scope", "", scope.wire())));
             }
-            Control::StopRemote { device } => self.queue(Command::Stop { device }),
+            Control::StopRemote { device } => {
+                relock(&self.hub).invalidate(device.as_deref());
+                self.queue(Command::Stop { device });
+            }
         }
         Ok(Reply {
             status: self.status(),

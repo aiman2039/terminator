@@ -56,7 +56,7 @@ pub(crate) fn notice_op(
     shared: &Arc<Shared>,
     notice: &str,
     op: PhoneOp,
-    name: &str,
+    (device, name): (&str, &str),
 ) -> Result<PhoneResponse, Refusal> {
     // The owner index reads persisted state; a hook notice can be in its
     // owner's memory a moment before it reaches disk. Try every live owner
@@ -76,6 +76,7 @@ pub(crate) fn notice_op(
             id: 0,
             op: op.clone(),
         });
+        device.clone_into(&mut call.caller.device);
         name.clone_into(&mut call.caller.name);
         let Ok(reply) = call_target(shared, &target, call) else {
             continue;

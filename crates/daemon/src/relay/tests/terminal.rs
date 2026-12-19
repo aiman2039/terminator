@@ -491,3 +491,33 @@ fn parked_stream_ends_after_the_resume_time() {
     r.tick(121_000);
     assert!(!r.engine.busy());
 }
+
+#[test]
+fn an_online_peer_state_clears_a_stale_noise_session() {
+    let mut r = rig(Scope::View, true);
+    r.open(Mode::View);
+    let peer = r.relay.conns[r.phone.conn].peer;
+    let online = DataFrame {
+        kind: FrameKind::PeerState,
+        peer,
+        body: vec![1],
+    };
+    {
+        let ctx = ctx_of(&r.f, &r.host, r.terminal, 0);
+        r.engine.on_binary(&online.encode().unwrap(), &ctx);
+    }
+    r.tick(0);
+    assert_eq!(
+        r.f.shared.remote_relay.status().attached.len(),
+        0,
+        "the stale peer is parked"
+    );
+    r.relay.conns[r.phone.conn].open = false;
+    let conn = r.relay.connect_device(&r.key).unwrap();
+    let ctx = ctx_of(&r.f, &r.host, r.terminal, 0);
+    r.phone = handshake(&mut r.relay, (&mut r.engine, &ctx), (conn, &r.key), None).unwrap();
+    assert!(
+        !r.phone.messages(&mut r.relay).is_empty(),
+        "a new Noise session starts without an offline frame"
+    );
+}
