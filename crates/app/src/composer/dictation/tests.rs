@@ -326,6 +326,7 @@ fn frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> usize 
     left
 }
 
+#[cfg(unix)]
 fn key(chord: &str, pressed: bool) -> Vec<egui::Event> {
     let chord = shortcuts::parse(chord).unwrap();
     vec![

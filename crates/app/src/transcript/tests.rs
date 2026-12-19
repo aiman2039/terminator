@@ -2,10 +2,13 @@
 //! read runs on the GUI services, and the window never writes to a PTY.
 use super::view::empty_note;
 use super::*;
-use crate::app::tests::support::{fixture, painted_strings, session_fixture};
+#[cfg(unix)]
+use crate::app::tests::support::painted_strings;
+use crate::app::tests::support::{fixture, session_fixture};
 use eframe::egui;
 use std::time::Duration;
 use terminator_core::SessionKind;
+#[cfg(unix)]
 use terminator_core::agents::transcript::Tool;
 
 fn agent(session: &str, kind: &str, id: Option<&str>) -> terminator_core::Agent {
@@ -32,6 +35,7 @@ fn with_session(app: &mut App, agents: Vec<terminator_core::Agent>) {
     app.apply_state(state);
 }
 
+#[cfg(unix)]
 fn paint(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> Vec<String> {
     let mut output = ctx.run_ui(
         egui::RawInput {
