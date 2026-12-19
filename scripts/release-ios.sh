@@ -96,6 +96,10 @@ rm -rf "$ARCHIVE" "$EXPORT"
 mkdir -p "$DERIVED" "$SWIFT_PM" "$OUT"
 (cd ios && xcodegen generate)
 
+# Trust only the pinned SwiftTerm build plugin fingerprint, so xcodebuild
+# keeps package plugin validation on for the release archive.
+scripts/ios-trust-plugins.sh
+
 echo "Archiving Terminator Remote ${VERSION} (build ${BUILD_NUMBER}), team ${TEAM_ID}..."
 (cd ios && xcodebuild archive \
     -project TerminatorRemote.xcodeproj \
@@ -106,7 +110,6 @@ echo "Archiving Terminator Remote ${VERSION} (build ${BUILD_NUMBER}), team ${TEA
     -derivedDataPath "$DERIVED" \
     -clonedSourcePackagesDirPath "$SWIFT_PM" \
     -allowProvisioningUpdates \
-    -skipPackagePluginValidation \
     ARCHS=arm64 \
     CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
     COMPILER_INDEX_STORE_ENABLE=NO \

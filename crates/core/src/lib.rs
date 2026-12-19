@@ -30,6 +30,7 @@ pub mod remote_apps;
 pub mod remote_relay;
 pub mod remote_reply;
 pub mod runtime_dir;
+pub mod secret_file;
 pub mod session_parents;
 pub mod signals;
 pub mod snapshot;

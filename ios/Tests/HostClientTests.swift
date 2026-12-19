@@ -49,8 +49,12 @@ private func makeTestStore(pairing: Pairing? = nil) throws -> HostStore {
 }
 
 @MainActor
-private func makeTestHost() throws -> HostClient {
-    HostClient(pairing: makeTestPairing(), engine: UnusedRelayEngine(), store: try makeTestStore())
+private func makeTestHost(blocked: PairingBlock? = nil) throws -> HostClient {
+    HostClient(
+        pairing: makeTestPairing(blocked: blocked),
+        engine: UnusedRelayEngine(),
+        store: try makeTestStore()
+    )
 }
 
 private func testNotice(_ id: String) -> Notice {
@@ -194,5 +198,44 @@ struct HostClientOptimisticRemoveTests {
             #expect(error == .timeout)
         }
         #expect(host.notices.map(\.id) == ["n4", "n2", "n1", "n3"])
+    }
+}
+
+@MainActor
+struct HostClientForgetTests {
+    @Test func forgetClearsPushOnLiveRpcAndDeletesPins() async throws {
+        let store = try makeTestStore(pairing: makeTestPairing())
+        let host = HostClient(pairing: makeTestPairing(), engine: UnusedRelayEngine(), store: store)
+        let pins = ProjectPins(host: testRoom)
+        defer { pins.clear() }
+        pins.toggle("p1")
+        host.setStatusForTesting(.online)
+        var cleared = false
+        var statusDuringClear: LinkStatus?
+        host.pushClearForTesting = {
+            cleared = true
+            statusDuringClear = host.status
+        }
+        await host.forget()
+        #expect(cleared, "live connection receives the clear before disconnect")
+        #expect(statusDuringClear == .online)
+        #expect(host.status == .idle, "the connection is closed after the clear")
+        #expect(pins.all().isEmpty, "pinned projects of the forgotten computer are deleted")
+        #expect(store.load(testRoom) == nil)
+    }
+
+    @Test func forgetSkipsPushClearWhenOfflineOrBlocked() async throws {
+        let offline = try makeTestHost()
+        var offlineCleared = false
+        offline.pushClearForTesting = { offlineCleared = true }
+        await offline.forget()
+        #expect(!offlineCleared, "offline host sends no clear")
+
+        let blocked = try makeTestHost(blocked: .revoked)
+        blocked.setStatusForTesting(.online)
+        var blockedCleared = false
+        blocked.pushClearForTesting = { blockedCleared = true }
+        await blocked.forget()
+        #expect(!blockedCleared, "blocked host sends no clear")
     }
 }

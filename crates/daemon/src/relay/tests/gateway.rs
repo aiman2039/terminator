@@ -16,6 +16,7 @@ use terminator_relay_proto::LocalSigner;
 use terminator_relay_proto::app::PhoneOp;
 use terminator_relay_proto::control::DeviceEntry;
 use terminator_relay_proto::keys;
+use terminator_relay_proto::session::MAX_PLAINTEXT;
 use terminator_relay_proto::term::binary::{self, Input, Kind, Output};
 use terminator_relay_proto::term::{Mode, OpenAuth};
 
@@ -177,6 +178,58 @@ fn fixture() -> Fixture {
         device,
         signer,
         room,
+    }
+}
+
+#[test]
+fn combined_hosts_info_is_sanitized_capped_and_fits_one_frame() {
+    let f = fixture();
+    let base = relock(&f.old.shared.state).sessions[0].clone();
+    for generation in [&f.old, &f.active] {
+        let mut state = relock(&generation.shared.state);
+        state.projects[0].name = format!("bad\u{202E}\u{2028}\n{}", "x".repeat(500));
+        let generation_id = state.generation.clone();
+        for index in 0..200 {
+            let mut session = base.clone();
+            session.id = format!("{generation_id}-s{index}");
+            session.label = format!("\u{202E}label{index}\u{2028}{}", "y".repeat(400));
+            state.sessions.push(session);
+        }
+    }
+    let active = &f.active.shared;
+    let caller = crate::relay::terminal::Caller {
+        peer: keys::unb64_array::<16>(&f.device).unwrap(),
+        device: &f.device,
+        h: b"fixture-handshake",
+    };
+    let reply = gateway::terminal_op(
+        active,
+        caller,
+        (false, true, &f.room, 1),
+        (90, PhoneOp::HostsInfo),
+    )
+    .unwrap();
+    let response = reply.response.unwrap();
+    let bytes = serde_json::to_vec(&response).unwrap();
+    assert!(bytes.len() <= MAX_PLAINTEXT, "{} bytes", bytes.len());
+    let hosts = response.hosts.unwrap();
+    assert!(hosts.projects.len() <= 64);
+    assert!(hosts.sessions.len() <= 128);
+    for project in &hosts.projects {
+        assert!(
+            !project
+                .name
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '\u{202E}' | '\u{2028}'))
+        );
+    }
+    for session in &hosts.sessions {
+        assert!(
+            !session
+                .label
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '\u{202E}' | '\u{2028}'))
+        );
     }
 }
 

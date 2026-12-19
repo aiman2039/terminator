@@ -28,4 +28,9 @@ struct ProjectPins {
         defaults.set(ids.sorted(), forKey: key)
         return ids
     }
+
+    /// Removes every pinned project of this computer.
+    func clear() {
+        defaults.removeObject(forKey: key)
+    }
 }

@@ -176,8 +176,15 @@ final class HostsModel: ObservableObject {
         hosts.forEach { $0.setPushToken(token) }
     }
 
-    func forget(_ host: HostClient) {
-        host.forget()
+    /// Waits for queued APNs token updates of every computer.
+    func flushPushTokens() async {
+        for host in hosts {
+            await host.waitForPushToken()
+        }
+    }
+
+    func forget(_ host: HostClient) async {
+        await host.forget()
         hosts.removeAll { $0.id == host.id }
         snapshots[host.id] = nil
         rewatch()
@@ -466,7 +473,9 @@ final class HostsModel: ObservableObject {
                 keyBlob: created.blob,
                 pairedAt: Date()
             )
-            host(saved.roomId)?.forget()
+            if let old = host(saved.roomId) {
+                await old.forget()
+            }
             try store.save(saved, pushKey: pushKey)
             opened.close()
             channel = nil

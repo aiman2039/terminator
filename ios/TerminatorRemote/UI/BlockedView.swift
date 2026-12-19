@@ -47,8 +47,13 @@ struct BlockedView: View {
         .background(Theme.groupedBackground)
         .confirmationDialog("Forget this computer?", isPresented: $confirmForget, titleVisibility: .visible) {
             Button("Forget pairing", role: .destructive) {
-                if hosts.hosts.count == 1, PushRegistration.enabled { PushRegistration.disable() }
-                hosts.forget(host)
+                let lastHostPush = hosts.hosts.count == 1 && PushRegistration.enabled
+                Task {
+                    if lastHostPush {
+                        await PushRegistration.disable()
+                    }
+                    await hosts.forget(host)
+                }
             }
         } message: {
             Text("Also remove this iPhone on the computer.")

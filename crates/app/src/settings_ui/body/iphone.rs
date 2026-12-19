@@ -19,15 +19,29 @@ pub(crate) struct RelayPairing {
     asked: Option<Instant>,
     /// The 6-digit code the user typed from the iPhone during pairing.
     pub(crate) approve_code: String,
+    /// The copied pairing link on the clipboard and its expiry, tracked so
+    /// the link is cleared when pairing ends or expires.
+    secret_clipboard: Option<(crate::clipboard::SecretClipboard, u64)>,
+}
+
+impl Drop for RelayPairing {
+    fn drop(&mut self) {
+        self.clear_secret_clipboard();
+    }
 }
 
 impl RelayPairing {
     pub(crate) fn apply(&mut self, reply: Reply) {
         if reply.pairing_url.is_some() {
+            self.clear_secret_clipboard();
             self.url = reply.pairing_url;
         }
-        if !matches!(reply.status.pairing, Pairing::Waiting { .. }) {
+        if !matches!(
+            reply.status.pairing,
+            Pairing::Waiting { .. } | Pairing::Confirm { .. }
+        ) {
             self.url = None;
+            self.clear_secret_clipboard();
         }
         if !matches!(reply.status.pairing, Pairing::Confirm { .. }) {
             self.approve_code.clear();
@@ -41,6 +55,31 @@ impl RelayPairing {
             self.asked = Some(Instant::now());
         }
         due
+    }
+
+    fn track_secret_clipboard(&mut self, lease: crate::clipboard::SecretClipboard, expires: u64) {
+        if let Some((old, _)) = self.secret_clipboard.replace((lease, expires)) {
+            let _ = crate::clipboard::clear_secret_if_unchanged(old);
+        }
+    }
+
+    fn clear_secret_clipboard(&mut self) {
+        if let Some((lease, _)) = self.secret_clipboard.take() {
+            let _ = crate::clipboard::clear_secret_if_unchanged(lease);
+        }
+    }
+
+    fn expire_secret_clipboard(&mut self) {
+        if self
+            .secret_clipboard
+            .is_some_and(|(_, expires)| terminator_core::now() >= expires)
+        {
+            self.clear_secret_clipboard();
+        }
+    }
+
+    fn secret_clipboard_active(&self) -> bool {
+        self.secret_clipboard.is_some()
     }
 }
 
@@ -68,6 +107,16 @@ impl App {
         let _ = self
             .jobs
             .send(Job::rpc(Request::RemoteRelay(control), After::None));
+    }
+
+    /// Keeps the copied pairing link safe while Settings is closed: clears
+    /// it at expiry and asks the daemon for status so an earlier end clears
+    /// it too.
+    pub(crate) fn poll_relay_secret_clipboard(&mut self) {
+        self.phone_pairing.relay.expire_secret_clipboard();
+        if self.phone_pairing.relay.secret_clipboard_active() && self.phone_pairing.relay.due() {
+            self.relay_control(Control::Status);
+        }
     }
 
     fn iphone_option_rows(&mut self, ui: &mut egui::Ui) {
@@ -159,8 +208,25 @@ impl App {
             },
         });
         self.phone_pairing.relay.approve_code = code;
-        if let Some(control) = action {
-            self.relay_control(control);
+        if let Some(action) = action {
+            match action {
+                PairingAction::Control(control) => self.relay_control(control),
+                PairingAction::CopyLink { text, expires } => {
+                    #[cfg(target_os = "macos")]
+                    if let Some(lease) = crate::clipboard::copy_secret(&text) {
+                        self.phone_pairing
+                            .relay
+                            .track_secret_clipboard(lease, expires);
+                    } else {
+                        ui.ctx().copy_text(text);
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        let _ = expires;
+                        ui.ctx().copy_text(text);
+                    }
+                }
+            }
         }
     }
 
@@ -210,12 +276,18 @@ struct PairingControls<'a> {
     code: &'a mut String,
 }
 
-/// The pairing state and its buttons; returns the clicked request.
+/// A pairing button action returned to the dialog owner.
+enum PairingAction {
+    Control(Control),
+    CopyLink { text: String, expires: u64 },
+}
+
+/// The pairing state and its buttons; returns the clicked action.
 fn pairing_controls(
     ui: &mut egui::Ui,
     pairing: &Pairing,
     state: PairingControls<'_>,
-) -> Option<Control> {
+) -> Option<PairingAction> {
     let PairingControls { url, enabled, code } = state;
     let mut action = None;
     let left = |expires: u64| expires.saturating_sub(now());
@@ -230,10 +302,13 @@ fn pairing_controls(
                 if let Some(url) = url
                     && ui.button("Copy link").clicked()
                 {
-                    ui.ctx().copy_text(url.expose().to_owned());
+                    action = Some(PairingAction::CopyLink {
+                        text: url.expose().to_owned(),
+                        expires: *expires,
+                    });
                 }
                 if ui.button("Cancel").clicked() {
-                    action = Some(Control::Cancel);
+                    action = Some(PairingAction::Control(Control::Cancel));
                 }
             });
         }
@@ -255,10 +330,12 @@ fn pairing_controls(
                     .add_enabled(ready, egui::Button::new("Approve"))
                     .clicked()
                 {
-                    action = Some(Control::Approve { code: code.clone() });
+                    action = Some(PairingAction::Control(Control::Approve {
+                        code: code.clone(),
+                    }));
                 }
                 if ui.button("Cancel").clicked() {
-                    action = Some(Control::Cancel);
+                    action = Some(PairingAction::Control(Control::Cancel));
                 }
             });
         }
@@ -278,7 +355,7 @@ fn pairing_controls(
                     .on_disabled_hover_text("Turn on the iPhone app and Apply first");
             }
             if pair.clicked() {
-                action = Some(Control::Pair);
+                action = Some(PairingAction::Control(Control::Pair));
             }
         }
     }

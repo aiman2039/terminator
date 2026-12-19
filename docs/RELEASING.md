@@ -73,12 +73,12 @@ saves kache only on trusted `master` or tag refs. The release workflow has no
 The iOS pull request/CI workflow (`.github/workflows/ios.yml`) uses the shared
 R2 bucket under prefix and manifest namespace `ios-ci`, separate from the
 release `terminator` prefix. No new bucket is required. On a trusted `master`
-push, optional repository secrets `IOS_SCCACHE_BUCKET`, `IOS_SCCACHE_ENDPOINT`,
-`IOS_R2_ACCESS_KEY_ID`, and `IOS_R2_SECRET_ACCESS_KEY` override the shared
-`SCCACHE_*`/`R2_*` secrets. Pull request jobs never receive the release R2
-credentials; they use only `IOS_*` secrets (use a read-only key or separate
-bucket) or fall back to the Rust registry/workspace cache, the hash-keyed
-RelayCore cache, and the SwiftPM cache. If no credentials are available for a
+push, the write-capable shared `SCCACHE_*`/`R2_*` secrets are preferred, with
+optional `IOS_SCCACHE_BUCKET`, `IOS_SCCACHE_ENDPOINT`,
+`IOS_R2_ACCESS_KEY_ID`, and `IOS_R2_SECRET_ACCESS_KEY` as fallback. Pull
+request jobs never receive the release R2 credentials; they use only `IOS_*`
+secrets (use a read-only key or separate bucket) or fall back to the Rust
+registry/workspace cache, the hash-keyed RelayCore cache, and the SwiftPM cache. If no credentials are available for a
 job, kache is skipped and the build uses the cache fallbacks.
 Owner-authored pull requests restore kache read-only: the composite action
 writes `remote_readonly = true` to the kache config, sets
@@ -101,10 +101,10 @@ to the daemon by design. Do not run kache on untrusted pull requests; the
 owner-only guard, read-only PR mode, and a bucket-scoped key keep this boundary.
 A RelayCore cache key covers Xcode/SDK version plus Cargo.lock, Cargo.toml, the
 Cargo config, toolchain file, relay-proto sources, the xtask
-manifest/main/harness files, `ios_core.rs`, the vendored Askama derive macro and
-the workflow itself; a hit skips the Rust toolchain and Cargo work, and only
-`master` saves it. On a RelayCore cache miss, the fixed Rust toolchain (`~/.rustup/toolchains`)
-is restored from a cache keyed by `rust-toolchain.toml` and the workflow file, so
+manifest/main/harness files, `ios_core.rs`, and the vendored Askama derive
+macro; a hit skips the Rust toolchain and Cargo work, and only `master` saves
+it. On a RelayCore cache miss, the fixed Rust toolchain (`~/.rustup/toolchains`)
+is restored from a cache keyed by `rust-toolchain.toml`, so
 rustup does not download Rust 1.97.1 and the iOS targets on every run; only
 `master` saves it. The iOS workflow `push` trigger runs only on `master`; pull
 requests use `pull_request` to avoid duplicate branch runs. It does not cache

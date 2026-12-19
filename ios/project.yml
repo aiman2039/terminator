@@ -24,8 +24,8 @@ packages:
   # Terminal widget for the live terminal screen (MIT).
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
-    # 1.21.0 has a build tool plugin; xcodebuild needs
-    # -skipPackagePluginValidation (see .github/workflows/ios.yml) to accept it.
+    # 1.21.0 has a build tool plugin. ios/trusted-plugins.json pins its
+    # fingerprint; scripts/ios-trust-plugins.sh installs the trust entry.
     exactVersion: 1.21.0
 
 targets:

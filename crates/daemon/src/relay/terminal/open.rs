@@ -175,12 +175,16 @@ impl Hub {
         caller: Caller<'_>,
         request: &TermOpen<'_>,
     ) -> Result<Opened, &'static str> {
-        let editor = relock(&env.shared.state)
+        let session = relock(&env.shared.state)
             .sessions
             .iter()
             .find(|s| s.id == request.session)
-            .map(|s| s.kind == SessionKind::Editor)
+            .map(|s| (s.kind == SessionKind::Editor, s.review))
             .ok_or(error_code::NOT_FOUND)?;
+        if session.1 {
+            return Err(error_code::NOT_FOUND);
+        }
+        let editor = session.0;
         if request.mode == Mode::Control {
             if editor {
                 return Err(term_code::FORBIDDEN);
@@ -253,6 +257,9 @@ impl Hub {
     ) -> Result<Opened, &'static str> {
         let (source, folders) = {
             let state = relock(&env.shared.state);
+            if state.sessions.iter().any(|s| s.id == session && s.review) {
+                return Err(error_code::NOT_FOUND);
+            }
             if !host::has_chat(&state, session) {
                 return Err(term_code::NO_CHAT);
             }

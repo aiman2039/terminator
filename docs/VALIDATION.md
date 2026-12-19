@@ -1,5 +1,37 @@
 # Validation evidence — 2026-09-08
 
+## Final security hardening — 2026-12-19
+
+- Added `terminator_core::secret_file` (`O_NOFOLLOW`, descriptor `fstat`,
+  owner/regular checks, `fchmod` of group/other bits, exclusive `0600`
+  creates) and used it for the relay identity, device store, audit log and
+  phone-page pairing devices (including the pairing lock file). Tests cover
+  symlink refusal, permissive-file tightening and non-regular files.
+- Desktop pairing link copy uses macOS concealed/transient pasteboard types
+  and clears the clipboard at pairing end or expiry only when its change
+  count still matches; Settings-closed status polling handles earlier ends.
+- `hosts_info` now caps rows and label lengths, strips controls, BiDi/Cf and
+  separator characters, fits combined generations into one relay frame, and
+  `send_message` logs and returns an error for oversized messages.
+- Review sessions are refused by terminal and chat opens (`not_found`).
+- iOS Forget pairing clears APNs on a live RPC with a short timeout before
+  disconnect, deletes per-computer pins, and Settings flushes the last-host
+  push clear before disconnect.
+- Transcript tail opens with `O_NOFOLLOW` and a regular-file check; relay APNs
+  fetch uses `AbortSignal.timeout`.
+- Release scripts always `npm ci`; iOS build/release/CI trust the pinned
+  SwiftTerm plugin fingerprint through `scripts/ios-trust-plugins.sh` and no
+  longer pass `-skipPackagePluginValidation`.
+- Local validation: `cargo fmt --all --check`, `cargo clippy --workspace
+  --all-targets --all-features --locked -- -D warnings`, `cargo test
+  --workspace --all-features --locked`, relay `npm test` (56 passed after
+  merging #397) and `npm run typecheck`, `shellcheck` on changed scripts,
+  `actionlint` on `ios.yml`, trust-script idempotence check, and an iOS
+  simulator `xcodebuild build-for-testing` without
+  `-skipPackagePluginValidation` after rebuilding `RelayCore` (TEST BUILD
+  SUCCEEDED; simulator runtime not installed, so Swift tests were compiled
+  but not run). Merged #397 hardening changes and kept these fixes.
+
 ## iOS cache hardening and secret scoping — 2026-12-19
 
 - Added `s3-prefix` and `read-only` inputs to `.github/actions/kache` and

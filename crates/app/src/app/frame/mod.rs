@@ -205,6 +205,7 @@ impl App {
         if self.player.needs_poll() {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
+        self.poll_relay_secret_clipboard();
         self.updater.poll();
         #[cfg(any(not(target_os = "macos"), test))]
         if self
