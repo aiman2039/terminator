@@ -44,6 +44,10 @@ env:
 jobs:
   ios:
     name: iOS app (simulator, unsigned)
+    # Defense in depth: never automatically run pull_request checks for PRs
+    # opened by other users. Maintainers run workflow_dispatch on a trusted ref
+    # or push the change through a trusted branch to validate external PRs.
+    if: github.event_name != 'pull_request' || github.event.pull_request.user.login == github.repository_owner
     # Apple Silicon runner: RelayCore.xcframework has arm64 slices only.
     runs-on: macos-15
     timeout-minutes: 60

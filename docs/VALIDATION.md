@@ -12,7 +12,9 @@
   hit, with saves only on `master`. Its key includes Xcode/SDK version, xtask
   manifest/main/harness files, and the relay-proto sources. Extended the SwiftPM
   cache with the SwiftPM metadata directory and included the Xcode version in
-  its key and restore prefix.
+  its key and restore prefix. The iOS job also skips automatic `pull_request`
+  runs unless the PR author is the repository owner; external PR checks need a
+  maintainer `workflow_dispatch` or trusted branch validation.
 - Local validation: `actionlint` passed for `ios.yml`; a lint copy of
   `release.yaml` without the pre-existing `parallel` wrapper passed;
   `shellcheck`, `bash -n`, `cargo fmt --all --check`, and `git diff --check`

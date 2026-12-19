@@ -72,7 +72,11 @@ Cargo.lock, Cargo.toml, the Cargo config, toolchain file, relay-proto sources,
 the xtask manifest/main/harness files, `ios_core.rs`, the vendored Askama
 derive macro and the workflow itself; a hit skips the Rust toolchain and Cargo
 work, and only `master` saves it. The iOS workflow `push` trigger runs only on
-`master`; pull requests use `pull_request` to avoid duplicate branch runs.
+`master`; pull requests use `pull_request` to avoid duplicate branch runs. A
+job-level guard runs automatic `pull_request` checks only when the PR author is
+the repository owner (`github.repository_owner`). External PR checks are
+skipped until a maintainer trusts and validates the change with
+`workflow_dispatch` on a trusted ref or a trusted branch push.
 
 Each build uploads `cargo-timings-TARGET` HTML reports for both the tooling and
 application builds, including available reports when a build fails. Cargo timing
