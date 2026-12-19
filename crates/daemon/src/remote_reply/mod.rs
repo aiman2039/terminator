@@ -101,7 +101,9 @@ fn follow_settings(weak: &Weak<Shared>) {
         if shared.shutdown.load(Ordering::Acquire) {
             break;
         }
-        let options = relock(&shared.state).settings.remote_reply.clone();
+        let effective = terminator_core::policy::EffectivePolicy::load();
+        let mut options = relock(&shared.state).settings.remote_reply.clone();
+        effective.policy.apply_to_reply_options(&mut options);
         let wanted = options.enabled.then_some(options.port);
         let ended = server.as_ref().is_some_and(|s| s.thread.is_finished());
         if ended || server.as_ref().map(|s| s.port) != wanted {

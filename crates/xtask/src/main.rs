@@ -35,6 +35,7 @@ mod phone_e2e {
 }
 mod regressions;
 mod release;
+mod sbom;
 mod ssh_fixture;
 mod zip_writer;
 use anyhow::{Context, Result};
@@ -192,6 +193,12 @@ enum Task {
         #[arg(long)]
         muse: PathBuf,
     },
+    /// Generate and check CycloneDX 1.5 SBOMs for the workspace (cargo-cyclonedx).
+    Sbom {
+        /// Folder for the SBOM files (default target/sbom).
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
     /// Build the relay protocol core for iOS: Swift bindings and ios/RelayCore.xcframework.
     IosCore {
         /// Debug build instead of release.
@@ -326,6 +333,7 @@ fn dispatch(task: Task) -> Result<()> {
         Task::NotificationPerf(options) => notification_perf::run(options),
         Task::CommandCounts { seconds, output } => integration::command_counts(seconds, output),
         Task::MuseEcho { muse } => integration::muse(&muse),
+        Task::Sbom { output } => sbom::run(output.as_deref()),
         Task::IosCore { debug } => ios_core::run(debug),
         Task::PhoneE2e { dir, runs } => phone_e2e::run(&dir, runs),
     }

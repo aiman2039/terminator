@@ -194,6 +194,7 @@ fn advertise(state: &mut State, catalog: bool) -> Result<()> {
         terminator_core::remote_relay::CAPABILITY.into(),
         terminator_core::remote_relay::prompt::CAPABILITY.into(),
         terminator_core::remote_relay::terminal::CAPABILITY.into(),
+        terminator_core::policy::CAPABILITY.into(),
     ];
     if catalog {
         state.daemon_build = Some(generations::build_identity(
@@ -253,10 +254,17 @@ pub(crate) fn start_shared(input: StartInput) -> Started {
         helper,
         catalog_paths,
         store,
-        state,
+        mut state,
         paths,
         auth,
     } = input;
+    let effective = terminator_core::policy::EffectivePolicy::refresh();
+    effective.policy.apply_to_settings(&mut state.settings);
+    if let Some(error) = &effective.error
+        && state.degraded.is_none()
+    {
+        state.degraded = Some(format!("Managed policy failed closed: {error}"));
+    }
     let (history, history_rx) = mpsc::sync_channel::<HistoryJob>(512);
     let (alerts, alert_rx) = mpsc::sync_channel::<crate::workers::Alert>(64);
     let (local_history, local_history_rx) =

@@ -48,23 +48,23 @@ struct ReviewFileScreen: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Picker("View", selection: $mode) {
-                ForEach(ReviewFileMode.allCases) { value in
-                    Text(value.rawValue).tag(value)
-                }
+        Group {
+            if host.canReview {
+                reviewBody
+            } else {
+                ReviewAccessCard(host: host)
+                    .padding()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color(uiColor: .systemGroupedBackground))
-            content
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle(displayName)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { toolbarMenu }
-        .task(id: "\(mode.rawValue)-\(refreshToken)-\(host.status)") { await load() }
+        .toolbar { if host.canReview { toolbarMenu } }
+        .task(id: "\(mode.rawValue)-\(refreshToken)-\(host.status)-\(host.canReview)") {
+            if host.canReview { await load() } else { clearReview() }
+        }
+        .onChange(of: host.reviewPolicyEpoch) { _, _ in clearReview() }
         .confirmationDialog(
             selection.map { "\($0.pathLine)" } ?? "Line",
             isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil } }),
@@ -86,6 +86,34 @@ struct ReviewFileScreen: View {
         } message: { line in
             Text(line.text.trimmingCharacters(in: .whitespaces))
         }
+    }
+
+    @ViewBuilder private var reviewBody: some View {
+        VStack(spacing: 0) {
+            Picker("View", selection: $mode) {
+                ForEach(ReviewFileMode.allCases) { value in
+                    Text(value.rawValue).tag(value)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color(uiColor: .systemGroupedBackground))
+            content
+        }
+    }
+
+    private func clearReview() {
+        loadToken &+= 1
+        loading = false
+        preview = nil
+        history = []
+        historyTruncated = false
+        blame = []
+        blameTruncated = false
+        error = nil
+        selection = nil
+        pinchStart = nil
     }
 
     private var displayName: String {
@@ -337,6 +365,10 @@ struct ReviewFileScreen: View {
     }
 
     private func load() async {
+        guard host.canReview else {
+            clearReview()
+            return
+        }
         loadToken &+= 1
         let token = loadToken
         let requestedMode = mode
@@ -346,23 +378,23 @@ struct ReviewFileScreen: View {
             switch requestedMode {
             case .file:
                 let result = try await host.reviewPreview(project: project.id, path: path)
-                guard !Task.isCancelled, token == loadToken, mode == requestedMode else { return }
+                guard !Task.isCancelled, host.canReview, token == loadToken, mode == requestedMode else { return }
                 preview = result
             case .history:
                 let result = try await host.reviewHistory(project: project.id, path: path)
-                guard !Task.isCancelled, token == loadToken, mode == requestedMode else { return }
+                guard !Task.isCancelled, host.canReview, token == loadToken, mode == requestedMode else { return }
                 history = result.commits
                 historyTruncated = result.truncated
             case .blame:
                 let result = try await host.reviewBlame(project: project.id, path: path)
-                guard !Task.isCancelled, token == loadToken, mode == requestedMode else { return }
+                guard !Task.isCancelled, host.canReview, token == loadToken, mode == requestedMode else { return }
                 blame = result.lines
                 blameTruncated = result.truncated
             }
-            guard !Task.isCancelled, token == loadToken, mode == requestedMode else { return }
+            guard !Task.isCancelled, host.canReview, token == loadToken, mode == requestedMode else { return }
             error = nil
         } catch {
-            guard !Task.isCancelled, token == loadToken, mode == requestedMode else { return }
+            guard !Task.isCancelled, host.canReview, token == loadToken, mode == requestedMode else { return }
             self.error = RemoteError.describe(error)
         }
     }
@@ -391,6 +423,62 @@ struct ReviewCommitScreen: View {
     @State private var loadToken = 0
 
     var body: some View {
+        Group {
+            if host.canReview {
+                commitBody
+            } else {
+                ReviewAccessCard(host: host)
+                    .padding()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle(commit?.short ?? String(hash.prefix(8)))
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: "\(refreshToken)-\(host.status)-\(host.canReview)") {
+            if host.canReview { await load() } else { clearReview() }
+        }
+        .refreshable { if host.canReview { await load() } }
+        .onChange(of: host.reviewPolicyEpoch) { _, _ in clearReview() }
+        .confirmationDialog(
+            selection.map { "Line \($0.line)" } ?? "Line",
+            isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil } }),
+            titleVisibility: .visible,
+            presenting: selection
+        ) { line in
+            Button("Ask agent") {
+                let prompt = "Look at commit \(commit?.short ?? hash):\n> \(line.text.trimmingCharacters(in: .whitespaces))"
+                if hosts.askAgent(host: host, projectID: project.id, prompt: prompt) {
+                    links.showToast("Prompt added to the agent composer.")
+                } else {
+                    UIPasteboard.general.string = prompt
+                    links.showToast("Ask agent prompt copied.")
+                }
+            }
+            Button("Copy line") {
+                UIPasteboard.general.string = line.text
+                links.showToast("Line copied.")
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { line in
+            Text(line.text.trimmingCharacters(in: .whitespaces))
+        }
+        .navigationDestination(item: $openedFile) { target in
+            if host.canReview {
+                ReviewFileScreen(
+                    host: host,
+                    project: project,
+                    path: target.path,
+                    line: nil,
+                    initialMode: .file
+                )
+            } else {
+                ReviewAccessCard(host: host).padding()
+            }
+        }
+    }
+
+    @ViewBuilder private var commitBody: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if let error {
@@ -417,43 +505,15 @@ struct ReviewCommitScreen: View {
             }
             .padding(12)
         }
-        .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle(commit?.short ?? String(hash.prefix(8)))
-        .navigationBarTitleDisplayMode(.inline)
-        .task(id: "\(refreshToken)-\(host.status)") { await load() }
-        .refreshable { await load() }
-        .confirmationDialog(
-            selection.map { "Line \($0.line)" } ?? "Line",
-            isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil } }),
-            titleVisibility: .visible,
-            presenting: selection
-        ) { line in
-            Button("Ask agent") {
-                let prompt = "Look at commit \(commit?.short ?? hash):\n> \(line.text.trimmingCharacters(in: .whitespaces))"
-                if hosts.askAgent(host: host, projectID: project.id, prompt: prompt) {
-                    links.showToast("Prompt added to the agent composer.")
-                } else {
-                    UIPasteboard.general.string = prompt
-                    links.showToast("Ask agent prompt copied.")
-                }
-            }
-            Button("Copy line") {
-                UIPasteboard.general.string = line.text
-                links.showToast("Line copied.")
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { line in
-            Text(line.text.trimmingCharacters(in: .whitespaces))
-        }
-        .navigationDestination(item: $openedFile) { target in
-            ReviewFileScreen(
-                host: host,
-                project: project,
-                path: target.path,
-                line: nil,
-                initialMode: .file
-            )
-        }
+    }
+
+    private func clearReview() {
+        loadToken &+= 1
+        loading = false
+        commit = nil
+        error = nil
+        selection = nil
+        openedFile = nil
     }
 
     private func header(_ commit: ReviewCommit) -> some View {
@@ -510,6 +570,10 @@ struct ReviewCommitScreen: View {
     }
 
     private func load() async {
+        guard host.canReview else {
+            clearReview()
+            return
+        }
         loadToken &+= 1
         let token = loadToken
         let requestedHash = hash
@@ -517,11 +581,11 @@ struct ReviewCommitScreen: View {
         defer { if token == loadToken { loading = false } }
         do {
             let result = try await host.reviewCommit(project: project.id, hash: requestedHash)
-            guard !Task.isCancelled, token == loadToken, requestedHash == hash else { return }
+            guard !Task.isCancelled, host.canReview, token == loadToken, requestedHash == hash else { return }
             commit = result
             error = nil
         } catch {
-            guard !Task.isCancelled, token == loadToken, requestedHash == hash else { return }
+            guard !Task.isCancelled, host.canReview, token == loadToken, requestedHash == hash else { return }
             self.error = RemoteError.describe(error)
         }
     }

@@ -94,6 +94,26 @@ fn chat_reads_only_hook_reported_session_id() {
 }
 
 #[test]
+fn chat_send_is_refused_when_terminal_access_turns_off() {
+    let mut r = rig(Scope::Control, true);
+    let _dir = codex_fixture(&r);
+    relock(&r.f.shared.state).agents[0].provider_session_id = Some(ID.into());
+    let open = response(&open_chat(&mut r)).opened.clone().unwrap();
+    r.terminal = false;
+    let reply = r.ask(PhoneOp::ChatSend {
+        chat: open.stream,
+        text: "hello".into(),
+        submit: false,
+        state: "waiting_input".into(),
+    });
+    assert_eq!(
+        response(&reply).error.as_deref(),
+        Some(term_code::FORBIDDEN)
+    );
+    assert!(r.f.typed().is_empty());
+}
+
+#[test]
 fn chat_tail_stops_when_closed() {
     let mut r = rig(Scope::View, true);
     let _dir = codex_fixture(&r);

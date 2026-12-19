@@ -23,7 +23,7 @@ final class SessionLoader: ObservableObject {
     }
 
     var canControl: Bool {
-        control && host.hostsInfo?.canControl == true
+        control && host.canControl
     }
 
     var fullControl: Bool {

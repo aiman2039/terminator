@@ -2,14 +2,21 @@ import Foundation
 
 /// Read-only project review of one computer (`remote-review-v1`).
 extension HostClient {
-    /// The computer serves read-only review (terminal switch on).
+    /// The computer serves read-only review (terminal switch on) and managed
+    /// policy allows terminal access.
     var reviewCapability: Bool {
-        capabilities.contains(ReviewCapability.review)
+        capabilities.contains(ReviewCapability.review) && ManagedPolicy.load().allowsTerminal
     }
 
     /// Review needs View or Full control for this iPhone.
     var canReview: Bool {
         reviewCapability && hostsInfo?.canView == true
+    }
+
+    private func ensureReviewAllowed() throws {
+        guard ManagedPolicy.load().allowsTerminal else {
+            throw PolicyError.refused("Terminal access is disabled by your organization.")
+        }
     }
 
     func reviewSummary(project: String) async throws -> ReviewSummary {
@@ -101,7 +108,8 @@ extension HostClient {
 
     /// A fresh Face ID signature bound to this Noise session and a project.
     private func reviewAuth(project: String) async throws -> (String, UInt64) {
-        try await signOpen(
+        try ensureReviewAllowed()
+        return try await signOpen(
             kind: "review",
             session: project,
             mode: "view",
@@ -110,6 +118,7 @@ extension HostClient {
     }
 
     private func reviewCall(_ request: AppRequest) async throws -> ReviewPayload {
+        try ensureReviewAllowed()
         let reply = try await call(request)
         guard let review = reply.review else { throw RPCError.refused("invalid") }
         return review

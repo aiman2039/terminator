@@ -27,6 +27,14 @@ impl Shared {
 
     pub(super) fn on_settings(&self, settings: Settings) -> Result<Outcome> {
         settings.validate()?;
+        let effective = terminator_core::policy::EffectivePolicy::refresh();
+        let current = relock(&self.state).settings.clone();
+        if let Some(reason) = effective.policy.forbidden_change(&current, &settings) {
+            anyhow::bail!(reason);
+        }
+        let mut settings = settings;
+        effective.policy.apply_to_settings(&mut settings);
+        settings.validate()?;
         terminator_core::ssh::set_tuning(settings.ssh_tuning());
         let mut s = relock(&self.state);
         s.settings = settings;

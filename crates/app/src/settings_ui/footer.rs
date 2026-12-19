@@ -77,6 +77,7 @@ impl App {
             });
         });
         ui.add_space(6.0);
+        self.managed_policy_banner(ui);
         let search_width = (ui.available_width() - 32.0).clamp(40.0, 280.0);
         ui.horizontal(|ui| {
             let _search = ui.add(
