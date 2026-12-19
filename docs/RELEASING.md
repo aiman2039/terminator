@@ -103,6 +103,9 @@ A RelayCore cache key covers Xcode/SDK version plus Cargo.lock, Cargo.toml, the
 Cargo config, toolchain file, relay-proto sources, the xtask
 manifest/main/harness files, `ios_core.rs`, the vendored Askama derive macro and
 the workflow itself; a hit skips the Rust toolchain and Cargo work, and only
+`master` saves it. On a RelayCore cache miss, the fixed Rust toolchain (`~/.rustup/toolchains`)
+is restored from a cache keyed by `rust-toolchain.toml` and the workflow file, so
+rustup does not download Rust 1.97.1 and the iOS targets on every run; only
 `master` saves it. The iOS workflow `push` trigger runs only on `master`; pull
 requests use `pull_request` to avoid duplicate branch runs. It does not cache
 Xcode DerivedData across runs.
