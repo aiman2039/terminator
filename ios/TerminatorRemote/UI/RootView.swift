@@ -34,6 +34,7 @@ struct RootView: View {
         }
         .onChange(of: client.pendingRoute) { _, _ in routeToInboxIfNeeded() }
         .onChange(of: client.inboxNotice) { _, _ in routeToInboxIfNeeded() }
+        .onChange(of: client.resolvingNotificationTap) { _, _ in routeToInboxIfNeeded() }
         .onChange(of: client.selectedTab) { _, selected in
             let wanted: Tab = selected == .projects ? .projects : .inbox
             if tab != wanted { tab = wanted }
@@ -95,7 +96,7 @@ struct RootView: View {
     }
 
     private func routeToInboxIfNeeded() {
-        if client.pendingRoute != nil || client.inboxNotice != nil {
+        if client.pendingRoute != nil || client.inboxNotice != nil || client.resolvingNotificationTap {
             tab = .inbox
             client.selectedTab = .inbox
         }

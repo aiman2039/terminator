@@ -101,12 +101,40 @@ extension HostClient {
         Task { [weak self] in await self?.flushPendingCloses() }
     }
 
+    /// Refreshes `hosts_info`. The old data stays visible while this runs and
+    /// when it fails; a failure is thrown so the view can show a retry banner.
+    /// Concurrent callers share the one in-flight result instead of returning
+    /// early while it is still loading.
     func loadHosts() async throws {
-        if isLoadingHosts { return }
+        try await loadHosts { [self] in
+            guard let info = try await termCall(.hostsInfo).hosts else {
+                throw RPCError.refused("invalid")
+            }
+            return info
+        }
+    }
+
+    /// Shared in-flight load, with an injectable fetch for tests.
+    func loadHosts(_ fetch: @escaping @MainActor () async throws -> HostsInfo) async throws {
+        if let task = hostsLoadTask {
+            _ = try await task.value
+            return
+        }
         isLoadingHosts = true
-        defer { isLoadingHosts = false }
-        hostsInfo = try await termCall(.hostsInfo).hosts
-        policyDidChange()
+        let task = Task { @MainActor [weak self] in
+            let info = try await fetch()
+            if let self {
+                self.hostsInfo = info
+                self.policyDidChange()
+            }
+            return info
+        }
+        hostsLoadTask = task
+        defer {
+            hostsLoadTask = nil
+            isLoadingHosts = false
+        }
+        _ = try await task.value
     }
 
     /// Face ID, then `term_open`. `take` takes control from another iPhone.

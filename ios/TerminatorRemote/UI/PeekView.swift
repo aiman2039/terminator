@@ -43,26 +43,26 @@ struct PeekView: View {
 
     private var summary: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text(AgentName.display(notice.agent))
-                    .font(.headline)
-                    .foregroundStyle(Theme.textPrimary)
-                StatusBadge(
-                    text: NoticeStateText.text(notice.state),
-                    icon: NoticeStateText.icon(notice.state),
-                    tone: notice.state.contains("waiting") ? .warning : .neutral
-                )
-                Spacer()
-                if let created = notice.created {
-                    Text(created, style: .relative)
-                        .font(.caption)
-                        .foregroundStyle(Theme.textSecondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    agentName
+                    stateBadge
+                    Spacer(minLength: 4)
+                    createdText
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        agentName
+                        Spacer(minLength: 4)
+                        createdText
+                    }
+                    stateBadge
                 }
             }
             Text(notice.project.isEmpty ? "No project" : notice.project)
                 .font(.subheadline)
                 .foregroundStyle(Theme.textSecondary)
-                .lineLimit(1)
+                .lineLimit(2)
         }
         .padding(.horizontal, Theme.Spacing.large)
         .padding(.vertical, Theme.Spacing.small)
@@ -70,6 +70,29 @@ struct PeekView: View {
         .background(Theme.surface)
         .overlay(alignment: .bottom) { Divider().overlay(Theme.separator) }
         .accessibilityElement(children: .combine)
+    }
+
+    private var agentName: some View {
+        Text(AgentName.display(notice.agent))
+            .font(.headline)
+            .foregroundStyle(Theme.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var stateBadge: some View {
+        StatusBadge(
+            text: NoticeStateText.text(notice.state),
+            icon: NoticeStateText.icon(notice.state),
+            tone: notice.state.contains("waiting") ? .warning : .neutral
+        )
+    }
+
+    @ViewBuilder private var createdText: some View {
+        if let created = notice.created {
+            Text(created, style: .relative)
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -116,55 +139,70 @@ struct PeekView: View {
     }
 
     private var bottomBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                replying = true
-            } label: {
-                Label("Reply", systemImage: "arrowshape.turn.up.left.fill")
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                replyButton(fullWidth: true)
+                moreMenu
             }
-            .buttonStyle(PrimaryButtonStyle(fullWidth: true))
-            .disabled(acting)
-            .accessibilityHint("Opens the one-line reply sheet. Text is typed without Enter.")
-
-            Menu {
-                Button {
-                    act { try await client.snooze(notice, minutes: 15) }
-                } label: {
-                    Label("Snooze 15 min", systemImage: "clock")
-                }
-                Button {
-                    act { try await client.snooze(notice, minutes: 60) }
-                } label: {
-                    Label("Snooze 1 hour", systemImage: "clock.badge")
-                }
-                Divider()
-                Button(role: .destructive) {
-                    act { try await client.dismiss(notice) }
-                } label: {
-                    Label("Dismiss", systemImage: "trash")
-                }
-            } label: {
-                Label("More", systemImage: "ellipsis.circle")
-                    .font(.headline)
-                    .foregroundStyle(Theme.accent)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: Theme.tapTarget)
-                    .background(
-                        Theme.surface,
-                        in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
-                            .strokeBorder(Theme.separator, lineWidth: 1)
-                    )
+            VStack(spacing: 8) {
+                replyButton(fullWidth: true)
+                moreMenu.frame(maxWidth: .infinity)
             }
-            .disabled(acting)
-            .accessibilityLabel("More actions")
-            .accessibilityHint("Snooze or dismiss this notice.")
         }
         .padding(.horizontal, Theme.Spacing.medium)
         .padding(.vertical, Theme.Spacing.small)
         .background(.bar)
+    }
+
+    private func replyButton(fullWidth: Bool) -> some View {
+        Button {
+            replying = true
+        } label: {
+            Label("Reply", systemImage: "arrowshape.turn.up.left.fill")
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .buttonStyle(PrimaryButtonStyle(fullWidth: fullWidth))
+        .disabled(acting)
+        .accessibilityHint("Opens the one-line reply sheet. Text is typed without Enter.")
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            Button {
+                act { try await client.snooze(notice, minutes: 15) }
+            } label: {
+                Label("Snooze 15 min", systemImage: "clock")
+            }
+            Button {
+                act { try await client.snooze(notice, minutes: 60) }
+            } label: {
+                Label("Snooze 1 hour", systemImage: "clock.badge")
+            }
+            Divider()
+            Button(role: .destructive) {
+                act { try await client.dismiss(notice) }
+            } label: {
+                Label("Dismiss", systemImage: "trash")
+            }
+        } label: {
+            Label("More", systemImage: "ellipsis.circle")
+                .font(.headline)
+                .foregroundStyle(Theme.accent)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 14)
+                .frame(minHeight: Theme.tapTarget)
+                .background(
+                    Theme.surface,
+                    in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                        .strokeBorder(Theme.separator, lineWidth: 1)
+                )
+        }
+        .disabled(acting)
+        .accessibilityLabel("More actions")
+        .accessibilityHint("Snooze or dismiss this notice.")
     }
 
     private func load() async {
