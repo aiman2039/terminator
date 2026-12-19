@@ -461,6 +461,9 @@ struct NoticeRow: View {
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: Theme.Radius.small))
+                Text("Tap to review and answer")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
             } else if let text = notice.text {
                 Text(text)
                     .font(.subheadline)
