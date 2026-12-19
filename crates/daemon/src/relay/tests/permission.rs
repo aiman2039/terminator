@@ -1,7 +1,8 @@
 //! Allow and deny from the iPhone (`permission-reply-v1`): one fixed key,
 //! only while the hook-reported prompt is provably the one the phone shows.
-use super::{Fixture, blocking_writer, fixture};
-use crate::relay::gate::{Gate, HookMark, key_for};
+use super::fake::FakeRelay;
+use super::{Fixture, blocking_writer, ctx, fixture, paired_phone, wait_response};
+use crate::relay::gate::{Closed, Gate, HookMark, key_for};
 
 struct FailWriter;
 
@@ -14,13 +15,15 @@ impl std::io::Write for FailWriter {
         Ok(())
     }
 }
+use crate::relay::engine::Engine;
 use crate::relay::ops::{self, Host, SharedHost};
 use crate::server::relock;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use terminator_core::remote_relay::{Control, PromptSignal};
 use terminator_core::*;
 use terminator_relay_proto::LocalSigner;
-use terminator_relay_proto::app::{PermissionAuth, PhoneOp, Response, error_code};
+use terminator_relay_proto::app::{DaemonMessage, PermissionAuth, PhoneOp, Response, error_code};
 use terminator_relay_proto::control::DeviceEntry;
 use terminator_relay_proto::keys;
 
@@ -77,7 +80,7 @@ fn open(key: &str) -> PromptSignal {
         key: key.into(),
         tool: "Bash".into(),
         summary: "cargo test".into(),
-        truncated: false,
+        truncated: Some(false),
     }
 }
 
@@ -471,6 +474,8 @@ fn a_full_writer_queue_rolls_back_a_permission_reservation() {
             expect: None,
             origin: crate::relay::terminal::Origin::Reply {
                 notice: "stale".into(),
+                peer: [0; 16],
+                request: 0,
             },
             reserved: false,
             permission: None,
@@ -1030,7 +1035,7 @@ fn open_named(key: &str, summary: &str) -> PromptSignal {
         key: key.into(),
         tool: "Bash".into(),
         summary: summary.into(),
-        truncated: false,
+        truncated: Some(false),
     }
 }
 
@@ -1345,7 +1350,7 @@ fn a_truncated_summary_refuses_allow_but_still_allows_deny() {
             key: "k1".into(),
             tool: "Bash".into(),
             summary: "rm -rf …".into(),
-            truncated: true,
+            truncated: Some(true),
         }),
     );
     let prompt = shown(&host).expect("Deny is offered");
@@ -1381,4 +1386,231 @@ fn allow_needs_a_valid_device_signature_against_the_current_store() {
     // The old unsigned operation does not decode.
     let old = br#"{"id":1,"op":"allow","notice":"n1","event_seq":7}"#;
     assert!(terminator_relay_proto::app::PhoneRequest::decode(old).is_err());
+}
+
+#[test]
+fn a_legacy_prompt_signal_without_truncation_proof_refuses_allow() {
+    let legacy: PromptSignal = serde_json::from_value(serde_json::json!({
+        "kind": "open",
+        "key": "k1",
+        "tool": "Bash",
+        "summary": "cargo test"
+    }))
+    .unwrap();
+    let mut gate = Gate::default();
+    let mark = HookMark {
+        session: "s",
+        invocation: "i",
+        state: AgentState::WaitingPermission,
+        request_id: None,
+        root: true,
+        signal: Some(&legacy),
+        fresh: true,
+    };
+    gate.on_hook(&mark);
+    let shown = gate.permission("n", ("s", "i"), 0).unwrap();
+    assert!(shown.truncated);
+    assert!(!shown.summary.contains('\u{202e}'));
+    assert!(matches!(
+        gate.take("n", ("s", "i"), (shown.event_seq, 0, true)),
+        Err(Closed::Truncated)
+    ));
+    assert!(
+        gate.take("n", ("s", "i"), (shown.event_seq, 0, false))
+            .is_ok()
+    );
+}
+
+#[test]
+fn the_daemon_gate_sanitizes_and_bounds_prompt_fields() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let mut claude = Agent::new(&f, "claude");
+    claude.hook(AgentState::Running, None);
+    claude.hook(
+        AgentState::WaitingPermission,
+        Some(PromptSignal::Open {
+            key: "k1".into(),
+            tool: "Ba\u{202e}sh".into(),
+            summary: format!("rm -rf {}", "x".repeat(400)),
+            truncated: Some(false),
+        }),
+    );
+    let prompt = shown(&host).expect("Deny remains available");
+    let items = host.notices(false, false, None);
+    let permission = items[0].permission.as_ref().unwrap();
+    assert_eq!(permission.tool, "Bash");
+    assert!(!permission.summary.contains('\u{202e}'));
+    assert!(
+        permission.summary.chars().count() <= terminator_core::remote_relay::prompt::MAX_SUMMARY
+    );
+    assert!(permission.truncated);
+    let allow = answer(&f, &host, true, prompt.clone());
+    assert_eq!(allow.error.as_deref(), Some(error_code::TRUNCATED));
+    assert!(f.typed().is_empty());
+    let deny = answer(&f, &host, false, prompt);
+    assert!(deny.ok);
+    assert_eq!(f.typed(), ESC);
+}
+
+#[test]
+fn a_deferred_permission_answer_finishes_budget_and_audit_from_the_writer() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let identity = f.shared.remote_relay.identity().unwrap();
+    let mut engine = Engine::new(Arc::clone(&identity));
+    let mut relay = FakeRelay::new(&identity.public_key);
+    let key = LocalSigner::generate();
+    let mut phone = paired_phone(&f, &host, (&mut engine, &mut relay), &key);
+    phone.messages(&mut relay);
+    let room = relay.room().to_owned();
+    let h = phone.transport.handshake_hash().to_vec();
+    let mut claude = Agent::new(&f, "claude");
+    claude.hook(AgentState::Running, None);
+    claude.hook(AgentState::WaitingPermission, Some(open("k1")));
+    let prompt = shown(&host).expect("prompt");
+    let (unblock, started) = blocking_writer(&f.shared, "s1", f.typed.clone());
+    let auth = PermissionAuth {
+        notice: &prompt.0,
+        event_seq: prompt.1,
+        allow: true,
+    }
+    .sign(&key, &room, &h)
+    .unwrap();
+    let op = PhoneOp::Allow {
+        notice: prompt.0.clone(),
+        event_seq: prompt.1,
+        auth,
+    };
+    let c = ctx(&f, &host, 0);
+    let reply = phone.ask(&mut relay, (&mut engine, &c), op);
+    assert!(reply.is_empty(), "deferred, not answered yet: {reply:?}");
+    started
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the permission write started");
+    let log = std::fs::read_to_string(f.shared.paths.data.join("relay-audit.log")).unwrap();
+    assert!(log.contains("\"detail\":\"queued\""), "{log}");
+    assert!(f.typed().is_empty());
+    unblock.open();
+    assert_eq!(f.wait_typed(1), b"1");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut responses = Vec::new();
+    while responses.is_empty() && Instant::now() < deadline {
+        engine.tick(&c);
+        relay.pump(&mut engine, &c);
+        responses = phone.messages(&mut relay);
+        if responses.is_empty() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    assert!(
+        responses
+            .iter()
+            .any(|message| matches!(message, DaemonMessage::Response(Response { ok: true, .. }))),
+        "{responses:?}"
+    );
+    let log = std::fs::read_to_string(f.shared.paths.data.join("relay-audit.log")).unwrap();
+    let allow_lines: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("\"event\":\"allow\""))
+        .collect();
+    assert!(allow_lines.len() >= 2, "{log}");
+    let last: serde_json::Value = serde_json::from_str(allow_lines.last().unwrap()).unwrap();
+    let detail = last["detail"].as_str().unwrap();
+    assert!(detail.contains("bytes"), "{last}");
+    assert!(!detail.contains("queued"), "{last}");
+}
+
+#[test]
+fn a_deferred_reply_writer_failure_sends_stale_and_audits_final_result() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let identity = f.shared.remote_relay.identity().unwrap();
+    let mut engine = Engine::new(Arc::clone(&identity));
+    let mut relay = FakeRelay::new(&identity.public_key);
+    let key = LocalSigner::generate();
+    let mut phone = paired_phone(&f, &host, (&mut engine, &mut relay), &key);
+    phone.messages(&mut relay);
+    let c = ctx(&f, &host, 0);
+    let runtime = f.shared.runtime("s1").unwrap();
+    relock(&runtime).writer = Arc::new(std::sync::Mutex::new(Box::new(FailWriter)));
+    let reply = PhoneOp::Reply {
+        notice: "n1".into(),
+        state: "waiting_input".into(),
+        text: "not typed".into(),
+    };
+    let immediate = phone.ask(&mut relay, (&mut engine, &c), reply);
+    assert!(immediate.is_empty(), "reply is deferred: {immediate:?}");
+    let response = wait_response(&mut phone, &mut relay, &mut engine, &c);
+    assert!(!response.ok, "{response:?}");
+    assert_eq!(response.error.as_deref(), Some(error_code::STALE));
+    assert!(f.typed().is_empty());
+    let log = std::fs::read_to_string(f.shared.paths.data.join("relay-audit.log")).unwrap();
+    assert!(log.contains("\"detail\":\"queued\""), "{log}");
+    let lines: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("\"event\":\"reply\""))
+        .collect();
+    assert!(lines.len() >= 2, "{log}");
+    let last: serde_json::Value = serde_json::from_str(lines.last().unwrap()).unwrap();
+    let detail = last["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("bytes") && detail.contains("stale"),
+        "{last}"
+    );
+}
+
+#[test]
+fn a_deferred_permission_write_failure_audits_final_stale_result() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let identity = f.shared.remote_relay.identity().unwrap();
+    let mut engine = Engine::new(Arc::clone(&identity));
+    let mut relay = FakeRelay::new(&identity.public_key);
+    let key = LocalSigner::generate();
+    let mut phone = paired_phone(&f, &host, (&mut engine, &mut relay), &key);
+    phone.messages(&mut relay);
+    let room = relay.room().to_owned();
+    let h = phone.transport.handshake_hash().to_vec();
+    let mut claude = Agent::new(&f, "claude");
+    claude.hook(AgentState::Running, None);
+    claude.hook(AgentState::WaitingPermission, Some(open("k1")));
+    let prompt = shown(&host).expect("prompt");
+    let runtime = f.shared.runtime("s1").unwrap();
+    relock(&runtime).writer = Arc::new(std::sync::Mutex::new(Box::new(FailWriter)));
+    let auth = PermissionAuth {
+        notice: &prompt.0,
+        event_seq: prompt.1,
+        allow: true,
+    }
+    .sign(&key, &room, &h)
+    .unwrap();
+    let op = PhoneOp::Allow {
+        notice: prompt.0.clone(),
+        event_seq: prompt.1,
+        auth,
+    };
+    let c = ctx(&f, &host, 0);
+    let immediate = phone.ask(&mut relay, (&mut engine, &c), op);
+    assert!(
+        immediate.is_empty(),
+        "permission is deferred: {immediate:?}"
+    );
+    let response = wait_response(&mut phone, &mut relay, &mut engine, &c);
+    assert!(!response.ok, "{response:?}");
+    assert_eq!(response.error.as_deref(), Some(error_code::STALE));
+    assert!(f.typed().is_empty());
+    let log = std::fs::read_to_string(f.shared.paths.data.join("relay-audit.log")).unwrap();
+    assert!(log.contains("\"detail\":\"queued\""), "{log}");
+    let lines: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("\"event\":\"allow\""))
+        .collect();
+    assert!(lines.len() >= 2, "{log}");
+    let last: serde_json::Value = serde_json::from_str(lines.last().unwrap()).unwrap();
+    let detail = last["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("bytes") && detail.contains("stale"),
+        "{last}"
+    );
 }

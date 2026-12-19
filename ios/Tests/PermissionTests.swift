@@ -83,6 +83,17 @@ struct PermissionMessageTests {
         #expect(PermissionChoice.allowOnce.doneText == "Allowed once.")
     }
 
+    @Test func aTruncatedPromptStillOffersDenyOnly() throws {
+        let json = """
+        {"id":"n1","agent":"claude","project":"web","state":"waiting_permission",
+         "permission":{"tool":"Bash","summary":"rm -rf …","event_seq":42,"truncated":true}}
+        """
+        let notice = try JSONDecoder().decode(Notice.self, from: Data(json.utf8))
+        #expect(PermissionGate.offers(notice, capabilities: [Capability.permissionReply]))
+        #expect(PermissionChoice.allowOnce.request(for: notice, auth: "sig") == nil)
+        #expect(PermissionChoice.deny.request(for: notice, auth: "sig") == .deny(notice: "n1", eventSeq: 42, auth: "sig"))
+    }
+
     @Test func anOlderDaemonSendsNoCapabilitiesOrPrompt() throws {
         let old = try IncomingMessage.decode(Data("{\"op\":\"notices\",\"items\":[{\"id\":\"n\",\"state\":\"waiting_permission\"}]}".utf8))
         #expect(old.capabilities == nil)

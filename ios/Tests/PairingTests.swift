@@ -92,11 +92,27 @@ struct RelayContextTests {
 
 struct PairingLinkHardeningTests {
     @Test func refusesLocalAndLinkLocalRelayHosts() {
-        for host in ["localhost", "localhost.", "app.localhost", "127.0.0.1", "127.9.9.9", "0.0.0.0", "169.254.1.1", "::1", "::", "fe80::1", "::ffff:127.0.0.1", "::ffff:7f00:1"] {
+        for host in [
+            "localhost", "localhost.", "app.localhost",
+            "127.0.0.1", "127.9.9.9", "127.1", "127.0.1", "2130706433",
+            "0x7f000001", "0177.0.0.1", "0.0.0.0",
+            "10.0.0.1", "172.16.1.1", "192.168.1.1", "100.64.0.1",
+            "169.254.1.1", "224.0.0.1",
+            "::1", "::", "fe80::1", "fc00::1", "fd12::1", "ff02::1",
+            "2001:db8::1", "::ffff:127.0.0.1", "::ffff:7f00:1",
+        ] {
             #expect(PairingLink.blockedHost(host), "\(host)")
         }
-        for host in ["relay.example.com", "notlocalhost.example", "8.8.8.8", "2001:4860:4860::8888"] {
+        for host in ["relay.example.com", "notlocalhost.example", "1.1.1.1", "8.8.8.8", "2001:4860:4860::8888", "2606:4700:4700::1111"] {
             #expect(!PairingLink.blockedHost(host), "\(host)")
+        }
+    }
+
+    @Test func pairingLinksRefuseLoopbackShorthandsAndPrivateHosts() {
+        for host in ["127.1", "127.0.1", "2130706433", "0x7f000001", "0177.0.0.1", "10.0.0.1", "100.64.0.1", "192.168.0.1", "224.0.0.1", "fc00::1"] {
+            #expect(throws: PairingLink.Failure.invalid("r")) {
+                try PairingLink(parsing: link(relay: "wss://\(host)"))
+            }
         }
     }
 

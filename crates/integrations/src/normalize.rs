@@ -74,7 +74,7 @@ fn prompt_signal(name: &str, payload: &Value) -> Option<PromptSignal> {
                 key: key(),
                 tool,
                 summary,
-                truncated: tool_cut || summary_cut,
+                truncated: Some(tool_cut || summary_cut),
             })
         }
         "PostToolUse" | "PostToolUseFailure" | "postToolUse" | "postToolUseFailure" => {

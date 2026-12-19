@@ -1,5 +1,5 @@
 //! Pairing on the engine: the slot, the QR proof, Approve and Cancel.
-use terminator_core::remote_relay::Pairing;
+use terminator_core::remote_relay::{Connection, Pairing};
 use terminator_relay_proto::app::{DaemonEvent, DaemonMessage};
 use terminator_relay_proto::control::{DeviceEntry, PairingSlot, pairing_frame};
 use terminator_relay_proto::keys::{self, b64};
@@ -34,7 +34,7 @@ impl Engine {
             self.peers.insert(msg.peer, Peer::Pending(transport));
         } else {
             self.fail_pairing(ctx.service, "The iPhone did not prove the QR code");
-            self.close_slot(ctx.service);
+            self.close_slot(ctx);
         }
     }
 
@@ -57,7 +57,7 @@ impl Engine {
                 self.reject_pending();
                 self.pairing = None;
                 relock(&ctx.service.view).approve_sas = None;
-                self.close_slot(ctx.service);
+                self.close_slot(ctx);
             }
             Command::Stop { device } => self.stop_streams(device.as_deref(), ctx),
             Command::CancelReviewDevice { device } => {
@@ -81,7 +81,7 @@ impl Engine {
             run.tries = run.tries.saturating_add(1);
             if run.tries >= 3 {
                 self.fail_pairing(ctx.service, "Too many wrong approval codes");
-                self.close_slot(ctx.service);
+                self.close_slot(ctx);
             } else {
                 self.pairing = Some(run);
             }
@@ -104,11 +104,11 @@ impl Engine {
             return;
         };
         self.sync_devices(ctx);
-        self.close_slot(ctx.service);
         let event = DaemonMessage::Event(DaemonEvent::Paired {
             push_key: b64(&push_key[..]),
         });
         let _ = self.send_message(peer, &mut transport, &event);
+        self.close_slot(ctx);
         self.peers.insert(peer, Peer::Session(transport, device));
         let mut view = relock(&ctx.service.view);
         view.pairing = Pairing::Done { name };
@@ -151,32 +151,67 @@ impl Engine {
             Some(run) if run.peer.is_none() => run.secret.token().ok(),
             _ => None,
         };
-        let Ok(version) = relock(&ctx.service.store).next_pairing_version() else {
-            return;
-        };
         let slot = match open {
             Some(token) if self.pairing.is_some() => {
                 let token = Zeroizing::new(token);
                 PairingSlot::open(&token, self.pairing.as_ref().map_or(0, |r| r.expires_ms))
-                    .with_version(version)
             }
-            _ => PairingSlot::closed().with_version(version),
+            _ => PairingSlot::closed(),
         };
-        let frame = pairing_frame(&self.identity.signer, self.room(), &slot, ctx.now_ms);
-        self.send_control(frame, true);
+        self.pending_pairing = Some(slot);
+        self.flush_pairing(ctx);
     }
 
-    pub(super) fn close_slot(&mut self, service: &Service) {
-        if self.ready
-            && let Ok(version) = relock(&service.store).next_pairing_version()
-        {
+    pub(super) fn close_slot(&mut self, ctx: &Ctx<'_>) {
+        if !self.ready {
+            return;
+        }
+        self.pending_pairing = Some(PairingSlot::closed());
+        self.flush_pairing(ctx);
+    }
+
+    /// Sends the pending pairing frame when the control budget allows it.
+    /// The version advances only after the frame is accepted for sending.
+    pub(super) fn flush_pairing(&mut self, ctx: &Ctx<'_>) {
+        if !self.ready {
+            return;
+        }
+        let Some(slot) = self.pending_pairing.clone() else {
+            return;
+        };
+        if !self.relay_pairing_versioned && !slot.is_open() {
+            // Older relays accept only `{}` or token_hash/expires_ms.
             let frame = pairing_frame(
                 &self.identity.signer,
                 self.room(),
-                &PairingSlot::closed().with_version(version),
-                crate::relay::now_ms(),
+                &PairingSlot::closed(),
+                ctx.now_ms,
             );
-            self.send_control(frame, true);
+            if self.send_control(frame, true) {
+                self.pending_pairing = None;
+            }
+            return;
+        }
+        if !self.can_send_control(true) {
+            return;
+        }
+        let store = &ctx.service.store;
+        let version = relock(store).pairing_version().saturating_add(1);
+        if let Err(error) = relock(store).set_pairing_version(version) {
+            ctx.service.set_connection(
+                Connection::Connected,
+                Some(format!("Cannot save pairing version: {error:#}")),
+            );
+            return;
+        }
+        let frame = pairing_frame(
+            &self.identity.signer,
+            self.room(),
+            &slot.clone().with_version(version),
+            ctx.now_ms,
+        );
+        if self.send_control(frame, true) {
+            self.pending_pairing = None;
         }
     }
 }

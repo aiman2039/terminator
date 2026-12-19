@@ -102,17 +102,20 @@ fn run(worker: Worker, rx: mpsc::Receiver<Job>) {
     drain_queued(&shared, &runtime, &rx);
 }
 
-/// Finishes queued permission jobs when the writer stops before them.
+/// Finishes queued permission and reply jobs when the writer stops before them.
 fn drain_queued(shared: &Weak<Shared>, runtime: &Weak<Mutex<Runtime>>, rx: &mpsc::Receiver<Job>) {
     while let Ok(job) = rx.try_recv() {
-        if job.permission.is_none() {
-            continue;
-        }
-        if let Some(shared) = shared.upgrade() {
-            if let Some(runtime) = runtime.upgrade() {
-                rollback_permission(&shared, &runtime, &job);
+        if job.permission.is_some() {
+            if let Some(shared) = shared.upgrade() {
+                if let Some(runtime) = runtime.upgrade() {
+                    rollback_permission(&shared, &runtime, &job);
+                }
+                finish_permission(&shared, &job, false);
             }
-            finish_permission(&shared, &job, false);
+        } else if matches!(&job.origin, Origin::Reply { .. })
+            && let Some(shared) = shared.upgrade()
+        {
+            finish_reply(&shared, &job, false);
         }
     }
 }
@@ -173,14 +176,17 @@ fn write(shared: &Weak<Shared>, runtime: &Weak<Mutex<Runtime>>, job: Job) -> boo
         return write_permission(&shared, &runtime, job);
     }
     let Some(runtime) = runtime.upgrade() else {
+        finish_reply(&shared, &job, false);
         return false;
     };
     let mut keep = true;
+    let mut ok = true;
     for part in &job.parts {
         if !may_write(&shared, &runtime, &job, None) {
+            ok = false;
             break;
         }
-        if let Origin::Reply { notice } = &job.origin {
+        if let Origin::Reply { notice, .. } = &job.origin {
             match shared.forward_remote_reply(
                 &runtime,
                 &job.session,
@@ -189,12 +195,19 @@ fn write(shared: &Weak<Shared>, runtime: &Weak<Mutex<Runtime>>, job: Job) -> boo
                 part,
             ) {
                 Ok(true) => {}
-                Ok(false) => break,
-                Err(crate::server::NoticeReplyError::Input) => {
-                    keep = false;
+                Ok(false) => {
+                    ok = false;
                     break;
                 }
-                Err(_) => break,
+                Err(crate::server::NoticeReplyError::Input) => {
+                    keep = false;
+                    ok = false;
+                    break;
+                }
+                Err(_) => {
+                    ok = false;
+                    break;
+                }
             }
         } else {
             let expect = job
@@ -203,9 +216,13 @@ fn write(shared: &Weak<Shared>, runtime: &Weak<Mutex<Runtime>>, job: Job) -> boo
                 .map(|state| (job.session.as_str(), *state));
             match shared.forward_remote_input(&runtime, part, expect) {
                 Ok(true) => {}
-                Ok(false) => break,
+                Ok(false) => {
+                    ok = false;
+                    break;
+                }
                 Err(_) => {
                     keep = false;
+                    ok = false;
                     break;
                 }
             }
@@ -213,6 +230,9 @@ fn write(shared: &Weak<Shared>, runtime: &Weak<Mutex<Runtime>>, job: Job) -> boo
     }
     if job.reserved {
         release_reservation(&shared, &runtime);
+    }
+    if matches!(&job.origin, Origin::Reply { .. }) {
+        finish_reply(&shared, &job, ok);
     }
     keep
 }
@@ -325,6 +345,25 @@ fn finish_permission(shared: &Shared, job: &Job, ok: bool) {
     }
 }
 
+/// Sends the final reply response to the waiting relay phone.
+fn finish_reply(shared: &Shared, job: &Job, ok: bool) {
+    let Origin::Reply { peer, request, .. } = &job.origin else {
+        return;
+    };
+    if *peer == [0; 16] {
+        return;
+    }
+    let response = if ok {
+        Response::ok(*request)
+    } else {
+        Response::error(*request, error_code::STALE)
+    };
+    if let Ok(bytes) = DaemonMessage::Response(response).encode() {
+        let mut hub = relock(&shared.remote_relay.hub);
+        hub.send(*peer, bytes);
+    }
+}
+
 /// The device, stream, notice, agent state and gate still allow this write.
 fn may_write(
     shared: &Shared,
@@ -398,7 +437,7 @@ fn device_allowed(shared: &Shared, job: &Job) -> bool {
 }
 
 fn notice_allowed(shared: &Shared, job: &Job) -> bool {
-    let Origin::Reply { notice } = &job.origin else {
+    let Origin::Reply { notice, .. } = &job.origin else {
         return true;
     };
     let state = relock(&shared.state);
@@ -431,15 +470,9 @@ fn permission_allowed(
     let state = relock(&shared.state);
     let same_notice = crate::remote_reply::api::permission_session(&state, &permission.notice)
         .is_ok_and(|session| session == job.session);
-    let newest = state
-        .agents
-        .iter()
-        .filter(|agent| agent.session_id == job.session)
-        .max_by_key(|agent| agent.updated)
-        .is_some_and(|agent| {
-            agent.invocation_id == permission.invocation
-                && agent.state == AgentState::WaitingPermission
-        });
+    let newest = host::root_agent(&state, &job.session).is_some_and(|agent| {
+        agent.invocation_id == permission.invocation && agent.state == AgentState::WaitingPermission
+    });
     same_notice && newest
 }
 

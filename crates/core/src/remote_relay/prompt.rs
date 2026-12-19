@@ -27,9 +27,11 @@ pub enum PromptSignal {
         key: String,
         tool: String,
         summary: String,
-        /// The tool name or summary was cut at its display limit.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        truncated: bool,
+        /// The tool name or summary was cut at its display limit. `None`
+        /// comes from an older hook helper that did not prove truncation;
+        /// the daemon treats it as untrusted for Allow.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        truncated: Option<bool>,
     },
     /// `PostToolUse` or `PostToolUseFailure`: this tool call ended.
     Close { key: String },
@@ -157,11 +159,11 @@ mod tests {
             key: "k".into(),
             tool: "Bash".into(),
             summary: "ls".into(),
-            truncated: false,
+            truncated: Some(false),
         };
         assert_eq!(
             serde_json::to_value(&open).unwrap(),
-            json!({"kind": "open", "key": "k", "tool": "Bash", "summary": "ls"})
+            json!({"kind": "open", "key": "k", "tool": "Bash", "summary": "ls", "truncated": false})
         );
         assert_eq!(
             serde_json::to_value(PromptSignal::Reminder).unwrap(),

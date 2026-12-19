@@ -566,3 +566,61 @@ fn loopback_notice_operations_have_budgets_and_audit_only_counts() {
     }
     assert_eq!(f.get("/api/notices", Some(&token)).0, 429);
 }
+
+#[test]
+fn loopback_peek_refuses_an_encoded_response_over_the_cap() {
+    let f = fixture(false);
+    let token = f.paired();
+    let runtime = f.shared.runtime("s1").unwrap();
+    {
+        let mut rt = relock(&runtime);
+        rt.parser.screen_mut().set_size(200, 400);
+        let row = format!("{}\r\n", "\"".repeat(400));
+        for _ in 0..200 {
+            rt.parser.process(row.as_bytes());
+        }
+    }
+    let (status, body) = f.get("/api/notices/n1/screen", Some(&token));
+    assert_eq!(status, 413, "encoded peek over cap is refused");
+    assert!(body.is_empty(), "no over-cap body is sent");
+    let log = std::fs::read_to_string(f.shared.paths.data.join("relay-audit.log")).unwrap();
+    let line = log
+        .lines()
+        .rev()
+        .find(|line| line.contains("\"event\":\"peek\""))
+        .expect("peek audit");
+    let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+    let detail = entry["detail"].as_str().unwrap();
+    assert_eq!(detail, "0 bytes too_large", "{detail}");
+    assert!(!log.contains("\"\"\"\"\"\""), "screen text is not logged");
+}
+
+#[test]
+fn loopback_peek_audits_the_actual_encoded_response_bytes() {
+    let f = fixture(false);
+    let token = f.paired();
+    let runtime = f.shared.runtime("s1").unwrap();
+    {
+        let mut rt = relock(&runtime);
+        let row = format!("{}\r\n", "\"".repeat(80));
+        for _ in 0..24 {
+            rt.parser.process(row.as_bytes());
+        }
+    }
+    let (status, body) = f.get("/api/notices/n1/screen", Some(&token));
+    assert_eq!(status, 200);
+    let max = crate::relay::limits::NoticeOp::Peek.max_response();
+    assert!(body.len() <= max, "encoded body fits the cap");
+    let log = std::fs::read_to_string(f.shared.paths.data.join("relay-audit.log")).unwrap();
+    let line = log
+        .lines()
+        .rev()
+        .find(|line| line.contains("\"event\":\"peek\""))
+        .expect("peek audit");
+    let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+    assert_eq!(
+        entry["detail"].as_str().unwrap(),
+        format!("{} bytes ok", body.len()),
+        "the encoded body size is charged and audited"
+    );
+}

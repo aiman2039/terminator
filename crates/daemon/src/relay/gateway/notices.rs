@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use terminator_core::Request;
 use terminator_core::remote_relay::GatewayCaller;
-use terminator_relay_proto::app::{NoticeItem, PhoneOp, Response as PhoneResponse, error_code};
+use terminator_relay_proto::app::{
+    NoticeItem, PERMISSION_REPLY_V2, PhoneOp, Response as PhoneResponse, error_code,
+};
 
 use super::{Target, base_call, call_target, live_targets, local_target, target_from_paths};
 use crate::relay::ops::Caller as OpsCaller;
@@ -126,8 +128,14 @@ pub(crate) fn notice_op(
         .map(|identity| identity.room_id.clone())
         .unwrap_or_default();
     let now = crate::relay::now_ms();
+    let permission_op = matches!(&op, PhoneOp::Allow { .. } | PhoneOp::Deny { .. });
+    let mut unsupported = false;
     let mut not_found = None;
     for target in targets {
+        if permission_op && !target_proves_permission_v2(shared, &target, &room, now) {
+            unsupported = true;
+            continue;
+        }
         let mut call = base_call(terminator_core::remote_relay::GatewayOp::Phone {
             id: caller.map_or(0, |c| c.request),
             op: op.clone(),
@@ -156,5 +164,37 @@ pub(crate) fn notice_op(
         }
         not_found = Some(response);
     }
+    if unsupported {
+        return Ok(PhoneResponse::error(
+            caller.map_or(0, |c| c.request),
+            error_code::UNSUPPORTED,
+        ));
+    }
     not_found.ok_or(Refusal::NotFound)
+}
+
+/// An owner may receive Allow/Deny only when its advertised capabilities
+/// prove `permission-reply-v2`; an older generation ignores `auth`.
+fn target_proves_permission_v2(
+    shared: &Arc<Shared>,
+    target: &Target,
+    room: &str,
+    now: u64,
+) -> bool {
+    let mut call = base_call(terminator_core::remote_relay::GatewayOp::Phone {
+        id: 0,
+        op: PhoneOp::List,
+    });
+    room.clone_into(&mut call.room);
+    call.now_ms = now;
+    let Ok(reply) = call_target(shared, target, call) else {
+        return false;
+    };
+    reply.response.is_some_and(|response| {
+        response.ok
+            && response
+                .capabilities
+                .as_ref()
+                .is_some_and(|caps| caps.iter().any(|c| c == PERMISSION_REPLY_V2))
+    })
 }

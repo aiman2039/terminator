@@ -25,7 +25,8 @@ pub(super) struct TermOpen<'a> {
     pub open_ctr: u64,
 }
 
-/// Largest snapshot sent to a phone (`ACK_WINDOW` bytes, UTF-8 safe).
+/// Largest snapshot sent to a phone (`ACK_WINDOW` bytes, UTF-8 and ANSI
+/// escape safe).
 fn snapshot_limit(snapshot: Vec<u8>) -> Vec<u8> {
     use terminator_relay_proto::term::ACK_WINDOW;
     let max = usize::try_from(ACK_WINDOW).unwrap_or(usize::MAX);
@@ -38,7 +39,53 @@ fn snapshot_limit(snapshot: Vec<u8>) -> Vec<u8> {
     {
         start = start.saturating_add(1);
     }
+    let start = ansi_safe_start(&snapshot, start);
     snapshot.get(start..).map_or_else(Vec::new, <[u8]>::to_vec)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AnsiState {
+    Ground,
+    Escape,
+    EscapeIntermediate,
+    Csi,
+    String,
+    EscapeInString,
+}
+
+/// Earliest UTF-8 and ANSI ground-state boundary at or after `min_start`.
+/// A cut inside a CSI, OSC or other escape sequence would leave its tail
+/// as visible text, so move past that sequence instead.
+fn ansi_safe_start(bytes: &[u8], min_start: usize) -> usize {
+    let mut state = AnsiState::Ground;
+    for (index, byte) in bytes.iter().enumerate() {
+        let boundary = index == 0 || (byte & 0b1100_0000) != 0b1000_0000;
+        if index >= min_start && state == AnsiState::Ground && boundary {
+            return index;
+        }
+        state = match (state, *byte) {
+            (AnsiState::Ground, 0x1b) => AnsiState::Escape,
+            (AnsiState::Ground, _) => AnsiState::Ground,
+            (AnsiState::Escape, 0x1b) => AnsiState::Escape,
+            (AnsiState::Escape, b'[') => AnsiState::Csi,
+            (AnsiState::Escape, b']' | b'P' | b'X' | b'^' | b'_') => AnsiState::String,
+            (AnsiState::Escape, 0x20..=0x2f) => AnsiState::EscapeIntermediate,
+            (AnsiState::Escape, _) => AnsiState::Ground,
+            (AnsiState::EscapeIntermediate, 0x20..=0x2f) => AnsiState::EscapeIntermediate,
+            (AnsiState::EscapeIntermediate, 0x1b) => AnsiState::Escape,
+            (AnsiState::EscapeIntermediate, _) => AnsiState::Ground,
+            (AnsiState::Csi, 0x1b) => AnsiState::Escape,
+            (AnsiState::Csi, 0x40..=0x7e) => AnsiState::Ground,
+            (AnsiState::Csi, _) => AnsiState::Csi,
+            (AnsiState::String, 0x07) => AnsiState::Ground,
+            (AnsiState::String, 0x1b) => AnsiState::EscapeInString,
+            (AnsiState::String, _) => AnsiState::String,
+            (AnsiState::EscapeInString, b'\\') => AnsiState::Ground,
+            (AnsiState::EscapeInString, 0x1b) => AnsiState::EscapeInString,
+            (AnsiState::EscapeInString, _) => AnsiState::String,
+        };
+    }
+    bytes.len()
 }
 
 impl Hub {
@@ -341,6 +388,7 @@ impl Hub {
         let Some(found) = self.streams.get_mut(&stream) else {
             return Response::error(id, error_code::NOT_FOUND);
         };
+        let previous = (found.peer, found.parked_ms, found.confirmed);
         found.peer = Some(caller.peer);
         found.parked_ms = None;
         found.confirmed = true;
@@ -384,9 +432,19 @@ impl Hub {
                 }
             }
         }
-        if need_resync && self.resync(env, stream).is_err() {
-            self.audit(env, caller.device, ("refused", "", term_code::LIMIT));
-            return Response::error(id, term_code::LIMIT);
+        if need_resync {
+            if let Err(code) = self.resync(env, stream) {
+                if let Some(found) = self.streams.get_mut(&stream) {
+                    (found.peer, found.parked_ms, found.confirmed) = previous;
+                }
+                self.audit(env, caller.device, ("refused", "", code));
+                return Response::error(id, code);
+            }
+            if !self.streams.contains_key(&stream) {
+                // Resync found no live runtime and ended the stream.
+                self.audit(env, caller.device, ("refused", "", error_code::NOT_FOUND));
+                return Response::error(id, error_code::NOT_FOUND);
+            }
         }
         self.audit(env, caller.device, ("resume", &session, ""));
         let mut response = Response::ok(id);
@@ -504,6 +562,36 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshots_cut_only_at_utf8_and_ansi_ground_boundaries() {
+        let max = usize::try_from(terminator_relay_proto::term::ACK_WINDOW).unwrap();
+        // The desired cut lands inside a CSI sequence at index 6.
+        for sequence in [&b"\x1b[38;2;1;2;3m"[..], &b"\x1b]0;title\x07"[..]] {
+            let mut bytes = sequence.to_vec();
+            bytes.resize(max.saturating_add(6), b'x');
+            let bounded = snapshot_limit(bytes.clone());
+            assert!(bounded.len() <= max);
+            assert_eq!(bounded.len(), bytes.len() - sequence.len());
+            assert!(bounded.iter().all(|b| *b == b'x'), "no escape tail");
+            assert_eq!(bounded.as_slice(), &bytes[sequence.len()..]);
+        }
+        // Escape-heavy output still keeps a complete sequence boundary.
+        let unit = b"\x1b[38;2;1;2;3mX";
+        let mut heavy = Vec::new();
+        while heavy.len() < max.saturating_add(7) {
+            heavy.extend_from_slice(unit);
+        }
+        heavy.extend_from_slice(b"\x1b[0m");
+        let bounded = snapshot_limit(heavy.clone());
+        assert!(bounded.len() <= max);
+        assert!(std::str::from_utf8(&bounded).is_ok());
+        let offset = heavy.len() - bounded.len();
+        assert!(offset > 0);
+        let starts_clean = bounded.starts_with(b"\x1b") || bounded.starts_with(b"X");
+        assert!(starts_clean, "{:?}", &bounded[..8.min(bounded.len())]);
+        assert_eq!(bounded.as_slice(), &heavy[offset..]);
+    }
 
     #[test]
     fn snapshots_are_bounded_to_the_ack_window_and_keep_utf8_boundaries() {

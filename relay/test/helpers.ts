@@ -50,11 +50,16 @@ export class Client {
     const m = this.queue.shift();
     if (m !== undefined) return Promise.resolve(m);
     return new Promise((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error("timeout waiting for message")), timeoutMs);
-      this.waiters.push((msg) => {
+      const waiter = (msg: Msg) => {
         clearTimeout(t);
         resolve(msg);
-      });
+      };
+      const t = setTimeout(() => {
+        const index = this.waiters.indexOf(waiter);
+        if (index >= 0) this.waiters.splice(index, 1);
+        reject(new Error("timeout waiting for message"));
+      }, timeoutMs);
+      this.waiters.push(waiter);
     });
   }
 

@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 /// `terminator://pair?r=RELAY_URL&room=ROOM_ID&s=B64(S)&fp=B64(SHA-256(daemon_pub))`.
@@ -91,7 +92,9 @@ struct PairingLink: Equatable, Hashable {
         return url
     }
 
-    /// Hosts the app must not contact outside a pairing on the public relay.
+    /// Hosts the app must not contact outside a pairing on the public
+    /// relay. Canonical WHATWG IPv4 forms (shorthand, hex, octal) and
+    /// canonical IPv6 forms are checked the same way as the Rust core.
     static func blockedHost(_ host: String) -> Bool {
         var lower = host.lowercased()
         if lower.hasPrefix("[") && lower.hasSuffix("]") {
@@ -100,34 +103,111 @@ struct PairingLink: Equatable, Hashable {
         }
         while lower.hasSuffix(".") { lower.removeLast() }
         if lower == "localhost" || lower.hasSuffix(".localhost") { return true }
-        // IPv4 numeric forms.
-        let octets = lower.split(separator: ".", omittingEmptySubsequences: false)
-        if octets.count == 4, octets.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }),
-           let a = Int(octets[0]), let b = Int(octets[1]),
-           (0...255).contains(a), (0...255).contains(b) {
-            if a == 127 || a == 0 { return true }
-            if a == 169 && b == 254 { return true }
-            return false
-        }
         if lower.contains(":") {
-            if lower == "::1" || lower == "::" { return true }
-            if lower == "0:0:0:0:0:0:0:1" || lower == "0:0:0:0:0:0:0:0" { return true }
-            if lower.hasPrefix("fe8") || lower.hasPrefix("fe9")
-                || lower.hasPrefix("fea") || lower.hasPrefix("feb") { return true }
-            if lower.hasPrefix("::ffff:") || lower.hasPrefix("0:0:0:0:0:ffff:") {
-                let tail = lower.split(separator: ":").last.map(String.init) ?? ""
-                if tail.contains(".") { return true }
-                // Mapped hex forms such as ::ffff:7f00:1.
-                if let hex = UInt32(tail, radix: 16) {
-                    let high = (hex >> 16) & 0xff
-                    if high == 127 || high == 0 || (high == 169 && ((hex >> 8) & 0xff) == 254) {
-                        return true
-                    }
-                }
-                return true
-            }
-            return false
+            guard let ipv6 = ipv6Bytes(lower) else { return true }
+            return !publicIPv6(ipv6)
+        }
+        if let ipv4 = ipv4Value(lower) {
+            return !publicIPv4(ipv4)
+        }
+        // A host whose last label looks numeric is parsed as IPv4 by
+        // WHATWG and refused when malformed.
+        let last = lower.split(separator: ".", omittingEmptySubsequences: false).last ?? ""
+        if let first = last.unicodeScalars.first, first.value >= 48 && first.value <= 57 {
+            return true
         }
         return false
+    }
+
+    /// WHATWG IPv4 parser: one to four numeric parts in decimal, octal
+    /// (leading 0) or hex (0x). Returns the canonical 32-bit value.
+    private static func ipv4Value(_ host: String) -> UInt32? {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard !parts.isEmpty, parts.count <= 4 else { return nil }
+        var numbers: [UInt64] = []
+        for part in parts {
+            guard let value = ipv4Number(part) else { return nil }
+            numbers.append(value)
+        }
+        for value in numbers.dropLast() where value > 255 { return nil }
+        let last = numbers[numbers.count - 1]
+        let maxLast: UInt64 = 1 << (8 * (5 - numbers.count))
+        guard last < maxLast else { return nil }
+        var value = last
+        for (index, number) in numbers.dropLast().enumerated() {
+            value += number << (8 * (3 - index))
+        }
+        return UInt32(truncatingIfNeeded: value)
+    }
+
+    private static func ipv4Number(_ part: Substring) -> UInt64? {
+        guard !part.isEmpty else { return nil }
+        var digits = part
+        var radix: UInt64 = 10
+        if digits.count >= 2 && (digits.hasPrefix("0x") || digits.hasPrefix("0X")) {
+            radix = 16
+            digits = digits.dropFirst(2)
+        } else if digits.count >= 2 && digits.hasPrefix("0") {
+            radix = 8
+            digits = digits.dropFirst(1)
+        }
+        if digits.isEmpty { return 0 }
+        var value: UInt64 = 0
+        for scalar in digits.unicodeScalars {
+            let v = scalar.value
+            let digit: UInt64
+            switch v {
+            case 48...57: digit = UInt64(v - 48)
+            case 65...70: digit = UInt64(v - 55)
+            case 97...102: digit = UInt64(v - 87)
+            default: return nil
+            }
+            if digit >= radix { return nil }
+            let (shifted, overflow1) = value.multipliedReportingOverflow(by: radix)
+            let (next, overflow2) = shifted.addingReportingOverflow(digit)
+            if overflow1 || overflow2 || next > 0xffff_ffff { return nil }
+            value = next
+        }
+        return value
+    }
+
+    private static func publicIPv4(_ value: UInt32) -> Bool {
+        let a = (value >> 24) & 0xff
+        let b = (value >> 16) & 0xff
+        let c = (value >> 8) & 0xff
+        if a == 0 || a == 10 || a == 127 || a >= 224 { return false }
+        if a == 100 && (b >= 64 && b <= 127) { return false }
+        if a == 169 && b == 254 { return false }
+        if a == 172 && (b >= 16 && b <= 31) { return false }
+        if a == 192 && b == 168 { return false }
+        if a == 192 && b == 0 && (c == 0 || c == 2) { return false }
+        if a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100)) { return false }
+        if a == 203 && b == 0 && c == 113 { return false }
+        return true
+    }
+
+    private static func ipv6Bytes(_ host: String) -> [UInt8]? {
+        var address = in6_addr()
+        guard host.withCString({ inet_pton(AF_INET6, $0, &address) }) == 1 else { return nil }
+        return withUnsafeBytes(of: &address) { Array($0) }
+    }
+
+    private static func publicIPv6(_ bytes: [UInt8]) -> Bool {
+        guard bytes.count == 16 else { return false }
+        let first = bytes[0]
+        if (first & 0xe0) != 0x20 { return false }
+        if first == 0xfc || first == 0xfd { return false }
+        if first == 0xfe && (bytes[1] & 0xc0) == 0x80 { return false }
+        if first == 0xfe && (bytes[1] & 0xc0) == 0xc0 { return false }
+        if first == 0xff { return false }
+        // IPv4-mapped and IPv4-compatible forms.
+        if bytes[0..<10].allSatisfy({ $0 == 0 }) {
+            if bytes[10] == 0xff && bytes[11] == 0xff { return false }
+            if bytes[10] == 0 && bytes[11] == 0 { return false }
+        }
+        if first == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x0d && bytes[3] == 0xb8 {
+            return false
+        }
+        return true
     }
 }

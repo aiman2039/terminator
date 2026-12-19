@@ -7,13 +7,15 @@ use crate::remote_reply::tests::{Capture, runtime, seed};
 use crate::server::{Shared, relock};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use terminator_core::generations::Catalog;
+use terminator_core::remote_relay::GatewayReply;
 use terminator_core::remote_relay::Scope;
-use terminator_core::{Paths, State};
+use terminator_core::{AgentState, HookEvent, PROTOCOL_VERSION, Paths, State};
+use terminator_core::{Envelope, read_frame, write_frame};
 use terminator_relay_proto::LocalSigner;
-use terminator_relay_proto::app::PhoneOp;
+use terminator_relay_proto::app::{PermissionAuth, PhoneOp, Response as PhoneResponse, error_code};
 use terminator_relay_proto::control::DeviceEntry;
 use terminator_relay_proto::keys;
 use terminator_relay_proto::session::MAX_PLAINTEXT;
@@ -716,4 +718,193 @@ fn relay_gateway_intersects_target_policy_and_rejects_bad_callers() {
         panic!("expected RelayGateway reply");
     };
     assert!(reply.response.unwrap().ok);
+}
+
+#[test]
+fn active_generation_refuses_a_forged_permission_answer_for_an_old_owner() {
+    let f = fixture();
+    let room = f.room.clone();
+    let event = HookEvent {
+        protocol_version: PROTOCOL_VERSION,
+        event_id: "old-permission-1".into(),
+        terminal_session_id: "s1".into(),
+        agent_invocation_id: "old:run".into(),
+        agent_kind: "claude".into(),
+        provider_session_id: Some("old-provider".into()),
+        state: AgentState::WaitingPermission,
+        request_id: None,
+        sequence: None,
+        summary: "Needs permission".into(),
+        details: String::new(),
+        resume: None,
+        process: None,
+        usage: None,
+        prompt: Some(terminator_core::remote_relay::PromptSignal::Open {
+            key: "k1".into(),
+            tool: "Bash".into(),
+            summary: "cargo test".into(),
+            truncated: Some(false),
+        }),
+        idle_reminder: false,
+        parent_invocation_id: None,
+        subagent_name: None,
+        subagent_id: None,
+        turn_id: None,
+        question_resolved: false,
+        notification_only: false,
+    };
+    f.old
+        .shared
+        .handle(terminator_core::Request::Hook(event))
+        .unwrap();
+    let host = SharedHost(Arc::clone(&f.active.shared));
+    let item = host
+        .notices(false, false, None)
+        .into_iter()
+        .find(|item| item.state == "waiting_permission")
+        .expect("old owner permission notice");
+    let prompt = item.permission.clone().unwrap();
+    let entry = DeviceEntry::new(&f.signer.public_key_bytes(), "Test iPhone").unwrap();
+    {
+        let mut store = relock(&f.old.shared.remote_relay.store);
+        if store.find(&f.device).is_none() {
+            store.add(entry, 1, &[7; 32]).unwrap();
+        }
+    }
+    let peer = keys::unb64_array::<16>(&f.device).unwrap();
+    let caller = ops::Caller {
+        peer,
+        device: &f.device,
+        name: "Test iPhone",
+        h: &H,
+        room: &room,
+    };
+    let allow = |auth: String| PhoneOp::Allow {
+        notice: item.id.clone(),
+        event_seq: prompt.event_seq,
+        auth,
+    };
+    let forged = ops::answer_from(
+        &host,
+        (9, allow("bm90LWEtc2ln".into())),
+        (false, false),
+        &caller,
+    );
+    assert_eq!(forged.error.as_deref(), Some(error_code::AUTH));
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(f.old.typed.0.lock().unwrap().is_empty(), "nothing typed");
+
+    let auth = PermissionAuth {
+        notice: &item.id,
+        event_seq: prompt.event_seq,
+        allow: true,
+    }
+    .sign(&f.signer, &room, &H)
+    .unwrap();
+    let valid = ops::answer_from(&host, (10, allow(auth)), (false, false), &caller);
+    assert!(valid.ok, "{valid:?}");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while f.old.typed.0.lock().unwrap().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(f.old.typed.0.lock().unwrap().as_slice(), b"1");
+}
+
+#[test]
+fn an_old_target_that_cannot_prove_v2_never_receives_allow() {
+    let mut f = fixture();
+    f.stop.store(true, Ordering::Release);
+    if let Some(server) = f.server.take() {
+        let _ = server.join();
+    }
+    let old_socket = f.old.shared.paths.socket();
+    let listener = terminator_core::transport::Listener::bind_ipc(&old_socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopping = Arc::clone(&stop);
+    let allows = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&allows);
+    let server = std::thread::spawn(move || {
+        while !stopping.load(Ordering::Acquire) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(1)))
+                        .unwrap();
+                    let Ok(envelope) = read_frame::<Envelope>(&mut stream) else {
+                        continue;
+                    };
+                    let response = match envelope.request {
+                        terminator_core::Request::RelayGateway(call) => {
+                            let response = match call.op {
+                                terminator_core::remote_relay::GatewayOp::Phone { op, .. } => {
+                                    match op {
+                                        PhoneOp::List => {
+                                            let mut response = PhoneResponse::ok(0);
+                                            response.capabilities =
+                                                Some(vec!["permission-reply-v1".into()]);
+                                            response
+                                        }
+                                        PhoneOp::Allow { .. } | PhoneOp::Deny { .. } => {
+                                            count.fetch_add(1, Ordering::SeqCst);
+                                            PhoneResponse::ok(0)
+                                        }
+                                        _ => PhoneResponse::ok(0),
+                                    }
+                                }
+                                _ => PhoneResponse::error(0, "unsupported"),
+                            };
+                            terminator_core::Response::RelayGateway(Box::new(GatewayReply {
+                                response: Some(response),
+                                ..GatewayReply::default()
+                            }))
+                        }
+                        _ => terminator_core::Response::Error("unsupported".into()),
+                    };
+                    let _ = write_frame(&mut stream, &response);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    let room = f.room.clone();
+    let peer = keys::unb64_array::<16>(&f.device).unwrap();
+    let caller = ops::Caller {
+        peer,
+        device: &f.device,
+        name: "Test iPhone",
+        h: &H,
+        room: &room,
+    };
+    let auth = PermissionAuth {
+        notice: "n1",
+        event_seq: 1,
+        allow: true,
+    }
+    .sign(&f.signer, &room, &H)
+    .unwrap();
+    let response = ops::answer_from(
+        &SharedHost(Arc::clone(&f.active.shared)),
+        (
+            9,
+            PhoneOp::Allow {
+                notice: "n1".into(),
+                event_seq: 1,
+                auth,
+            },
+        ),
+        (false, false),
+        &caller,
+    );
+    assert!(!response.ok, "{response:?}");
+    assert_eq!(
+        allows.load(Ordering::SeqCst),
+        0,
+        "an old target that cannot prove v2 never gets Allow"
+    );
+    stop.store(true, Ordering::Release);
+    let _ = server.join();
 }
