@@ -431,6 +431,10 @@ fn retired_with_notice(retired: &Generation, notice_id: &str) -> State {
             dismissed: false,
             resolved: false,
             snoozed_until: 0,
+            prompt_key: None,
+            turn_id: None,
+            passive: false,
+            uncertain: false,
         }],
         ..Default::default()
     }

@@ -88,6 +88,7 @@ impl ArchivedOwner<'_> {
         state.sessions.retain(|s| s.id != session);
         state.agents.retain(|a| a.session_id != session);
         state.notifications.retain(|n| n.session_id != session);
+        state.alert_traces.remove(session);
         state.terminal_notices.retain(|n| n.session_id != session);
         Ok(())
     }

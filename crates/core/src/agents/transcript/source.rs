@@ -12,7 +12,7 @@ pub fn source(state: &crate::State, session: &str) -> Result<Option<(Agent, Stri
     let Some(agent) = state
         .agents
         .iter()
-        .filter(|agent| agent.session_id == session)
+        .filter(|agent| agent.session_id == session && agent.parent_invocation_id.is_none())
         .max_by_key(|agent| agent.updated)
     else {
         return Ok(None);

@@ -25,6 +25,8 @@ fn prompt(
         session: "s1",
         invocation,
         state: AgentState::WaitingPermission,
+        request_id: None,
+        root: true,
         signal: Some(&open),
         fresh: true,
     });

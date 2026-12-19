@@ -113,7 +113,7 @@ impl App {
         self.state
             .agents
             .iter()
-            .filter(|agent| agent.session_id == session)
+            .filter(|agent| agent.session_id == session && agent.parent_invocation_id.is_none())
             .max_by_key(|agent| agent.updated)
             .map(|agent| agent.state)
     }

@@ -1157,6 +1157,8 @@ fn strip_tabs_reserve_leading_icons_for_every_terminal() {
         updated: 1,
         resume: None,
         process: None,
+        parent_invocation_id: None,
+        name: None,
     }];
     let viewer = Viewer {
         app: &mut app,

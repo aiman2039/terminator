@@ -96,6 +96,8 @@ pub(crate) fn seed(state: &mut State, include_text: bool) {
         updated: 1,
         resume: None,
         process: None,
+        parent_invocation_id: None,
+        name: None,
     });
     state.notifications.push(Notification {
         id: "n1".into(),
@@ -110,6 +112,10 @@ pub(crate) fn seed(state: &mut State, include_text: bool) {
         dismissed: false,
         resolved: false,
         snoozed_until: 0,
+        prompt_key: None,
+        turn_id: None,
+        passive: false,
+        uncertain: false,
     });
 }
 
@@ -258,6 +264,24 @@ fn notice_text_is_hidden_unless_the_user_opts_in() {
             .1
             .contains("private question")
     );
+}
+
+#[test]
+fn passive_permission_alerts_are_not_replyable() {
+    let f = fixture(false);
+    let token = f.paired();
+    {
+        let mut state = relock(&f.shared.state);
+        state.agents[0].state = AgentState::WaitingPermission;
+        state.notifications[0].state = AgentState::WaitingPermission;
+        state.notifications[0].passive = true;
+    }
+    let (status, body) = f.get("/api/notices", Some(&token));
+    assert_eq!(status, 200);
+    assert!(body.contains("\"replyable\":false"), "{body}");
+    let permission = r#"{"text":"y","state":"waiting_permission"}"#;
+    assert_eq!(f.post("/api/notices/n1/reply", &token, permission).0, 409);
+    assert!(f.typed().is_empty());
 }
 
 #[test]

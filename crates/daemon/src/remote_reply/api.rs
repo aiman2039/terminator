@@ -96,6 +96,8 @@ pub(crate) fn reply_session(state: &State, id: &str, seen: AgentState) -> Result
         .is_some_and(|a| a.state == notice.state);
     if notice.dismissed
         || notice.resolved
+        || notice.uncertain
+        || notice.snoozed_until > terminator_core::now()
         || notice.state != AgentState::WaitingInput
         || notice.state != seen
         || !agent_waits
@@ -120,7 +122,10 @@ pub(crate) fn permission_session(state: &State, id: &str) -> Result<String, Refu
         .is_some_and(|a| a.state == AgentState::WaitingPermission);
     if notice.dismissed
         || notice.resolved
+        || notice.uncertain
+        || notice.snoozed_until > terminator_core::now()
         || notice.state != AgentState::WaitingPermission
+        || notice.passive
         || !agent_waits
     {
         return Err(Refusal::Stale);

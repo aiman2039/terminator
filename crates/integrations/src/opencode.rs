@@ -7,7 +7,7 @@ pub(crate) fn opencode_plugin(helper: &Path) -> String {
         r"// {MARKER}
 import {{ spawn }} from 'node:child_process';
 import {{ randomUUID }} from 'node:crypto';
-const TYPES = ['session.created','session.status','session.idle','session.error','session.deleted','permission.asked','permission.replied','permission.v2.asked','permission.v2.replied','question.asked','question.replied','question.rejected','question.v2.asked','question.v2.replied','question.v2.rejected'];
+const TYPES = ['session.created','session.status','session.idle','session.error','session.deleted','session.execution.started','session.execution.succeeded','session.execution.failed','session.execution.interrupted','permission.asked','permission.replied','permission.v2.asked','permission.v2.replied','question.asked','question.replied','question.rejected','question.cancelled','question.v2.asked','question.v2.replied','question.v2.rejected','question.v2.cancelled','form.created','form.replied','form.cancelled'];
 let started = false;
 function bind() {{
   if (!process.env.TERMINATOR_SESSION_ID || started) return null;
