@@ -859,3 +859,164 @@ fn notice_items_carry_the_project_id_only_with_terminal_access() {
     let item = &review_response(&list).items.as_ref().unwrap()[0];
     assert!(item.project_id.is_none());
 }
+
+#[test]
+fn review_never_exposes_private_ignored_or_symlink_files() {
+    let dir = repo();
+    let root = dir.path();
+    std::fs::write(root.join(".gitignore"), ".env\nkeys/\n*.key\n").unwrap();
+    std::fs::write(root.join(".env"), "TOKEN=secret\n").unwrap();
+    std::fs::create_dir_all(root.join("keys")).unwrap();
+    std::fs::write(root.join("keys/id_rsa"), "PRIVATE KEY\n").unwrap();
+    std::fs::write(root.join("server.key"), "PRIVATE KEY\n").unwrap();
+    std::fs::write(root.join("credentials.json"), "secret\n").unwrap();
+    std::fs::write(root.join("notes.txt"), "safe\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join("src/lib.rs"), root.join("link.txt")).unwrap();
+    let mut r = rig(Scope::View, true);
+    register(&mut r, root);
+
+    let tree = ask_review(
+        &mut r,
+        PhoneOp::ReviewTree {
+            project: "p1".into(),
+            path: String::new(),
+        },
+    );
+    let Payload::Tree { entries, .. } = payload(&tree) else {
+        panic!("tree");
+    };
+    for hidden in [".env", "keys", "server.key", "credentials.json"] {
+        assert!(
+            !entries.iter().any(|entry| entry.name == hidden),
+            "{hidden} was listed"
+        );
+    }
+    assert!(entries.iter().any(|entry| entry.name == "notes.txt"));
+
+    for path in [".env", "keys/id_rsa", "server.key", "credentials.json"] {
+        let msgs = ask_review(
+            &mut r,
+            PhoneOp::ReviewPreview {
+                project: "p1".into(),
+                path: path.into(),
+            },
+        );
+        let response = review_response(&msgs);
+        assert!(!response.ok, "{path} preview was allowed");
+        assert!(
+            response
+                .message
+                .as_deref()
+                .is_some_and(|m| m.contains("not available")),
+            "{path}: {:?}",
+            response.message
+        );
+    }
+    let ignored_dir = ask_review(
+        &mut r,
+        PhoneOp::ReviewTree {
+            project: "p1".into(),
+            path: "keys".into(),
+        },
+    );
+    assert!(!review_response(&ignored_dir).ok);
+    let safe = ask_review(
+        &mut r,
+        PhoneOp::ReviewPreview {
+            project: "p1".into(),
+            path: "notes.txt".into(),
+        },
+    );
+    assert!(review_response(&safe).ok);
+    #[cfg(unix)]
+    {
+        let link = ask_review(
+            &mut r,
+            PhoneOp::ReviewPreview {
+                project: "p1".into(),
+                path: "link.txt".into(),
+            },
+        );
+        let response = review_response(&link);
+        assert!(!response.ok);
+        assert!(
+            response
+                .message
+                .as_deref()
+                .is_some_and(|m| m.contains("Not a regular file")),
+            "{:?}",
+            response.message
+        );
+    }
+    let changes = ask_review(
+        &mut r,
+        PhoneOp::ReviewChanges {
+            project: "p1".into(),
+            scope: ReviewScope::Unstaged,
+        },
+    );
+    let Payload::Changes { changes: list, .. } = payload(&changes) else {
+        panic!("changes");
+    };
+    for hidden in [".env", "keys/id_rsa", "server.key", "credentials.json"] {
+        assert!(!list.iter().any(|change| change.path == hidden));
+    }
+    let diff = ask_review(
+        &mut r,
+        PhoneOp::ReviewDiff {
+            project: "p1".into(),
+            path: ".env".into(),
+            scope: ReviewScope::Unstaged,
+        },
+    );
+    assert!(!review_response(&diff).ok);
+    let search = ask_review(
+        &mut r,
+        PhoneOp::ReviewSearch {
+            project: "p1".into(),
+            query: "credentials".into(),
+        },
+    );
+    let Payload::Search { paths, .. } = payload(&search) else {
+        panic!("search");
+    };
+    assert!(paths.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn blame_does_not_run_repo_textconv() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = repo();
+    let root = dir.path();
+    let marker = root.join("textconv-ran");
+    let script = root.join("tc.sh");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\ntouch '{}'\ncat\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(root.join(".gitattributes"), "*.rs diff=evil\n").unwrap();
+    git(root, &["add", ".gitattributes"]);
+    git(root, &["commit", "-qm", "attributes"]);
+    git(
+        root,
+        &["config", "diff.evil.textconv", script.to_str().unwrap()],
+    );
+    let mut r = rig(Scope::View, true);
+    register(&mut r, root);
+    let blame = ask_review(
+        &mut r,
+        PhoneOp::ReviewBlame {
+            project: "p1".into(),
+            path: "src/lib.rs".into(),
+        },
+    );
+    assert!(review_response(&blame).ok);
+    assert!(
+        !marker.exists(),
+        "git blame ran the repository textconv command"
+    );
+}

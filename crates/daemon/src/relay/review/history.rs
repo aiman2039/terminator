@@ -1,5 +1,5 @@
 //! File history, blame and one commit view.
-use super::run::{Repo, resolve_commit, truncate};
+use super::run::{Repo, is_private_path, resolve_commit, truncate};
 use anyhow::{Result, bail};
 use terminator_relay_proto::review::{
     BlameLine, CommitDetail, HistoryEntry, MAX_BLAME_LINES, MAX_COMMIT_FILES, MAX_HISTORY,
@@ -13,6 +13,9 @@ pub(super) fn history(repo: &Repo, path: &str) -> Result<Payload> {
         bail!("Not a file");
     }
     let path = path.as_str();
+    if is_private_path(path) || repo.ignored(path) {
+        bail!("Path is not available");
+    }
     let git_path = repo.git_path(path);
     let limit = MAX_HISTORY.saturating_add(1).to_string();
     let bytes = repo.git(
@@ -68,10 +71,21 @@ pub(super) fn blame(repo: &Repo, path: &str) -> Result<Payload> {
         bail!("Not a file");
     }
     let path = path.as_str();
+    if is_private_path(path) || repo.ignored(path) {
+        bail!("Path is not available");
+    }
     let git_path = repo.git_path(path);
     let range = format!("1,{}", MAX_BLAME_LINES.saturating_add(1));
     let bytes = repo.git(
-        &["blame", "--line-porcelain", "-L", &range, "--", &git_path],
+        &[
+            "blame",
+            "--no-textconv",
+            "--line-porcelain",
+            "-L",
+            &range,
+            "--",
+            &git_path,
+        ],
         2 * 1024 * 1024,
     )?;
     let text = String::from_utf8_lossy(&bytes);

@@ -11,6 +11,7 @@ const CLI_CAP: Duration = Duration::from_secs(4);
 
 struct Remote {
     base: String,
+    host: String,
     /// `gitlab` or `github`.
     kind: &'static str,
 }
@@ -53,23 +54,31 @@ fn parse_remote(remote: &str) -> Option<Remote> {
     } else {
         return None;
     };
-    let kind = if host.to_ascii_lowercase().contains("gitlab") {
+    let lower = host.to_ascii_lowercase();
+    let kind = if lower == "github.com"
+        || lower.ends_with(".github.com")
+        || lower.starts_with("github.")
+    {
+        "github"
+    } else if lower.contains("gitlab") {
         "gitlab"
     } else {
-        "github"
+        return None;
     };
     Some(Remote {
         base: format!("https://{host}/{path}"),
+        host: lower,
         kind,
     })
 }
 
-/// An http(s) URL with no credentials; rejects userinfo.
+/// An https URL with no credentials; rejects plain http and userinfo.
 pub(super) fn clean_http_url(url: &str) -> Option<String> {
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))?;
-    if rest.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    let rest = url.strip_prefix("https://")?;
+    if rest
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+    {
         return None;
     }
     let authority = rest.split(['/', '?', '#']).next()?;
@@ -131,6 +140,10 @@ fn current_pr(repo: &Repo, remote: &Remote) -> Option<Chip> {
         ("number", "url", "title", "state")
     };
     let url = clean_http_url(&text(url_key)?)?;
+    let expected = format!("https://{}/", remote.host);
+    if !url.to_ascii_lowercase().starts_with(&expected) {
+        return None;
+    }
     Some(Chip {
         kind: if remote.kind == "gitlab" { "mr" } else { "pr" }.into(),
         number: value.get(number_key).and_then(serde_json::Value::as_u64),
@@ -231,8 +244,10 @@ mod tests {
             (b.base.as_str(), b.kind),
             ("https://gitlab.com/team/app", "gitlab")
         );
-        let c = parse_remote("ssh://git@host.example/team/app").unwrap();
-        assert_eq!(c.base, "https://host.example/team/app");
+        let c = parse_remote("ssh://git@gitlab.example.com/team/app").unwrap();
+        assert_eq!(c.base, "https://gitlab.example.com/team/app");
+        assert!(parse_remote("ssh://git@host.example/team/app").is_none());
+        assert!(parse_remote("https://code.example.com/team/app").is_none());
         assert!(parse_remote("").is_none());
         assert!(parse_remote("https://x/../evil").is_none());
     }
@@ -245,13 +260,15 @@ mod tests {
         assert_eq!(scp.base, "https://github.com/acme/app");
         assert!(!scp.base.contains('@'));
         assert!(clean_http_url("https://u:p@github.com/acme/app/pull/1").is_none());
+        assert!(clean_http_url("http://github.com/acme/app/pull/1").is_none());
+        assert!(clean_http_url("https://github.com\\@evil.example/pull/1").is_none());
         assert_eq!(
             clean_http_url("https://github.com/acme/app/pull/1").as_deref(),
             Some("https://github.com/acme/app/pull/1")
         );
-        assert!(parse_remote("ssh://user:secret@host.example/team/app").is_some());
+        assert!(parse_remote("ssh://user:secret@gitlab.com/team/app").is_some());
         assert!(
-            !parse_remote("ssh://user:secret@host.example/team/app")
+            !parse_remote("ssh://user:secret@gitlab.com/team/app")
                 .unwrap()
                 .base
                 .contains('@')

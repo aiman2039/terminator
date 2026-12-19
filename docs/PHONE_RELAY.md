@@ -262,7 +262,14 @@ replaced with spaces. Result rows whose path is empty, longer than 512 character
 control character or a `.git` component are dropped instead of cut, and `truncated` is
 set. The serialized answer is trimmed until it fits one frame (with `truncated` set). A
 preview or diff request accepts a project-relative path or an absolute path inside the
-project folder; `.git` paths are refused. Remote URL credentials are rejected for chips.
+project folder; `.git` paths are refused. Review never lists or reads Git-ignored paths
+or hidden and key-like paths (dot-prefixed components, `*.pem`, `*.key`, `id_rsa*`,
+`credentials*`, `secrets*`): tree, search, changes, diff, history, blame and preview omit
+or refuse them. Preview and untracked diff open regular files with `O_NOFOLLOW` and
+bounded `.take(limit)` reads, never after a path check on an unopened link. Blame runs
+with `--no-textconv`, so a repository textconv driver cannot run commands. PR chips call
+`gh` or `glab` only for GitHub or GitLab origin hosts, and accept only `https://` URLs on
+that remote host; remote URL credentials are rejected for chips.
 
 Review operations run on a small worker pool, not on the relay worker thread, and never
 hold the terminal hub mutex while they run or check access. One review operation has an

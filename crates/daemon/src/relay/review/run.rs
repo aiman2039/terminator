@@ -163,6 +163,48 @@ impl Repo {
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
             .unwrap_or_default()
     }
+
+    /// Git-ignored entries under `scope` (project-relative), with trailing
+    /// slashes removed. An empty scope lists from the repository root.
+    pub(super) fn ignored_entries(&self, scope: &str) -> Vec<String> {
+        let scope = if scope.is_empty() {
+            ".".to_owned()
+        } else {
+            self.git_path(scope)
+        };
+        let Ok(bytes) = self.git(
+            &[
+                "ls-files",
+                "-z",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--directory",
+                "--",
+                &scope,
+            ],
+            1024 * 1024,
+        ) else {
+            return Vec::new();
+        };
+        nul_fields(&bytes)
+            .into_iter()
+            .filter_map(|raw| {
+                let relative = if self.prefix.is_empty() {
+                    raw
+                } else {
+                    raw.strip_prefix(&self.prefix)?.to_owned()
+                };
+                Some(relative.trim_end_matches('/').to_owned())
+            })
+            .collect()
+    }
+
+    /// True when Git ignores exactly `path` (project-relative).
+    pub(super) fn ignored(&self, path: &str) -> bool {
+        let path = path.trim_end_matches('/');
+        self.ignored_entries(path).iter().any(|entry| entry == path)
+    }
 }
 
 /// Rejects any path with a `.git` component.
@@ -177,6 +219,77 @@ pub(super) fn reject_git_meta(path: &str) -> Result<()> {
 pub(super) fn is_git_meta(path: &str) -> bool {
     path.split(['/', '\\'])
         .any(|part| part.eq_ignore_ascii_case(".git"))
+}
+
+/// Hidden files and common key/secret names are never exposed by review.
+pub(super) fn is_private_path(path: &str) -> bool {
+    path.split(['/', '\\']).any(|part| {
+        let lower = part.to_ascii_lowercase();
+        lower.starts_with('.')
+            || lower.starts_with("id_rsa")
+            || lower.starts_with("id_dsa")
+            || lower.starts_with("id_ecdsa")
+            || lower.starts_with("id_ed25519")
+            || lower == "authorized_keys"
+            || lower == "known_hosts"
+            || lower.starts_with("credentials")
+            || lower.starts_with("secrets")
+            || lower.starts_with("secret.")
+            || lower.ends_with(".secret")
+            || lower.ends_with(".pem")
+            || lower.ends_with(".key")
+            || lower.ends_with(".p12")
+            || lower.ends_with(".pfx")
+            || lower.ends_with(".jks")
+            || lower.ends_with(".keystore")
+            || lower.ends_with(".kdbx")
+            || lower.ends_with(".gpg")
+            || lower.ends_with(".asc")
+            || lower.ends_with(".ppk")
+            || lower.ends_with(".ovpn")
+    })
+}
+
+#[cfg(unix)]
+fn open_nofollow(path: &Path) -> std::io::Result<std::fs::File> {
+    let fd: std::os::fd::OwnedFd = rustix::fs::open(
+        path,
+        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NOFOLLOW,
+        rustix::fs::Mode::empty(),
+    )
+    .map_err(std::io::Error::from)?;
+    Ok(fd.into())
+}
+
+#[cfg(not(unix))]
+fn open_nofollow(path: &Path) -> std::io::Result<std::fs::File> {
+    if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Not a regular file",
+        ));
+    }
+    std::fs::File::open(path)
+}
+
+/// Opens a regular file without following a symlink and returns its handle
+/// and metadata from that handle.
+pub(super) fn open_regular(
+    path: &Path,
+    display: &str,
+) -> Result<(std::fs::File, std::fs::Metadata)> {
+    let file = open_nofollow(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            anyhow::anyhow!("File not found: {display}")
+        } else {
+            anyhow::anyhow!("Not a regular file")
+        }
+    })?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        bail!("Not a regular file");
+    }
+    Ok((file, meta))
 }
 
 fn git_at(root: &Path, deadline_ms: u64, args: &[&str], limit: usize) -> Result<Vec<u8>> {
@@ -298,6 +411,29 @@ mod tests {
     fn deadline_in_the_past_is_refused() {
         assert!(remaining(1).is_err());
         assert!(remaining(0).is_ok());
+    }
+
+    #[test]
+    fn private_paths_cover_hidden_keys_and_credentials() {
+        for path in [
+            ".env",
+            "sub/.ssh/id_rsa",
+            "server.key",
+            "cert.pem",
+            "id_ed25519",
+            "credentials.json",
+            "secrets.yaml",
+            "bundle.p12",
+        ] {
+            assert!(is_private_path(path), "{path}");
+        }
+        for path in ["src/lib.rs", ".github/workflows/ci.yml"] {
+            if path.starts_with('.') {
+                assert!(is_private_path(path));
+            } else {
+                assert!(!is_private_path(path), "{path}");
+            }
+        }
     }
 
     #[test]

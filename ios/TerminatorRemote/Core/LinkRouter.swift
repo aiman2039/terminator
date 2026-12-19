@@ -47,10 +47,22 @@ struct LinkPreferences: Equatable {
     var trustedSchemes: Set<String> = []
 
     private static let key = "trustedLinkSchemes"
+    /// Schemes that can call, message, run shortcuts or install profiles
+    /// must always ask on each open, even from a trusted terminal or chat.
+    static let dangerousSchemes: Set<String> = [
+        "tel", "telprompt", "sms", "sms-private", "facetime", "facetime-audio",
+        "shortcuts", "itms-services", "itms-apps", "itms-appss",
+        "app-prefs", "prefs", "x-apple.systempreferences",
+    ]
+
+    static func isDangerous(_ scheme: String) -> Bool {
+        dangerousSchemes.contains(scheme.lowercased())
+    }
 
     static func load(from defaults: UserDefaults = .standard) -> LinkPreferences {
         let list = defaults.stringArray(forKey: key) ?? []
-        return LinkPreferences(trustedSchemes: Set(list.map { $0.lowercased() }))
+        let trusted = Set(list.map { $0.lowercased() }.filter { !isDangerous($0) })
+        return LinkPreferences(trustedSchemes: trusted)
     }
 
     func save(to defaults: UserDefaults = .standard) {
@@ -58,7 +70,9 @@ struct LinkPreferences: Equatable {
     }
 
     mutating func trust(_ scheme: String) {
-        trustedSchemes.insert(scheme.lowercased())
+        let lower = scheme.lowercased()
+        guard !Self.isDangerous(lower) else { return }
+        trustedSchemes.insert(lower)
     }
 
     mutating func remove(_ scheme: String) {
@@ -66,7 +80,8 @@ struct LinkPreferences: Equatable {
     }
 
     func isTrusted(_ scheme: String) -> Bool {
-        trustedSchemes.contains(scheme.lowercased())
+        let lower = scheme.lowercased()
+        return !Self.isDangerous(lower) && trustedSchemes.contains(lower)
     }
 }
 

@@ -1,8 +1,9 @@
 //! File tree, file name search and read-only preview.
-use super::run::{Repo, truncate};
+use super::run::{Repo, is_private_path, open_regular, truncate};
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
+use std::io::Read;
 use std::path::PathBuf;
 use terminator_relay_proto::review::{
     MAX_FILES, MAX_IMAGE_BYTES, MAX_SEARCH, MAX_TEXT, Payload, Preview, TreeEntry,
@@ -12,7 +13,11 @@ use terminator_relay_proto::review::{
 pub(super) fn tree(repo: &Repo, path: &str) -> Result<Payload> {
     let path = repo.relative_path(path)?;
     let path = path.as_str();
+    if is_private_path(path) || (!path.is_empty() && repo.ignored(path)) {
+        bail!("Path is not available");
+    }
     let directory = project_dir(repo, path)?;
+    let ignored = repo.ignored_entries(path);
     let mut entries = Vec::new();
     let mut truncated = false;
     for entry in std::fs::read_dir(&directory)? {
@@ -40,7 +45,7 @@ pub(super) fn tree(repo: &Repo, path: &str) -> Result<Payload> {
         } else {
             format!("{path}/{name}")
         };
-        if terminator_core::remote::validate_relative(&child).is_err() {
+        if terminator_core::remote::validate_relative(&child).is_err() || is_private_path(&child) {
             continue;
         }
         let meta = match entry.metadata() {
@@ -49,12 +54,14 @@ pub(super) fn tree(repo: &Repo, path: &str) -> Result<Payload> {
         };
         let symlink =
             std::fs::symlink_metadata(entry.path()).is_ok_and(|meta| meta.file_type().is_symlink());
-        entries.push(TreeEntry {
-            name,
-            path: child,
-            directory: !symlink && meta.is_dir(),
-            bytes: (!symlink && meta.is_file()).then_some(meta.len()),
-        });
+        if !ignored.iter().any(|entry| entry == &child) {
+            entries.push(TreeEntry {
+                name,
+                path: child,
+                directory: !symlink && meta.is_dir(),
+                bytes: (!symlink && meta.is_file()).then_some(meta.len()),
+            });
+        }
     }
     entries.sort_by(|a, b| {
         b.directory
@@ -104,6 +111,7 @@ pub(super) fn search(repo: &Repo, query: &str) -> Result<Payload> {
         };
         if terminator_core::remote::validate_relative(&relative).is_err()
             || super::run::is_git_meta(&relative)
+            || is_private_path(&relative)
         {
             continue;
         }
@@ -146,28 +154,32 @@ pub(super) fn preview(repo: &Repo, path: &str) -> Result<Payload> {
         bail!("Not a file");
     }
     let path = path.as_str();
-    let disk = repo.disk_path(path)?;
-    let meta =
-        std::fs::symlink_metadata(&disk).with_context(|| format!("File not found: {path}"))?;
-    if !meta.is_file() || meta.file_type().is_symlink() {
-        bail!("Not a regular file");
+    if is_private_path(path) || repo.ignored(path) {
+        bail!("Path is not available");
     }
+    let disk = repo.disk_path(path)?;
+    let (mut file, meta) = open_regular(&disk, path)?;
     let bytes = meta.len();
     let media = media_type(path);
     if let Some(media_type) = media {
         if bytes <= MAX_IMAGE_BYTES as u64 {
-            let data = std::fs::read(&disk)?;
-            return Ok(Payload::Preview {
-                preview: Preview {
-                    path: path.to_owned(),
-                    text: String::new(),
-                    binary: true,
-                    truncated: false,
-                    bytes,
-                    base64: Some(B64.encode(data)),
-                    media_type: Some(media_type.to_owned()),
-                },
-            });
+            let mut data = Vec::new();
+            file.by_ref()
+                .take(MAX_IMAGE_BYTES.saturating_add(1) as u64)
+                .read_to_end(&mut data)?;
+            if data.len() <= MAX_IMAGE_BYTES {
+                return Ok(Payload::Preview {
+                    preview: Preview {
+                        path: path.to_owned(),
+                        text: String::new(),
+                        binary: true,
+                        truncated: false,
+                        bytes,
+                        base64: Some(B64.encode(data)),
+                        media_type: Some(media_type.to_owned()),
+                    },
+                });
+            }
         }
         return Ok(Payload::Preview {
             preview: Preview {
@@ -183,8 +195,6 @@ pub(super) fn preview(repo: &Repo, path: &str) -> Result<Payload> {
     }
     let mut data = Vec::new();
     let limit = MAX_TEXT.saturating_add(1);
-    let mut file = std::fs::File::open(&disk)?;
-    use std::io::Read;
     file.by_ref().take(limit as u64).read_to_end(&mut data)?;
     let binary = data.contains(&0) || std::str::from_utf8(&data).is_err();
     if binary {

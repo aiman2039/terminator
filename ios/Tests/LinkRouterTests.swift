@@ -127,6 +127,42 @@ struct LinkRouterTests {
         #expect(trusted.route(ssh) == .askCustom(ssh, scheme: "ssh"))
     }
 
+    @Test func dangerousSchemesAreNeverAutoTrusted() {
+        var preferences = LinkPreferences()
+        let cases = [
+            "tel:123",
+            "sms:123",
+            "facetime:123",
+            "shortcuts://run-shortcut?name=demo",
+            "itms-services://?action=download-manifest&url=https://example.com/app.plist",
+        ]
+        for raw in cases {
+            guard let url = URL(string: raw), let scheme = url.scheme?.lowercased() else {
+                Issue.record("bad test URL \(raw)")
+                continue
+            }
+            preferences.trust(scheme.uppercased())
+            #expect(!preferences.isTrusted(scheme))
+            #expect(!preferences.trustedSchemes.contains(scheme))
+            let router = LinkRouter(preferences: preferences)
+            #expect(router.route(url) == .askCustom(url, scheme: scheme))
+        }
+        #expect(preferences.trustedSchemes.isEmpty)
+    }
+
+    @Test func savedDangerousSchemesAreNotTrustedOnLoad() {
+        let suite = "LinkPreferencesTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(["tel", "sms", "shortcuts", "mailto"], forKey: "trustedLinkSchemes")
+        let preferences = LinkPreferences.load(from: defaults)
+        #expect(preferences.trustedSchemes == ["mailto"])
+        #expect(preferences.isTrusted("mailto"))
+        #expect(!preferences.isTrusted("tel"))
+        #expect(!preferences.isTrusted("sms"))
+        #expect(!preferences.isTrusted("shortcuts"))
+    }
+
     @Test func preferencesPersistTrustedSchemesPerDefaults() {
         let suite = "LinkPreferencesTests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!

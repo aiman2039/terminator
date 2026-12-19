@@ -75,6 +75,10 @@ final class LinkCoordinator: ObservableObject {
     }
 
     func trust(_ scheme: String) {
+        guard !LinkPreferences.isDangerous(scheme) else {
+            showToast("\(scheme) links always ask before opening.")
+            return
+        }
         preferences.trust(scheme)
         preferences.save()
         showToast("\(scheme) links are trusted.")
@@ -164,15 +168,17 @@ struct LinkPromptView: View {
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
-            Button {
-                links.trust(scheme)
-                UIApplication.shared.open(url)
-                dismiss()
-            } label: {
-                Label("Always Allow \(scheme) Links", systemImage: "checkmark.shield")
-                    .frame(maxWidth: .infinity)
+            if !LinkPreferences.isDangerous(scheme) {
+                Button {
+                    links.trust(scheme)
+                    UIApplication.shared.open(url)
+                    dismiss()
+                } label: {
+                    Label("Always Allow \(scheme) Links", systemImage: "checkmark.shield")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
             }
-            .buttonStyle(.bordered)
             Button {
                 links.copy(url)
                 dismiss()
@@ -187,9 +193,13 @@ struct LinkPromptView: View {
                 Label("Open", systemImage: "arrow.up.right").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-            Text("Other apps can open when you tap Open. Trusted schemes skip this question in Settings.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            Text(
+                LinkPreferences.isDangerous(scheme)
+                    ? "This scheme always asks before opening."
+                    : "Other apps can open when you tap Open. Trusted schemes skip this question in Settings."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
         case let .error(message):
             Label("Link not opened", systemImage: "exclamationmark.triangle")
                 .font(.headline)

@@ -1,7 +1,8 @@
 //! Summary, changes and unified diff for one local project.
-use super::run::{Repo, truncate};
+use super::run::{Repo, is_private_path, open_regular, truncate};
 use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
+use std::io::Read;
 use terminator_relay_proto::review::{
     Change, Chip, MAX_FILES, MAX_LINE, MAX_TEXT, Payload, Scope, Summary,
 };
@@ -173,6 +174,9 @@ fn strip_project(repo: &Repo, path: &str) -> Option<String> {
         path.strip_prefix(&repo.prefix)?
     };
     terminator_core::remote::validate_relative(relative).ok()?;
+    if is_private_path(relative) {
+        return None;
+    }
     Some(relative.to_owned())
 }
 
@@ -289,6 +293,9 @@ pub(super) fn diff(repo: &Repo, scope: Scope, path: &str) -> Result<Payload> {
         bail!("Path is outside the project folder");
     }
     let path = path.as_str();
+    if is_private_path(path) || repo.ignored(path) {
+        bail!("Path is not available");
+    }
     let (raw, binary) = raw_diff(repo, scope, path)?;
     let (added, deleted) = diff_counts(&raw);
     let (mut unified, truncated) = truncate(&raw, MAX_TEXT);
@@ -375,15 +382,22 @@ fn raw_diff(repo: &Repo, scope: Scope, path: &str) -> Result<(String, bool)> {
 }
 
 fn synthetic_untracked(repo: &Repo, path: &str) -> Result<String> {
-    let disk = repo.disk_path(path)?;
-    let meta = std::fs::symlink_metadata(&disk)?;
-    if !meta.is_file() {
-        bail!("Not a regular file");
+    if is_private_path(path) || repo.ignored(path) {
+        bail!("Path is not available");
     }
-    if meta.len() > (MAX_TEXT * 2) as u64 {
+    let disk = repo.disk_path(path)?;
+    let (mut file, meta) = open_regular(&disk, path)?;
+    let limit = MAX_TEXT.saturating_mul(2);
+    if meta.len() > limit as u64 {
         bail!("File is too large to preview on the phone");
     }
-    let bytes = std::fs::read(&disk)?;
+    let mut bytes = Vec::new();
+    file.by_ref()
+        .take(limit.saturating_add(1) as u64)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        bail!("File is too large to preview on the phone");
+    }
     if looks_binary(&bytes) {
         return Ok(String::new());
     }
