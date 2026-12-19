@@ -563,7 +563,8 @@ jobs:
     needs: [prepare, security]
     if: vars.IOS_TESTFLIGHT == 'true' && needs.prepare.outputs.tag != '' && !contains(needs.prepare.outputs.tag, '-')
     environment: production-release
-    runs-on: macos-15
+    # App Store Connect requires the iOS 26 SDK (Xcode 26 or later).
+    runs-on: macos-26
     timeout-minutes: 60
     permissions:
       contents: read
