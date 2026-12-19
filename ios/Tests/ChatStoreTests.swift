@@ -13,7 +13,9 @@ struct ChatStoreTests {
         store.apply([turn(2, "assistant", "partial done"), turn(3, "thinking", "hmm")], first: 2, agentState: nil)
         #expect(store.visible(showThinking: false).map(\.text) == ["partial done"])
         #expect(store.visible(showThinking: true).map(\.index) == [2, 3])
-        #expect(store.agentState == "running", "no state keeps the last one")
+        #expect(store.agentState == "running", "old daemons omit state and keep the last one")
+        store.apply([], first: 2, agentState: nil, statePresent: true)
+        #expect(store.agentState == nil, "an explicit null clears the state")
     }
 
     @Test func submitOnlyWhileTheAgentWaitsOrIsDone() {
@@ -34,6 +36,15 @@ struct ChatStoreTests {
         #expect(!PasteText.isMultiLine("one line\n"))
         #expect(!PasteText.fits(""))
         #expect(!PasteText.fits(String(repeating: "x", count: PasteText.maxBytes + 1)))
+    }
+
+    @Test func termCreatedDecodesItsRequest() throws {
+        let message = try TermMessage.decode(
+            Data(#"{"op":"term_created","request":7,"session":"s1"}"#.utf8)
+        )
+        #expect(message.op == "term_created")
+        #expect(message.request == 7)
+        #expect(message.session == "s1")
     }
 
     @Test func chatEventsDecode() throws {

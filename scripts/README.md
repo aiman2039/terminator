@@ -2,9 +2,13 @@
 
 `scripts/build-ios.sh` builds the iPhone app for the iOS Simulator without signing (no Apple account needed): it runs `cargo xtask ios-core --debug`, `xcodegen`, and the simulator `xcodebuild build`. Add `--test` to run the Swift unit tests on an available iPhone simulator.
 
-`scripts/release-ios.sh` archives the app and uploads it to TestFlight. Locally it uses the Apple ID in Xcode → Settings → Accounts (team in `ios/project.yml`). In CI set `ASC_KEY_FILE`, `ASC_KEY_ID`, and `ASC_ISSUER_ID` to an App Store Connect API key instead. `--build N` sets the TestFlight build number (`CURRENT_PROJECT_VERSION`), and `--export-only` writes `ios/build/export/TerminatorRemote.ipa` without uploading.
+`scripts/release-ios.sh` archives the app and uploads it to TestFlight. Locally it uses the Apple ID in Xcode → Settings → Accounts (team in `ios/project.yml`). In CI set `ASC_KEY_FILE`, `ASC_KEY_ID`, and `ASC_ISSUER_ID` to an App Store Connect API key instead. Without `--build`, it uses the UTC timestamp `YYYYMMDDHHMMSS` as the build number so every upload is higher than the last. `--build N` sets an explicit TestFlight build number, and `--export-only` writes `ios/build/export/TerminatorRemote.ipa` without uploading.
 
-The Release workflow job `ios-testflight` runs the script after checks for stable tags when `vars.IOS_TESTFLIGHT` is `true`. Set the secrets `APP_STORE_CONNECT_KEY_P8` (the `.p8` file content), `APP_STORE_CONNECT_KEY_ID`, and `APP_STORE_CONNECT_ISSUER_ID`. The build number is the workflow run number.
+The Release workflow job `ios-testflight` runs the script after checks for stable tags when `vars.IOS_TESTFLIGHT` is `true`. Set the secrets `APP_STORE_CONNECT_KEY_P8` (the `.p8` file content), `APP_STORE_CONNECT_KEY_ID`, and `APP_STORE_CONNECT_ISSUER_ID`. The build number is the workflow run number. That trusted release job also uses kache on R2 (`.github/actions/kache`, prefix `terminator`, namespace `ios-testflight`, with the existing `SCCACHE_*`/`R2_*` secrets) for compiled Rust outputs; without those secrets it runs without kache. The pull request iOS workflow never receives release R2 secrets. It can optionally use a dedicated iOS cache with secrets `IOS_SCCACHE_BUCKET`, `IOS_SCCACHE_ENDPOINT`, `IOS_R2_ACCESS_KEY_ID`, and `IOS_R2_SECRET_ACCESS_KEY` (prefix/namespace `ios-ci`); if they are absent it falls back to GitHub caches. Automatic PR jobs run only for PRs opened by the repository owner; owner PRs read kache read-only, and only `master` pushes write it. See `docs/RELEASING.md` for the cache isolation rules.
+
+# Phone relay
+
+`scripts/release-relay.sh` tests, typechecks, and deploys the Cloudflare relay in `relay/`. Log in once with `cd relay && npx wrangler login`, or set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. `--skip-checks` deploys without tests. See `relay/README.md` for the one-time APNs secrets.
 
 # Rust development tasks
 
@@ -12,7 +16,7 @@ The Release workflow job `ios-testflight` runs the script after checks for stabl
 
 `cargo xtask release` validates the current checkout without a source copy.
 Host checks use the normal Cargo target directory and inherit compiler-cache
-settings, including sccache. It includes staged, unstaged, deleted, and untracked
+settings, including kache. It includes staged, unstaged, deleted, and untracked
 files that Git does not ignore. Check the files before running it: a successful
 release commits all of them. Keep source files unchanged until checks finish.
 
@@ -155,10 +159,10 @@ from scratch.
 
 ## Quality checks
 
-Run `sh scripts/check.sh` for the async-boundary check, formatting, build,
-Clippy with warnings denied, `cargo audit`, and `cargo deny` (bans, licenses,
-sources). Clippy includes compiler checks, so the full sequence skips the
-separate `lint` pass. Run `sh scripts/check.sh test` for workspace tests. Individual checks
+Run `sh scripts/check.sh` for the async-boundary check, formatting, Clippy
+with warnings denied, `cargo audit`, and `cargo deny` (bans, licenses,
+sources). Clippy type-checks every target, so the full sequence skips the
+separate `lint` and `build` passes. Run `sh scripts/check.sh test` for workspace tests. Individual checks
 accept `fmt`, `lint`, `build`, `clippy`, `sarah`, `audit`, or `deny`. `sarah`
 enforces the file, function and folder limits in `sarah.toml` (install with
 `cargo install --git https://github.com/aiman2039/sarah --locked`); CI runs it on Linux. `windows-check`
@@ -175,7 +179,7 @@ development dependency is first built (for example,
 `cargo test -p terminator --no-run --locked`). The pre-commit hook runs
 `sh scripts/check.sh quick` (async-boundary, fmt, one clippy pass; no network)
 against the working tree; stage any fixes before committing. The pre-push hook
-runs the full `sh scripts/check.sh` (build, both clippy passes, audit, deny).
+runs the full `sh scripts/check.sh` (both clippy passes, audit, deny).
 Existing non-cargo-husky hooks are preserved. CI skips hook installation and runs
 all checks plus tests on native macOS, Linux, and Windows through the reusable
 CI workflow called by Release. Native `focus-editor-close` and `file-close`

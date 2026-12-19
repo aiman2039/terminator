@@ -26,9 +26,16 @@ impl Hub {
         let Some(stream) = self.streams.get(&id) else {
             return;
         };
+        // A parked stream the phone never confirmed was an open response
+        // that did not arrive. Do not hold its device slot for PARK_MS.
+        let park_ms = if stream.confirmed {
+            PARK_MS
+        } else {
+            super::UNCONFIRMED_PARK_MS
+        };
         if stream
             .parked_ms
-            .is_some_and(|at| env.now_ms.saturating_sub(at) >= PARK_MS)
+            .is_some_and(|at| env.now_ms.saturating_sub(at) >= park_ms)
         {
             self.end(env, id, end_reason::GONE);
             return;
@@ -62,7 +69,7 @@ impl Hub {
             return self.end(env, id, end_reason::EXITED);
         };
         let size = host::size_of(&runtime);
-        let owner = host::owner(size, term.phone_sized && !size.desktop);
+        let owner = host::owner(size, term.phone_sized);
         let now_size = (size.rows, size.cols, owner);
         let size_event = (term.size != Some(now_size)).then(|| {
             term.size = Some(now_size);
@@ -141,7 +148,7 @@ impl Hub {
     }
 
     /// Writes the open streams into the status and the snapshot.
-    fn publish(&mut self, env: &Env<'_>) {
+    pub(crate) fn publish(&mut self, env: &Env<'_>) {
         let attached: Vec<Attachment> = self
             .streams
             .values()

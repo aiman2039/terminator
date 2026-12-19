@@ -81,6 +81,18 @@ daemon 60 control frames (an older relay with 60 data frames per 10 s answers
 no hello for 30 days are deleted by a Durable Object alarm. WebSocket hibernation is
 required; heartbeat is `setWebSocketAutoResponse("ping","pong")`. No timers.
 
+
+## Daemon generations
+
+All generations share the daemon identity, device list and room. Only the
+catalog active generation holds the relay socket; a draining generation closes
+its socket and keeps its local endpoint. The active generation is the relay
+gateway for every live generation: it aggregates notices and `hosts_info`, and
+routes notice operations, terminal and chat streams and typed keys to the
+generation that owns the notice, session or stream. Stream ids are shared
+across generations. A phone keeps one computer and one pairing across updates
+and can use sessions owned by a draining generation until they end.
+
 ## Session (end to end, inside data frames)
 
 `Noise_NN_25519_ChaChaPoly_SHA256` with `snow`, prologue `ctx("noise",room_id,"")`.
@@ -99,14 +111,23 @@ Phone is the initiator. Each side authenticates by signing the handshake hash `h
 
 After that, application messages are JSON, one per transport message:
 
-Phone → daemon: `{"id":N,"op":"list"}`, `{"id":N,"op":"peek","notice":ID}`,
+Phone → daemon: `{"id":N,"op":"list"}`, `{"id":N,"op":"ping"}`,
+`{"id":N,"op":"peek","notice":ID}`,
 `{"id":N,"op":"reply","notice":ID,"state":STATE,"text":"…"}`,
 `{"id":N,"op":"dismiss","notice":ID}`, `{"id":N,"op":"snooze","notice":ID,"minutes":15}`,
 `{"id":N,"op":"apns","token":HEX}`,
 `{"id":N,"op":"allow","notice":ID,"event_seq":N}`, `{"id":N,"op":"deny","notice":ID,"event_seq":N}`.
 Daemon → phone: `{"id":N,"ok":true,…}` / `{"id":N,"ok":false,"error":"stale"|"…"}`, and
-unsolicited `{"op":"notices","items":[…],"capabilities":["permission-reply-v1"]}` when
-notices change. The `list` response carries the same `capabilities`.
+unsolicited `{"op":"notices","items":[…],"capabilities":["permission-reply-v1","relay-ping-v1"]}`
+when notices change. The `list` response carries the same `capabilities`.
+`ping` is the lightweight heartbeat: it answers `{"id":N,"ok":true}` with no
+items and is advertised as `relay-ping-v1`. The app sends it through the Noise
+session every 10 s with an 8 s timeout; an older daemon without the capability
+gets `list` instead, whose answer also refreshes the notices. One timeout is a
+miss and the next answer clears it; two misses in a row close the session so
+the connect loop reconnects. Only a real timeout ends the session as
+`RPCError.timeout`; relay and channel errors (`revoked`, `replaced`, `relay`)
+stay as they are.
 
 Notice item: `{"id":…,"agent":…,"project":…,"state":"waiting_permission","created_ms":N,
 "text":…?,"permission":{"tool":"Bash","summary":"cargo test","event_seq":N}?}`.
@@ -147,7 +168,7 @@ Allow and deny send only the fixed keys above.
 Off by default. Two opt-ins, both checked by the daemon on every operation (never by the
 relay): Settings → iPhone "Allow terminal access" (`Options::terminal`) on that computer,
 and the device scope in `relay-devices.json` (`notices` by default, `view`, `control`).
-The daemon lists `remote-terminal-v1` in `capabilities` only while the switch is on.
+The daemon lists `remote-terminal-v1` and `remote-terminal-reflow-v1` in `capabilities` only while the switch is on.
 Without the switch or with a too low scope the answer is `forbidden`.
 
 Binary transport messages: a plaintext that starts with `{` is JSON. `0x01` is terminal
@@ -158,7 +179,7 @@ output (daemon → phone): `0x01 || stream u32 || off u64 || flags u8 || bytes` 
 
 Phone → daemon (JSON, `id` as above):
 
-- `hosts_info` (View): `{"hosts":{"projects":[{id,name,remote}],"sessions":[{id,project,
+- `hosts_info` (View): `{"hosts":{"projects":[{id,name,remote,missing}],"sessions":[{id,project,
   label,kind:"shell"|"editor"|"agent",agent?,agent_state?,live,rows,cols,
   desktop_attached,chat,controller?}],"scope":"view"}}`. No VNC.
 - `term_open {session, mode:"view"|"control", take?, auth, open_ctr}` →
@@ -175,8 +196,12 @@ Phone → daemon (JSON, `id` as above):
 - `term_ack {stream, off}` at least every 64 KiB or 250 ms; the daemon sends at most
   256 KiB ahead of the last ack. `term_pause` / `term_unpause` (a hidden screen; unpause
   resyncs) and `term_close`.
-- `term_resize {stream, rows, cols}` (Full control): refused with `size_owned` while a
-  desktop pane is attached. A desktop attach later wins; the phone gets `term_size`.
+- `term_resize {stream, rows, cols}` (Full control, `remote-terminal-reflow-v1`): reflows
+  the PTY to the phone even while a desktop pane is attached. The daemon saves the
+  desktop size once, reports `size_owner: "phone"`, and restores the desktop size when
+  the stream pauses, ends, the phone disconnects or the relay socket closes. The phone
+  gets `term_size` on each change. Older daemons without the capability refuse while a
+  desktop pane is attached with `size_owned`.
 - `term_paste {stream, text}` (Full control, at most 64 KiB): control characters other
   than line ends and tab and the end-of-paste marker are removed, bracketed when the
   program asked for it, never an added Enter. The app asks before a multi-line paste.
@@ -225,10 +250,11 @@ always works.
    Noise handshake, checks the daemon `pub` against `fp`.
 3. Phone message 3 payload adds `"name":DEVICE_NAME,"mac":HMAC(S, ctx("pair",room_id,h))`.
    The `mac` binds the session to the QR secret: a relay in the middle cannot pass it.
-4. Both show `sas = (u32 from SHA-256(ctx("sas",room_id,h))[0..4]) mod 1_000_000`, 6 digits.
-5. Desktop shows "Approve iPhone NAME? Code 123456". Only an explicit Approve adds the
-   device: daemon sends a new signed device list, closes the pairing slot, sends the push
-   key to the phone. Cancel or 10 minutes closes the slot.
+4. Phone shows `sas = (u32 from SHA-256(ctx("sas",room_id,h))[0..4]) mod 1_000_000`, 6 digits.
+5. Desktop shows "Approve iPhone NAME?" with a code field. The user types the code shown on
+   the phone; only a matching code and an explicit Approve adds the device: daemon sends a
+   new signed device list, closes the pairing slot, sends the push key to the phone. Cancel
+   or 10 minutes closes the slot.
 
 Revoke on the desktop sends a new device list without that device.
 

@@ -808,8 +808,28 @@ fn server_table_covers_go_c_java_lua_bash_ruby_and_php() {
     // (except the spell checker, which runs no project code).
     for family in SERVER_FAMILIES {
         assert!(!family.install.is_empty(), "{} has no hint", family.id);
+        assert!(
+            !family_install(family.id).is_empty(),
+            "{} has no hint for this OS",
+            family.id
+        );
         assert_eq!(family.needs_trust, family.id != SPELL_SERVER);
     }
+}
+
+#[test]
+fn install_hint_follows_the_os() {
+    let hint = InstallHint::per_os("mac", "linux", "other");
+    let expected = if cfg!(target_os = "macos") {
+        "mac"
+    } else if cfg!(target_os = "linux") {
+        "linux"
+    } else {
+        "other"
+    };
+    assert_eq!(hint.for_os(), expected);
+    assert_eq!(InstallHint::all("same").for_os(), "same");
+    assert!(InstallHint::all("").is_empty());
 }
 
 #[test]

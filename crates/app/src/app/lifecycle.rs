@@ -344,6 +344,7 @@ impl App {
             unavailable_tab_count: 0,
             pending_git_tabs: None,
             pending_quit_all: None,
+            pending_quit_all_after_save: None,
             native_nav: native_editor::NavPending::default(),
             diff_nav: None,
             path_text: String::new(),

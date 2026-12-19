@@ -5,6 +5,8 @@ use super::*;
 const SCREEN: egui::Vec2 = egui::vec2(1000.0, 600.0);
 const PLACEHOLDER: &str = "Zoomed — click to restore";
 const RECONNECTING: &str = "Reconnecting to session daemon…";
+/// The line `NativeDoc::dirty_for_test` puts in the buffer.
+const EDITOR_LINE: &str = "unsaved edit";
 
 /// Project `a` with one shell `sid` in its dock, focused.
 fn zoom_fixture(sid: &str) -> (App, egui::Context, tempfile::TempDir) {
@@ -73,9 +75,8 @@ fn zoomed_terminal_paints_once_per_frame() {
 #[test]
 fn zoomed_editor_paints_once_per_frame() {
     let (mut app, ctx, dir) = fixture();
-    // Absolute on every platform: the trust bar needs a file URI, and
-    // Windows rejects `/a/...` as one.
-    let path = dir.path().join("zoom-once.md");
+    // Absolute on every platform: Windows rejects `/a/...` as a path.
+    let path = dir.path().join("zoom-once.txt");
     app.native_docs.insert(
         path.clone(),
         crate::native_editor::NativeDoc::dirty_for_test(path.clone()),
@@ -89,8 +90,8 @@ fn zoomed_editor_paints_once_per_frame() {
     app.non_terminal_selected = true;
     center_frame(&mut app, &ctx, vec![]);
     let docked = center_frame(&mut app, &ctx, vec![]);
-    // The editor's trust bar marks each painted editor body.
-    let body = count(&docked, "for language servers");
+    // The buffer's text marks each painted editor body.
+    let body = count(&docked, EDITOR_LINE);
     assert_eq!(body, 1, "editor painted once: {docked:?}");
     app.run_shortcut(&ctx, Action::ZoomPane);
     let zoomed = app.pane_ops.zoomed.clone().expect("editor zoomed");
@@ -99,7 +100,7 @@ fn zoomed_editor_paints_once_per_frame() {
     center_frame(&mut app, &ctx, vec![]);
     let text = center_frame(&mut app, &ctx, vec![]);
     assert_eq!(count(&text, PLACEHOLDER), 1);
-    assert_eq!(count(&text, "for language servers"), body);
+    assert_eq!(count(&text, EDITOR_LINE), body);
 }
 
 #[test]

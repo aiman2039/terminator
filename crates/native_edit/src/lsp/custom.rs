@@ -129,7 +129,7 @@ fn intern(server: &CustomServer) -> &'static ServerFamily {
         candidates: Box::leak(vec![leak_str(command)].into_boxed_slice()),
         args: Box::leak(args.into_boxed_slice()),
         needs_trust: true,
-        install: "",
+        install: super::servers::InstallHint::all(""),
     }));
     interned.push(family);
     family

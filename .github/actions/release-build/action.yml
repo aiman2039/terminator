@@ -13,6 +13,26 @@ inputs:
   tag:
     description: Release tag from the immutable revision preparation job
     required: true
+  s3-bucket:
+    description: R2 bucket name for kache
+    required: false
+    default: ''
+  s3-endpoint:
+    description: R2 S3-compatible endpoint for kache
+    required: false
+    default: ''
+  s3-access-key-id:
+    description: R2 access key id for kache
+    required: false
+    default: ''
+  s3-secret-access-key:
+    description: R2 secret access key for kache
+    required: false
+    default: ''
+  cache-dir:
+    description: Local kache store path for the kache setup step
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -24,7 +44,7 @@ runs:
         sudo chown -R "$(id -u):$(id -g)" /var/cache/apt/archives
     - name: Restore apt package cache
       if: runner.os == 'Linux'
-      uses: actions/cache@v5
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
       with:
         # Glob skips the root-owned partial/ dir, which tar cannot read.
         path: /var/cache/apt/archives/*.deb
@@ -41,10 +61,10 @@ runs:
           libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev \
           libgl1-mesa-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
           libasound2-dev libwebkit2gtk-4.1-dev
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       with:
         toolchain: ${{ inputs.rust-version }}
-    - uses: Swatinem/rust-cache@v2
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       with:
         shared-key: release-${{ inputs.runner-label }}-${{ inputs.target }}
         cache-bin: false
@@ -53,12 +73,19 @@ runs:
         # (docs/VALIDATION.md, 2026-11-02). Caching them only adds size to a
         # repository cache that is at its limit.
         cache-workspace-crates: false
-        # sccache (.github/actions/sccache) holds compiled crates; this cache
+        # kache (.github/actions/kache) holds compiled crates; this cache
         # keeps the registry only.
         cache-targets: false
         cache-on-failure: true
         save-if: ${{ github.ref == 'refs/heads/master' }}
-    - uses: ./.github/actions/sccache
+    - uses: ./.github/actions/kache
+      with:
+        manifest-key: release-${{ inputs.target }}
+        cache-dir: ${{ inputs.cache-dir }}
+        s3-bucket: ${{ inputs.s3-bucket }}
+        s3-endpoint: ${{ inputs.s3-endpoint }}
+        s3-access-key-id: ${{ inputs.s3-access-key-id }}
+        s3-secret-access-key: ${{ inputs.s3-secret-access-key }}
     - name: Remove legacy cached package output
       shell: bash
       run: |
@@ -82,8 +109,10 @@ runs:
         # The dev xtask build used to run alone before the release build.
         # Build both at once (xtask in its own target dir, so neither waits
         # on the other's lock), then `xtask package` finds the release build
-        # fresh. Keep these flags equal to `cargo build` in xtask package.
+        # fresh. Keep these flags equal to `cargo build` in xtask package,
+        # including the dictation feature, or package rebuilds the app.
         cargo build --locked --release --timings \
+          --features terminator/dictation \
           -p terminator -p terminator-daemon -p terminator-hook &
         release=$!
         cargo build --locked --package xtask --target-dir target/xtask
@@ -134,7 +163,7 @@ runs:
             fi
           done
         fi
-    - uses: actions/upload-artifact@v7
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
         name: ${{ runner.os == 'macOS' && format('macos-slice-{0}', inputs.target) || format('release-{0}', inputs.target) }}
         path: ${{ runner.temp }}/terminator-build-artifacts/*
@@ -148,7 +177,7 @@ runs:
         test -x target/xtask/debug/xtask
         # A tar preserves executable permissions across artifact upload/download.
         tar -czf "$RUNNER_TEMP/terminator-assembly-tools.tar.gz" -C target/xtask/debug xtask
-    - uses: actions/upload-artifact@v7
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       if: inputs.target == 'aarch64-apple-darwin'
       with:
         name: macos-assembly-tools
@@ -156,12 +185,20 @@ runs:
         if-no-files-found: error
         retention-days: 7
         overwrite: true
+    - uses: ./.github/actions/kache-save
+      if: always()
+      with:
+        s3-bucket: ${{ inputs.s3-bucket }}
+        s3-endpoint: ${{ inputs.s3-endpoint }}
+        s3-access-key-id: ${{ inputs.s3-access-key-id }}
+        s3-secret-access-key: ${{ inputs.s3-secret-access-key }}
+
     - name: Upload Cargo timing reports
       if: always()
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
         name: cargo-timings-${{ inputs.target }}
-        path: target/cargo-timings/*.html
+        path: ${{ env.CARGO_TARGET_DIR || 'target' }}/cargo-timings/*.html
         if-no-files-found: ignore
         retention-days: 7
         overwrite: true

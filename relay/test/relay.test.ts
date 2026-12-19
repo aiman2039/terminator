@@ -89,6 +89,14 @@ describe("daemon hello", () => {
     expect(reply.t).toBe("ok");
     expect((await first.closed).code).toBe(4000);
   });
+
+  it("a new daemon socket makes connected devices reconnect", async () => {
+    const { daemon, p } = await roomWithDevice();
+    const { reply } = await hello("daemon", daemon.id, daemon);
+    expect(reply.t).toBe("ok");
+    expect(await p.binary()).toEqual(peerState(ZERO_PEER, false));
+    expect(await p.binary()).toEqual(peerState(ZERO_PEER, true));
+  });
 });
 
 describe("device hello", () => {
@@ -112,6 +120,14 @@ describe("device hello", () => {
     expect(p).toBeDefined();
     d.close();
     expect(await p.binary()).toEqual(peerState(ZERO_PEER, false));
+  });
+
+  it("a replacement device socket makes the daemon drop its old session", async () => {
+    const { daemon, device, d } = await roomWithDevice();
+    const { reply } = await hello("device", daemon.id, device);
+    expect(reply).toEqual({ t: "ok", peer_online: true });
+    expect(await d.binary()).toEqual(peerState(idBytes(device.id), false));
+    expect(await d.binary()).toEqual(peerState(idBytes(device.id), true));
   });
 
   it("reports peer_online to the device", async () => {

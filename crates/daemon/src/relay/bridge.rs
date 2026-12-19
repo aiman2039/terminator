@@ -1,0 +1,133 @@
+//! One generation's local phone bridge: runs the relay hub and notice
+//! operations for its own sessions and notices. The active generation calls
+//! this directly for itself and through `Request::RelayGateway` for other
+//! live generations.
+use std::sync::Arc;
+use terminator_core::remote_relay::{GatewayCall, GatewayOp, GatewayOut, GatewayReply};
+use terminator_relay_proto::app::PhoneOp;
+
+use super::ops::{self, LocalHost};
+use super::terminal::{Caller, Env, Hub};
+use crate::server::{Shared, relock};
+
+pub(crate) fn handle(shared: &Arc<Shared>, call: GatewayCall) -> anyhow::Result<GatewayReply> {
+    let service = &shared.remote_relay;
+    service.refresh_store();
+    let GatewayCall {
+        caller: device,
+        include_text,
+        terminal,
+        room,
+        now_ms,
+        preferred_stream,
+        op,
+    } = call;
+    let env = Env {
+        shared,
+        service,
+        enabled: terminal,
+        room: &room,
+        now_ms,
+    };
+    let caller = Caller {
+        peer: device.peer,
+        device: &device.device,
+        h: &device.h,
+    };
+    let ctx = BridgeCtx {
+        shared,
+        service,
+        env,
+        caller,
+        caller_name: &device.name,
+        include_text,
+        terminal,
+        preferred_stream,
+    };
+    let mut reply = GatewayReply::default();
+    match op {
+        GatewayOp::Phone { id, op } => ctx.phone(id, op, &mut reply),
+        GatewayOp::Input { plain } => {
+            let mut hub = relock(&service.hub);
+            hub.input(&ctx.env, ctx.caller, &plain);
+            ctx.record(&mut hub, &mut reply);
+        }
+        GatewayOp::Tick => {
+            let mut hub = relock(&service.hub);
+            hub.tick(&ctx.env);
+            ctx.record(&mut hub, &mut reply);
+        }
+        GatewayOp::Stop { device } => {
+            let mut hub = relock(&service.hub);
+            hub.stop(&ctx.env, device.as_deref());
+            ctx.record(&mut hub, &mut reply);
+        }
+        GatewayOp::PeerGone { peer } => {
+            let mut hub = relock(&service.hub);
+            hub.peer_gone(ctx.env.shared, peer, ctx.env.now_ms);
+            ctx.record(&mut hub, &mut reply);
+        }
+        GatewayOp::AllGone => {
+            let mut hub = relock(&service.hub);
+            hub.all_gone(ctx.env.shared, ctx.env.now_ms);
+            hub.publish(&ctx.env);
+            ctx.record(&mut hub, &mut reply);
+        }
+        GatewayOp::HasStream { stream } => {
+            let mut hub = relock(&service.hub);
+            reply.has_stream = hub.has_stream(stream);
+            ctx.record(&mut hub, &mut reply);
+        }
+    }
+    Ok(reply)
+}
+
+struct BridgeCtx<'a> {
+    shared: &'a Arc<Shared>,
+    service: &'a super::Service,
+    env: Env<'a>,
+    caller: Caller<'a>,
+    caller_name: &'a str,
+    include_text: bool,
+    terminal: bool,
+    preferred_stream: Option<u32>,
+}
+
+impl BridgeCtx<'_> {
+    fn record(&self, hub: &mut Hub, reply: &mut GatewayReply) {
+        reply.out = hub
+            .take_out()
+            .into_iter()
+            .map(|(peer, plain)| GatewayOut { peer, plain })
+            .collect();
+        reply.streams = hub.stream_ids();
+        reply.busy = hub.active();
+    }
+
+    fn phone(&self, id: u64, op: PhoneOp, reply: &mut GatewayReply) {
+        let stored_name = relock(&self.service.store)
+            .find(self.caller.device)
+            .map(|d| d.name.clone())
+            .unwrap_or_default();
+        let terminal = {
+            let mut hub = relock(&self.service.hub);
+            hub.set_preferred_stream(self.preferred_stream);
+            let response = hub.handle(&self.env, self.caller, (id, op.clone()));
+            self.record(&mut hub, reply);
+            response
+        };
+        reply.response = Some(terminal.unwrap_or_else(|| {
+            let name = if self.caller_name.is_empty() {
+                stored_name
+            } else {
+                self.caller_name.to_owned()
+            };
+            ops::answer(
+                &LocalHost(Arc::clone(self.shared)),
+                (id, op),
+                (self.include_text, self.terminal),
+                &name,
+            )
+        }));
+    }
+}

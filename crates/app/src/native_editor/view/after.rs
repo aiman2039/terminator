@@ -367,6 +367,9 @@ impl App {
         if requests.quit_all.is_some() {
             self.pending_quit_all = requests.quit_all;
         }
+        if requests.quit_all_after_save.is_some() {
+            self.pending_quit_all_after_save = requests.quit_all_after_save;
+        }
         if requests.history.is_some() {
             self.native_nav.history = requests.history;
         }

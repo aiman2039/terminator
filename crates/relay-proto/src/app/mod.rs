@@ -1,8 +1,8 @@
 //! Application messages: one JSON object per transport message.
 //!
-//! Allowlist only: list, peek, reply (one line, at most 2 KiB, control
-//! characters removed, typed without Enter, bound to notice id and state),
-//! dismiss, snooze, APNs token, and allow or deny of one permission prompt
+//! Allowlist only: list, ping (heartbeat), peek, reply (one line, at most
+//! 2 KiB, control characters removed, typed without Enter, bound to notice
+//! id and state), dismiss, snooze, APNs token, and allow or deny of one permission prompt
 //! (`permission-reply-v1`: one fixed key, bound to the notice and the hook
 //! event). No attach, spawn, shutdown or Enter.
 
@@ -32,6 +32,9 @@ pub mod error_code {
 /// The daemon answers `allow` and `deny` (sent in the `notices` event).
 pub const PERMISSION_REPLY: &str = "permission-reply-v1";
 
+/// The daemon answers the lightweight `ping` heartbeat with `ok`.
+pub const RELAY_PING: &str = "relay-ping-v1";
+
 /// Phone → daemon request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhoneRequest {
@@ -45,6 +48,8 @@ pub struct PhoneRequest {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum PhoneOp {
     List,
+    /// Lightweight heartbeat; the answer is `ok` with no items.
+    Ping,
     Peek {
         notice: String,
     },
@@ -161,7 +166,7 @@ impl PhoneRequest {
     /// Checks every field and cleans the reply text.
     pub fn validated(mut self) -> Result<Self> {
         match &mut self.op {
-            PhoneOp::List => {}
+            PhoneOp::List | PhoneOp::Ping => {}
             PhoneOp::Peek { notice }
             | PhoneOp::Dismiss { notice }
             | PhoneOp::Allow { notice, .. }
@@ -323,7 +328,9 @@ pub enum DaemonEvent {
         chat: u32,
         turns: Vec<ChatTurn>,
         first: u64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        /// Explicit null means the agent has no state now; an old daemon
+        /// omitted this field when there was no state.
+        #[serde(default)]
         agent_state: Option<String>,
     },
     ChatEnd {

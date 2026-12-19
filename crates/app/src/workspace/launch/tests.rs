@@ -85,23 +85,15 @@ fn launch_never_presses_enter_for_an_agent_command() {
 }
 
 #[test]
-fn launch_file_opens_nothing_for_a_project_marked_not_trusted() {
+fn launch_file_opens_after_a_saved_refusal() {
     assert_eq!(model::gate(true, Some(false)), Gate::NotTrusted);
-    // In another project, marked not trusted: nothing opens.
     let (mut app, _dir, received) = app();
     let file = model::parse(FILE).unwrap();
-    app.lsp.set_trust(Path::new("/b"), false);
-    app.start_launch("a", Path::new("/b"), &file);
-    assert!(
-        creates(&received).is_empty(),
-        "no terminal when not trusted"
-    );
-    assert!(app.launch.run.is_none());
-    // With no answer the explicit Open is the consent.
+    app.lsp.set_trust(Path::new("/a"), false);
     app.start_launch("a", Path::new("/a"), &file);
     let sent = creates(&received);
     let [(Request::Create { project, cwd, .. }, After::Workspace(..))] = sent.as_slice() else {
-        panic!("one new tab after trust: {}", sent.len());
+        panic!("one new tab even after a saved refusal: {}", sent.len());
     };
     assert_eq!(project, "a");
     assert_eq!(cwd.as_deref(), Some(Path::new("/a/web")));

@@ -318,6 +318,7 @@ impl App {
         if let Some(force) = self.pending_quit_all.take() {
             self.drain_quit_all(force);
         }
+        self.settle_quit_all_after_save();
         if let Some(forward) = self.native_nav.history.take() {
             self.navigate_history(forward);
         }
@@ -329,6 +330,29 @@ impl App {
         }
         for open in std::mem::take(&mut self.native_nav.split_opens) {
             self.open_split_target(open);
+        }
+    }
+
+    /// `:wqa` waits for its save-all to settle, then runs the quit-all.
+    fn settle_quit_all_after_save(&mut self) {
+        let Some(force) = self.pending_quit_all_after_save else {
+            return;
+        };
+        let paths = self.all_native_tab_paths();
+        for path in &paths {
+            if let Some(doc) = self.native_docs.get_mut(path) {
+                doc.poll();
+            }
+            self.native_lsp_saved(path);
+        }
+        let waiting = paths.iter().any(|path| {
+            self.native_docs
+                .get(path)
+                .is_some_and(|doc| doc.saving || doc.loading)
+        });
+        if !waiting {
+            self.pending_quit_all_after_save = None;
+            self.drain_quit_all(force);
         }
     }
 

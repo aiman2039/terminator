@@ -11,8 +11,8 @@ struct RootView: View {
                 TabView {
                     NoticesView()
                         .tabItem { Label("Inbox", systemImage: "tray") }
-                    TerminalsView()
-                        .tabItem { Label("Terminals", systemImage: "terminal") }
+                    ProjectsView()
+                        .tabItem { Label("Projects", systemImage: "folder") }
                 }
             }
         }

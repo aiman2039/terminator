@@ -1,13 +1,15 @@
 //! iPhone app over a relay (`remote-relay-v1`, `docs/PHONE_RELAY.md`).
 //!
 //! The daemon keeps one outbound WSS connection to the relay. Pairing needs a
-//! QR code, a 6-digit code shown on both sides and an explicit Approve on the
-//! desktop. Off by default, and so is notice text.
+//! QR code, a 6-digit code shown on the phone and typed on the computer, and an
+//! explicit Approve on the desktop. Off by default, and so is notice text.
 use serde::{Deserialize, Serialize};
 
+pub mod gateway;
 pub mod prompt;
 pub mod terminal;
 pub use crate::ssh::sign_in::Secret;
+pub use gateway::{GatewayCall, GatewayCaller, GatewayOp, GatewayOut, GatewayReply};
 pub use prompt::PromptSignal;
 pub use terminal::{Attachment, AuditEntry, Scope};
 
@@ -158,8 +160,8 @@ pub enum Pairing {
     Waiting {
         expires: u64,
     },
-    /// A phone proved the QR secret. Approve only when `sas` is the same
-    /// on the phone.
+    /// A phone proved the QR secret. The desktop asks the user to type the
+    /// code the phone shows and approves only when it is `sas`.
     Confirm {
         name: String,
         sas: String,

@@ -1,5 +1,105 @@
 # Validation evidence — 2026-09-08
 
+## iOS cache hardening and secret scoping — 2026-12-19
+
+- Added `s3-prefix` and `read-only` inputs to `.github/actions/kache` and
+  `.github/actions/kache-save`. Read-only mode writes `remote_readonly = true`
+  to the kache config, sets `KACHE_REMOTE_READONLY=1`, and never writes the
+  protected-push `BASH_ENV` identity or saves. R2/App Store Connect secrets
+  remain scoped to their kache/archive steps; the Release TestFlight job no
+  longer has job-level App Store Connect env, writes the `.p8` key only for the
+  archive step, removes it afterward, and saves kache only on trusted refs.
+- iOS CI kache uses prefix/namespace `ios-ci` in the shared R2 bucket. Trusted
+  `master` pushes may fall back to shared `SCCACHE_*`/`R2_*` secrets; pull
+  request jobs use only optional `IOS_SCCACHE_*`/`IOS_R2_*` secrets (read-only
+  key recommended) and otherwise skip kache and keep the rust-cache fallback.
+  Owner-authored PRs run read-only; only trusted `master` push saves. External
+  PR jobs stay guarded by the repository owner check.
+- Local validation: Ruby YAML parse passed for changed workflow/action files;
+  `actionlint` passed for `ios.yml`; a lint copy of `release.yaml` without the
+  pre-existing `parallel` wrapper passed; `shellcheck`, `bash -n`, and
+  `git diff --check` passed. No hosted run was triggered.
+
+## iOS cache and kache additions — 2026-12-19
+
+- Added kache to the trusted Release `ios-testflight` job only, with manifest
+  namespace `ios-testflight` and the existing R2 secret inputs; the composite
+  action falls back to a plain build when the secrets are absent. The pull
+  request iOS workflow keeps no R2 secrets and never uses the kache write
+  policy override.
+- Added a hash-keyed RelayCore output cache (`RelayCore.xcframework` and
+  `RelayCoreGenerated`) that skips the Rust toolchain and Cargo work on an exact
+  hit, with saves only on `master`. Its key includes Xcode/SDK version, xtask
+  manifest/main/harness files, and the relay-proto sources. Extended the SwiftPM
+  cache with the SwiftPM metadata directory and included the Xcode version in
+  its key and restore prefix. The iOS job also skips automatic `pull_request`
+  runs unless the PR author is the repository owner; external PR checks need a
+  maintainer `workflow_dispatch` or trusted branch validation.
+- Local validation: `actionlint` passed for `ios.yml`; a lint copy of
+  `release.yaml` without the pre-existing `parallel` wrapper passed;
+  `shellcheck`, `bash -n`, `cargo fmt --all --check`, and `git diff --check`
+  passed. No hosted run was triggered.
+
+## Workflow security hardening and owner override — 2026-12-18
+
+- Added `.github/CODEOWNERS`; pinned all third-party actions to full commits;
+  pinned `socketsecurity==2.16.8`; removed `secrets: inherit` and declared
+  explicit secrets per reusable workflow; scoped R2 credentials to kache action
+  inputs and container build steps; escaped TOML strings in kache config
+  generation and rejected space-containing Docker paths; set
+  `persist-credentials: false` on the Homebrew tap checkout and pushed with an
+  askpass helper; restricted Release to the default branch and tags.
+- GitHub settings applied with `gh api`: secret scanning and push protection
+  enabled; Actions restricted to selected actions; SHA pinning is enforced by the pinned workflows and the repository setting was left off because the live release run used old unpinned refs;
+  rulesets protect `master` (deletion, non-fast-forward, PR/code-owner review)
+  and `v*` tags (deletion, non-fast-forward) with a repository-admin bypass;
+  `production-release` has no manual reviewers and deployment policies for
+  `master` and `v*` tags. R2/Apple/Homebrew secret values were not moved because the API
+  cannot read existing secret values.
+- Local validation: Ruby YAML parse passed for all workflows and actions;
+  `actionlint` passed for `windows-checks.yaml`, `security.yaml`,
+  `scorecard.yaml`, and `ios.yml` and still reports the pre-existing
+  `parallel` steps in `ci.yaml`/`release.yaml`; `shellcheck` and `bash -n`
+  passed for scripts/actions. No hosted run was triggered.
+
+## Kache migration with trusted release write override — 2026-12-18
+
+- Replaced sccache with kache v2.5.1 via `.github/actions/kache` and
+  `.github/actions/kache-save`, keeping the existing `SCCACHE_BUCKET`,
+  `SCCACHE_ENDPOINT`, and `R2_*` secret names. Remote objects use the
+  `terminator` prefix and one manifest/shard namespace per job variant.
+- Kache's GitHub policy treats `workflow_dispatch` as read-only. GitHub's runner
+  ignores workflow/env overrides of reserved `GITHUB_*` variables, so the
+  composite action writes a job `BASH_ENV` and prefixes kache commands with
+  `GITHUB_EVENT_NAME=push`, `GITHUB_REF_TYPE=branch`, and
+  `GITHUB_REF_PROTECTED=true`. This applies only to the trusted release-gated
+  workflows.
+- Portable and Linux-release-check containers mount kache, `kache-engine`, and
+  a generated remote config via `scripts/kache-docker-args.sh`, then save the
+  manifest, push, and drain the container daemon.
+- Local validation: Ruby YAML parse passed for changed workflows/actions;
+  `bash -n` and `shellcheck` passed for action scripts and Docker helper
+  scripts; `scripts/kache-docker-args.sh` generated the expected config and
+  Docker arguments with fake binaries; `actionlint` passed for
+  `windows-checks.yaml` and still reports only the pre-existing `parallel`
+  steps in `ci.yaml`/`release.yaml`; `git diff --check` passed. No hosted run
+  was triggered.
+
+## Release checks split and non-blocking Windows checks — 2026-12-18
+
+- `.github/workflows/ci.yaml` splits `checks` into parallel `clippy` and
+  `tests` jobs per OS (macOS and Linux). Windows checks moved to
+  `.github/workflows/windows-checks.yaml` (also split into `clippy` and
+  `tests`), called by `release.yaml` with `needs: prepare` only;
+  `upload-draft`, `publish`, and `homebrew` do not wait for it.
+- Only the Clippy job per OS saves the shared `dev-<os>` Cargo cache; test
+  and fixture jobs restore it with `save-if: false`.
+- Local validation: Ruby YAML parse confirmed job sets and the release `needs`
+  graph; `actionlint` passed for `windows-checks.yaml` and `git diff --check`
+  passed. `actionlint` still reports the pre-existing `parallel` steps in
+  `ci.yaml` and `release.yaml`. No hosted run was triggered from this
+  checkout.
+
 ## iPhone relay end to end without an iPhone (`cargo xtask phone-e2e`) — 2026-12-16
 
 - Setup: `npm ci` in `relay/`, `cargo build --workspace --bins`, then

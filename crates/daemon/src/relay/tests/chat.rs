@@ -22,10 +22,12 @@ pub(super) fn codex_fixture(r: &Rig) -> tempfile::TempDir {
         CODEX,
     )
     .unwrap();
-    r.engine.hub().chats().set_roots(Roots {
-        claude_projects: None,
-        codex_sessions: Some(dir.path().to_path_buf()),
-    });
+    relock(&r.f.shared.remote_relay.hub)
+        .chats()
+        .set_roots(Roots {
+            claude_projects: None,
+            codex_sessions: Some(dir.path().to_path_buf()),
+        });
     dir
 }
 
@@ -98,11 +100,14 @@ fn chat_tail_stops_when_closed() {
     relock(&r.f.shared.state).agents[0].provider_session_id = Some(ID.into());
     let open = response(&open_chat(&mut r)).opened.clone().unwrap();
     turns(&mut r);
-    assert!(r.engine.hub().chats().running());
+    assert!(relock(&r.f.shared.remote_relay.hub).chats().running());
     assert!(response(&r.ask(PhoneOp::ChatClose { chat: open.stream })).ok);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while r.engine.hub().chats().running() && Instant::now() < deadline {
+    while relock(&r.f.shared.remote_relay.hub).chats().running() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(!r.engine.hub().chats().running(), "the reader thread ended");
+    assert!(
+        !relock(&r.f.shared.remote_relay.hub).chats().running(),
+        "the reader thread ended"
+    );
 }

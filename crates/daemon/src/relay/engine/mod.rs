@@ -4,7 +4,7 @@
 //! prove its listed key; any other peer is a pairing session and must prove
 //! the QR secret while a pairing slot is open. A pairing session gets no
 //! operations: only an explicit Approve adds its device.
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use terminator_core::remote_relay::Connection;
 use terminator_relay_proto::app::{
@@ -83,8 +83,9 @@ pub(super) struct Engine {
     sent_version: Option<u64>,
     notices: Option<Vec<NoticeItem>>,
     notices_at: u64,
+    pushed_notices: VecDeque<String>,
     outbox: Vec<Out>,
-    hub: super::terminal::Hub,
+    busy: bool,
 }
 
 impl Engine {
@@ -97,8 +98,9 @@ impl Engine {
             sent_version: None,
             notices: None,
             notices_at: 0,
+            pushed_notices: VecDeque::new(),
             outbox: Vec::new(),
-            hub: super::terminal::Hub::default(),
+            busy: false,
         }
     }
 
@@ -141,9 +143,11 @@ impl Engine {
     }
 
     /// The socket closed: sessions end, a phone waiting for Approve too.
-    pub(super) fn disconnected(&mut self, service: &Service) {
+    pub(super) fn disconnected(&mut self, service: &Service, shared: &Arc<crate::server::Shared>) {
         self.peers.clear();
-        self.hub.all_gone(super::now_ms());
+        super::gateway::all_gone(shared, super::now_ms());
+        service.clear_push_notices();
+        self.busy = false;
         self.ready = false;
         self.sent_version = None;
         self.outbox.clear();
@@ -193,21 +197,25 @@ impl Engine {
             return;
         };
         match frame.kind {
-            FrameKind::PeerState => {
-                if frame.peer_online() == Some(false) {
-                    self.peer_gone(frame.peer, ctx.service);
+            FrameKind::PeerState => match frame.peer_online() {
+                Some(false) => self.peer_gone(frame.peer, ctx),
+                // A new socket for this peer replaces any stale Noise
+                // session. Its handshake must not be dropped as data.
+                Some(true) if self.peers.contains_key(&frame.peer) => {
+                    self.peer_gone(frame.peer, ctx);
                 }
-            }
+                _ => {}
+            },
             FrameKind::Data => self.on_data(frame.peer, &frame.body, ctx),
         }
     }
 
-    fn peer_gone(&mut self, peer: [u8; 16], service: &Service) {
+    fn peer_gone(&mut self, peer: [u8; 16], ctx: &Ctx<'_>) {
         self.peers.remove(&peer);
-        self.hub.peer_gone(peer, super::now_ms());
+        super::gateway::peer_gone(ctx.host.shared(), peer, super::now_ms());
         let pairing_peer = self.pairing.as_ref().and_then(|run| run.peer);
         if pairing_peer == Some(peer) {
-            self.fail_pairing(service, "The iPhone went offline");
+            self.fail_pairing(ctx.service, "The iPhone went offline");
             self.close_slot();
         }
     }
@@ -308,6 +316,15 @@ impl Engine {
         if !self.ready {
             return;
         }
+        if self.sent_version.is_none()
+            && let Err(error) = relock(&ctx.service.store).bump_version()
+        {
+            ctx.service.set_connection(
+                Connection::Connected,
+                Some(format!("Cannot save device list version: {error:#}")),
+            );
+            return;
+        }
         let list = relock(&ctx.service.store).list();
         if self.sent_version == Some(list.version) {
             return;
@@ -355,14 +372,9 @@ impl Engine {
         self.tick_terminal(ctx);
     }
 
-    #[cfg(test)]
-    pub(super) fn hub(&self) -> &super::terminal::Hub {
-        &self.hub
-    }
-
     /// Streams are open: the worker polls fast.
     pub(super) fn busy(&self) -> bool {
-        self.hub.active()
+        self.busy
     }
 }
 

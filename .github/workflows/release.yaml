@@ -30,8 +30,8 @@ defaults:
 
 jobs:
   prepare:
-    # Branch builds warm caches in the default-branch scope, readable by tags.
-    if: github.event_name != 'push' || github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch
+    # Only the default branch or a release tag may start a release.
+    if: github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -39,7 +39,7 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       sha: ${{ steps.version.outputs.sha }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ inputs.tag || github.event.release.tag_name || github.sha }}
           fetch-depth: 0
@@ -96,8 +96,25 @@ jobs:
     uses: ./.github/workflows/ci.yaml
     permissions:
       contents: read
-    # R2 credentials for sccache.
-    secrets: inherit
+    # R2 credentials for kache.
+    secrets:
+      SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
+      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+
+  # Windows checks are visible but do not gate draft upload or publication.
+  windows-checks:
+    needs: prepare
+    uses: ./.github/workflows/windows-checks.yaml
+    permissions:
+      contents: read
+    # R2 credentials for kache.
+    secrets:
+      SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
+      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
   security:
     needs: prepare
@@ -108,7 +125,11 @@ jobs:
       security-events: write
       issues: write
       pull-requests: write
-    secrets: inherit
+    # Only the security scanners' own credentials, not release secrets.
+    secrets:
+      SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+      SOCKET_SECURITY_API_KEY: ${{ secrets.SOCKET_SECURITY_API_KEY }}
+      NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
 
   scorecard:
     needs: prepare
@@ -122,14 +143,8 @@ jobs:
     name: Build aarch64-apple-darwin
     runs-on: macos-15
     timeout-minutes: 90
-    env:
-      # sccache on Cloudflare R2 (.github/actions/sccache).
-      SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
-      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
-      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
@@ -139,6 +154,10 @@ jobs:
           target: aarch64-apple-darwin
           rust-version: ${{ env.RUST_VERSION }}
           tag: ${{ needs.prepare.outputs.tag }}
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
   build-linux:
     needs: prepare
@@ -153,14 +172,8 @@ jobs:
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
-    env:
-      # sccache on Cloudflare R2 (.github/actions/sccache).
-      SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
-      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
-      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
@@ -170,6 +183,10 @@ jobs:
           target: ${{ matrix.target }}
           rust-version: ${{ env.RUST_VERSION }}
           tag: ${{ needs.prepare.outputs.tag }}
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
   build-linux-portable:
     needs: prepare
@@ -184,21 +201,15 @@ jobs:
     name: Build portable ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
-    env:
-      # sccache on Cloudflare R2 (.github/actions/sccache).
-      SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
-      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
-      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
       # #68: Buildx layer cache for both images, per architecture.
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - name: Build portable toolchain image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: scripts
           file: scripts/portable-linux.Dockerfile
@@ -208,7 +219,7 @@ jobs:
           cache-from: type=gha,scope=portable-toolchain-${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=portable-toolchain-${{ matrix.target }}
       - name: Build portable runtime image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: scripts
           file: scripts/portable-linux.Dockerfile
@@ -217,11 +228,11 @@ jobs:
           load: true
           cache-from: type=gha,scope=portable-runtime-${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=portable-runtime-${{ matrix.target }}
-      # sccache holds compiled crates; this cache keeps the registry only.
+      # kache holds compiled crates; this cache keeps the registry only.
       # Each release bumps Cargo.lock, so the exact key changes and the new
       # registry is saved; restore-keys reuse the previous one.
       - name: Restore portable Cargo registry cache
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
             ${{ runner.temp }}/portable-cache/registry
@@ -229,12 +240,26 @@ jobs:
           key: portable-cargo-${{ matrix.target }}-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock', 'scripts/portable-linux.Dockerfile') }}
           restore-keys: |
             portable-cargo-${{ matrix.target }}-${{ env.RUST_VERSION }}-
-      - uses: ./.github/actions/sccache
+      - uses: ./.github/actions/kache
+        with:
+          manifest-key: portable-${{ matrix.target }}
+          # The container build below writes and saves this job's cache.
+          remote: false
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Build on AlmaLinux 8 and verify glibc and libraries
         env:
           PORTABLE_IMAGES_BUILT: '1'
           PORTABLE_CACHE_DIR: ${{ runner.temp }}/portable-cache
           TARGET: ${{ matrix.target }}
+          KACHE_S3_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
+          KACHE_S3_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+          KACHE_S3_REGION: auto
+          KACHE_S3_PREFIX: terminator
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
           start=$SECONDS
           sh scripts/portable-linux.sh
@@ -250,7 +275,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/portable"
           mv target/portable-package/terminator-linux.tar.gz \
             "$RUNNER_TEMP/portable/terminator-${TAG}-${TARGET}-portable.tar.gz"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-portable-${{ matrix.target }}
           path: ${{ runner.temp }}/portable/*
@@ -263,23 +288,29 @@ jobs:
     name: Build x86_64-pc-windows-msvc
     runs-on: windows-2025
     timeout-minutes: 90
-    env:
-      # sccache on Cloudflare R2 (.github/actions/sccache).
-      SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
-      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
-      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
+      # Windows: build on a ReFS Dev Drive. Defender scans it less and kache
+      # can restore hits with zero-copy reflinks when target and cache share it.
+      - uses: samypr100/setup-dev-drive@cf663fdf88945e3faaa980ec525b5bc2350fbf9d # v3
+        with:
+          drive-size: 40GB
+          env-mapping: |
+            CARGO_TARGET_DIR,{{ DEV_DRIVE }}/target
       - uses: ./.github/actions/release-build
         with:
           runner-label: windows-2025
           target: x86_64-pc-windows-msvc
           rust-version: ${{ env.RUST_VERSION }}
           tag: ${{ needs.prepare.outputs.tag }}
+          cache-dir: ${{ env.DEV_DRIVE }}/kache
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
   assemble-macos:
     needs: [prepare, build-macos]
@@ -291,7 +322,7 @@ jobs:
       TAG: ${{ needs.prepare.outputs.tag }}
       SPARKLE_PUBLIC_ED_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
@@ -299,11 +330,11 @@ jobs:
       # disjoint paths, so they overlap. Assembly stays after: it consumes
       # all of them.
       - parallel:
-          - uses: actions/download-artifact@v8
+          - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
             with:
               name: macos-assembly-tools
               path: ${{ runner.temp }}/assembly-tools
-          - uses: actions/download-artifact@v8
+          - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
             with:
               pattern: macos-slice-*
               path: ${{ runner.temp }}/slices
@@ -501,7 +532,7 @@ jobs:
             --download-url-prefix "https://github.com/$GH_REPO/releases/download/$TAG/" \
             --link "https://github.com/$GH_REPO/releases/tag/$TAG" dist
           test -s dist/appcast.xml
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-macos
           path: |
@@ -517,30 +548,65 @@ jobs:
     # The build number is the workflow run number.
     needs: [prepare, checks, security]
     if: vars.IOS_TESTFLIGHT == 'true' && needs.prepare.outputs.tag != '' && !contains(needs.prepare.outputs.tag, '-')
+    environment: production-release
     runs-on: macos-15
     timeout-minutes: 60
     permissions:
       contents: read
-    env:
-      ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-      ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: '1.97.1'
           targets: aarch64-apple-ios, aarch64-apple-ios-sim
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          prefix-key: v1-rust-ios
           shared-key: ios
           cache-bin: false
+          cache-workspace-crates: true
+          cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/master' }}
+      # Trusted release job: compiled Rust outputs use the main release cache
+      # on R2 with the existing release secrets and prefix. Secrets are passed
+      # only to this kache step and the save step below. Without them the action
+      # is a no-op fallback.
+      - uses: ./.github/actions/kache
+        with:
+          manifest-key: ios-testflight
+          s3-prefix: terminator
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - name: Install XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_ANALYTICS: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
         run: brew install xcodegen
+      - name: Show Xcode
+        id: xcode
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          version="$(xcodebuild -version | tr '\n' '-' | tr -d ' ')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/SwiftPM" "$HOME/Library/Caches/org.swift.swiftpm"
+      - name: Restore SwiftPM cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ${{ runner.temp }}/SwiftPM
+            ~/Library/Caches/org.swift.swiftpm
+          key: ios-swiftpm-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('ios/project.yml') }}
+          restore-keys: |
+            ios-swiftpm-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
       - name: Write the App Store Connect key
+        id: asc_key
         env:
           ASC_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
         run: |
@@ -551,9 +617,26 @@ jobs:
           fi
           printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
           chmod 600 "$RUNNER_TEMP/AuthKey.p8"
-          echo "ASC_KEY_FILE=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+          echo "file=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_OUTPUT"
       - name: Archive and upload to TestFlight
+        env:
+          IOS_SWIFT_PM_CACHE: ${{ runner.temp }}/SwiftPM
+          ASC_KEY_FILE: ${{ steps.asc_key.outputs.file }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: scripts/release-ios.sh --build "$TERMINATOR_BUILD_NUMBER"
+      - name: Remove the App Store Connect key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
+      - uses: ./.github/actions/kache-save
+        if: always() && needs.prepare.outputs.tag != '' && (github.ref == 'refs/heads/master' || github.ref_type == 'tag')
+        with:
+          s3-prefix: terminator
+          read-only: 'false'
+          s3-bucket: ${{ secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
   upload-draft:
     # Build in parallel with validation, but never upload unvalidated assets.
@@ -570,7 +653,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.prepare.outputs.tag }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: release-*
           path: dist
@@ -636,15 +719,16 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.prepare.outputs.tag }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
           sparse-checkout: packaging/homebrew
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: ${{ vars.HOMEBREW_TAP }}
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          persist-credentials: false
           path: tap
       - name: Fill the cask from the published checksums
         run: |
@@ -685,6 +769,8 @@ jobs:
           ruby -c tap/Casks/terminator-workspace.rb
       - name: Push the cask bump
         working-directory: tap
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
           set -euo pipefail
           git add Casks/terminator-workspace.rb
@@ -695,4 +781,14 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit -m "terminator-workspace ${TAG#v}"
-          git push
+          askpass="$RUNNER_TEMP/git-askpass.sh"
+          trap 'rm -f "$askpass"' EXIT
+          cat > "$askpass" <<'ASKPASS'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' x-access-token ;;
+            *) printf '%s\n' "$HOMEBREW_TAP_TOKEN" ;;
+          esac
+          ASKPASS
+          chmod +x "$askpass"
+          GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 git push origin HEAD

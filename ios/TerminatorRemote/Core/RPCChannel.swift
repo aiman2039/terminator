@@ -17,66 +17,184 @@ struct RPCHandlers: Sendable {
     var output: @Sendable (TermOutputFrame) async -> Void = { _ in }
 }
 
+private final class RequestIdGenerator: @unchecked Sendable {
+    private let lock = NSLock()
+    private var next: Int = 1
+
+    func nextId() -> Int {
+        lock.withLock {
+            let id = next
+            next += 1
+            return id
+        }
+    }
+}
+
 /// Request ids and responses over one open `SecureChannel`.
 actor RPCChannel {
     static let timeout: Duration = .seconds(15)
+    /// One counter for the app, so ids stay growing across reconnects.
+    private static let requestIds = RequestIdGenerator()
 
     private let channel: SecureChannel
-    private var nextId = 1
     private var pending: [Int: CheckedContinuation<(IncomingMessage, Data), Error>] = [:]
     private var closed = false
+
+    /// Frames leave in the order the actor accepted them.
+    private enum Outbound {
+        case request(id: Int, data: Data)
+        case binary(data: Data, continuation: CheckedContinuation<Void, Error>)
+    }
+    private var outbound: [Outbound] = []
+    private var draining = false
+    private var sendExpired = false
+    private var sendToken = 0
+    /// The session ended because a request timed out, not a channel failure.
+    private var timedOut = false
 
     init(_ channel: SecureChannel) {
         self.channel = channel
     }
 
+    /// Reserves a request id before a call starts, so a late event can be
+    /// matched to this request.
+    func reserveId() -> Int {
+        Self.requestIds.nextId()
+    }
+
     /// Sends one request and waits for its response; `ok:false` throws `refused`.
-    func call(_ request: AppRequest) async throws -> IncomingMessage {
-        try await exchange { try request.json(id: $0) }.0
+    /// `closeOnTimeout` is false for heartbeats, so one late answer does not
+    /// end a healthy session.
+    func call(
+        _ request: AppRequest,
+        timeout: Duration = RPCChannel.timeout,
+        closeOnTimeout: Bool = true
+    ) async throws -> IncomingMessage {
+        try await exchange(timeout: timeout, closeOnTimeout: closeOnTimeout) { try request.json(id: $0) }.message
     }
 
     /// A terminal or chat request; returns its terminal fields.
     func call(term request: TermRequest) async throws -> TermMessage {
-        let raw = try await exchange { id in
+        let result = try await exchange { id in
             var object = request.object()
             object["id"] = id
             return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
-        }.1
-        return try TermMessage.decode(raw)
+        }
+        return try TermMessage.decode(result.raw)
+    }
+
+    /// A terminal or chat request with a previously reserved id.
+    func call(term request: TermRequest, id: Int) async throws -> TermMessage {
+        let result = try await exchange(id: id) { id in
+            var object = request.object()
+            object["id"] = id
+            return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        }
+        return try TermMessage.decode(result.raw)
     }
 
     /// Sends a request without waiting for its answer (acks).
     func post(term request: TermRequest) async {
         guard !closed else { return }
-        let id = nextId
-        nextId += 1
+        let id = reserveId()
         var object = request.object()
         object["id"] = id
         guard let body = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return }
-        try? await channel.send(body)
+        enqueue(.request(id: id, data: body))
     }
 
     /// Sends a binary plaintext (0x02 typed keys).
     func send(binary: Data) async throws {
         guard !closed else { throw RPCError.closed }
-        try await channel.send(binary)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            enqueue(.binary(data: binary, continuation: continuation))
+        }
     }
 
-    private func exchange(_ body: (Int) throws -> Data) async throws -> (IncomingMessage, Data) {
+    private func exchange(
+        id reservedId: Int? = nil,
+        timeout: Duration = RPCChannel.timeout,
+        closeOnTimeout: Bool = true,
+        _ body: (Int) throws -> Data
+    ) async throws -> (id: Int, message: IncomingMessage, raw: Data) {
         guard !closed else { throw RPCError.closed }
-        let id = nextId
-        nextId += 1
+        let id = reservedId ?? reserveId()
         let data = try body(id)
         let reply: (IncomingMessage, Data) = try await withCheckedThrowingContinuation { continuation in
             pending[id] = continuation
-            Task { await self.transmit(data, id: id) }
+            enqueue(.request(id: id, data: data))
             Task {
-                try? await Task.sleep(for: Self.timeout)
-                self.finish(id, .failure(RPCError.timeout))
+                try? await Task.sleep(for: timeout)
+                self.expire(id, closeOnTimeout: closeOnTimeout)
             }
         }
         if reply.0.ok == false { throw RPCError.refused(reply.0.error ?? "unknown") }
-        return reply
+        return (id, reply.0, reply.1)
+    }
+
+    private func enqueue(_ item: Outbound) {
+        guard !closed else {
+            if case let .binary(_, continuation) = item {
+                continuation.resume(throwing: RPCError.closed)
+            }
+            return
+        }
+        outbound.append(item)
+        if !draining {
+            draining = true
+            Task { await self.drainOutbound() }
+        }
+    }
+
+    private func drainOutbound() async {
+        while !closed, !outbound.isEmpty {
+            let item = outbound.removeFirst()
+            switch item {
+            case let .request(id, data):
+                do {
+                    try await sendFrame(data)
+                } catch {
+                    finish(id, .failure(error))
+                }
+            case let .binary(data, continuation):
+                do {
+                    try await sendFrame(data)
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+        draining = false
+    }
+
+    /// A write that hangs for the request timeout closes the session.
+    private func sendFrame(_ data: Data) async throws {
+        sendToken &+= 1
+        let token = sendToken
+        sendExpired = false
+        let timer = Task { [weak self] in
+            try? await Task.sleep(for: Self.timeout)
+            guard !Task.isCancelled else { return }
+            await self?.expireSend(token)
+        }
+        defer {
+            timer.cancel()
+            if sendToken == token { sendToken &+= 1 }
+        }
+        do {
+            try await channel.send(data)
+        } catch {
+            if sendExpired { throw RPCError.timeout }
+            throw error
+        }
+    }
+
+    private func expireSend(_ token: Int) {
+        guard token == sendToken else { return }
+        sendExpired = true
+        timedOut = true
+        shutdown()
     }
 
     /// Reads until the channel fails.
@@ -100,9 +218,19 @@ actor RPCChannel {
                 }
             }
         } catch {
+            let failure = Self.terminalError(error, timedOut: timedOut)
             shutdown()
-            throw error
+            throw failure
         }
+    }
+
+    /// A relay or channel error (`revoked`, `replaced`, `relay`, …) always
+    /// stays as it is. Only a session closed by a timed-out request becomes
+    /// `RPCError.timeout`, so the mapping does not depend on task timing.
+    nonisolated static func terminalError(_ error: Error, timedOut: Bool) -> Error {
+        guard timedOut else { return error }
+        if error is ChannelError { return error }
+        return RPCError.timeout
     }
 
     private func route(_ plain: Data, _ handlers: RPCHandlers) async throws {
@@ -116,23 +244,39 @@ actor RPCChannel {
         }
     }
 
+    /// Closes the session after a heartbeat timeout. `run` sees `timedOut`
+    /// before the socket closes, so a real timeout maps deterministically.
+    func shutdownAfterTimeout() {
+        timedOut = true
+        shutdown()
+    }
+
     func shutdown() {
         closed = true
         let waiting = pending
         pending.removeAll()
         waiting.values.forEach { $0.resume(throwing: RPCError.closed) }
-        channel.close()
-    }
-
-    private func transmit(_ body: Data, id: Int) async {
-        do {
-            try await channel.send(body)
-        } catch {
-            finish(id, .failure(error))
+        let queued = outbound
+        outbound.removeAll()
+        for item in queued {
+            if case let .binary(_, continuation) = item {
+                continuation.resume(throwing: RPCError.closed)
+            }
         }
+        channel.close()
     }
 
     private func finish(_ id: Int, _ result: Result<(IncomingMessage, Data), Error>) {
         pending.removeValue(forKey: id)?.resume(with: result)
+    }
+
+    /// A request that did not answer in time means the session is dead:
+    /// close it so the connect loop opens a new Noise session. Heartbeats
+    /// pass `closeOnTimeout: false` and count misses themselves.
+    private func expire(_ id: Int, closeOnTimeout: Bool) {
+        guard let waiting = pending.removeValue(forKey: id) else { return }
+        if closeOnTimeout { timedOut = true }
+        waiting.resume(throwing: RPCError.timeout)
+        if closeOnTimeout { shutdown() }
     }
 }

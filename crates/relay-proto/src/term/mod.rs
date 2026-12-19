@@ -16,6 +16,9 @@ use serde::{Deserialize, Serialize};
 
 /// The daemon serves terminal and chat streams to phones.
 pub const CAPABILITY: &str = "remote-terminal-v1";
+/// The phone may temporarily resize a terminal to its screen and the
+/// daemon restores the desktop size when the phone leaves.
+pub const REFLOW_CAPABILITY: &str = "remote-terminal-reflow-v1";
 /// Largest typed-key payload of one input frame.
 pub const MAX_INPUT: usize = 4 * 1024;
 /// Largest paste.
@@ -214,6 +217,9 @@ pub struct ProjectInfo {
     /// An SSH project: no chat.
     #[serde(default)]
     pub remote: bool,
+    /// A local project whose folder is missing on the computer.
+    #[serde(default)]
+    pub missing: bool,
 }
 
 /// A daemon session as the phone lists it.

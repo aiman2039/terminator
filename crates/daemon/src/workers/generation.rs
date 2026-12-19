@@ -40,7 +40,6 @@ impl GenerationWorker {
             };
             let mut kept_alive = Instant::now();
             loop {
-                thread::sleep(Duration::from_secs(1));
                 let Some(shared) = weak.upgrade() else {
                     break;
                 };
@@ -54,13 +53,19 @@ impl GenerationWorker {
                     }
                 }
                 match worker.tick(&shared) {
-                    Err(error) => shared.degraded(&format!("{MAINTENANCE}{error:#}")),
+                    Err(error) => {
+                        // The relay must fail closed while ownership cannot be proved.
+                        shared.relay_owner.store(false, Ordering::Release);
+                        shared.degraded(&format!("{MAINTENANCE}{error:#}"));
+                    }
                     Ok(()) => shared.recovered(MAINTENANCE),
                 }
                 if kept_alive.elapsed() >= runtime_dir::KEEP_ALIVE_INTERVAL {
                     kept_alive = Instant::now();
                     keep_runtime_files(&shared);
                 }
+                drop(shared);
+                thread::sleep(Duration::from_secs(1));
             }
         });
     }
@@ -70,6 +75,9 @@ impl GenerationWorker {
             return Ok(());
         };
         let survey = self.survey(shared, root)?;
+        shared
+            .relay_owner
+            .store(survey.active_owner, Ordering::Release);
         if survey.active_owner {
             self.maintain_catalog(shared, root, &survey);
         }

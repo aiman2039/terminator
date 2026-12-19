@@ -15,6 +15,7 @@ pub fn clear_owned(state: &mut State) {
     state.presence.clear();
     state.terminal_titles.clear();
     state.program_status.clear();
+    state.phone_attachments.clear();
     state.recent_events.clear();
     state.generations.clear();
 }
@@ -251,6 +252,7 @@ pub fn snapshot(paths: &Paths) -> Result<State> {
         aggregate.terminal_notices.extend(state.terminal_notices);
         aggregate.terminal_titles.extend(state.terminal_titles);
         aggregate.program_status.extend(state.program_status);
+        aggregate.phone_attachments.extend(state.phone_attachments);
         if present {
             aggregate.presence.extend(state.presence);
         }

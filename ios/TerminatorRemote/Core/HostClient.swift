@@ -11,6 +11,23 @@ enum LinkStatus: Equatable {
     case locked
 }
 
+/// Counts consecutive unanswered heartbeats. One miss is tolerated so a
+/// single latency spike does not close healthy streams.
+struct HeartbeatTracker: Equatable {
+    static let missesBeforeClose = 2
+    private(set) var misses = 0
+
+    mutating func answered() {
+        misses = 0
+    }
+
+    /// Returns true when the session should close.
+    mutating func missed() -> Bool {
+        misses += 1
+        return misses >= Self.missesBeforeClose
+    }
+}
+
 /// One paired computer: its live connection, notices and terminal streams.
 /// The app keeps one per computer (`HostsModel`).
 @MainActor
@@ -26,6 +43,11 @@ final class HostClient: ObservableObject, Identifiable {
     @Published var relayOutdated = false
     /// A session made by `term_create`, to open next.
     @Published var createdSession: String?
+    /// Why `term_create` failed, as the computer reported it.
+    @Published var createdError: String?
+    /// A `term_create` request waits for its `term_created` event.
+    @Published var createPending = false
+    var createRequest: Int?
 
     nonisolated let id: String
     private let engine: RelayEngine
@@ -39,8 +61,15 @@ final class HostClient: ObservableObject, Identifiable {
     var openCounter = OpenCounter()
     var terminals: [UInt32: TerminalModel] = [:]
     var chats: [UInt32: ChatModel] = [:]
+    /// Sends queued one after the other, in call order.
+    var sendChain: Task<Void, Never>?
+    /// Stream ids the user closed while offline; sent on the next connection.
+    var pendingCloses: Set<UInt32> = []
+    var createTimeout: Task<Void, Never>?
     private var pushToken: String?
     private var pushTokenSent = false
+    static let heartbeatEvery: Duration = .seconds(10)
+    static let heartbeatTimeout: Duration = .seconds(8)
 
     init(pairing: Pairing, engine: RelayEngine, store: HostStore) {
         self.pairing = pairing
@@ -71,6 +100,7 @@ final class HostClient: ObservableObject, Identifiable {
         let current = rpc
         rpc = nil
         handshakeHash = nil
+        sendChain = nil
         Task { await current?.shutdown() }
         unlock.lock()
         status = .idle
@@ -81,11 +111,6 @@ final class HostClient: ObservableObject, Identifiable {
             attempt: { online in
                 guard pairing.blocked == nil else { throw CancellationError() }
                 status = .connecting
-                defer {
-                    rpc = nil
-                    handshakeHash = nil
-                    pushTokenSent = false
-                }
                 try await session(pairing, online: online)
             },
             report: { decision in
@@ -108,6 +133,10 @@ final class HostClient: ObservableObject, Identifiable {
         pairing.blocked = reason
         try? store.block(pairing)
         notices = []
+        createPending = false
+        createRequest = nil
+        createTimeout?.cancel()
+        createTimeout = nil
         endStreams("revoked")
         unlock.lock()
     }
@@ -132,20 +161,102 @@ final class HostClient: ObservableObject, Identifiable {
         }
         let rpc = RPCChannel(channel)
         self.rpc = rpc
+        self.sendChain = nil
         handshakeHash = hash
+        pushTokenSent = false
         openCounter = OpenCounter()
         status = .online
         online()
-        Task {
-            await refresh()
-            await sendPushTokenIfNeeded()
-            await resumeStreams()
+        let heartbeat = Task { [weak self] in
+            await self?.runHeartbeat(rpc)
+        }
+        defer {
+            heartbeat.cancel()
+            if self.rpc === rpc {
+                self.rpc = nil
+                self.handshakeHash = nil
+                self.sendChain = nil
+                self.pushTokenSent = false
+            }
+        }
+        Task { [weak self] in
+            await self?.afterOnline(rpc)
         }
         try await withTaskCancellationHandler {
             try await rpc.run(handlers())
         } onCancel: {
             Task { await rpc.shutdown() }
         }
+    }
+
+    /// Pings the computer through the Noise session. A sleeping or dead
+    /// computer stops answering; two misses in a row close the session so
+    /// the loop reconnects. New daemons answer a tiny `ping`; older ones get
+    /// `list`, whose answer also refreshes the notices.
+    private func runHeartbeat(_ rpc: RPCChannel) async {
+        var tracker = HeartbeatTracker()
+        var pingRefused = false
+        while !Task.isCancelled {
+            try? await Task.sleep(for: Self.heartbeatEvery)
+            guard !Task.isCancelled, self.rpc === rpc else { return }
+            let usePing = !pingRefused && capabilities.contains(Capability.relayPing)
+            let request: AppRequest = usePing ? .ping : .list
+            do {
+                let reply = try await rpc.call(
+                    request,
+                    timeout: Self.heartbeatTimeout,
+                    closeOnTimeout: false
+                )
+                guard self.rpc === rpc else { return }
+                tracker.answered()
+                if request == .list, let items = reply.items {
+                    setNotices(items, capabilities: reply.capabilities)
+                }
+            } catch RPCError.refused {
+                guard self.rpc === rpc else { return }
+                tracker.answered()
+                // A daemon that does not answer `ping` still answers `list`.
+                if request == .ping { pingRefused = true }
+            } catch RPCError.timeout {
+                guard self.rpc === rpc else { return }
+                if tracker.missed() {
+                    await rpc.shutdownAfterTimeout()
+                    return
+                }
+            } catch {
+                guard self.rpc === rpc else { return }
+                await rpc.shutdown()
+                return
+            }
+        }
+    }
+
+    /// Runs once on the new session; each step stops if the session changed.
+    private func afterOnline(_ rpc: RPCChannel) async {
+        guard self.rpc === rpc else { return }
+        await flushPendingCloses(rpc: rpc)
+        guard self.rpc === rpc else { return }
+        await refresh(rpc: rpc)
+        guard self.rpc === rpc else { return }
+        await sendPushTokenIfNeeded(rpc: rpc)
+        guard self.rpc === rpc else { return }
+        await resumeStreams(rpc: rpc)
+    }
+
+    /// Adds work to the ordered outbound chain. Tasks run in call order.
+    func enqueueOutbound(_ work: @escaping @Sendable (RPCChannel) async -> Void) {
+        guard let rpc else { return }
+        let previous = sendChain
+        sendChain = Task {
+            await previous?.value
+            await work(rpc)
+        }
+    }
+
+    /// Waits until all sends queued before this call have finished.
+    func awaitOutbound() async {
+        let chain = sendChain
+        await chain?.value
     }
 
     private func handlers() -> RPCHandlers {
@@ -168,7 +279,13 @@ final class HostClient: ObservableObject, Identifiable {
     // MARK: Operations
 
     func refresh() async {
-        guard let rpc, let reply = try? await rpc.call(.list), let items = reply.items else { return }
+        await refresh(rpc: rpc)
+    }
+
+    private func refresh(rpc target: RPCChannel?) async {
+        guard let target, self.rpc === target else { return }
+        guard let reply = try? await target.call(.list), let items = reply.items else { return }
+        guard self.rpc === target else { return }
         setNotices(items, capabilities: reply.capabilities)
     }
 
@@ -223,14 +340,27 @@ final class HostClient: ObservableObject, Identifiable {
     }
 
     private func sendPushTokenIfNeeded() async {
-        guard let token = pushToken, !pushTokenSent, let rpc else { return }
-        if (try? await rpc.call(.apns(token: token))) != nil { pushTokenSent = true }
+        await sendPushTokenIfNeeded(rpc: rpc)
+    }
+
+    private func sendPushTokenIfNeeded(rpc target: RPCChannel?) async {
+        guard let token = pushToken, !pushTokenSent, let target, self.rpc === target else { return }
+        if (try? await target.call(.apns(token: token))) != nil, self.rpc === target {
+            pushTokenSent = true
+        }
     }
 
     /// Deletes this pairing on this iPhone. Revoke it on the computer too.
     func forget() {
         disconnect()
         endStreams("closed")
+        pendingCloses.removeAll()
+        createTimeout?.cancel()
+        createTimeout = nil
+        createPending = false
+        createRequest = nil
+        createdSession = nil
+        createdError = nil
         store.forget(pairing.roomId)
         notices = []
     }

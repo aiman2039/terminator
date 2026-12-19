@@ -11,6 +11,10 @@ impl ViewPass<'_> {
             Effect::Quit => self.quit(post),
             Effect::QuitForce => *post = PostEdit::Close { force: true },
             Effect::WriteQuit { force } => self.write_quit(ui, force),
+            Effect::WriteQuitAll { force } => {
+                self.requests.save_all = true;
+                self.requests.quit_all_after_save = Some(force);
+            }
             Effect::QuitAll { force } => self.requests.quit_all = Some(force),
             Effect::Split => self.requests.splits.push(NativeSplit::Below),
             Effect::Vsplit => self.requests.splits.push(NativeSplit::Beside),

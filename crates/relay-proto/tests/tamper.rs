@@ -275,6 +275,17 @@ fn app_requests_are_validated() {
     .encode()
     .unwrap();
     assert_eq!(list, br#"{"id":2,"op":"list"}"#);
+    let ping = PhoneRequest {
+        id: 3,
+        op: PhoneOp::Ping,
+    }
+    .encode()
+    .unwrap();
+    assert_eq!(ping, br#"{"id":3,"op":"ping"}"#);
+    assert_eq!(
+        PhoneRequest::decode(br#"{"id":3,"op":"ping"}"#).unwrap().op,
+        PhoneOp::Ping
+    );
 }
 
 #[test]

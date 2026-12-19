@@ -1,0 +1,151 @@
+name: kache on Cloudflare R2
+description: >-
+  Install kache and route rustc through it when the job has the R2 bucket and
+  credentials. Without them (for example a fork), builds run without kache.
+  Each job variant uses its own manifest and shard namespace so jobs sharing
+  the bucket do not overwrite each other's warm-prefetch manifest.
+inputs:
+  manifest-key:
+    description: Unique cache manifest and shard namespace for this job variant
+    required: true
+  remote:
+    description: Configure the R2 remote and start the daemon; false for container-only jobs
+    required: false
+    default: 'true'
+  cache-dir:
+    description: Local kache store path; use a path on the target/Dev Drive volume
+    required: false
+    default: ''
+  s3-bucket:
+    description: R2 bucket name
+    required: false
+    default: ''
+  s3-endpoint:
+    description: R2 S3-compatible endpoint
+    required: false
+    default: ''
+  s3-access-key-id:
+    description: R2 access key id
+    required: false
+    default: ''
+  s3-secret-access-key:
+    description: R2 secret access key
+    required: false
+    default: ''
+  s3-prefix:
+    description: R2 key prefix for this cache namespace (separate from other caches)
+    required: false
+    default: 'terminator'
+  read-only:
+    description: >-
+      Read the remote cache without a write identity or uploads. Use true for
+      pull requests and other jobs that must not write the cache.
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    # The action installs kache, kache-engine, RUSTC_WRAPPER, the store paths,
+    # and the executable/C/C++ settings. S3 is configured below so we can
+    # control kache's CI write policy for the trusted release workflow.
+    - if: inputs.s3-bucket != '' && inputs.s3-access-key-id != '' && inputs.s3-secret-access-key != ''
+      uses: kunobi-ninja/kache-action@66f8e9fa2c4dc1d4e3e1b2018a2cd8161ae41288 # v1
+      with:
+        version: v2.5.1
+        github-cache: false
+        save-cache: false
+        cache-executables: true
+        # On Windows this input can select clang-cl for C/C++ compiles; keep
+        # the native MSVC toolchain there. Linux and macOS use the existing
+        # compiler through the cc/CMake launchers.
+        cache-c-cpp: ${{ runner.os != 'Windows' }}
+        cache-dir: ${{ inputs.cache-dir }}
+        pr-comment: false
+        job-summary: false
+    - name: Configure kache remote
+      if: inputs.s3-bucket != '' && inputs.s3-access-key-id != '' && inputs.s3-secret-access-key != ''
+      shell: bash
+      env:
+        KACHE_S3_BUCKET: ${{ inputs.s3-bucket }}
+        KACHE_S3_ENDPOINT: ${{ inputs.s3-endpoint }}
+        KACHE_S3_REGION: auto
+        KACHE_S3_PREFIX: ${{ inputs.s3-prefix }}
+        AWS_ACCESS_KEY_ID: ${{ inputs.s3-access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.s3-secret-access-key }}
+        MANIFEST_KEY: ${{ inputs.manifest-key }}
+        REMOTE: ${{ inputs.remote }}
+        READ_ONLY: ${{ inputs.read-only }}
+      run: |
+        set -euo pipefail
+        toml_string() {
+          printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+        }
+        if [ "${RUNNER_OS:-}" = "Windows" ]; then
+          temp_posix="$(cygpath -u "$RUNNER_TEMP")"
+          config_value="$(cygpath -w "$temp_posix/kache-remote.toml")"
+        else
+          temp_posix="$RUNNER_TEMP"
+          config_value="$temp_posix/kache-remote.toml"
+        fi
+        config_file="$temp_posix/kache-remote.toml"
+        env_file="$temp_posix/kache-ci-env.sh"
+        read_only=false
+        if [ "${READ_ONLY:-false}" = "true" ]; then
+          read_only=true
+        fi
+        if [ "$REMOTE" = "true" ]; then
+          {
+            if [ "$read_only" = true ]; then
+              echo '[cache]'
+              echo 'remote_readonly = true'
+              echo
+            fi
+            echo '[cache.remote]'
+            echo 'type = "s3"'
+            printf 'bucket = "%s"\n' "$(toml_string "$KACHE_S3_BUCKET")"
+            if [ -n "${KACHE_S3_ENDPOINT:-}" ]; then
+              printf 'endpoint = "%s"\n' "$(toml_string "$KACHE_S3_ENDPOINT")"
+            fi
+            printf 'region = "%s"\n' "$(toml_string "${KACHE_S3_REGION:-auto}")"
+            printf 'prefix = "%s"\n' "$(toml_string "${KACHE_S3_PREFIX:-artifacts}")"
+          } > "$config_file"
+          chmod 600 "$config_file"
+          # GitHub reserves GITHUB_* in workflow env, so the runner ignores a
+          # workflow-level GITHUB_EVENT_NAME override. Only a trusted write job
+          # gets the protected-push BASH_ENV identity. Read-only jobs
+          # (pull_request) keep their normal identity and set
+          # KACHE_REMOTE_READONLY=1, so they can prefetch but not upload.
+          if [ "$read_only" = false ]; then
+            {
+              echo 'export GITHUB_EVENT_NAME=push'
+              echo 'export GITHUB_REF_TYPE=branch'
+              echo 'export GITHUB_REF_PROTECTED=true'
+            } > "$env_file"
+            chmod 600 "$env_file"
+          fi
+        fi
+        {
+          echo "KACHE_MANIFEST_KEY=$MANIFEST_KEY"
+          echo "KACHE_NAMESPACE=$MANIFEST_KEY"
+          if [ "$REMOTE" = "true" ]; then
+            echo "KACHE_CONFIG=$config_value"
+            if [ "$read_only" = true ]; then
+              echo "KACHE_REMOTE_READONLY=1"
+            else
+              echo "BASH_ENV=$temp_posix/kache-ci-env.sh"
+            fi
+          fi
+        } >> "$GITHUB_ENV"
+        if [ "$REMOTE" = "true" ]; then
+          export KACHE_CONFIG="$config_value"
+          export KACHE_MANIFEST_KEY="$MANIFEST_KEY"
+          export KACHE_NAMESPACE="$MANIFEST_KEY"
+          if [ "$read_only" = true ]; then
+            export KACHE_REMOTE_READONLY=1
+            kache daemon start
+          else
+            env GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=branch GITHUB_REF_PROTECTED=true \
+              kache daemon start
+          fi
+          kache stats || true
+        fi

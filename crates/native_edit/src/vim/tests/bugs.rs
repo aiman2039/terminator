@@ -197,7 +197,7 @@ fn escape_from_insert_steps_the_cursor_left() {
 fn capital_g_lands_on_the_last_real_line() {
     let (mut eng, mut doc) = engine("a\n  b\n");
     keys(&mut eng, &mut doc, "G");
-    assert_eq!(eng.cursor(), Cursor { line: 1, col: 2 });
+    assert_eq!(eng.cursor(), Cursor { line: 1, col: 0 });
 }
 
 #[test]

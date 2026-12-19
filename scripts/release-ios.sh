@@ -9,8 +9,8 @@
 # Connect API key; no Xcode account is needed. The release workflow's
 # ios-testflight job does this (vars.IOS_TESTFLIGHT = true).
 #
-#   scripts/release-ios.sh                    # archive, export and upload
-#   scripts/release-ios.sh --build 2          # new TestFlight build number
+#   scripts/release-ios.sh                    # auto build number, upload
+#   scripts/release-ios.sh --build 2          # explicit TestFlight build number
 #   scripts/release-ios.sh --export-only      # make ios/build/export/*.ipa only
 #
 # Output: ios/build/TerminatorRemote.xcarchive, ios/build/export/TerminatorRemote.ipa
@@ -57,15 +57,17 @@ setting() {
 TEAM_ID="$(setting DEVELOPMENT_TEAM)"
 VERSION="$(setting MARKETING_VERSION)"
 if [ -z "$BUILD_NUMBER" ]; then
-    BUILD_NUMBER="$(setting CURRENT_PROJECT_VERSION)"
+    # Timestamp build number: always higher than earlier uploads, no stored
+    # counter to fall out of sync between machines.
+    BUILD_NUMBER="$(date -u +%Y%m%d%H%M%S)"
 fi
 if [ -z "$TEAM_ID" ]; then
     echo "Set DEVELOPMENT_TEAM in ios/project.yml first." >&2
     exit 1
 fi
-if [ -z "$BUILD_NUMBER" ]; then
-    echo "Set CURRENT_PROJECT_VERSION in ios/project.yml or pass --build N." >&2
-    exit 1
+if ! [[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
+    echo "Build number must be digits only: $BUILD_NUMBER" >&2
+    exit 2
 fi
 
 AUTH=()
@@ -85,12 +87,13 @@ fi
 cargo xtask ios-core
 
 DERIVED="${IOS_DERIVED_DATA:-$PWD/ios/DerivedData}"
+SWIFT_PM="${IOS_SWIFT_PM_CACHE:-$DERIVED/SourcePackages}"
 OUT="$PWD/ios/build"
 ARCHIVE="$OUT/TerminatorRemote.xcarchive"
 EXPORT="$OUT/export"
 OPTIONS="$OUT/ExportOptions.plist"
 rm -rf "$ARCHIVE" "$EXPORT"
-mkdir -p "$DERIVED" "$OUT"
+mkdir -p "$DERIVED" "$SWIFT_PM" "$OUT"
 (cd ios && xcodegen generate)
 
 echo "Archiving Terminator Remote ${VERSION} (build ${BUILD_NUMBER}), team ${TEAM_ID}..."
@@ -101,16 +104,18 @@ echo "Archiving Terminator Remote ${VERSION} (build ${BUILD_NUMBER}), team ${TEA
     -destination 'generic/platform=iOS' \
     -archivePath "$ARCHIVE" \
     -derivedDataPath "$DERIVED" \
+    -clonedSourcePackagesDirPath "$SWIFT_PM" \
     -allowProvisioningUpdates \
     -skipPackagePluginValidation \
     ARCHS=arm64 \
     CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+    COMPILER_INDEX_STORE_ENABLE=NO \
     ${AUTH[@]+"${AUTH[@]}"})
 
 if [ "$UPLOAD" = 1 ]; then
-    DESTINATION=upload
+    DESTINATION="upload"
 else
-    DESTINATION=export
+    DESTINATION="export"
 fi
 cat > "$OPTIONS" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

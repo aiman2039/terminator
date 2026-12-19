@@ -267,6 +267,12 @@ pub(crate) fn start_shared(input: StartInput) -> Started {
     let remote_reply =
         crate::remote_reply::Service::new(&catalog_paths.as_ref().unwrap_or(&paths).data);
     let remote_relay = crate::relay::Service::new(&catalog_paths.as_ref().unwrap_or(&paths).data);
+    let relay_owner = match &catalog_paths {
+        None => true,
+        Some(root) => generations::Catalog::open(root)
+            .and_then(|catalog| catalog.active())
+            .is_ok_and(|active| active.as_deref() == Some(state.generation.as_str())),
+    };
     let shared = Arc::new(Shared {
         helper,
         catalog_paths,
@@ -283,6 +289,7 @@ pub(crate) fn start_shared(input: StartInput) -> Started {
         terminal_operations: Mutex::new(()),
         shutdown: AtomicBool::new(false),
         persist_pending: AtomicBool::new(false),
+        relay_owner: AtomicBool::new(relay_owner),
         history,
         alerts,
         ntfy,

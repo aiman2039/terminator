@@ -22,7 +22,17 @@ mod linux;
 mod native;
 mod notification_perf;
 mod package;
+#[cfg(unix)]
 mod phone_e2e;
+#[cfg(not(unix))]
+mod phone_e2e {
+    use anyhow::Result;
+    use std::path::Path;
+
+    pub fn run(_parent: &Path, _runs: u32) -> Result<()> {
+        anyhow::bail!("phone-e2e runs only on Unix hosts")
+    }
+}
 mod regressions;
 mod release;
 mod ssh_fixture;

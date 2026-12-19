@@ -411,6 +411,8 @@ pub enum Request {
     /// iPhone app relay pairing. Replies `Response::RemoteRelay`. Requires
     /// `remote-relay-v1`.
     RemoteRelay(crate::remote_relay::Control),
+    /// One phone call routed to the owning generation. Replies `Response::RelayGateway`.
+    RelayGateway(Box<crate::remote_relay::GatewayCall>),
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Envelope {
@@ -470,6 +472,7 @@ pub enum Response {
     LocalHistoryTurn(Option<Box<crate::local_history::Turn>>),
     RemoteReply(crate::remote_reply::Reply),
     RemoteRelay(Box<crate::remote_relay::Reply>),
+    RelayGateway(Box<crate::remote_relay::GatewayReply>),
 }
 impl Response {
     pub fn checked(self) -> Result<Self> {

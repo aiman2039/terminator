@@ -18,7 +18,53 @@ pub struct ServerFamily {
     pub needs_trust: bool,
     /// How to install the server, shown when it is not found. Empty for
     /// user-defined servers. Nothing is installed or downloaded for you.
-    pub install: &'static str,
+    pub install: InstallHint,
+}
+
+/// Install commands per OS. Settings shows the one for the current OS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InstallHint {
+    pub macos: &'static str,
+    pub linux: &'static str,
+    pub other: &'static str,
+}
+
+impl InstallHint {
+    /// One command for every OS.
+    pub const fn all(command: &'static str) -> Self {
+        Self {
+            macos: command,
+            linux: command,
+            other: command,
+        }
+    }
+
+    /// Commands for macOS, Linux, and other OSes.
+    pub const fn per_os(macos: &'static str, linux: &'static str, other: &'static str) -> Self {
+        Self {
+            macos,
+            linux,
+            other,
+        }
+    }
+
+    /// The command for the OS this build runs on.
+    #[must_use]
+    pub fn for_os(self) -> &'static str {
+        if cfg!(target_os = "macos") {
+            self.macos
+        } else if cfg!(target_os = "linux") {
+            self.linux
+        } else {
+            self.other
+        }
+    }
+
+    /// Whether no command is known for any OS.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.macos.is_empty() && self.linux.is_empty() && self.other.is_empty()
+    }
 }
 
 /// Every supported server family. The CSS, HTML, and JSON servers come
@@ -30,7 +76,7 @@ pub const SERVER_FAMILIES: &[ServerFamily] = &[
         candidates: &["rust-analyzer"],
         args: &[],
         needs_trust: true,
-        install: "rustup component add rust-analyzer",
+        install: InstallHint::all("rustup component add rust-analyzer"),
     },
     ServerFamily {
         id: "python",
@@ -38,7 +84,7 @@ pub const SERVER_FAMILIES: &[ServerFamily] = &[
         candidates: &["pylsp"],
         args: &[],
         needs_trust: true,
-        install: "pipx install python-lsp-server",
+        install: InstallHint::all("pipx install python-lsp-server"),
     },
     ServerFamily {
         id: "typescript",
@@ -46,7 +92,7 @@ pub const SERVER_FAMILIES: &[ServerFamily] = &[
         candidates: &["typescript-language-server"],
         args: &["--stdio"],
         needs_trust: true,
-        install: "npm install -g typescript typescript-language-server",
+        install: InstallHint::all("npm install -g typescript typescript-language-server"),
     },
     ServerFamily {
         id: "markdown",
@@ -54,7 +100,11 @@ pub const SERVER_FAMILIES: &[ServerFamily] = &[
         candidates: &["marksman"],
         args: &["server"],
         needs_trust: true,
-        install: "brew install marksman",
+        install: InstallHint::per_os(
+            "brew install marksman",
+            "sudo snap install marksman",
+            "brew install marksman",
+        ),
     },
     ServerFamily {
         id: "html",
@@ -62,7 +112,7 @@ pub const SERVER_FAMILIES: &[ServerFamily] = &[
         candidates: &["vscode-html-language-server"],
         args: &["--stdio"],
         needs_trust: true,
-        install: "npm install -g vscode-langservers-extracted",
+        install: InstallHint::all("npm install -g vscode-langservers-extracted"),
     },
     ServerFamily {
         id: "css",
@@ -70,7 +120,7 @@ pub const SERVER_FAMILIES: &[ServerFamily] = &[
         candidates: &["vscode-css-language-server"],
         args: &["--stdio"],
         needs_trust: true,
-        install: "npm install -g vscode-langservers-extracted",
+        install: InstallHint::all("npm install -g vscode-langservers-extracted"),
     },
     ServerFamily {
         id: "json",
@@ -78,7 +128,7 @@ pub const SERVER_FAMILIES: &[ServerFamily] = &[
         candidates: &["vscode-json-language-server"],
         args: &["--stdio"],
         needs_trust: true,
-        install: "npm install -g vscode-langservers-extracted",
+        install: InstallHint::all("npm install -g vscode-langservers-extracted"),
     },
     ServerFamily {
         id: "toml",
@@ -86,7 +136,7 @@ pub const SERVER_FAMILIES: &[ServerFamily] = &[
         candidates: &["taplo"],
         args: &["lsp", "stdio"],
         needs_trust: true,
-        install: "cargo install taplo-cli --locked --features lsp",
+        install: InstallHint::all("cargo install taplo-cli --locked --features lsp"),
     },
     ServerFamily {
         id: "yaml",
@@ -94,7 +144,7 @@ pub const SERVER_FAMILIES: &[ServerFamily] = &[
         candidates: &["yaml-language-server"],
         args: &["--stdio"],
         needs_trust: true,
-        install: "npm install -g yaml-language-server",
+        install: InstallHint::all("npm install -g yaml-language-server"),
     },
     ServerFamily {
         id: "go",
@@ -102,7 +152,7 @@ pub const SERVER_FAMILIES: &[ServerFamily] = &[
         candidates: &["gopls"],
         args: &[],
         needs_trust: true,
-        install: "go install golang.org/x/tools/gopls@latest",
+        install: InstallHint::all("go install golang.org/x/tools/gopls@latest"),
     },
     ServerFamily {
         id: "c",
@@ -110,7 +160,11 @@ pub const SERVER_FAMILIES: &[ServerFamily] = &[
         candidates: &["clangd"],
         args: &[],
         needs_trust: true,
-        install: "brew install llvm (macOS) or apt install clangd",
+        install: InstallHint::per_os(
+            "brew install llvm",
+            "sudo apt install clangd",
+            "brew install llvm",
+        ),
     },
     ServerFamily {
         id: "java",
@@ -118,7 +172,7 @@ pub const SERVER_FAMILIES: &[ServerFamily] = &[
         candidates: &["jdtls"],
         args: &[],
         needs_trust: true,
-        install: "brew install jdtls",
+        install: InstallHint::all("brew install jdtls"),
     },
     ServerFamily {
         id: "lua",
@@ -126,7 +180,7 @@ pub const SERVER_FAMILIES: &[ServerFamily] = &[
         candidates: &["lua-language-server"],
         args: &[],
         needs_trust: true,
-        install: "brew install lua-language-server",
+        install: InstallHint::all("brew install lua-language-server"),
     },
     ServerFamily {
         id: "shell",
@@ -134,7 +188,7 @@ pub const SERVER_FAMILIES: &[ServerFamily] = &[
         candidates: &["bash-language-server"],
         args: &["start"],
         needs_trust: true,
-        install: "npm install -g bash-language-server",
+        install: InstallHint::all("npm install -g bash-language-server"),
     },
     ServerFamily {
         id: "ruby",
@@ -142,7 +196,7 @@ pub const SERVER_FAMILIES: &[ServerFamily] = &[
         candidates: &["ruby-lsp"],
         args: &[],
         needs_trust: true,
-        install: "gem install ruby-lsp",
+        install: InstallHint::all("gem install ruby-lsp"),
     },
     ServerFamily {
         id: "php",
@@ -150,7 +204,7 @@ pub const SERVER_FAMILIES: &[ServerFamily] = &[
         candidates: &["intelephense"],
         args: &["--stdio"],
         needs_trust: true,
-        install: "npm install -g intelephense",
+        install: InstallHint::all("npm install -g intelephense"),
     },
     ServerFamily {
         id: SPELL_SERVER,
@@ -158,7 +212,11 @@ pub const SERVER_FAMILIES: &[ServerFamily] = &[
         candidates: &["harper-ls"],
         args: &["--stdio"],
         needs_trust: false,
-        install: "brew install harper",
+        install: InstallHint::per_os(
+            "brew install harper",
+            "cargo install harper-ls --locked",
+            "cargo install harper-ls --locked",
+        ),
     },
 ];
 
@@ -187,10 +245,10 @@ pub fn family_args(id: &str) -> &'static [&'static str] {
     family(id).map_or(&[], |family| family.args)
 }
 
-/// Install hint by family id (empty when none is known).
+/// Install hint by family id for the current OS (empty when none is known).
 #[must_use]
 pub fn family_install(id: &str) -> &'static str {
-    family(id).map_or("", |family| family.install)
+    family(id).map_or("", |family| family.install.for_os())
 }
 
 /// Whether a family may start only in a trusted project root.

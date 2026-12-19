@@ -7,9 +7,11 @@
 //! needs the QR secret, the same 6-digit code on both sides and an explicit
 //! Approve here.
 mod audit;
+pub(crate) mod bridge;
 mod chat;
 mod engine;
 pub(crate) mod gate;
+pub(crate) mod gateway;
 mod ops;
 mod socket;
 mod store;
@@ -19,7 +21,9 @@ mod terminal;
 mod tests;
 
 use anyhow::{Context, Result, ensure};
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use terminator_core::remote_relay::{Connection, Control, Options, Pairing, Reply, Secret, Status};
 use terminator_relay_proto::control::MAX_PAIRING_AHEAD_MS;
@@ -75,6 +79,17 @@ pub(crate) struct Service {
     pub(crate) gate: Mutex<gate::Gate>,
     /// `relay-audit.log`; the worker writes it.
     pub(crate) audit: Mutex<audit::Audit>,
+    /// Phone terminal and chat streams of this generation. Kept across
+    /// relay engine reconnects and ownership changes so the active gateway
+    /// can still reach the streams of a draining generation.
+    pub(crate) hub: Mutex<terminal::Hub>,
+    next_stream: AtomicU32,
+    /// The generation that owns each phone stream (its catalog generation
+    /// id, or `local` without a catalog).
+    pub(crate) stream_owners: Mutex<HashMap<u32, String>>,
+    /// Notices raised by hooks, queued for an immediate push even when the
+    /// desktop dismisses the notice before the next poll.
+    push_notices: Mutex<VecDeque<terminator_relay_proto::app::NoticeItem>>,
 }
 
 impl Service {
@@ -89,6 +104,42 @@ impl Service {
             commands: Mutex::new(Vec::new()),
             gate: Mutex::new(gate::Gate::default()),
             audit: Mutex::new(audit::Audit::new(data)),
+            hub: Mutex::new(terminal::Hub::default()),
+            next_stream: AtomicU32::new(u32::from_le_bytes(keys::random_bytes::<4>()) | 1),
+            stream_owners: Mutex::new(HashMap::new()),
+            push_notices: Mutex::new(VecDeque::new()),
+        }
+    }
+
+    /// Queues a newly raised notice for push delivery.
+    pub(crate) fn queue_push_notice(&self, item: terminator_relay_proto::app::NoticeItem) {
+        let mut queue = relock(&self.push_notices);
+        if queue.len() >= 64 {
+            queue.pop_front();
+        }
+        queue.push_back(item);
+    }
+
+    pub(crate) fn take_push_notices(&self) -> Vec<terminator_relay_proto::app::NoticeItem> {
+        relock(&self.push_notices).drain(..).collect()
+    }
+
+    pub(crate) fn clear_push_notices(&self) {
+        relock(&self.push_notices).clear();
+    }
+
+    /// Reloads the shared device file when another generation changed it.
+    pub(crate) fn refresh_store(&self) {
+        relock(&self.store).reload_if_changed();
+    }
+
+    /// A fresh globally unique phone stream id.
+    pub(crate) fn next_stream_id(&self) -> u32 {
+        loop {
+            let id = self.next_stream.fetch_add(1, Ordering::Relaxed);
+            if id != 0 {
+                return id;
+            }
         }
     }
 

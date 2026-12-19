@@ -45,11 +45,15 @@ struct TerminalStreamTests {
     @Test func pausedStreamIgnoresOutputAndUnpauseWaitsForSnapshot() {
         var stream = TerminalStream(opened: opened())
         _ = stream.receive(frame(0, "a", flags: TermOutputFrame.snapshotStart), now: start)
+        #expect(!stream.needsSnapshotAfterResume)
         stream.pause()
+        #expect(!stream.needsSnapshotAfterResume)
         #expect(stream.receive(frame(1, "b"), now: start).isEmpty)
         stream.unpause()
+        #expect(stream.needsSnapshotAfterResume)
         #expect(stream.receive(frame(2, "c"), now: start).isEmpty)
         #expect(stream.receive(frame(2, "s", flags: TermOutputFrame.snapshotStart | TermOutputFrame.resync), now: start).first == .reset)
+        #expect(!stream.needsSnapshotAfterResume)
     }
 
     @Test func otherStreamsAndEndedStreamsAreIgnored() {
@@ -67,6 +71,17 @@ struct TerminalStreamTests {
         #expect(stream.canResize)
         stream.size(rows: 30, cols: 100, owner: "desktop")
         #expect(!stream.canResize)
+    }
+
+    @Test func resumeAnswerAppliesModeAndSize() {
+        var stream = TerminalStream(opened: opened(mode: "view", owner: "desktop"))
+        stream.applyResumed(
+            Opened(stream: 7, resume: "r", mode: "control", rows: 40, cols: 100, sizeOwner: "phone", agent: nil)
+        )
+        #expect(stream.mode == "control")
+        #expect(stream.rows == 40 && stream.cols == 100)
+        #expect(stream.sizeOwner == "phone")
+        #expect(stream.canResize)
     }
 
     @Test func keysAreCoalescedWithGrowingSeq() throws {

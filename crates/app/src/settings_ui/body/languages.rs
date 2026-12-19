@@ -100,14 +100,16 @@ impl App {
         pick
     }
 
-    /// Where the server was found, or the "not found" state with the
-    /// install hint. Probes are cached for the Settings session.
+    /// Where the server was found, whether it is running, or the "not
+    /// found" state with the OS install command. Probes are cached for the
+    /// Settings session.
     fn lsp_server_status(
         &self,
         ui: &mut egui::Ui,
         value: &str,
         family: &terminator_native_edit::lsp::ServerFamily,
     ) {
+        let running = self.lsp.is_language_running(family.id);
         let found = if value.is_empty() {
             family
                 .candidates
@@ -116,9 +118,15 @@ impl App {
         } else {
             self.settings_executable(value)
         };
+        if running {
+            ui.colored_label(appearance::color(&self.theme.status_running), "● Running")
+                .on_hover_text("A language server process is running for an open project.");
+        }
         if let Some(path) = found {
             if !value.is_empty() {
                 ui.weak(path.display().to_string());
+            } else if !running {
+                ui.weak("Found on PATH");
             }
             return;
         }
@@ -131,8 +139,14 @@ impl App {
                 "Language server not found",
             );
         }
-        if !family.install.is_empty() {
-            settings_controls::description_line(ui, &format!("Install: {}", family.install));
+        let install = family.install.for_os();
+        if !install.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                settings_controls::description_line(ui, &format!("Install: {install}"));
+                if ui.small_button("Copy").clicked() {
+                    ui.ctx().copy_text(install.to_owned());
+                }
+            });
         }
     }
 }

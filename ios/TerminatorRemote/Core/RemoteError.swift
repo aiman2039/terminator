@@ -22,6 +22,8 @@ enum RemoteError {
         case PairingFailure.rejected: return "The computer did not approve this iPhone."
         case PairingFailure.badApproval: return "The computer sent a bad approval."
         case ChannelError.peerOffline: return "The computer went offline."
+        case DataFrame.Failure.badFrame: return "The relay sent a bad frame."
+        case DataFrame.Failure.tooLarge: return "The relay sent a frame that is too large."
         case let ChannelError.relay(code): return relayText(code)
         case let RPCError.refused(code): return TermErrorText.text(code) ?? RemoteErrorText.text(code)
         case RPCError.timeout: return RemoteErrorText.text("timeout")

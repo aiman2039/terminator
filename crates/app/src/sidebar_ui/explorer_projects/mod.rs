@@ -143,7 +143,7 @@ impl App {
                         response.rect,
                     );
                     if response.clicked() {
-                        self.select_project(project.id);
+                        self.restore_hidden_project(project.id);
                         ui.close();
                     }
                 }

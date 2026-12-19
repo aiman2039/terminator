@@ -48,7 +48,7 @@ pub(super) fn chat_bytes(text: &str, bracketed: bool) -> Vec<u8> {
 
 impl Hub {
     /// The session of a controlling terminal stream of this phone.
-    fn control_session(&self, caller: Caller<'_>, stream: u32) -> Result<String, &'static str> {
+    fn control_session(&mut self, caller: Caller<'_>, stream: u32) -> Result<String, &'static str> {
         self.owned(caller, stream)?;
         match self.streams.get(&stream) {
             Some(s) if matches!(&s.body, Body::Term(t) if t.mode == Mode::Control) => {
@@ -113,7 +113,9 @@ impl Hub {
         Ok(())
     }
 
-    /// Resizes a session no desktop pane shows; a desktop owns the size.
+    /// Reflows a controlled session to the phone: the phone owns the size
+    /// while its stream is visible. A desktop size is saved once and
+    /// restored when the phone pauses, closes or disconnects.
     pub(super) fn resize(
         &mut self,
         env: &Env<'_>,
@@ -124,8 +126,10 @@ impl Hub {
         let runtime = host::live_runtime(env.shared, &session).ok_or(error_code::NOT_FOUND)?;
         {
             let mut rt = relock(&runtime);
-            if !rt.subscribers.is_empty() {
-                return Err(term_code::SIZE_OWNED);
+            if !rt.subscribers.is_empty() && !self.saved_sizes.contains_key(&session) {
+                let (old_rows, old_cols) = rt.parser.screen().size();
+                self.saved_sizes
+                    .insert(session.clone(), (old_rows, old_cols));
             }
             let size = portable_pty::PtySize {
                 rows,
@@ -146,6 +150,77 @@ impl Hub {
             term.phone_sized = true;
         }
         Ok(())
+    }
+
+    /// Hides a stream (a hidden screen or pane switch) and gives the
+    /// desktop its saved size back.
+    pub(super) fn pause(
+        &mut self,
+        env: &Env<'_>,
+        caller: Caller<'_>,
+        stream: u32,
+    ) -> Result<(), &'static str> {
+        self.owned(caller, stream)?;
+        let shown = match self.streams.get_mut(&stream) {
+            Some(s) => match &mut s.body {
+                Body::Term(t) => {
+                    t.tap = None;
+                    t.pending.clear();
+                    t.pending_since = None;
+                    let sized = t.phone_sized;
+                    t.phone_sized = false;
+                    Some((s.session.clone(), sized))
+                }
+                Body::Chat(_) => None,
+            },
+            None => None,
+        };
+        let (session, sized) = shown.ok_or(error_code::NOT_FOUND)?;
+        if sized {
+            self.restore_desktop_if_unowned(env.shared, &session);
+        }
+        Ok(())
+    }
+
+    /// Restores the saved desktop size after a phone-sized stream leaves.
+    pub(super) fn restore_desktop(&mut self, shared: &crate::server::Shared, session: &str) {
+        for stream in self.streams.values_mut() {
+            if stream.session == session
+                && let Body::Term(term) = &mut stream.body
+            {
+                term.phone_sized = false;
+                term.size = None;
+            }
+        }
+        let Some((rows, cols)) = self.saved_sizes.remove(session) else {
+            return;
+        };
+        let Some(runtime) = host::live_runtime(shared, session) else {
+            return;
+        };
+        let applied = {
+            let mut rt = relock(&runtime);
+            if rt.subscribers.is_empty() {
+                false
+            } else {
+                let size = portable_pty::PtySize {
+                    rows,
+                    cols,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                };
+                rt.master.resize(size).is_ok() && {
+                    rt.parser.screen_mut().set_size(rows, cols);
+                    true
+                }
+            }
+        };
+        if applied {
+            let mut state = relock(&shared.state);
+            if let Some(record) = state.sessions.iter_mut().find(|s| s.id == session) {
+                (record.rows, record.cols) = (rows, cols);
+            }
+        }
     }
 
     /// A new local shell in `project`, made off the relay worker; the

@@ -101,6 +101,7 @@ struct ViewRequests {
     /// different view of the file may render first.
     wq_issuer: Option<CloseIssuer>,
     quit_all: Option<bool>,
+    quit_all_after_save: Option<bool>,
     /// Ctrl-O / Ctrl-I past the buffer's jumps: Back (false) or Forward.
     history: Option<bool>,
     /// Ctrl-W h/j/k/l/w: focus another pane.

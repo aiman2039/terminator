@@ -12,9 +12,9 @@ use terminator_relay_proto::pairing::room_ws_url;
 use tungstenite::{Message, WebSocket, protocol::WebSocketConfig};
 
 use super::engine::{Ctx, Engine, Out};
+use super::now_ms;
 use super::ops::SharedHost;
 use super::stream::{self, Stream};
-use super::{Service, now_ms};
 use crate::server::{Shared, relock};
 
 /// Socket read timeout: how often the worker looks at commands and notices.
@@ -47,14 +47,13 @@ pub(super) fn run(weak: &Weak<Shared>) {
         if shared.shutdown.load(Ordering::Acquire) {
             break;
         }
-        let options = relock(&shared.state).settings.remote_relay.clone();
         let service = &shared.remote_relay;
-        if !options.enabled || options.problem().is_some() {
-            turn_off(service, &mut engine, &mut link);
+        if !relay_allowed(&shared, &mut engine, &mut link) {
             drop(shared);
             std::thread::sleep(Duration::from_secs(1));
             continue;
         }
+        let options = relock(&shared.state).settings.remote_relay.clone();
         if engine.is_none() {
             match service.identity() {
                 Ok(identity) => engine = Some(Engine::new(identity)),
@@ -71,7 +70,7 @@ pub(super) fn run(weak: &Weak<Shared>) {
         };
         if link.as_ref().is_some_and(|l| l.url != options.relay_url) {
             link = None;
-            engine.disconnected(service);
+            engine.disconnected(service, &shared);
         }
         if link.is_none() && Instant::now() >= retry_at {
             service.set_connection(Connection::Connecting, None);
@@ -105,7 +104,7 @@ pub(super) fn run(weak: &Weak<Shared>) {
             Ok(()) => {}
             Err(error) => {
                 link = None;
-                engine.disconnected(service);
+                engine.disconnected(service, &shared);
                 service.set_connection(Connection::Connecting, Some(format!("{error:#}")));
                 retry_at = Instant::now()
                     .checked_add(backoff)
@@ -116,12 +115,71 @@ pub(super) fn run(weak: &Weak<Shared>) {
     }
 }
 
-fn turn_off(service: &Service, engine: &mut Option<Engine>, link: &mut Option<Link>) {
+/// Only the active generation holds the relay room. A draining generation
+/// keeps its sessions but must not replace the active daemon's socket
+/// (close 4000) or serve the same identity.
+fn relay_allowed(
+    shared: &Arc<Shared>,
+    engine: &mut Option<Engine>,
+    link: &mut Option<Link>,
+) -> bool {
+    let owned = shared.relay_owner.load(Ordering::Acquire);
+    let allowed = owned && (link.is_some() || catalog_owner(shared)) && {
+        let options = relock(&shared.state).settings.remote_relay.clone();
+        options.enabled && options.problem().is_none()
+    };
+    if !allowed {
+        turn_off(shared, engine, link);
+    }
+    allowed
+}
+
+/// Direct proof of active ownership, used before a connect or reconnect.
+pub(crate) fn catalog_owner(shared: &Shared) -> bool {
+    let Some(root) = &shared.catalog_paths else {
+        return true;
+    };
+    let generation = relock(&shared.state).generation.clone();
+    terminator_core::generations::Catalog::open(root)
+        .and_then(|catalog| catalog.active())
+        .is_ok_and(|active| active.as_deref() == Some(generation.as_str()))
+}
+
+/// Clears phone streams when a generation loses the relay socket.
+pub(super) fn cleanup_streams(shared: &Arc<Shared>) {
+    if shared.relay_owner.load(Ordering::Acquire) && catalog_owner(shared) {
+        // The active generation turned the relay off: clear streams of every
+        // live generation, not only its own hub.
+        super::gateway::all_gone(shared, now_ms());
+    } else {
+        // Only this draining generation lost its socket; another active
+        // generation's streams must stay live.
+        let now = now_ms();
+        let service = &shared.remote_relay;
+        let env = super::terminal::Env {
+            shared,
+            service,
+            enabled: false,
+            room: "",
+            now_ms: now,
+        };
+        let mut hub = relock(&service.hub);
+        hub.all_gone(shared, now);
+        hub.publish(&env);
+    }
+}
+
+fn turn_off(shared: &Arc<Shared>, engine: &mut Option<Engine>, link: &mut Option<Link>) {
+    let service = &shared.remote_relay;
+    if engine.is_some() {
+        cleanup_streams(shared);
+    }
     if let Some(mut old) = link.take() {
         let _ = old.socket.close(None);
         let _ = old.socket.flush();
     }
     *engine = None;
+    service.clear_push_notices();
     service.take_commands();
     service.set_connection(Connection::Off, None);
     let mut view = relock(&service.view);

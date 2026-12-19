@@ -88,6 +88,8 @@ pub(crate) struct Shared {
     pub(crate) shutdown: AtomicBool,
     /// A deferred change waits to be persisted (see `Outcome::Deferred`).
     pub(crate) persist_pending: AtomicBool,
+    /// This generation is the active owner and may hold the relay room.
+    pub(crate) relay_owner: AtomicBool,
     pub(crate) history: SyncSender<HistoryJob>,
     pub(crate) alerts: SyncSender<crate::workers::Alert>,
     pub(crate) ntfy: SyncSender<ntfy::Job>,

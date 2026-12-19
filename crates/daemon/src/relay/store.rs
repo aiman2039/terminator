@@ -4,6 +4,7 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 use terminator_core::remote_relay::{Device, Scope};
 use terminator_relay_proto::LocalSigner;
 use terminator_relay_proto::control::{DeviceEntry, DeviceList};
@@ -74,7 +75,27 @@ struct Devices {
 /// Paired devices, read once and written on every change.
 pub(crate) struct Store {
     file: PathBuf,
+    stamp: Option<Stamp>,
     data: Devices,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    modified: Option<SystemTime>,
+    len: u64,
+}
+
+fn stamp_of(file: &Path) -> Stamp {
+    match std::fs::metadata(file) {
+        Ok(meta) => Stamp {
+            modified: meta.modified().ok(),
+            len: meta.len(),
+        },
+        Err(_) => Stamp {
+            modified: None,
+            len: 0,
+        },
+    }
 }
 
 impl Store {
@@ -82,11 +103,31 @@ impl Store {
     /// grants access.
     pub(super) fn load(data: &Path) -> Self {
         let file = data.join(DEVICES_FILE);
+        let stamp = stamp_of(&file);
         let data = std::fs::read(&file)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        Self { file, data }
+        Self {
+            file,
+            stamp: Some(stamp),
+            data,
+        }
+    }
+
+    /// Reloads the shared file when another generation changed it (a
+    /// pairing, revoke, scope or APNs token change).
+    pub(super) fn reload_if_changed(&mut self) {
+        let stamp = stamp_of(&self.file);
+        if self.stamp == Some(stamp) {
+            return;
+        }
+        let data = std::fs::read(&self.file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        self.data = data;
+        self.stamp = Some(stamp);
     }
 
     /// The list the daemon signs for the relay.
@@ -209,6 +250,12 @@ impl Store {
         Ok(seq)
     }
 
+    /// A new, higher list version for a new relay connection. The relay
+    /// accepts only a strictly higher version than the one it holds.
+    pub(super) fn bump_version(&mut self) -> Result<()> {
+        self.change(|_| {})
+    }
+
     /// A device list change: a new, higher version.
     fn change(&mut self, edit: impl FnOnce(&mut Vec<StoredDevice>)) -> Result<()> {
         edit(&mut self.data.devices);
@@ -216,10 +263,11 @@ impl Store {
         self.save()
     }
 
-    fn save(&self) -> Result<()> {
+    fn save(&mut self) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(&self.data)?;
         // `atomic_write` makes the file 0600.
         terminator_core::atomic_write(&self.file, &bytes)?;
+        self.stamp = Some(stamp_of(&self.file));
         Ok(())
     }
 }

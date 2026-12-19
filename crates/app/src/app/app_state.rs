@@ -414,6 +414,8 @@ pub struct App {
     /// opened from a pane wait here until check-in.
     pub(crate) pending_git_tabs: Option<Vec<Tab>>,
     pub(crate) pending_quit_all: Option<bool>,
+    /// `:wqa`: quit all once the save-all started with it settles.
+    pub(crate) pending_quit_all_after_save: Option<bool>,
     /// Vim navigation from native editors, run after check-in.
     pub(crate) native_nav: native_editor::NavPending,
     /// A diff navigation shortcut or palette command for the active diff

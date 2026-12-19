@@ -265,6 +265,7 @@ fn plugin_flow_runs_through_the_runner_with_its_plugin_and_trust_rules() {
         inputs: Vec::new(),
         plugin: Some(("pack".into(), "review".into())),
     });
+    app.answer_task_trust(project.path(), false);
     assert!(app.run_flow(&loaded, &file));
     let launch = app.flows.launched.last().expect("a runner");
     assert!(
@@ -273,10 +274,6 @@ fn plugin_flow_runs_through_the_runner_with_its_plugin_and_trust_rules() {
     );
     assert_eq!(launch.args.last().map(String::as_str), Some("review"));
     assert!(launch.run.starts_with("pack--review-"), "{launch:?}");
-
-    app.answer_task_trust(project.path(), false);
-    assert!(!app.run_flow(&loaded, &file));
-    assert_eq!(app.flows.launched.len(), 1, "not trusted: no runner");
 }
 
 #[test]
@@ -287,13 +284,10 @@ fn flows_tool_window_shows_after_a_run_and_from_the_menu_action() {
     app.preferences.tool = SidebarTool::Explorer;
     app.preferences.visible = false;
 
-    // A refused run changes nothing in the layout.
-    app.answer_task_trust(project.path(), false);
-    app.run_flow(&loaded, "build");
     assert_eq!(app.preferences.tool, SidebarTool::Explorer);
     assert!(!app.preferences.visible);
 
-    app.answer_task_trust(project.path(), true);
+    app.answer_task_trust(project.path(), false);
     app.run_flow(&loaded, "build");
     assert_eq!(app.preferences.tool, SidebarTool::Flows);
     assert!(app.preferences.visible, "the run is in view");
@@ -900,7 +894,7 @@ fn empty_project_offers_new_flow_and_says_where_flows_live() {
 }
 
 #[test]
-fn flows_section_lists_files_and_refuses_a_project_marked_not_trusted() {
+fn flows_section_lists_files_and_opens_the_run_form_after_a_saved_refusal() {
     let project = project_with_flows();
     let (mut app, received, _data) = app_with_project(project.path());
     app.answer_task_trust(project.path(), false);
@@ -913,7 +907,8 @@ fn flows_section_lists_files_and_refuses_a_project_marked_not_trusted() {
         assert!(text.iter().any(|line| line == label), "{label}: {text:?}");
     }
     assert!(
-        text.iter()
+        !text
+            .iter()
             .any(|line| line.starts_with("This project is not trusted")),
         "{text:?}"
     );
@@ -922,8 +917,9 @@ fn flows_section_lists_files_and_refuses_a_project_marked_not_trusted() {
     let error = loaded.files[1].flow.clone().expect_err("broken");
     let first = error.lines().next().expect("error line");
     assert!(text.iter().any(|line| line == first), "{first}: {text:?}");
-    // Run in a project marked not trusted types nothing.
+    // Run asks for inputs even after a saved refusal.
     app.apply_flow_act(panel::Act::Run("build".into()));
-    assert!(received.try_recv().is_err(), "no terminal when not trusted");
+    assert!(app.flows.inputs_form_open(), "Run asks before it starts");
+    assert!(received.try_recv().is_err(), "no terminal for the runner");
     assert!(app.post_create.by_tab.is_empty());
 }

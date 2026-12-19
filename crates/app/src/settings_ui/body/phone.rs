@@ -191,27 +191,42 @@ fn hosts_row(ui: &mut egui::Ui, hosts: &mut Vec<String>) {
 }
 
 /// The pairing code as a QR code (`qrcode`), painted as squares.
+/// The quiet zone is the required 4 modules and each module is a whole
+/// number of device pixels so phones can resolve the code.
 pub(super) fn qr(ui: &mut egui::Ui, text: &str) {
     let Ok(code) = qrcode::QrCode::new(text.as_bytes()) else {
         return;
     };
     let width = code.width();
-    let quiet = 2;
-    let cells = width.saturating_add(2 * quiet);
-    let cell = 4.0;
+    const QUIET: usize = 4;
+    let cells = width.saturating_add(2 * QUIET);
+    let ppp = ui.ctx().pixels_per_point().max(1.0);
+    let avail = ui.available_width();
+    let max_side = if avail > 180.0 {
+        avail.min(420.0)
+    } else {
+        180.0
+    };
+    let cell_px = ((max_side * ppp) / cells as f32).floor().max(1.0);
+    let cell = cell_px / ppp;
     let side = cell * cells as f32;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, egui::CornerRadius::ZERO, egui::Color32::WHITE);
-    let origin = cell * quiet as f32;
+    let origin = egui::pos2(
+        (rect.min.x * ppp).round() / ppp,
+        (rect.min.y * ppp).round() / ppp,
+    );
+    let area = egui::Rect::from_min_size(origin, egui::vec2(side, side));
+    painter.rect_filled(area, egui::CornerRadius::ZERO, egui::Color32::WHITE);
+    let inset = cell * QUIET as f32;
     for (y, row) in code.to_colors().chunks(width.max(1)).enumerate() {
         for (x, color) in row.iter().enumerate() {
             if *color != qrcode::Color::Dark {
                 continue;
             }
             let min = egui::pos2(
-                rect.min.x + origin + cell * x as f32,
-                rect.min.y + origin + cell * y as f32,
+                origin.x + inset + cell * x as f32,
+                origin.y + inset + cell * y as f32,
             );
             painter.rect_filled(
                 egui::Rect::from_min_size(min, egui::vec2(cell, cell)),

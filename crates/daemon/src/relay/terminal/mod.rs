@@ -33,6 +33,8 @@ const PER_DAEMON: usize = 8;
 const OPENS_PER_MINUTE: usize = 10;
 /// A disconnected stream waits this long for `resume`.
 const PARK_MS: u64 = 120_000;
+/// A stream whose open response was never confirmed gets only a short grace.
+const UNCONFIRMED_PARK_MS: u64 = 5_000;
 
 /// What one hub call may use.
 pub(crate) struct Env<'a> {
@@ -68,7 +70,11 @@ pub(crate) struct Hub {
     writers: HashMap<String, control::Writer>,
     /// Pasted bytes per device: time and size.
     pastes: HashMap<String, VecDeque<(u64, usize)>>,
+    /// Desktop size of each session a phone temporarily reflowed.
+    saved_sizes: HashMap<String, (u16, u16)>,
     created: actions::Created,
+    /// Stream id requested by the active gateway for the next open.
+    preferred: Option<u32>,
 }
 
 impl Drop for Hub {
@@ -83,6 +89,42 @@ impl Hub {
     /// Any stream or chat exists: the worker polls fast.
     pub(crate) fn active(&self) -> bool {
         !self.streams.is_empty()
+    }
+
+    /// The ids of all streams this generation owns.
+    pub(crate) fn stream_ids(&self) -> Vec<u32> {
+        self.streams.keys().copied().collect()
+    }
+
+    /// True when this generation owns `stream`.
+    pub(crate) fn has_stream(&self, stream: u32) -> bool {
+        self.streams.contains_key(&stream)
+    }
+
+    /// True while a visible controlling phone owns the size of `session`.
+    pub(crate) fn session_phone_sized(&self, session: &str) -> bool {
+        self.streams.values().any(|s| {
+            s.session == session
+                && s.peer.is_some()
+                && matches!(&s.body, Body::Term(t) if t.phone_sized && t.tap.is_some() && t.mode == Mode::Control)
+        })
+    }
+
+    /// Restores the saved desktop size only when no other visible controller
+    /// still owns the size of `session`.
+    pub(super) fn restore_desktop_if_unowned(
+        &mut self,
+        shared: &crate::server::Shared,
+        session: &str,
+    ) {
+        if !self.session_phone_sized(session) {
+            self.restore_desktop(shared, session);
+        }
+    }
+
+    /// Remembers the desktop's requested size while a phone owns the size.
+    pub(crate) fn remember_desktop_size(&mut self, session: &str, rows: u16, cols: u16) {
+        self.saved_sizes.insert(session.to_owned(), (rows, cols));
     }
 
     /// Plaintexts to encrypt for each peer, in order.
@@ -105,8 +147,24 @@ impl Hub {
         &self.chats
     }
 
+    /// Sets the stream id for the next open; `None` allocates locally.
+    pub(crate) fn set_preferred_stream(&mut self, preferred: Option<u32>) {
+        self.preferred = preferred.filter(|id| *id != 0);
+    }
+
     /// Answers a terminal or chat operation; `None` for any other op.
     pub(crate) fn handle(
+        &mut self,
+        env: &Env<'_>,
+        caller: Caller<'_>,
+        request: (u64, PhoneOp),
+    ) -> Option<Response> {
+        let response = self.dispatch_request(env, caller, request);
+        self.preferred = None;
+        response
+    }
+
+    fn dispatch_request(
         &mut self,
         env: &Env<'_>,
         caller: Caller<'_>,
@@ -177,12 +235,12 @@ impl Hub {
                 resume,
                 last_off,
             } => return self.resume(env, caller, (id, stream, &resume, last_off)),
-            PhoneOp::TermAck { stream, off } => self.with_term(caller, stream, |t| t.ack(off)),
-            PhoneOp::TermPause { stream } => self.with_term(caller, stream, |t| {
-                t.tap = None;
-                t.pending.clear();
-                t.pending_since = None;
+            PhoneOp::TermAck { stream, off } => self.owned(caller, stream).map(|()| {
+                if let Some(Body::Term(term)) = self.streams.get_mut(&stream).map(|s| &mut s.body) {
+                    term.ack(off);
+                }
             }),
+            PhoneOp::TermPause { stream } => self.pause(env, caller, stream),
             PhoneOp::TermUnpause { stream } => self.unpause(env, caller, stream),
             PhoneOp::TermClose { stream } | PhoneOp::ChatClose { chat: stream } => {
                 self.owned(caller, stream).map(|()| {
@@ -220,23 +278,10 @@ impl Hub {
     }
 
     /// The stream exists and belongs to this phone session.
-    fn owned(&self, caller: Caller<'_>, stream: u32) -> Result<(), &'static str> {
-        match self.streams.get(&stream) {
-            Some(s) if s.device == caller.device && s.peer == Some(caller.peer) => Ok(()),
-            _ => Err(error_code::NOT_FOUND),
-        }
-    }
-
-    fn with_term(
-        &mut self,
-        caller: Caller<'_>,
-        stream: u32,
-        run: impl FnOnce(&mut stream::Term),
-    ) -> Result<(), &'static str> {
-        self.owned(caller, stream)?;
-        match self.streams.get_mut(&stream).map(|s| &mut s.body) {
-            Some(Body::Term(term)) => {
-                run(term);
+    fn owned(&mut self, caller: Caller<'_>, stream: u32) -> Result<(), &'static str> {
+        match self.streams.get_mut(&stream) {
+            Some(s) if s.device == caller.device && s.peer == Some(caller.peer) => {
+                s.confirmed = true;
                 Ok(())
             }
             _ => Err(error_code::NOT_FOUND),
@@ -248,6 +293,7 @@ impl Hub {
         let Some(stream) = self.streams.remove(&id) else {
             return;
         };
+        let restore = matches!(&stream.body, Body::Term(t) if t.phone_sized);
         self.chats.close(id);
         if let Some(peer) = stream.peer {
             let event = match stream.body {
@@ -268,6 +314,9 @@ impl Hub {
         };
         self.audit(env, &stream.device, (event, &stream.session, reason));
         self.drop_writer(&stream.session);
+        if restore {
+            self.restore_desktop_if_unowned(env.shared, &stream.session);
+        }
     }
 
     /// Desktop Stop: ends the streams of one device, or of all.
@@ -285,22 +334,33 @@ impl Hub {
     }
 
     /// The phone's Noise session ended: its streams wait for `resume`.
-    pub(crate) fn peer_gone(&mut self, peer: [u8; 16], now_ms: u64) {
+    pub(crate) fn peer_gone(&mut self, shared: &Arc<Shared>, peer: [u8; 16], now_ms: u64) {
         self.ctrs.remove(&peer);
+        let mut restore = Vec::new();
         for stream in self.streams.values_mut() {
             if stream.peer == Some(peer) {
                 stream.peer = None;
                 stream.parked_ms = Some(now_ms);
+                if let Body::Term(t) = &mut stream.body
+                    && t.phone_sized
+                {
+                    t.phone_sized = false;
+                    restore.push(stream.session.clone());
+                }
             }
+        }
+        for session in restore {
+            self.restore_desktop_if_unowned(shared, &session);
         }
     }
 
     /// The relay socket closed: every session ended.
-    pub(crate) fn all_gone(&mut self, now_ms: u64) {
+    pub(crate) fn all_gone(&mut self, shared: &Arc<Shared>, now_ms: u64) {
         let peers: Vec<[u8; 16]> = self.streams.values().filter_map(|s| s.peer).collect();
         for peer in peers {
-            self.peer_gone(peer, now_ms);
+            self.peer_gone(shared, peer, now_ms);
         }
+        self.ctrs.clear();
         self.out.clear();
     }
 

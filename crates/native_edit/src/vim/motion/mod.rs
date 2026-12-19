@@ -211,8 +211,10 @@ impl VimEngine {
                     (false, true) => max,
                     (false, false) => 0,
                 };
-                let col = Self::first_non_blank(doc, line);
-                Motion::new(Cursor { line, col }, MKind::Linewise).jump()
+                let col = self.preferred_col.min(line_len(doc, line));
+                let mut motion = Motion::new(Cursor { line, col }, MKind::Linewise).jump();
+                motion.keep_col = true;
+                motion
             }
             Mo::Find { kind, ch } => return self.find_motion(&line_text, (kind, ch), (n, true)),
             Mo::FindAgain { reverse } => return self.find_again(&line_text, reverse, n),
