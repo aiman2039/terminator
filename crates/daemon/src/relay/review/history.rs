@@ -13,7 +13,7 @@ pub(super) fn history(repo: &Repo, path: &str) -> Result<Payload> {
         bail!("Not a file");
     }
     let path = path.as_str();
-    if is_private_path(path) || repo.ignored(path) {
+    if is_private_path(path) || repo.ignored(path)? {
         bail!("Path is not available");
     }
     let git_path = repo.git_path(path);
@@ -71,7 +71,7 @@ pub(super) fn blame(repo: &Repo, path: &str) -> Result<Payload> {
         bail!("Not a file");
     }
     let path = path.as_str();
-    if is_private_path(path) || repo.ignored(path) {
+    if is_private_path(path) || repo.ignored(path)? {
         bail!("Path is not available");
     }
     let git_path = repo.git_path(path);
@@ -182,8 +182,8 @@ struct Header {
 pub(super) fn commit(repo: &Repo, hash: &str) -> Result<Payload> {
     let resolved = resolve_commit(repo, hash)?;
     let header = commit_header(repo, &resolved)?;
-    let (files, files_truncated) = commit_files(repo, &resolved)?;
-    let (unified, mut truncated) = commit_diff(repo, &resolved)?;
+    let (files, files_truncated, paths) = commit_files(repo, &resolved)?;
+    let (unified, mut truncated) = commit_diff(repo, &resolved, &paths)?;
     truncated |= files_truncated;
     let message_text = truncate(header.message.trim(), 4096).0;
     let chips = super::chips::for_commit(repo, &message_text);
@@ -236,7 +236,11 @@ fn commit_header(repo: &Repo, resolved: &str) -> Result<Header> {
 fn commit_files(
     repo: &Repo,
     resolved: &str,
-) -> Result<(Vec<terminator_relay_proto::review::Change>, bool)> {
+) -> Result<(
+    Vec<terminator_relay_proto::review::Change>,
+    bool,
+    Vec<String>,
+)> {
     let status_bytes = repo.git(
         &[
             "show",
@@ -256,6 +260,7 @@ fn commit_files(
     if truncated {
         files.truncate(MAX_COMMIT_FILES);
     }
+    let paths: Vec<String> = files.iter().map(|(path, _)| path.clone()).collect();
     let mut list: Vec<terminator_relay_proto::review::Change> = files
         .into_iter()
         .map(|(path, status)| terminator_relay_proto::review::Change {
@@ -266,23 +271,26 @@ fn commit_files(
         })
         .collect();
     list.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok((list, truncated))
+    Ok((list, truncated, paths))
 }
 
-fn commit_diff(repo: &Repo, resolved: &str) -> Result<(String, bool)> {
-    let diff_bytes = repo.git(
-        &[
-            "show",
-            "--format=",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-renames",
-            resolved,
-            "--",
-        ],
-        MAX_TEXT * 4,
-    )?;
+fn commit_diff(repo: &Repo, resolved: &str, paths: &[String]) -> Result<(String, bool)> {
+    if paths.is_empty() {
+        return Ok((String::new(), false));
+    }
+    let git_paths: Vec<String> = paths.iter().map(|path| repo.git_path(path)).collect();
+    let mut args = vec![
+        "show",
+        "--format=",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        resolved,
+        "--",
+    ];
+    args.extend(git_paths.iter().map(String::as_str));
+    let diff_bytes = repo.git(&args, MAX_TEXT * 4)?;
     let binary = super::status::looks_binary(&diff_bytes);
     let raw_diff = String::from_utf8_lossy(&diff_bytes);
     let (mut unified, truncated) = truncate(&raw_diff, MAX_TEXT);

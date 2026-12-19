@@ -5,8 +5,10 @@
 //! writes to the repository.
 use anyhow::{Context, Result, bail};
 use std::cell::RefCell;
+use std::collections::HashSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -164,46 +166,47 @@ impl Repo {
             .unwrap_or_default()
     }
 
-    /// Git-ignored entries under `scope` (project-relative), with trailing
-    /// slashes removed. An empty scope lists from the repository root.
-    pub(super) fn ignored_entries(&self, scope: &str) -> Vec<String> {
-        let scope = if scope.is_empty() {
-            ".".to_owned()
-        } else {
-            self.git_path(scope)
-        };
-        let Ok(bytes) = self.git(
-            &[
-                "ls-files",
-                "-z",
-                "--others",
-                "--ignored",
-                "--exclude-standard",
-                "--directory",
-                "--",
-                &scope,
-            ],
-            1024 * 1024,
-        ) else {
-            return Vec::new();
-        };
-        nul_fields(&bytes)
-            .into_iter()
-            .filter_map(|raw| {
-                let relative = if self.prefix.is_empty() {
-                    raw
-                } else {
-                    raw.strip_prefix(&self.prefix)?.to_owned()
+    /// Project-relative paths that Git ignores, including files inside an
+    /// ignored parent directory. Any Git failure fails the whole answer.
+    pub(super) fn ignored_set(&self, paths: &[String]) -> Result<HashSet<String>> {
+        let mut ignored = HashSet::new();
+        if paths.is_empty() {
+            return Ok(ignored);
+        }
+        let mut input = Vec::new();
+        for path in paths {
+            input.extend_from_slice(self.git_path(path).as_bytes());
+            input.push(0);
+        }
+        let mut all: Vec<&str> = GLOBAL.to_vec();
+        all.extend_from_slice(&["check-ignore", "--no-index", "-z", "--stdin"]);
+        let command = terminator_core::git::command(&self.root, &all);
+        let output = run_checked(
+            &self.root,
+            command,
+            (1024 * 1024, self.deadline_ms, &[0, 1]),
+            Some(input),
+        )?;
+        for raw in nul_fields(&output.stdout) {
+            let relative = if self.prefix.is_empty() {
+                raw
+            } else {
+                let Some(rest) = raw.strip_prefix(&self.prefix) else {
+                    continue;
                 };
-                Some(relative.trim_end_matches('/').to_owned())
-            })
-            .collect()
+                rest.to_owned()
+            };
+            ignored.insert(relative.trim_end_matches('/').to_owned());
+        }
+        Ok(ignored)
     }
 
-    /// True when Git ignores exactly `path` (project-relative).
-    pub(super) fn ignored(&self, path: &str) -> bool {
-        let path = path.trim_end_matches('/');
-        self.ignored_entries(path).iter().any(|entry| entry == path)
+    /// True when Git ignores `path` (project-relative). Fails closed when Git
+    /// cannot answer.
+    pub(super) fn ignored(&self, path: &str) -> Result<bool> {
+        let clean = path.trim_end_matches('/');
+        let ignored = self.ignored_set(&[clean.to_owned()])?;
+        Ok(ignored.contains(clean))
     }
 }
 
@@ -252,9 +255,21 @@ pub(super) fn is_private_path(path: &str) -> bool {
 
 #[cfg(unix)]
 fn open_nofollow(path: &Path) -> std::io::Result<std::fs::File> {
-    let fd: std::os::fd::OwnedFd = rustix::fs::open(
-        path,
-        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NOFOLLOW,
+    use rustix::fs::OFlags;
+    use std::os::fd::OwnedFd;
+    let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "Not a regular file");
+    let parent = path.parent().ok_or_else(invalid)?;
+    let name = path.file_name().ok_or_else(invalid)?;
+    let dir: OwnedFd = rustix::fs::open(
+        parent,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    )
+    .map_err(std::io::Error::from)?;
+    let fd: OwnedFd = rustix::fs::openat(
+        &dir,
+        name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
         rustix::fs::Mode::empty(),
     )
     .map_err(std::io::Error::from)?;
@@ -270,6 +285,39 @@ fn open_nofollow(path: &Path) -> std::io::Result<std::fs::File> {
         ));
     }
     std::fs::File::open(path)
+}
+
+/// Reads at most `limit + 1` bytes in small chunks, checking the review
+/// deadline and cancel flag between reads.
+pub(super) fn read_limited(
+    file: &mut std::fs::File,
+    limit: usize,
+    deadline_ms: u64,
+) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    let mut buf = [0u8; 8192];
+    while data.len() <= limit {
+        remaining(deadline_ms)?;
+        let cap = limit
+            .saturating_add(1)
+            .saturating_sub(data.len())
+            .min(buf.len());
+        if cap == 0 {
+            break;
+        }
+        let Some(chunk) = buf.get_mut(..cap) else {
+            break;
+        };
+        let read = file.read(chunk)?;
+        if read == 0 {
+            break;
+        }
+        let Some(filled) = buf.get(..read) else {
+            break;
+        };
+        data.extend_from_slice(filled);
+    }
+    Ok(data)
 }
 
 /// Opens a regular file without following a symlink and returns its handle
@@ -305,7 +353,16 @@ fn git_text_at(root: &Path, deadline_ms: u64, args: &[&str]) -> Result<String> {
 }
 
 /// Runs a command in `root` with inherited private Git variables removed.
-fn run(root: &Path, mut command: Command, limit: usize, deadline_ms: u64) -> Result<Vec<u8>> {
+fn run(root: &Path, command: Command, limit: usize, deadline_ms: u64) -> Result<Vec<u8>> {
+    Ok(run_checked(root, command, (limit, deadline_ms, &[0]), None)?.stdout)
+}
+
+fn run_checked(
+    root: &Path,
+    mut command: Command,
+    (limit, deadline_ms, accepted): (usize, u64, &[i32]),
+    input: Option<Vec<u8>>,
+) -> Result<Output> {
     let timeout = remaining(deadline_ms)?;
     command.current_dir(root);
     for key in [
@@ -323,17 +380,17 @@ fn run(root: &Path, mut command: Command, limit: usize, deadline_ms: u64) -> Res
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C");
-    let output = run_command(
+    run_command(
         command,
         CommandOptions {
             timeout,
+            input,
             stdout_limit: limit,
             stderr_limit: STDERR_LIMIT,
-            ..CommandOptions::default()
+            accepted_exit_codes: Some(accepted.to_vec()),
         },
     )
-    .map_err(|error| anyhow::anyhow!("{}", clean_error(&error.to_string())))?;
-    Ok(output.stdout)
+    .map_err(|error| anyhow::anyhow!("{}", clean_error(&error.to_string())))
 }
 
 /// First line of a Git failure, bounded so it fits a relay response.
@@ -404,46 +461,5 @@ pub(super) fn nul_fields(bytes: &[u8]) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn deadline_in_the_past_is_refused() {
-        assert!(remaining(1).is_err());
-        assert!(remaining(0).is_ok());
-    }
-
-    #[test]
-    fn private_paths_cover_hidden_keys_and_credentials() {
-        for path in [
-            ".env",
-            "sub/.ssh/id_rsa",
-            "server.key",
-            "cert.pem",
-            "id_ed25519",
-            "credentials.json",
-            "secrets.yaml",
-            "bundle.p12",
-        ] {
-            assert!(is_private_path(path), "{path}");
-        }
-        for path in ["src/lib.rs", ".github/workflows/ci.yml"] {
-            if path.starts_with('.') {
-                assert!(is_private_path(path));
-            } else {
-                assert!(!is_private_path(path), "{path}");
-            }
-        }
-    }
-
-    #[test]
-    fn git_meta_paths_are_refused_in_any_case() {
-        for path in [".git", ".git/config", "sub/.GIT/HEAD", "a/.git"] {
-            assert!(is_git_meta(path), "{path}");
-            assert!(reject_git_meta(path).is_err());
-        }
-        for path in ["src/git.rs", ".github/workflows", "git/.gitignore"] {
-            assert!(!is_git_meta(path), "{path}");
-        }
-    }
-}
+#[path = "run_tests.rs"]
+mod tests;

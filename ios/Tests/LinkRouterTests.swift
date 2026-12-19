@@ -134,7 +134,10 @@ struct LinkRouterTests {
             "sms:123",
             "facetime:123",
             "shortcuts://run-shortcut?name=demo",
+            "workflow://run-workflow?name=demo",
             "itms-services://?action=download-manifest&url=https://example.com/app.plist",
+            "prefs:root=WIFI",
+            "x-apple.systempreferences://com.apple.wifi",
         ]
         for raw in cases {
             guard let url = URL(string: raw), let scheme = url.scheme?.lowercased() else {
@@ -154,13 +157,19 @@ struct LinkRouterTests {
         let suite = "LinkPreferencesTests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set(["tel", "sms", "shortcuts", "mailto"], forKey: "trustedLinkSchemes")
+        defaults.set(["tel", "sms", "shortcuts", "workflow", "itms-services", "mailto", "ssh"], forKey: "trustedLinkSchemes")
         let preferences = LinkPreferences.load(from: defaults)
-        #expect(preferences.trustedSchemes == ["mailto"])
+        #expect(preferences.trustedSchemes == ["mailto", "ssh"])
         #expect(preferences.isTrusted("mailto"))
+        #expect(preferences.isTrusted("ssh"))
         #expect(!preferences.isTrusted("tel"))
         #expect(!preferences.isTrusted("sms"))
         #expect(!preferences.isTrusted("shortcuts"))
+        #expect(!preferences.isTrusted("workflow"))
+        #expect(!preferences.isTrusted("itms-services"))
+        #expect(LinkPreferences.canTrust("vscode"))
+        #expect(!LinkPreferences.canTrust("workflow"))
+        #expect(!LinkPreferences.canTrust("tel"))
     }
 
     @Test func preferencesPersistTrustedSchemesPerDefaults() {

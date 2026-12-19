@@ -101,6 +101,7 @@ struct Inner {
     waiters: Mutex<HashMap<JobKey, mpsc::SyncSender<Response>>>,
     canceled_keys: Mutex<HashMap<JobKey, u64>>,
     cutoffs: Mutex<CancelCutoffs>,
+    auth_ctrs: Mutex<HashMap<[u8; 16], u64>>,
     stop: AtomicBool,
 }
 
@@ -132,6 +133,7 @@ impl Worker {
                 waiters: Mutex::new(HashMap::new()),
                 canceled_keys: Mutex::new(HashMap::new()),
                 cutoffs: Mutex::new(CancelCutoffs::default()),
+                auth_ctrs: Mutex::new(HashMap::new()),
                 stop: AtomicBool::new(false),
             }),
             threads: Mutex::new(Vec::new()),
@@ -148,6 +150,25 @@ impl Worker {
             super::record_refusal(&shared, &job.device, code);
             return Err(code);
         }
+        let request = super::AuthCheck {
+            device: &job.device,
+            room: &job.room,
+            h: &job.h,
+            op: &job.op,
+        };
+        let mut ctrs = relock(&self.inner.auth_ctrs);
+        match super::check_auth(&shared, &request, ctrs.get(&job.peer).copied()) {
+            Ok(Some(open_ctr)) => {
+                ctrs.insert(job.peer, open_ctr);
+            }
+            Ok(None) => {}
+            Err(code) => {
+                drop(ctrs);
+                super::record_refusal(&shared, &job.device, code);
+                return Err(code);
+            }
+        }
+        drop(ctrs);
         if self.is_canceled(&job) {
             relock(&self.inner.done).push_back(Done {
                 peer: job.peer,

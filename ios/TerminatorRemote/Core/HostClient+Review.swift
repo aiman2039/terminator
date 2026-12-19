@@ -31,14 +31,20 @@ extension HostClient {
     }
 
     func reviewDiff(project: String, path: String, scope: ReviewScope) async throws -> ReviewDiff {
-        guard case let .diff(diff) = try await reviewCall(.reviewDiff(project: project, path: path, scope: scope)) else {
+        let (auth, ctr) = try await reviewAuth(project: project)
+        guard case let .diff(diff) = try await reviewCall(
+            .reviewDiff(project: project, path: path, scope: scope, auth: auth, openCtr: ctr)
+        ) else {
             throw RPCError.refused("invalid")
         }
         return diff
     }
 
     func reviewTree(project: String, path: String) async throws -> (entries: [ReviewTreeEntry], truncated: Bool) {
-        guard case let .tree(_, entries, truncated) = try await reviewCall(.reviewTree(project: project, path: path)) else {
+        let (auth, ctr) = try await reviewAuth(project: project)
+        guard case let .tree(_, entries, truncated) = try await reviewCall(
+            .reviewTree(project: project, path: path, auth: auth, openCtr: ctr)
+        ) else {
             throw RPCError.refused("invalid")
         }
         return (entries, truncated)
@@ -52,7 +58,10 @@ extension HostClient {
     }
 
     func reviewPreview(project: String, path: String) async throws -> ReviewPreview {
-        guard case let .preview(preview) = try await reviewCall(.reviewPreview(project: project, path: path)) else {
+        let (auth, ctr) = try await reviewAuth(project: project)
+        guard case let .preview(preview) = try await reviewCall(
+            .reviewPreview(project: project, path: path, auth: auth, openCtr: ctr)
+        ) else {
             throw RPCError.refused("invalid")
         }
         return preview
@@ -61,8 +70,9 @@ extension HostClient {
     func reviewHistory(
         project: String, path: String
     ) async throws -> (commits: [ReviewHistoryEntry], truncated: Bool) {
+        let (auth, ctr) = try await reviewAuth(project: project)
         guard case let .history(_, commits, truncated) = try await reviewCall(
-            .reviewHistory(project: project, path: path)
+            .reviewHistory(project: project, path: path, auth: auth, openCtr: ctr)
         ) else {
             throw RPCError.refused("invalid")
         }
@@ -70,17 +80,33 @@ extension HostClient {
     }
 
     func reviewBlame(project: String, path: String) async throws -> (lines: [ReviewBlameLine], truncated: Bool) {
-        guard case let .blame(_, lines, truncated) = try await reviewCall(.reviewBlame(project: project, path: path)) else {
+        let (auth, ctr) = try await reviewAuth(project: project)
+        guard case let .blame(_, lines, truncated) = try await reviewCall(
+            .reviewBlame(project: project, path: path, auth: auth, openCtr: ctr)
+        ) else {
             throw RPCError.refused("invalid")
         }
         return (lines, truncated)
     }
 
     func reviewCommit(project: String, hash: String) async throws -> ReviewCommit {
-        guard case let .commit(commit) = try await reviewCall(.reviewCommit(project: project, hash: hash)) else {
+        let (auth, ctr) = try await reviewAuth(project: project)
+        guard case let .commit(commit) = try await reviewCall(
+            .reviewCommit(project: project, hash: hash, auth: auth, openCtr: ctr)
+        ) else {
             throw RPCError.refused("invalid")
         }
         return commit
+    }
+
+    /// A fresh Face ID signature bound to this Noise session and a project.
+    private func reviewAuth(project: String) async throws -> (String, UInt64) {
+        try await signOpen(
+            kind: "review",
+            session: project,
+            mode: "view",
+            reason: "Review files on \(name)"
+        )
     }
 
     private func reviewCall(_ request: AppRequest) async throws -> ReviewPayload {

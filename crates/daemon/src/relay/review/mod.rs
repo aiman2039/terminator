@@ -17,8 +17,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use terminator_core::remote_relay::{Options, Scope};
 use terminator_relay_proto::app::{PhoneOp, Response, error_code};
+use terminator_relay_proto::keys;
 use terminator_relay_proto::review::Payload;
-use terminator_relay_proto::term::error_code as term_code;
+use terminator_relay_proto::term::{Mode, OpenAuth, error_code as term_code};
 
 use crate::server::{Shared, relock};
 
@@ -91,6 +92,88 @@ pub(crate) fn access_scope(shared: &Shared, device: &str) -> Result<(), &'static
 pub(crate) fn record_refusal(shared: &Shared, device: &str, code: &str) {
     relock(&shared.remote_relay.audit)
         .record(crate::relay::audit::entry(device, "refused", "", code));
+}
+
+/// What one protected review read needs to verify.
+pub(crate) struct AuthCheck<'a> {
+    pub device: &'a str,
+    pub room: &'a str,
+    pub h: &'a [u8],
+    pub op: &'a PhoneOp,
+}
+
+fn auth_fields(op: &PhoneOp) -> Option<(&str, &str, u64)> {
+    match op {
+        PhoneOp::ReviewDiff {
+            project,
+            auth,
+            open_ctr,
+            ..
+        }
+        | PhoneOp::ReviewTree {
+            project,
+            auth,
+            open_ctr,
+            ..
+        }
+        | PhoneOp::ReviewPreview {
+            project,
+            auth,
+            open_ctr,
+            ..
+        }
+        | PhoneOp::ReviewHistory {
+            project,
+            auth,
+            open_ctr,
+            ..
+        }
+        | PhoneOp::ReviewBlame {
+            project,
+            auth,
+            open_ctr,
+            ..
+        }
+        | PhoneOp::ReviewCommit {
+            project,
+            auth,
+            open_ctr,
+            ..
+        } => Some((project, auth, *open_ctr)),
+        _ => None,
+    }
+}
+
+/// Verifies the fresh device-key signature of one protected review read.
+/// Returns the counter to remember, or `None` for an unprotected operation.
+pub(crate) fn check_auth(
+    shared: &Shared,
+    request: &AuthCheck<'_>,
+    last: Option<u64>,
+) -> Result<Option<u64>, &'static str> {
+    let Some((project, auth, open_ctr)) = auth_fields(request.op) else {
+        return Ok(None);
+    };
+    if auth.is_empty() {
+        return Err(term_code::AUTH);
+    }
+    let key = relock(&shared.remote_relay.store)
+        .find(request.device)
+        .and_then(|device| keys::unb64(&device.public_key).ok());
+    let open = OpenAuth {
+        kind: "review",
+        session: project,
+        mode: Mode::View,
+        open_ctr,
+    };
+    let signed = key.is_some_and(|key| {
+        open.verify(&key, (request.room, request.h), auth).is_ok()
+            && keys::device_id(&key).is_ok_and(|id| id == request.device)
+    });
+    if !signed || last.is_some_and(|last| open_ctr <= last) {
+        return Err(term_code::AUTH);
+    }
+    Ok(Some(open_ctr))
 }
 
 fn project_of(shared: &Shared, id: &str) -> Option<Project> {

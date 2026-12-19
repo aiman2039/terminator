@@ -1,8 +1,7 @@
 //! Summary, changes and unified diff for one local project.
-use super::run::{Repo, is_private_path, open_regular, truncate};
+use super::run::{Repo, is_private_path, open_regular, read_limited, truncate};
 use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
-use std::io::Read;
 use terminator_relay_proto::review::{
     Change, Chip, MAX_FILES, MAX_LINE, MAX_TEXT, Payload, Scope, Summary,
 };
@@ -293,7 +292,7 @@ pub(super) fn diff(repo: &Repo, scope: Scope, path: &str) -> Result<Payload> {
         bail!("Path is outside the project folder");
     }
     let path = path.as_str();
-    if is_private_path(path) || repo.ignored(path) {
+    if is_private_path(path) || repo.ignored(path)? {
         bail!("Path is not available");
     }
     let (raw, binary) = raw_diff(repo, scope, path)?;
@@ -382,7 +381,7 @@ fn raw_diff(repo: &Repo, scope: Scope, path: &str) -> Result<(String, bool)> {
 }
 
 fn synthetic_untracked(repo: &Repo, path: &str) -> Result<String> {
-    if is_private_path(path) || repo.ignored(path) {
+    if is_private_path(path) || repo.ignored(path)? {
         bail!("Path is not available");
     }
     let disk = repo.disk_path(path)?;
@@ -391,10 +390,7 @@ fn synthetic_untracked(repo: &Repo, path: &str) -> Result<String> {
     if meta.len() > limit as u64 {
         bail!("File is too large to preview on the phone");
     }
-    let mut bytes = Vec::new();
-    file.by_ref()
-        .take(limit.saturating_add(1) as u64)
-        .read_to_end(&mut bytes)?;
+    let bytes = read_limited(&mut file, limit, repo.deadline_ms)?;
     if bytes.len() > limit {
         bail!("File is too large to preview on the phone");
     }

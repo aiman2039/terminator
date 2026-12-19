@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 
 /// The daemon serves read-only project review to paired phones.
 pub const CAPABILITY: &str = "remote-review-v1";
+/// File reads in review need a fresh device-key Face ID signature.
+pub const AUTH_CAPABILITY: &str = "remote-review-auth-v1";
 /// Longest project-relative or absolute file path.
 pub const MAX_PATH: usize = 4096;
 /// Longest file search text.
@@ -273,33 +275,74 @@ pub fn check_hash(hash: &str) -> Result<()> {
     Ok(())
 }
 
+fn check_auth(auth: &str) -> Result<()> {
+    if !auth.is_empty() {
+        crate::term::check_id(auth, "auth")?;
+    }
+    Ok(())
+}
+
 /// Validates the fields of one review operation; other operations pass.
 pub fn validate(op: &PhoneOp) -> Result<()> {
     let check_project = |project: &str| crate::term::check_id(project, "project");
     match op {
         PhoneOp::ReviewSummary { project } => check_project(project)?,
         PhoneOp::ReviewChanges { project, .. } => check_project(project)?,
-        PhoneOp::ReviewDiff { project, path, .. } => {
+        PhoneOp::ReviewDiff {
+            project,
+            path,
+            auth,
+            ..
+        } => {
             check_project(project)?;
             check_path(path, false)?;
+            check_auth(auth)?;
         }
-        PhoneOp::ReviewTree { project, path } => {
+        PhoneOp::ReviewTree {
+            project,
+            path,
+            auth,
+            ..
+        } => {
             check_project(project)?;
             check_path(path, true)?;
+            check_auth(auth)?;
         }
         PhoneOp::ReviewSearch { project, query } => {
             check_project(project)?;
             check_query(query)?;
         }
-        PhoneOp::ReviewPreview { project, path }
-        | PhoneOp::ReviewHistory { project, path }
-        | PhoneOp::ReviewBlame { project, path } => {
+        PhoneOp::ReviewPreview {
+            project,
+            path,
+            auth,
+            ..
+        }
+        | PhoneOp::ReviewHistory {
+            project,
+            path,
+            auth,
+            ..
+        }
+        | PhoneOp::ReviewBlame {
+            project,
+            path,
+            auth,
+            ..
+        } => {
             check_project(project)?;
             check_path(path, false)?;
+            check_auth(auth)?;
         }
-        PhoneOp::ReviewCommit { project, hash } => {
+        PhoneOp::ReviewCommit {
+            project,
+            hash,
+            auth,
+            ..
+        } => {
             check_project(project)?;
             check_hash(hash)?;
+            check_auth(auth)?;
         }
         PhoneOp::ReviewCancel { request } if *request == 0 => {
             return Err(Error::Invalid("bad request".into()));

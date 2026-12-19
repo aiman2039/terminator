@@ -2,6 +2,7 @@ import Foundation
 
 enum ReviewCapability {
     static let review = "remote-review-v1"
+    static let auth = "remote-review-auth-v1"
 }
 
 /// Which changes a review request reads.

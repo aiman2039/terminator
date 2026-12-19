@@ -155,10 +155,18 @@ pub enum PhoneOp {
         project: String,
         path: String,
         scope: ReviewScope,
+        #[serde(default)]
+        auth: String,
+        #[serde(default)]
+        open_ctr: u64,
     },
     ReviewTree {
         project: String,
         path: String,
+        #[serde(default)]
+        auth: String,
+        #[serde(default)]
+        open_ctr: u64,
     },
     ReviewSearch {
         project: String,
@@ -167,18 +175,34 @@ pub enum PhoneOp {
     ReviewPreview {
         project: String,
         path: String,
+        #[serde(default)]
+        auth: String,
+        #[serde(default)]
+        open_ctr: u64,
     },
     ReviewHistory {
         project: String,
         path: String,
+        #[serde(default)]
+        auth: String,
+        #[serde(default)]
+        open_ctr: u64,
     },
     ReviewBlame {
         project: String,
         path: String,
+        #[serde(default)]
+        auth: String,
+        #[serde(default)]
+        open_ctr: u64,
     },
     ReviewCommit {
         project: String,
         hash: String,
+        #[serde(default)]
+        auth: String,
+        #[serde(default)]
+        open_ctr: u64,
     },
     /// Cancels one queued or running review request of this phone session.
     ReviewCancel {

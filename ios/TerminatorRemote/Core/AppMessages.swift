@@ -130,13 +130,13 @@ enum AppRequest: Equatable {
     /// Read-only project review (`remote-review-v1`).
     case reviewSummary(project: String)
     case reviewChanges(project: String, scope: ReviewScope)
-    case reviewDiff(project: String, path: String, scope: ReviewScope)
-    case reviewTree(project: String, path: String)
+    case reviewDiff(project: String, path: String, scope: ReviewScope, auth: String = "", openCtr: UInt64 = 0)
+    case reviewTree(project: String, path: String, auth: String = "", openCtr: UInt64 = 0)
     case reviewSearch(project: String, query: String)
-    case reviewPreview(project: String, path: String)
-    case reviewHistory(project: String, path: String)
-    case reviewBlame(project: String, path: String)
-    case reviewCommit(project: String, hash: String)
+    case reviewPreview(project: String, path: String, auth: String = "", openCtr: UInt64 = 0)
+    case reviewHistory(project: String, path: String, auth: String = "", openCtr: UInt64 = 0)
+    case reviewBlame(project: String, path: String, auth: String = "", openCtr: UInt64 = 0)
+    case reviewCommit(project: String, hash: String, auth: String = "", openCtr: UInt64 = 0)
     /// Cancels one queued or running review request on this phone session.
     case reviewCancel(request: Int)
 
@@ -191,35 +191,47 @@ enum AppRequest: Equatable {
             object["op"] = "review_changes"
             object["project"] = project
             object["scope"] = scope.rawValue
-        case let .reviewDiff(project, path, scope):
+        case let .reviewDiff(project, path, scope, auth, openCtr):
             object["op"] = "review_diff"
             object["project"] = project
             object["path"] = path
             object["scope"] = scope.rawValue
-        case let .reviewTree(project, path):
+            object["auth"] = auth
+            object["open_ctr"] = openCtr
+        case let .reviewTree(project, path, auth, openCtr):
             object["op"] = "review_tree"
             object["project"] = project
             object["path"] = path
+            object["auth"] = auth
+            object["open_ctr"] = openCtr
         case let .reviewSearch(project, query):
             object["op"] = "review_search"
             object["project"] = project
             object["query"] = query
-        case let .reviewPreview(project, path):
+        case let .reviewPreview(project, path, auth, openCtr):
             object["op"] = "review_preview"
             object["project"] = project
             object["path"] = path
-        case let .reviewHistory(project, path):
+            object["auth"] = auth
+            object["open_ctr"] = openCtr
+        case let .reviewHistory(project, path, auth, openCtr):
             object["op"] = "review_history"
             object["project"] = project
             object["path"] = path
-        case let .reviewBlame(project, path):
+            object["auth"] = auth
+            object["open_ctr"] = openCtr
+        case let .reviewBlame(project, path, auth, openCtr):
             object["op"] = "review_blame"
             object["project"] = project
             object["path"] = path
-        case let .reviewCommit(project, hash):
+            object["auth"] = auth
+            object["open_ctr"] = openCtr
+        case let .reviewCommit(project, hash, auth, openCtr):
             object["op"] = "review_commit"
             object["project"] = project
             object["hash"] = hash
+            object["auth"] = auth
+            object["open_ctr"] = openCtr
         case let .reviewCancel(request):
             object["op"] = "review_cancel"
             object["request"] = request

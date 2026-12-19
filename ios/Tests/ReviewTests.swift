@@ -116,6 +116,12 @@ struct ReviewDecodingTests {
         let diff = try #require(try JSONSerialization.jsonObject(with: try AppRequest.reviewDiff(project: "p", path: "a", scope: .branch).json(id: 1)) as? [String: Any])
         #expect(diff["scope"] as? String == "branch")
         #expect(diff["path"] as? String == "a")
+        let signed = try #require(try JSONSerialization.jsonObject(with: try AppRequest.reviewPreview(
+            project: "p", path: "a", auth: "sig", openCtr: 7
+        ).json(id: 2)) as? [String: Any])
+        #expect(signed["auth"] as? String == "sig")
+        #expect(signed["open_ctr"] as? Int == 7)
+        #expect(signed["op"] as? String == "review_preview")
         #expect(AppRequest.reviewSearch(project: "p", query: "q").isReview)
         #expect(!AppRequest.list.isReview)
         #expect(!AppRequest.reviewCancel(request: 3).isReview)

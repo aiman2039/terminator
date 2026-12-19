@@ -1,30 +1,35 @@
 //! File tree, file name search and read-only preview.
-use super::run::{Repo, is_private_path, open_regular, truncate};
+use super::run::{Repo, is_private_path, open_regular, read_limited, truncate};
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
-use std::io::Read;
 use std::path::PathBuf;
 use terminator_relay_proto::review::{
     MAX_FILES, MAX_IMAGE_BYTES, MAX_SEARCH, MAX_TEXT, Payload, Preview, TreeEntry,
 };
 
+struct Candidate {
+    name: String,
+    child: String,
+    directory: bool,
+    bytes: Option<u64>,
+}
+
 /// Lists one directory of the project, directories first.
 pub(super) fn tree(repo: &Repo, path: &str) -> Result<Payload> {
     let path = repo.relative_path(path)?;
     let path = path.as_str();
-    if is_private_path(path) || (!path.is_empty() && repo.ignored(path)) {
+    if is_private_path(path) || (!path.is_empty() && repo.ignored(path)?) {
         bail!("Path is not available");
     }
     let directory = project_dir(repo, path)?;
-    let ignored = repo.ignored_entries(path);
-    let mut entries = Vec::new();
+    let mut candidates = Vec::new();
     let mut truncated = false;
     for entry in std::fs::read_dir(&directory)? {
         let Ok(entry) = entry else {
             continue;
         };
-        if entries.len() >= MAX_FILES {
+        if candidates.len() >= MAX_FILES {
             truncated = true;
             break;
         }
@@ -54,15 +59,25 @@ pub(super) fn tree(repo: &Repo, path: &str) -> Result<Payload> {
         };
         let symlink =
             std::fs::symlink_metadata(entry.path()).is_ok_and(|meta| meta.file_type().is_symlink());
-        if !ignored.iter().any(|entry| entry == &child) {
-            entries.push(TreeEntry {
-                name,
-                path: child,
-                directory: !symlink && meta.is_dir(),
-                bytes: (!symlink && meta.is_file()).then_some(meta.len()),
-            });
-        }
+        candidates.push(Candidate {
+            name,
+            child,
+            directory: !symlink && meta.is_dir(),
+            bytes: (!symlink && meta.is_file()).then_some(meta.len()),
+        });
     }
+    let children: Vec<String> = candidates.iter().map(|entry| entry.child.clone()).collect();
+    let ignored = repo.ignored_set(&children)?;
+    let mut entries: Vec<TreeEntry> = candidates
+        .into_iter()
+        .filter(|entry| !ignored.contains(&entry.child))
+        .map(|entry| TreeEntry {
+            name: entry.name,
+            path: entry.child,
+            directory: entry.directory,
+            bytes: entry.bytes,
+        })
+        .collect();
     entries.sort_by(|a, b| {
         b.directory
             .cmp(&a.directory)
@@ -154,7 +169,7 @@ pub(super) fn preview(repo: &Repo, path: &str) -> Result<Payload> {
         bail!("Not a file");
     }
     let path = path.as_str();
-    if is_private_path(path) || repo.ignored(path) {
+    if is_private_path(path) || repo.ignored(path)? {
         bail!("Path is not available");
     }
     let disk = repo.disk_path(path)?;
@@ -163,10 +178,7 @@ pub(super) fn preview(repo: &Repo, path: &str) -> Result<Payload> {
     let media = media_type(path);
     if let Some(media_type) = media {
         if bytes <= MAX_IMAGE_BYTES as u64 {
-            let mut data = Vec::new();
-            file.by_ref()
-                .take(MAX_IMAGE_BYTES.saturating_add(1) as u64)
-                .read_to_end(&mut data)?;
+            let data = read_limited(&mut file, MAX_IMAGE_BYTES, repo.deadline_ms)?;
             if data.len() <= MAX_IMAGE_BYTES {
                 return Ok(Payload::Preview {
                     preview: Preview {
@@ -193,9 +205,7 @@ pub(super) fn preview(repo: &Repo, path: &str) -> Result<Payload> {
             },
         });
     }
-    let mut data = Vec::new();
-    let limit = MAX_TEXT.saturating_add(1);
-    file.by_ref().take(limit as u64).read_to_end(&mut data)?;
+    let data = read_limited(&mut file, MAX_TEXT, repo.deadline_ms)?;
     let binary = data.contains(&0) || std::str::from_utf8(&data).is_err();
     if binary {
         return Ok(Payload::Preview {

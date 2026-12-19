@@ -47,21 +47,28 @@ struct LinkPreferences: Equatable {
     var trustedSchemes: Set<String> = []
 
     private static let key = "trustedLinkSchemes"
-    /// Schemes that can call, message, run shortcuts or install profiles
-    /// must always ask on each open, even from a trusted terminal or chat.
-    static let dangerousSchemes: Set<String> = [
-        "tel", "telprompt", "sms", "sms-private", "facetime", "facetime-audio",
-        "shortcuts", "itms-services", "itms-apps", "itms-appss",
-        "app-prefs", "prefs", "x-apple.systempreferences",
+    /// Only known safe app-link schemes can skip the per-open question.
+    /// Unknown, legacy and system schemes (tel, sms, shortcuts, workflow,
+    /// itms-services, settings, …) always ask on every open.
+    static let autoTrustableSchemes: Set<String> = [
+        "mailto", "ssh", "sftp", "ftp",
+        "vscode", "vscode-insiders", "cursor", "zed", "warp", "iterm2",
+        "mastodon", "slack", "obsidian", "notion", "things", "bear", "drafts",
     ]
 
+    static func canTrust(_ scheme: String) -> Bool {
+        autoTrustableSchemes.contains(scheme.lowercased())
+    }
+
+    /// Kept for UI/tests: any scheme outside the safe allowlist never gets
+    /// a one-tap "Always Allow".
     static func isDangerous(_ scheme: String) -> Bool {
-        dangerousSchemes.contains(scheme.lowercased())
+        !canTrust(scheme)
     }
 
     static func load(from defaults: UserDefaults = .standard) -> LinkPreferences {
         let list = defaults.stringArray(forKey: key) ?? []
-        let trusted = Set(list.map { $0.lowercased() }.filter { !isDangerous($0) })
+        let trusted = Set(list.map { $0.lowercased() }.filter { canTrust($0) })
         return LinkPreferences(trustedSchemes: trusted)
     }
 
@@ -71,7 +78,7 @@ struct LinkPreferences: Equatable {
 
     mutating func trust(_ scheme: String) {
         let lower = scheme.lowercased()
-        guard !Self.isDangerous(lower) else { return }
+        guard Self.canTrust(lower) else { return }
         trustedSchemes.insert(lower)
     }
 
@@ -81,7 +88,7 @@ struct LinkPreferences: Equatable {
 
     func isTrusted(_ scheme: String) -> Bool {
         let lower = scheme.lowercased()
-        return !Self.isDangerous(lower) && trustedSchemes.contains(lower)
+        return Self.canTrust(lower) && trustedSchemes.contains(lower)
     }
 }
 

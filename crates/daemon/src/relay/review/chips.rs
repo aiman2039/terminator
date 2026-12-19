@@ -55,15 +55,10 @@ fn parse_remote(remote: &str) -> Option<Remote> {
         return None;
     };
     let lower = host.to_ascii_lowercase();
-    let kind = if lower == "github.com"
-        || lower.ends_with(".github.com")
-        || lower.starts_with("github.")
-    {
-        "github"
-    } else if lower.contains("gitlab") {
-        "gitlab"
-    } else {
-        return None;
+    let kind = match lower.as_str() {
+        "github.com" => "github",
+        "gitlab.com" => "gitlab",
+        _ => return None,
     };
     Some(Remote {
         base: format!("https://{host}/{path}"),
@@ -244,10 +239,22 @@ mod tests {
             (b.base.as_str(), b.kind),
             ("https://gitlab.com/team/app", "gitlab")
         );
-        let c = parse_remote("ssh://git@gitlab.example.com/team/app").unwrap();
-        assert_eq!(c.base, "https://gitlab.example.com/team/app");
-        assert!(parse_remote("ssh://git@host.example/team/app").is_none());
-        assert!(parse_remote("https://code.example.com/team/app").is_none());
+        assert_eq!(
+            parse_remote("https://gitlab.com/acme/app.git")
+                .unwrap()
+                .kind,
+            "gitlab"
+        );
+        for host in [
+            "ssh://git@gitlab.example.com/team/app",
+            "ssh://git@host.example/team/app",
+            "https://code.example.com/team/app",
+            "https://github.example.com/acme/app.git",
+            "https://mygithub.com/acme/app.git",
+            "https://github.com.evil.example/acme/app.git",
+        ] {
+            assert!(parse_remote(host).is_none(), "{host}");
+        }
         assert!(parse_remote("").is_none());
         assert!(parse_remote("https://x/../evil").is_none());
     }

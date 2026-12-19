@@ -111,8 +111,14 @@ extension HostClient {
     }
 
     /// A fresh Face ID signature bound to this Noise session and a new counter.
-    private func signOpen(kind: String, session: String, mode: String) async throws -> (String, UInt64) {
-        let key = try await DeviceKey.freshKey(blob: pairing.keyBlob, reason: "Open a terminal on \(name)")
+    func signOpen(
+        kind: String,
+        session: String,
+        mode: String,
+        reason: String? = nil
+    ) async throws -> (String, UInt64) {
+        let prompt = reason ?? "Open a terminal on \(name)"
+        let key = try await DeviceKey.freshKey(blob: pairing.keyBlob, reason: prompt)
         guard rpc != nil, let hash = handshakeHash else { throw RPCError.closed }
         let ctr = openCounter.next()
         let message = OpenAuthMessage.bytes(
