@@ -374,11 +374,12 @@ private extension String {
 /// extension runs in its own process, so the app publishes both the managed
 /// policy and an explicit unmanaged marker here for the extension to enforce.
 ///
-/// The snapshot carries a publish time. An extension that cannot read the
-/// current MDM policy directly accepts a snapshot only while it is fresh
-/// (`ManagedPolicyStore.snapshotMaxAge`), so a policy change made while the
-/// app is closed takes effect no later than that limit; older or mismatched
-/// snapshots fail closed.
+/// The snapshot carries a publish time. An extension that can read the
+/// current MDM policy directly enforces it at once and ignores snapshot age
+/// when both agree. When the extension cannot see the MDM policy, a managed
+/// snapshot is trusted only for `ManagedPolicyStore.managedSnapshotMaxAge`
+/// (5 minutes) so a policy change fails closed quickly; an explicit unmanaged
+/// marker does not expire, so unmanaged pushes keep notice text.
 struct ManagedPolicySnapshot: Equatable {
     var managed: Bool
     var disableNoticeText: Bool
@@ -459,9 +460,10 @@ struct ManagedPolicySnapshot: Equatable {
 
 struct ManagedPolicyStore {
     static let account = "policy.managed"
-    /// How long the extension trusts a snapshot when it cannot see the
-    /// current MDM policy itself. Older snapshots fail closed.
-    static let snapshotMaxAge: TimeInterval = 60 * 60
+    /// How long the extension trusts a managed snapshot when it cannot see
+    /// the current MDM policy itself. Older managed snapshots fail closed.
+    /// The explicit unmanaged marker never expires.
+    static let managedSnapshotMaxAge: TimeInterval = 5 * 60
     /// Accept small clock skew into the future.
     static let snapshotFutureSkew: TimeInterval = 60
 
@@ -505,39 +507,42 @@ struct ManagedPolicyStore {
         }
     }
 
-    /// Reads a fresh shared snapshot; missing, damaged or stale snapshots
-    /// return nil and the extension fails closed.
-    func readSnapshot(now: Date = Date()) -> ManagedPolicySnapshot? {
-        guard let data = keychain.read(Self.account),
-              let snapshot = try? ManagedPolicySnapshot.parse(data)
-        else { return nil }
-        let current = now.timeIntervalSince1970
-        let age = current - Double(snapshot.publishedAt)
-        guard age >= -Self.snapshotFutureSkew, age <= Self.snapshotMaxAge else {
-            return nil
-        }
-        return snapshot
+    /// Reads the shared snapshot; missing or damaged snapshots return nil.
+    func readSnapshot() -> ManagedPolicySnapshot? {
+        guard let data = keychain.read(Self.account) else { return nil }
+        return try? ManagedPolicySnapshot.parse(data)
     }
 
-    /// The extension check requires both the extension's own MDM policy (if
-    /// managed) and a fresh explicit shared snapshot to allow notice text.
-    /// If both see a managed policy they must agree on notice text. A
-    /// missing snapshot, damaged snapshot, stale snapshot or either side
-    /// refusing returns false.
+    /// True when the snapshot's publish time is within the managed freshness
+    /// window (small future clock skew accepted).
+    static func snapshotIsFresh(_ snapshot: ManagedPolicySnapshot, now: Date = Date()) -> Bool {
+        let age = now.timeIntervalSince1970 - Double(snapshot.publishedAt)
+        return age >= -snapshotFutureSkew && age <= managedSnapshotMaxAge
+    }
+
+    /// The extension check. The extension's own MDM policy (when visible)
+    /// decides immediately and must agree with the shared snapshot. When the
+    /// extension cannot see MDM policy, an explicit unmanaged marker never
+    /// expires, while a managed snapshot is accepted only while fresh
+    /// (`managedSnapshotMaxAge`). Missing, damaged, mismatched, stale or
+    /// refused snapshots fail closed.
     static func noticeTextAllowed(
         defaults: UserDefaults = .standard,
         store: ManagedPolicyStore,
         now: Date = Date()
     ) -> Bool {
         let direct = ManagedPolicy.load(defaults: defaults)
-        let directAllows = direct.managed ? direct.allowsNoticeText : true
-        guard let shared = store.readSnapshot(now: now) else { return false }
         if direct.managed {
-            guard shared.managed, shared.disableNoticeText == direct.disableNoticeText else {
-                return false
-            }
+            guard direct.allowsNoticeText else { return false }
+            guard let shared = store.readSnapshot(),
+                  shared.managed,
+                  shared.disableNoticeText == direct.disableNoticeText
+            else { return false }
+            return true
         }
-        let sharedAllows = shared.managed ? shared.allowsNoticeText : true
-        return directAllows && sharedAllows
+        guard let shared = store.readSnapshot() else { return false }
+        guard shared.managed else { return true }
+        guard shared.allowsNoticeText else { return false }
+        return snapshotIsFresh(shared, now: now)
     }
 }

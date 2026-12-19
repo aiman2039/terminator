@@ -192,12 +192,22 @@ struct ManagedPolicyTests {
         let now = Date(timeIntervalSince1970: 100_000)
         #expect(store.publish(allow, now: now))
         #expect(ManagedPolicyStore.noticeTextAllowed(defaults: directAllow, store: store, now: now.addingTimeInterval(60)))
-        #expect(!ManagedPolicyStore.noticeTextAllowed(
+        #expect(ManagedPolicyStore.noticeTextAllowed(
             defaults: directAllow,
             store: store,
-            now: now.addingTimeInterval(ManagedPolicyStore.snapshotMaxAge + 1)
-        ), "stale snapshot fails closed")
-        store.publish(.unmanaged)
+            now: now.addingTimeInterval(86_400)
+        ), "direct managed policy is current even when the snapshot is old")
+        #expect(!ManagedPolicyStore.noticeTextAllowed(
+            defaults: defaults,
+            store: store,
+            now: now.addingTimeInterval(ManagedPolicyStore.managedSnapshotMaxAge + 1)
+        ), "stale managed snapshot fails closed when extension cannot see MDM")
+        #expect(store.publish(.unmanaged, now: now))
+        #expect(ManagedPolicyStore.noticeTextAllowed(
+            defaults: defaults,
+            store: store,
+            now: now.addingTimeInterval(86_400)
+        ), "explicit unmanaged marker never expires")
         #expect(store.readSnapshot()?.managed == false)
     }
 
@@ -256,7 +266,7 @@ struct ManagedPolicyTests {
         let store = ManagedPolicyStore(store: memory)
         let defaults = UserDefaults(suiteName: "marker-\(UUID().uuidString)")!
         #expect(!store.publish(allow, now: now))
-        let snapshot = try #require(store.readSnapshot(now: now))
+        let snapshot = try #require(store.readSnapshot())
         #expect(snapshot.managed && snapshot.disableNoticeText)
         #expect(!ManagedPolicyStore.noticeTextAllowed(defaults: defaults, store: store, now: now))
     }

@@ -15,13 +15,18 @@ struct TerminatorRemoteApp: App {
                         client.openedLink = link
                     }
                 }
+                .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+                    client.syncPolicy()
+                }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
-                client.syncPolicy()
+                client.startPolicyObservation()
                 client.connectAll()
-            case .background: client.disconnectAll()
+            case .background:
+                client.stopPolicyObservation()
+                client.disconnectAll()
             default: break
             }
         }

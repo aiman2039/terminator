@@ -44,20 +44,47 @@ final class HostsModel: ObservableObject {
     private var pairTask: Task<Void, Never>?
     private var watchers: [AnyCancellable] = []
     private var pushToken: String?
+    private var lastPolicy: ManagedPolicy?
+    private var policyTask: Task<Void, Never>?
 
     init(engine: RelayEngine = RelayCoreAdapter(), store: HostStore = HostStore()) {
         self.engine = engine
         self.store = store
-        policySyncFailed = !ManagedPolicyStore().publish(ManagedPolicy.load())
+        let policy = ManagedPolicy.load()
+        lastPolicy = policy
+        policySyncFailed = !ManagedPolicyStore().publish(policy)
         for pairing in store.loadAll() { add(pairing) }
         selected = hosts.first?.id
     }
 
     /// Publishes the current managed policy for the notification extension
-    /// and updates local Full control expiry for every computer.
+    /// and updates streams, notice text and expiry when the policy changed.
     func syncPolicy() {
-        policySyncFailed = !ManagedPolicyStore().publish(ManagedPolicy.load())
-        hosts.forEach { $0.policyDidChange() }
+        let policy = ManagedPolicy.load()
+        policySyncFailed = !ManagedPolicyStore().publish(policy)
+        guard policy != lastPolicy else { return }
+        lastPolicy = policy
+        hosts.forEach { $0.policyDidChange(policy: policy) }
+    }
+
+    /// Watches for policy changes while the app stays foreground: periodic
+    /// checks; UserDefaults change notifications and scene activation also
+    /// call `syncPolicy()`.
+    func startPolicyObservation() {
+        syncPolicy()
+        policyTask?.cancel()
+        policyTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                guard !Task.isCancelled else { return }
+                self?.syncPolicy()
+            }
+        }
+    }
+
+    func stopPolicyObservation() {
+        policyTask?.cancel()
+        policyTask = nil
     }
 
     func host(_ id: String?) -> HostClient? {

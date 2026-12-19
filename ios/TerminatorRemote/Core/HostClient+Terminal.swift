@@ -259,6 +259,7 @@ extension HostClient {
         guard ManagedPolicy.load().allowsTerminal else {
             closeStreamsForPolicy()
             clearNoticeTextIfPolicyDenies()
+            await flushPendingCloses(rpc: target)
             return
         }
         clearNoticeTextIfPolicyDenies()
@@ -302,6 +303,7 @@ extension HostClient {
                 return
             }
         }
+        await flushPendingCloses(rpc: target)
     }
 
     func closeStream(_ stream: UInt32) {
