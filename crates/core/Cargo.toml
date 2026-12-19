@@ -52,6 +52,7 @@ optional = true
 
 [dev-dependencies]
 tempfile = "3"
+proptest.workspace = true
 
 [dependencies.sysinfo]
 version = "0.40"

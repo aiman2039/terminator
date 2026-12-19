@@ -63,3 +63,7 @@ pub(crate) fn extract(file: &Path, dest: &Path, budget: &mut Budget) -> Result<(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "zip_path_properties.rs"]
+mod path_properties;

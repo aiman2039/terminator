@@ -139,3 +139,7 @@ fn placed_need(open: &mut [Option<usize>], index: usize) -> bool {
     *count = count.saturating_sub(1);
     *count == 0
 }
+
+#[cfg(test)]
+#[path = "graph_properties.rs"]
+mod properties;
