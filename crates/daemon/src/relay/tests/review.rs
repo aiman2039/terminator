@@ -456,7 +456,7 @@ fn view_scope_reviews_files_history_blame_and_commits() {
         &mut r,
         PhoneOp::ReviewPreview {
             project: "p1".into(),
-            path: absolute.to_string_lossy().into_owned(),
+            path: absolute.to_string_lossy().replace('\\', "/"),
             auth: String::new(),
             open_ctr: 0,
         },
@@ -715,7 +715,11 @@ fn git_meta_paths_are_refused_for_every_path_operation() {
     let dir = repo();
     let mut r = rig(Scope::View, true);
     register(&mut r, dir.path());
-    let absolute_git = dir.path().join(".git/HEAD").to_string_lossy().into_owned();
+    let absolute_git = dir
+        .path()
+        .join(".git/HEAD")
+        .to_string_lossy()
+        .replace('\\', "/");
     let ops = vec![
         PhoneOp::ReviewTree {
             project: "p1".into(),
