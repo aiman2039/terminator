@@ -4,12 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag at the selected master revision
+        description: Existing release tag to retry (leave empty to create v<workspace version> at master)
         required: false
         type: string
 
-# Manual runs create v<workspace version> at the selected revision. The build
-# stays in this run because tags created with GITHUB_TOKEN do not trigger runs.
+# Manual runs on master create v<workspace version> at the selected revision.
+# The build stays in this run because tags created with GITHUB_TOKEN do not
+# trigger runs. Other refs never run this workflow.
 concurrency:
   group: release-${{ github.event.release.tag_name || github.ref }}
   cancel-in-progress: false
@@ -30,8 +31,9 @@ defaults:
 
 jobs:
   prepare:
-    # Only the default branch or a release tag may start a release.
-    if: github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch
+    # Only a manual dispatch on the default branch may start a release.
+    # Tag and other branch refs never execute this workflow.
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -41,56 +43,57 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ inputs.tag || github.event.release.tag_name || github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
       - name: Validate version and resolve immutable revision
         id: version
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_TAG: ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
           REQUESTED_TAG: ${{ inputs.tag }}
-          REF_TYPE: ${{ github.ref_type }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
-          tag="v${version}"
-          git check-ref-format "refs/tags/$tag"
-          sha="$(git rev-parse HEAD)"
-          if [[ -n "$REQUESTED_TAG" && "$sha" != "$GITHUB_SHA" ]]; then
-            echo "::error::Requested tag must point to the selected workflow commit. Retry on the tag ref if master has moved."
-            exit 1
-          fi
-          if [[ "$EVENT_NAME" == push && "$REF_TYPE" == branch ]]; then
-            echo "sha=$sha" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [[ "$REF_TYPE" == tag || -n "$REQUESTED_TAG" || "$EVENT_NAME" != workflow_dispatch ]] && [[ "$EVENT_TAG" != "$tag" ]]; then
-            echo "::error::Tag $EVENT_TAG must match workspace version $tag"
-            exit 1
+          if [[ -n "$REQUESTED_TAG" ]]; then
+            git check-ref-format "refs/tags/$REQUESTED_TAG"
+            if ! git show-ref --verify --quiet "refs/tags/$REQUESTED_TAG"; then
+              echo "::error::Requested tag $REQUESTED_TAG does not exist. Leave the tag input empty to create v<workspace version> at master."
+              exit 1
+            fi
+            sha="$(git rev-parse "refs/tags/$REQUESTED_TAG^{commit}")"
+            version="$(git show "$sha:Cargo.toml" | python3 -c 'import sys, tomllib; print(tomllib.loads(sys.stdin.read())["workspace"]["package"]["version"])')"
+            tag="$REQUESTED_TAG"
+            if [[ "$tag" != "v${version}" ]]; then
+              echo "::error::Tag $tag must match workspace version v$version at $sha"
+              exit 1
+            fi
+          else
+            version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+            tag="v${version}"
+            git check-ref-format "refs/tags/$tag"
+            sha="$(git rev-parse HEAD)"
+            if git show-ref --verify --quiet "refs/tags/$tag"; then
+              existing="$(git rev-parse "refs/tags/$tag^{commit}")"
+              if [[ "$existing" != "$sha" ]]; then
+                echo "::error::Existing tag $tag points to $existing, not the selected commit $sha. Enter tag $tag to retry that immutable release, or bump the version."
+                exit 1
+              fi
+            else
+              gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+                -f "ref=refs/tags/$tag" -f "sha=$sha"
+            fi
           fi
           if [[ "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" == false ]]; then
             echo "::error::Release $tag is already published. Bump the version."
-            exit 1
-          fi
-          if git show-ref --verify --quiet "refs/tags/$tag"; then
-            test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$sha" || {
-              echo "::error::Existing tag $tag points to another commit; select that tag to retry or bump the version."
-              exit 1
-            }
-          elif [[ "$EVENT_NAME" == workflow_dispatch ]]; then
-            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
-              -f "ref=refs/tags/$tag" -f "sha=$sha"
-          else
-            echo "::error::Release tag $tag does not exist"
             exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
   # Release is the only trigger for the rest of CI: no PR, push, or branch runs.
-  # These reusable workflows exercise the exact revision being released.
+  # These reusable workflows exercise the exact revision being released. The
+  # called workflow jobs declare the production-release environment because a
+  # reusable-workflow call job cannot use environment itself.
   checks:
     needs: prepare
     uses: ./.github/workflows/ci.yaml
@@ -141,6 +144,7 @@ jobs:
   build-macos:
     needs: prepare
     name: Build aarch64-apple-darwin
+    environment: production-release
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -170,6 +174,7 @@ jobs:
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
     name: Build ${{ matrix.target }}
+    environment: production-release
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
@@ -199,6 +204,7 @@ jobs:
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
     name: Build portable ${{ matrix.target }}
+    environment: production-release
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
@@ -286,6 +292,7 @@ jobs:
   build-windows:
     needs: prepare
     name: Build x86_64-pc-windows-msvc
+    environment: production-release
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -314,6 +321,7 @@ jobs:
 
   assemble-macos:
     needs: [prepare, build-macos]
+    environment: production-release
     runs-on: macos-15
     timeout-minutes: 150
     env:
@@ -543,8 +551,9 @@ jobs:
 
   ios-testflight:
     # Opt-in TestFlight upload for stable releases. Set vars.IOS_TESTFLIGHT to
-    # true and these repository secrets: APP_STORE_CONNECT_KEY_P8 (the .p8
-    # file content), APP_STORE_CONNECT_KEY_ID and APP_STORE_CONNECT_ISSUER_ID.
+    # true and these production-release environment secrets:
+    # APP_STORE_CONNECT_KEY_P8 (the .p8 file content),
+    # APP_STORE_CONNECT_KEY_ID and APP_STORE_CONNECT_ISSUER_ID.
     # The build number is the workflow run number.
     needs: [prepare, checks, security]
     if: vars.IOS_TESTFLIGHT == 'true' && needs.prepare.outputs.tag != '' && !contains(needs.prepare.outputs.tag, '-')
@@ -629,7 +638,7 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/AuthKey.p8"
       - uses: ./.github/actions/kache-save
-        if: always() && needs.prepare.outputs.tag != '' && (github.ref == 'refs/heads/master' || github.ref_type == 'tag')
+        if: always() && needs.prepare.outputs.tag != '' && github.ref == 'refs/heads/master'
         with:
           s3-prefix: terminator
           read-only: 'false'
@@ -706,10 +715,12 @@ jobs:
   homebrew:
     # Bumps the cask in the tap only after the release is public, so the cask
     # never points at a draft. Opt-in: set vars.HOMEBREW_TAP (owner/homebrew-x)
-    # and secrets.HOMEBREW_TAP_TOKEN (contents: write on that repo only).
-    # Prereleases are skipped; the cask tracks stable releases.
+    # and the production-release environment secret HOMEBREW_TAP_TOKEN
+    # (contents: write on that repo only). Prereleases are skipped; the cask
+    # tracks stable releases.
     needs: [prepare, publish]
     if: vars.HOMEBREW_TAP != '' && !contains(needs.prepare.outputs.tag, '-')
+    environment: production-release
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

@@ -1,7 +1,9 @@
 name: CI
 
 on:
-  # Release is the only trigger; no PR, push, or branch runs.
+  # Release is the only trigger; no PR, push, or branch runs. Jobs that use
+  # R2 secrets declare production-release here because the caller's
+  # reusable-workflow call job cannot use environment.
   workflow_call:
     secrets:
       SCCACHE_BUCKET:
@@ -28,6 +30,7 @@ env:
 jobs:
   clippy:
     name: Clippy (${{ matrix.os }})
+    environment: production-release
     strategy:
       fail-fast: false
       matrix:
@@ -106,6 +109,7 @@ jobs:
 
   tests:
     name: Tests (${{ matrix.os }})
+    environment: production-release
     strategy:
       fail-fast: false
       matrix:
@@ -205,6 +209,7 @@ jobs:
 
   e2e:
     name: E2E (${{ matrix.os }})
+    environment: production-release
     strategy:
       fail-fast: false
       # Real-PTY integration stays Unix until the xtask fixtures learn ConPTY.
@@ -282,6 +287,7 @@ jobs:
 
   native-gui:
     name: Native GUI (${{ matrix.os }})
+    environment: production-release
     strategy:
       fail-fast: false
       matrix:
@@ -391,6 +397,7 @@ jobs:
   # in Docker and does not wait for this job; it uses the same image recipe.
   linux-release-check:
     name: Linux release check
+    environment: production-release
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:

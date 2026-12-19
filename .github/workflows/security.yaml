@@ -1,7 +1,9 @@
 name: Security
 
 on:
-  # Release is the only trigger; no PR, push, schedule, or branch runs.
+  # Release is the only trigger; no PR, push, schedule, or branch runs. Jobs
+  # that use scanner secrets declare production-release here because the
+  # caller's reusable-workflow call job cannot use environment.
   workflow_call:
     secrets:
       SNYK_TOKEN:
@@ -108,6 +110,7 @@ jobs:
 
   snyk:
     name: Snyk SBOM
+    environment: production-release
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -158,6 +161,7 @@ jobs:
 
   socket:
     name: Socket
+    environment: production-release
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -200,6 +204,7 @@ jobs:
 
   owasp:
     name: OWASP Dependency-Check
+    environment: production-release
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     # CPE matching is noisy on Cargo; keep the job visible but do not block

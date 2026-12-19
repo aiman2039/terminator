@@ -4,7 +4,7 @@
 
 `scripts/release-ios.sh` archives the app and uploads it to TestFlight. Locally it uses the Apple ID in Xcode → Settings → Accounts (team in `ios/project.yml`). In CI set `ASC_KEY_FILE`, `ASC_KEY_ID`, and `ASC_ISSUER_ID` to an App Store Connect API key instead. Without `--build`, it uses the UTC timestamp `YYYYMMDDHHMMSS` as the build number so every upload is higher than the last. `--build N` sets an explicit TestFlight build number, and `--export-only` writes `ios/build/export/TerminatorRemote.ipa` without uploading.
 
-The Release workflow job `ios-testflight` runs the script after checks for stable tags when `vars.IOS_TESTFLIGHT` is `true`. Set the secrets `APP_STORE_CONNECT_KEY_P8` (the `.p8` file content), `APP_STORE_CONNECT_KEY_ID`, and `APP_STORE_CONNECT_ISSUER_ID`. The build number is the workflow run number. That trusted release job also uses kache on R2 (`.github/actions/kache`, prefix `terminator`, namespace `ios-testflight`, with the existing `SCCACHE_*`/`R2_*` secrets) for compiled Rust outputs; without those secrets it runs without kache. The pull request iOS workflow never receives release R2 secrets. It can optionally use a dedicated iOS cache with secrets `IOS_SCCACHE_BUCKET`, `IOS_SCCACHE_ENDPOINT`, `IOS_R2_ACCESS_KEY_ID`, and `IOS_R2_SECRET_ACCESS_KEY` (prefix/namespace `ios-ci`); if they are absent it falls back to GitHub caches. Automatic PR jobs run only for PRs opened by the repository owner; owner PRs read kache read-only, and only `master` pushes write it. See `docs/RELEASING.md` for the cache isolation rules.
+The Release workflow job `ios-testflight` runs the script after checks for stable tags when `vars.IOS_TESTFLIGHT` is `true`. Set the `production-release` environment secrets `APP_STORE_CONNECT_KEY_P8` (the `.p8` file content), `APP_STORE_CONNECT_KEY_ID`, and `APP_STORE_CONNECT_ISSUER_ID`. The build number is the workflow run number. That trusted release job also uses kache on R2 (`.github/actions/kache`, prefix `terminator`, namespace `ios-testflight`, with the existing `production-release` environment secrets `SCCACHE_*`/`R2_*`) for compiled Rust outputs; without those secrets it runs without kache. The pull request iOS workflow never receives release R2 secrets. It can optionally use a dedicated iOS cache with repository secrets `IOS_SCCACHE_BUCKET`, `IOS_SCCACHE_ENDPOINT`, `IOS_R2_ACCESS_KEY_ID`, and `IOS_R2_SECRET_ACCESS_KEY` (prefix/namespace `ios-ci`); if they are absent it falls back to GitHub caches. Automatic PR jobs run only for PRs opened by the repository owner; manual dispatches run only on `master`, owner PRs read kache read-only, and only `master` pushes write it. See `docs/RELEASING.md` for the cache isolation rules.
 
 # SBOM
 
@@ -138,7 +138,7 @@ that directory with `rmdir .artifacts/release.lock` once.
 A commit or push failure leaves local files, commits, and tags for inspection.
 If dispatch fails after a successful push, retry only the printed
 `gh workflow run release.yaml --ref master -f tag=vVERSION` command; do not bump again.
-If master has moved, select `vVERSION` as the ref and leave the tag input empty.
+If master has moved, keep `--ref master` and pass the existing tag with `-f tag=vVERSION`; never dispatch on a tag ref.
 GitHub Actions retains its final checks and hosted security/signing steps.
 
 The release commands are implemented in `crates/xtask/src/release/`:

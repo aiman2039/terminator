@@ -44,9 +44,10 @@ credentials are passed only to the kache setup/save steps and container build
 steps, not to the whole job environment; reusable workflows declare and receive
 only the secrets they use. The release helper dispatches on `master` with the
 exact tag as an input so successive releases share the default-branch cache
-scope. The workflow rejects that input if the tag differs from the selected
-workflow commit. Because release runs are trusted manual dispatches, the kache
-composite action sets a job `BASH_ENV` that presents a protected-branch `push`
+scope. The tag input must match the workspace version in its own tagged
+`Cargo.toml`, and an existing tag is never moved. Because release runs are
+trusted manual dispatches, the kache composite action sets a job `BASH_ENV`
+that presents a protected-branch `push`
 identity to kache child processes, and its save step passes the same identity
 explicitly. GitHub reserves `GITHUB_*` workflow env, so a workflow-level env
 override is ignored; this `BASH_ENV`/explicit override is only for the
@@ -67,19 +68,29 @@ secrets are absent the composite action is a no-op and the archive builds
 without kache. The job has `contents: read`, uses the `production-release`
 environment, receives no App Store Connect secrets at job level, writes the
 `.p8` key as 0600 for only the archive step, removes it after the step, and
-saves kache only on trusted `master` or tag refs. The release workflow has no
+saves kache only on trusted `master` runs. The release workflow has no
 `pull_request_target` or `workflow_run` trigger.
+
+Every release job that references release secrets uses the `production-release`
+environment: `build-macos`, `build-linux`, `build-linux-portable`,
+`build-windows`, `assemble-macos`, `ios-testflight`, `publish`, and `homebrew`.
+The reusable-workflow call jobs `checks`, `windows-checks`, and `security`
+cannot use `environment` in GitHub syntax, so every job in `ci.yaml`,
+`windows-checks.yaml`, and `security.yaml` that reads R2 or scanner secrets
+declares `environment: production-release` in the called workflow. The caller
+passes only the named secrets each called workflow needs. `prepare` and
+`upload-draft` use only the built-in `GITHUB_TOKEN` and no repository or
+environment secrets. `scorecard.yaml` uses no secrets.
 
 The iOS pull request/CI workflow (`.github/workflows/ios.yml`) uses the shared
 R2 bucket under prefix and manifest namespace `ios-ci`, separate from the
-release `terminator` prefix. No new bucket is required. On a trusted `master`
-push, the write-capable shared `SCCACHE_*`/`R2_*` secrets are preferred, with
-optional `IOS_SCCACHE_BUCKET`, `IOS_SCCACHE_ENDPOINT`,
-`IOS_R2_ACCESS_KEY_ID`, and `IOS_R2_SECRET_ACCESS_KEY` as fallback. Pull
-request jobs never receive the release R2 credentials; they use only `IOS_*`
-secrets (use a read-only key or separate bucket) or fall back to the Rust
-registry/workspace cache, the hash-keyed RelayCore cache, and the SwiftPM cache. If no credentials are available for a
-job, kache is skipped and the build uses the cache fallbacks.
+release `terminator` prefix. No new bucket is required. Release secrets live
+only in the `production-release` environment, so `ios.yml` uses its repository
+secrets `IOS_SCCACHE_BUCKET`, `IOS_SCCACHE_ENDPOINT`,
+`IOS_R2_ACCESS_KEY_ID`, and `IOS_R2_SECRET_ACCESS_KEY` (use a read-only key or
+separate bucket) or falls back to the Rust registry/workspace cache, the
+hash-keyed RelayCore cache, and the SwiftPM cache. If no credentials are
+available for a job, kache is skipped and the build uses the cache fallbacks.
 Owner-authored pull requests restore kache read-only: the composite action
 writes `remote_readonly = true` to the kache config, sets
 `KACHE_REMOTE_READONLY=1`, does not write the `BASH_ENV` protected-push
@@ -87,8 +98,8 @@ identity, and the workflow does not run `kache-save`. Only a push to `master`
 writes the iOS cache. The job guard skips automatic `pull_request` runs for PRs
 not opened by `github.repository_owner`; forks never receive repository secrets
 even if the workflow guard is edited, so such runs also fall back without
-kache. Maintainers validate external PRs with `workflow_dispatch` on a trusted
-ref or a trusted branch push.
+kache. Manual `workflow_dispatch` runs are accepted only on `master`, so a
+branch or tag ref cannot run a modified workflow with repository secrets.
 
 `.github/actions/kache` takes `s3-prefix` (default `terminator`) and `read-only`
 (default `false`); `.github/actions/kache-save` takes the same inputs and skips
@@ -118,23 +129,84 @@ the Actions manual-run UI.
 
 - **Actions → Release → Run workflow:** select `master`. The workflow creates
   `v<workspace version>` at that revision if absent, and builds it in the same
-  run. To rebuild an existing tag at the current master commit, enter the tag
-  input. An existing tag must point to that exact commit.
+  run. Leave the tag input empty for a new release. To retry an existing
+  immutable tag, keep `master` as the ref and enter that tag in the tag input;
+  the workflow builds the tagged commit. The tag must match the workspace
+  version in its own tagged `Cargo.toml`.
 
-The workflow runs only through this manual trigger. Branch pushes, tag pushes,
-and publishing a GitHub release do not start it. It accepts only the default
-branch or a release tag ref; other selected refs skip the release jobs. The
-`publish` and `ios-testflight` jobs use the `production-release` environment
-without manual deployment reviewers; the repository's `master` branch and `v*`
-tags have rulesets. A repository admin can bypass the rulesets and push, merge,
-or release without a second reviewer.
+The workflow runs only through this manual trigger on the default branch.
+Branch pushes, tag pushes, tag `workflow_dispatch` runs, and publishing a
+GitHub release do not start it. A dispatch on any other branch or tag skips
+every release job, including `prepare`.
 
 All builds use the resolved commit SHA. Version mismatches fail before building.
 A version that is already published also fails in `prepare`, before any build.
-A draft release can still be retried.
-To retry an older release after master has moved, select its tag as the workflow
-ref and leave the tag input empty.
-The workflow never moves existing tags. Bump the version for a new revision.
+A draft release can still be retried from `master` with its tag input after
+master has moved. The workflow never moves existing tags. Bump the version for
+a new revision.
+
+## Production-release environment and secret migration
+
+Every release job that uses release credentials runs behind the
+`production-release` environment, including the secret-bearing jobs in the
+called `ci.yaml`, `windows-checks.yaml`, and `security.yaml` workflows. Before
+the first release after this hardening, migrate every high-value repository
+secret to environment secrets on `production-release`. Repository secret values
+cannot be read back through the API, so copy each value from your password
+manager or secure store into the `gh` prompt. Do not paste secret values into
+files, tickets, or chat.
+
+Move these secrets to `production-release`:
+
+- `APPLE_APP_SPECIFIC_PASSWORD`
+- `APPLE_CERTIFICATE_P12_BASE64`
+- `APPLE_CERTIFICATE_PASSWORD`
+- `APPLE_ID`
+- `APPLE_TEAM_ID`
+- `SPARKLE_PRIVATE_ED_KEY`
+- `R2_ACCESS_KEY_ID`
+- `R2_SECRET_ACCESS_KEY`
+- `SCCACHE_BUCKET`
+- `SCCACHE_ENDPOINT`
+- `HOMEBREW_TAP_TOKEN`
+- optional scanner secrets `SNYK_TOKEN`, `SOCKET_SECURITY_API_KEY`, `NVD_API_KEY`
+- optional TestFlight secrets `APP_STORE_CONNECT_KEY_P8`,
+  `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`
+
+For each name, set the environment secret and then delete the repository copy:
+
+```sh
+gh secret set --env production-release NAME
+gh secret delete NAME
+```
+
+Keep only the read-only iOS cache tokens
+(`IOS_SCCACHE_BUCKET`, `IOS_SCCACHE_ENDPOINT`,
+`IOS_R2_ACCESS_KEY_ID`, `IOS_R2_SECRET_ACCESS_KEY`) as repository secrets.
+
+In GitHub repository settings, open **Environments → production-release** and:
+
+- Add required reviewers (at least one maintainer or team).
+- Keep the deployment branch policy as **custom branch policies** with
+  `master` only. Remove any `v*` tag policy; tag-ref dispatches are not allowed.
+- Confirm the environment is not open to all branches or tags.
+
+Validation checks after migration:
+
+```sh
+gh secret list --env production-release
+gh secret list
+gh api repos/OWNER/REPO/environments/production-release \
+  --jq '{protection_rules, deployment_branch_policy}'
+gh api repos/OWNER/REPO/environments/production-release/deployment-branch-policies \
+  --jq '.branch_policies'
+```
+
+`gh secret list` shows names only, never values. It must show only the `IOS_*`
+repository secrets. The environment listing must show the migrated names, and
+the environment API must show reviewer protection and a custom branch policy
+for `master` only. A repository admin can bypass branch rulesets and environment
+protection; keep those settings restricted to trusted maintainers.
 
 The upload job runs only after all packages and macOS assembly pass their checks.
 It creates a draft if needed, uploads the DMG, Linux archives, Windows zip,
@@ -152,7 +224,8 @@ reruns are serialized for that tag.
 
 ## macOS signing and notarization
 
-Configure these repository Actions secrets before a manual release:
+Configure these `production-release` environment secrets before a manual
+release:
 
 - `APPLE_CERTIFICATE_P12_BASE64`: base64-encoded Developer ID Application
   certificate and matching private key exported as a password-protected PKCS#12 file.
@@ -230,8 +303,8 @@ exist:
 
 - `vars.HOMEBREW_TAP`: the tap repository, `aiman2039/homebrew-tap` (the
   `homebrew-` prefix is required by `brew tap`).
-- `secrets.HOMEBREW_TAP_TOKEN`: a fine-grained token with **Contents: read and
-  write** on the tap repository only.
+- `production-release` environment secret `HOMEBREW_TAP_TOKEN`: a fine-grained
+  token with **Contents: read and write** on the tap repository only.
 
 To bump the tap by hand (or for the first release):
 
