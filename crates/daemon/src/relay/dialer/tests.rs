@@ -43,7 +43,8 @@ fn proxy_and_command_selection_reads_admin_values() {
         command,
         Dialer::Command {
             program: "/opt/corp/dialer".into(),
-            timeout: Duration::from_secs(10)
+            timeout: Duration::from_secs(10),
+            managed: false
         }
     );
 }
@@ -85,6 +86,7 @@ fn command_dialer_gets_only_host_and_port_in_argv() {
     let dialer = Dialer::Command {
         program: script.display().to_string(),
         timeout: Duration::from_secs(2),
+        managed: false,
     };
     let io = dialer.connect("relay.corp.test", 443).unwrap();
     assert_eq!(dialer.timeout(), Duration::from_secs(2));
@@ -204,6 +206,9 @@ fn unmanaged_install_still_uses_environment_overrides() {
 #[cfg(unix)]
 #[test]
 fn managed_command_must_be_trusted_regular_admin_binary() {
+    use super::trust::{
+        CommandAttrs, CommandDirAttrs, check_command_attrs, check_command_dir_attrs,
+    };
     assert!(
         check_command_attrs(CommandAttrs {
             uid: 0,
@@ -232,6 +237,34 @@ fn managed_command_must_be_trusted_regular_admin_binary() {
         })
         .is_err()
     );
+    assert!(
+        check_command_dir_attrs(CommandDirAttrs {
+            uid: 0,
+            mode: 0o755
+        })
+        .is_ok()
+    );
+    assert!(
+        check_command_dir_attrs(CommandDirAttrs {
+            uid: 1000,
+            mode: 0o755
+        })
+        .is_err()
+    );
+    assert!(
+        check_command_dir_attrs(CommandDirAttrs {
+            uid: 0,
+            mode: 0o775
+        })
+        .is_err()
+    );
+    assert!(
+        check_command_dir_attrs(CommandDirAttrs {
+            uid: 0,
+            mode: 0o757
+        })
+        .is_err()
+    );
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("missing-dialer");
     let policy = |path: &std::path::Path| {
@@ -254,6 +287,13 @@ fn managed_command_must_be_trusted_regular_admin_binary() {
     let link = dir.path().join("dialer-link");
     std::os::unix::fs::symlink(&script, &link).unwrap();
     assert!(from_policy(&policy(&link)).is_err(), "symlink binary");
+    let fifo = dir.path().join("dialer-fifo");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    assert!(from_policy(&policy(&fifo)).is_err(), "FIFO binary");
 }
 
 fn proxy_peer(chunks: Vec<(Duration, Vec<u8>)>) -> (String, std::thread::JoinHandle<()>) {
@@ -322,4 +362,27 @@ fn proxy_connect_enforces_total_deadline_across_chunks() {
         "total deadline not enforced: {elapsed:?}"
     );
     server.join().unwrap();
+}
+
+#[test]
+fn resolution_waits_no_longer_than_the_deadline() {
+    let deadline = Instant::now() + Duration::from_millis(60);
+    let started = Instant::now();
+    let result: Result<u32> = resolve_before(
+        || {
+            std::thread::sleep(Duration::from_millis(400));
+            7
+        },
+        deadline,
+        "proxy host",
+    );
+    assert!(result.is_err(), "slow resolver must time out");
+    assert!(
+        started.elapsed() < Duration::from_millis(300),
+        "resolver exceeded the deadline: {:?}",
+        started.elapsed()
+    );
+    let value =
+        resolve_before(|| 7, Instant::now() + Duration::from_secs(1), "proxy host").unwrap();
+    assert_eq!(value, 7);
 }

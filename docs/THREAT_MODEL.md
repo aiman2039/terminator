@@ -75,7 +75,7 @@ On iPhone, MDM delivers the Managed App Configuration dictionary under `com.appl
 
 ## Network and dialer
 
-The daemon relay socket uses the OS TLS verifier and accepts only `wss://` relay URLs (plain `ws://127.0.0.1` only in a debug loopback build). An administrator may select an HTTP CONNECT proxy or a command dialer through policy or environment. A bad selection fails closed and never falls back to the OS dialer. No proxy credentials go in argv. The command dialer receives only the relay host and port in argv.
+The daemon relay socket uses the OS TLS verifier and accepts only `wss://` relay URLs (plain `ws://127.0.0.1` only in a debug loopback build). An administrator may select an HTTP CONNECT proxy or a command dialer through policy or environment. A bad selection fails closed and never falls back to the OS dialer. No proxy credentials go in argv. The command dialer receives only the relay host and port in argv. A managed command dialer must be a trusted regular file in a trusted folder; Unix checks the opened descriptor and Linux executes it, while Windows checks the handle DACL and blocks replacement while spawning. Proxy DNS resolution and the CONNECT exchange share the total connect deadline. In a debug build with `TERMINATOR_RELAY_DEV_LOOPBACK=1`, the exact `ws://127.0.0.1:PORT` loopback form is allowed only when no managed or allow/deny rule refuses it; policy URL rules otherwise accept only `wss://`.
 
 ## Supply chain
 

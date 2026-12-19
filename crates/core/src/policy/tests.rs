@@ -237,6 +237,48 @@ fn plain_websocket_relays_never_match_policy_rules() {
 }
 
 #[test]
+fn debug_loopback_ws_needs_the_switch_and_an_unconflicting_policy() {
+    let open = managed("version = 1\n");
+    for good in [
+        "ws://127.0.0.1:8787",
+        "ws://127.0.0.1:8787/",
+        "ws://127.0.0.1:8787/base",
+    ] {
+        assert!(open.relay_allowed_with_loopback(good, true), "{good}");
+        assert!(!open.relay_allowed_with_loopback(good, false), "{good}");
+    }
+    for bad in [
+        "ws://localhost:8787",
+        "ws://127.0.0.2:8787",
+        "ws://127.0.0.1:0",
+        "ws://127.0.0.1:99999",
+        "ws://127.0.0.1:8787/?q",
+        "WS://127.0.0.1:8787",
+        "ws://127.0.0.1:8787/a@b",
+    ] {
+        assert!(
+            !open.relay_allowed_with_loopback(bad, true),
+            "not exact loopback: {bad}"
+        );
+    }
+    let pinned = managed("version = 1\n[relay]\nmanaged_url = \"wss://relay.corp.test\"\n");
+    assert!(!pinned.relay_allowed_with_loopback("ws://127.0.0.1:8787", true));
+    let allow_other = managed("version = 1\n[relay]\nallow_hosts = [\"relay.corp.test\"]\n");
+    assert!(!allow_other.relay_allowed_with_loopback("ws://127.0.0.1:8787", true));
+    let allow_loopback = managed("version = 1\n[relay]\nallow_hosts = [\"127.0.0.1\"]\n");
+    assert!(allow_loopback.relay_allowed_with_loopback("ws://127.0.0.1:8787", true));
+    let allow_url = managed("version = 1\n[relay]\nallow_urls = [\"wss://127.0.0.1:8787\"]\n");
+    assert!(allow_url.relay_allowed_with_loopback("ws://127.0.0.1:8787", true));
+    assert!(!allow_url.relay_allowed_with_loopback("ws://127.0.0.1:8788", true));
+    let denied_host = managed("version = 1\n[relay]\ndeny_hosts = [\"127.0.0.1\"]\n");
+    assert!(!denied_host.relay_allowed_with_loopback("ws://127.0.0.1:8787", true));
+    let denied_url = managed("version = 1\n[relay]\ndeny_urls = [\"wss://127.0.0.1:8787\"]\n");
+    assert!(!denied_url.relay_allowed_with_loopback("ws://127.0.0.1:8787", true));
+    let disabled = managed("version = 1\n[relay]\ndisabled = true\n");
+    assert!(!disabled.relay_allowed_with_loopback("ws://127.0.0.1:8787", true));
+}
+
+#[test]
 fn policy_file_checks_reject_symlinks_and_non_regular_files() {
     let dir = tempfile::tempdir().unwrap();
     let policy = dir.path().join("policy.toml");
@@ -269,6 +311,20 @@ fn policy_file_checks_reject_symlinks_and_non_regular_files() {
                 .is_some_and(|e| e.contains("symlink"))
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn policy_file_fifo_fails_at_once_as_non_regular() {
+    let dir = tempfile::tempdir().unwrap();
+    let fifo = dir.path().join("policy.fifo");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let result = read_checked(&fifo, Trust::Unchecked);
+    assert!(matches!(result, Err(PolicyError::NotRegular)), "{result:?}");
 }
 
 #[cfg(unix)]

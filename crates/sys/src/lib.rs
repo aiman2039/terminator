@@ -26,6 +26,8 @@ pub use console::{RawMode, dimensions};
 #[cfg(windows)]
 pub use handle::socket_into_handle;
 pub use pressure::{MemoryPressure, PressureLevel, memory_pressure};
+#[cfg(target_os = "linux")]
+pub use session::clear_cloexec_in_child;
 pub use session::{detach_session, double_fork_setsid};
 pub use shm::{FrameRect, SharedFrameReader, SharedFrameWriter};
 #[cfg(windows)]

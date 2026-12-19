@@ -16,9 +16,21 @@ impl RelayKey {
 }
 
 pub(super) fn relay_key(url: &str) -> Option<RelayKey> {
+    relay_key_with_loopback(url, false)
+}
+
+/// Exact debug loopback `ws://127.0.0.1:PORT[/PATH]` key. The caller checks
+/// `dev_loopback()` and policy rules.
+pub(super) fn loopback_relay_key(url: &str) -> Option<RelayKey> {
+    relay_key_with_loopback(url, true).filter(|key| key.scheme == "ws")
+}
+
+fn relay_key_with_loopback(url: &str, allow_loopback: bool) -> Option<RelayKey> {
     let parsed = url::Url::parse(url).ok()?;
     let scheme = parsed.scheme().to_ascii_lowercase();
-    if scheme != "wss" {
+    let is_loopback =
+        scheme == "ws" && allow_loopback && crate::remote_relay::valid_loopback_url(url);
+    if scheme != "wss" && !is_loopback {
         return None;
     }
     if !parsed.username().is_empty()
@@ -29,10 +41,14 @@ pub(super) fn relay_key(url: &str) -> Option<RelayKey> {
         return None;
     }
     let host = canonical_host(parsed.host_str()?)?;
-    if !valid_host(&host) {
+    if !valid_host(&host) || (is_loopback && host != "127.0.0.1") {
         return None;
     }
-    let port = parsed.port_or_known_default()?;
+    let port = if is_loopback {
+        parsed.port()?
+    } else {
+        parsed.port_or_known_default()?
+    };
     if port == 0 {
         return None;
     }
@@ -46,6 +62,12 @@ pub(super) fn relay_key(url: &str) -> Option<RelayKey> {
         port,
         path,
     })
+}
+
+/// Would a policy rule for `other` refer to `self` after ignoring the
+/// diagnostic loopback scheme difference?
+pub(super) fn same_host_port_path(a: &RelayKey, b: &RelayKey) -> bool {
+    a.host == b.host && a.port == b.port && a.path == b.path
 }
 
 pub(super) fn canonical_url(url: &str) -> Option<String> {

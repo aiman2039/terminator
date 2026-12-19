@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 use crate::Settings;
-use crate::remote_relay::Options as RelayOptions;
+use crate::remote_relay::{self, Options as RelayOptions};
 use crate::remote_reply::Options as ReplyOptions;
 
 mod file;
@@ -20,8 +20,8 @@ mod url;
 pub use file::platform_policy_path;
 use file::{Trust, global_poll, load_from_path, with_cache};
 use url::{
-    canonical_host, canonical_url, relay_key, same_relay_url, valid_host, valid_proxy,
-    valid_relay_url,
+    RelayKey, canonical_host, canonical_url, loopback_relay_key, relay_key, same_host_port_path,
+    same_relay_url, valid_host, valid_proxy, valid_relay_url,
 };
 
 /// The daemon and GUI honor managed policy and advertise it.
@@ -238,19 +238,36 @@ impl Policy {
     /// True when `url` is a relay URL this policy allows. URL and host
     /// comparison is canonical: case, trailing slashes, default ports and
     /// trailing host dots cannot bypass a deny rule or skip an allow rule.
+    /// The exact debug loopback form (`ws://127.0.0.1:PORT`) is allowed only
+    /// with `TERMINATOR_RELAY_DEV_LOOPBACK=1` in a debug build and only when
+    /// managed and allow/deny rules do not refuse it.
     #[must_use]
     pub fn relay_allowed(&self, url: &str) -> bool {
+        self.relay_allowed_with_loopback(url, remote_relay::dev_loopback())
+    }
+
+    fn relay_allowed_with_loopback(&self, url: &str, dev_loopback: bool) -> bool {
         if self.relay.disabled {
             return false;
         }
-        let Some(key) = relay_key(url) else {
+        if let Some(key) = relay_key(url) {
+            return self.relay_key_allowed(&key);
+        }
+        if !dev_loopback {
+            return false;
+        }
+        let Some(key) = loopback_relay_key(url) else {
             return false;
         };
+        self.loopback_allowed(&key)
+    }
+
+    fn relay_key_allowed(&self, key: &RelayKey) -> bool {
         if let Some(managed) = &self.relay.managed_url {
             let Some(managed_key) = relay_key(managed) else {
                 return false;
             };
-            if key != managed_key {
+            if key != &managed_key {
                 return false;
             }
         }
@@ -281,6 +298,44 @@ impl Policy {
                 .allow_hosts
                 .iter()
                 .any(|h| canonical_host(h).as_deref() == Some(key.host.as_str()))
+    }
+
+    fn loopback_allowed(&self, key: &RelayKey) -> bool {
+        // A pinned managed URL is always wss:// and conflicts with a plain
+        // loopback URL.
+        if self.relay.managed_url.is_some() {
+            return false;
+        }
+        let denied_host = self
+            .relay
+            .deny_hosts
+            .iter()
+            .any(|h| canonical_host(h).as_deref() == Some(key.host.as_str()));
+        let denied_url = self
+            .relay
+            .deny_urls
+            .iter()
+            .filter_map(|u| relay_key(u))
+            .any(|rule| same_host_port_path(&rule, key));
+        if denied_host || denied_url {
+            return false;
+        }
+        let allow_listed = !self.relay.allow_urls.is_empty() || !self.relay.allow_hosts.is_empty();
+        if !allow_listed {
+            return true;
+        }
+        let allowed_host = self
+            .relay
+            .allow_hosts
+            .iter()
+            .any(|h| canonical_host(h).as_deref() == Some(key.host.as_str()));
+        let allowed_url = self
+            .relay
+            .allow_urls
+            .iter()
+            .filter_map(|u| relay_key(u))
+            .any(|rule| same_host_port_path(&rule, key));
+        allowed_host || allowed_url
     }
 
     /// The relay URL after policy: the managed URL when set, else `current`.

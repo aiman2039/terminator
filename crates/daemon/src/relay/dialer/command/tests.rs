@@ -8,11 +8,27 @@ fn script(dir: &std::path::Path, body: &str) -> String {
     path.display().to_string()
 }
 
+fn settings<'a>(program: &'a str, host: &'a str, port: u16, timeout: Duration) -> Settings<'a> {
+    Settings {
+        program,
+        host,
+        port,
+        timeout,
+        managed: false,
+    }
+}
+
 #[test]
 fn connected_disarms_and_finishes_the_watchdog() {
     let dir = tempfile::tempdir().unwrap();
     let program = script(dir.path(), "printf 'ready\\n'; sleep 30");
-    let mut io = spawn(&program, "relay.corp.test", 443, Duration::from_secs(30)).unwrap();
+    let mut io = spawn(settings(
+        &program,
+        "relay.corp.test",
+        443,
+        Duration::from_secs(30),
+    ))
+    .unwrap();
     let mut buf = [0u8; 16];
     io.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
     let read = io.read(&mut buf).unwrap();
@@ -36,7 +52,13 @@ fn watchdog_timeout_kills_the_process_group() {
         dir.path(),
         &format!("sleep 30 & echo $! > '{}'; sleep 30", pidfile.display()),
     );
-    let io = spawn(&program, "relay.test", 443, Duration::from_secs(2)).unwrap();
+    let io = spawn(settings(
+        &program,
+        "relay.test",
+        443,
+        Duration::from_secs(2),
+    ))
+    .unwrap();
     let deadline = Instant::now().checked_add(Duration::from_secs(3)).unwrap();
     while !pidfile.exists() {
         assert!(Instant::now() < deadline, "helper did not start");
@@ -67,7 +89,13 @@ fn drop_reaps_the_root_without_a_zombie() {
         dir.path(),
         &format!("echo $$ > '{}'; echo ready; sleep 30", pidfile.display()),
     );
-    let mut io = spawn(&program, "relay.test", 443, Duration::from_secs(30)).unwrap();
+    let mut io = spawn(settings(
+        &program,
+        "relay.test",
+        443,
+        Duration::from_secs(30),
+    ))
+    .unwrap();
     io.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
     let mut buf = [0u8; 16];
     let read = io.read(&mut buf).unwrap();
@@ -123,7 +151,13 @@ fn drop_kills_the_whole_process_group_without_hanging() {
             pidfile.display()
         ),
     );
-    let mut io = spawn(&program, "relay.test", 443, Duration::from_secs(30)).unwrap();
+    let mut io = spawn(settings(
+        &program,
+        "relay.test",
+        443,
+        Duration::from_secs(30),
+    ))
+    .unwrap();
     io.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
     let mut buf = [0u8; 16];
     let read = io.read(&mut buf).unwrap();

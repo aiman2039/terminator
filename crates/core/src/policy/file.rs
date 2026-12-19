@@ -100,7 +100,7 @@ fn open_policy_file(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
 }
 
@@ -110,12 +110,15 @@ const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
 #[cfg(windows)]
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+#[cfg(windows)]
+const FILE_SHARE_READ: u32 = 0x0000_0001;
 
 #[cfg(windows)]
 fn open_policy_file(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
     std::fs::OpenOptions::new()
         .read(true)
+        .share_mode(FILE_SHARE_READ)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
         .open(path)
 }
@@ -142,6 +145,10 @@ fn check_parent_dir(path: &Path) -> Result<(), PolicyError> {
         .ok_or(PolicyError::ParentDirectory)?;
     let meta = std::fs::symlink_metadata(parent).map_err(|_| PolicyError::ParentDirectory)?;
     if !meta.file_type().is_dir() {
+        return Err(PolicyError::ParentDirectory);
+    }
+    #[cfg(windows)]
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(PolicyError::ParentDirectory);
     }
     #[cfg(unix)]

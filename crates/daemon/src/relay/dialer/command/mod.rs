@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use terminator_core::signals::{ProcSignal, signal_group};
 
 use super::super::stream::{Conn, Io};
+use super::trust::ManagedCommand;
 use super::validate_command;
 
 const CHILD_CHUNK: usize = 16 * 1024;
@@ -20,13 +21,36 @@ const CHILD_QUEUE: usize = 64;
 const JOIN_TIMEOUT: Duration = Duration::from_millis(250);
 const REAP_TIMEOUT: Duration = Duration::from_millis(500);
 
-pub(super) fn connect(program: &str, host: &str, port: u16, timeout: Duration) -> Result<Io> {
-    Ok(Io::new(spawn(program, host, port, timeout)?))
+pub(super) struct Settings<'a> {
+    pub(super) program: &'a str,
+    pub(super) host: &'a str,
+    pub(super) port: u16,
+    pub(super) timeout: Duration,
+    pub(super) managed: bool,
 }
 
-fn spawn(program: &str, host: &str, port: u16, timeout: Duration) -> Result<ChildIo> {
+pub(super) fn connect(settings: Settings<'_>) -> Result<Io> {
+    Ok(Io::new(spawn(settings)?))
+}
+
+fn spawn(settings: Settings<'_>) -> Result<ChildIo> {
+    let Settings {
+        program,
+        host,
+        port,
+        timeout,
+        managed,
+    } = settings;
     validate_command(program)?;
-    let mut command = Command::new(program);
+    let verified = if managed {
+        Some(ManagedCommand::open(program)?)
+    } else {
+        None
+    };
+    let mut command = match &verified {
+        Some(verified) => verified.command(program)?,
+        None => Command::new(program),
+    };
     command
         .arg(host)
         .arg(port.to_string())
@@ -41,6 +65,7 @@ fn spawn(program: &str, host: &str, port: u16, timeout: Duration) -> Result<Chil
     let mut child = command
         .spawn()
         .with_context(|| format!("Cannot start dialer command {program}"))?;
+    let _guard = verified.as_ref().map(|verified| verified.guard());
     let group = child.id();
     let stdin = child.stdin.take().context("Dialer command has no stdin")?;
     let stdout = child

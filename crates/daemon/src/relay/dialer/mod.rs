@@ -14,6 +14,7 @@ use terminator_core::policy::{DialerMode, EffectivePolicy, Policy};
 use super::stream::Io;
 
 mod command;
+mod trust;
 
 pub(super) const ENV_MODE: &str = "TERMINATOR_RELAY_DIALER";
 pub(super) const ENV_PROXY: &str = "TERMINATOR_RELAY_PROXY";
@@ -25,9 +26,18 @@ const PROXY_RESPONSE_LIMIT: usize = 8192;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Dialer {
-    Os { timeout: Duration },
-    Proxy { proxy: String, timeout: Duration },
-    Command { program: String, timeout: Duration },
+    Os {
+        timeout: Duration,
+    },
+    Proxy {
+        proxy: String,
+        timeout: Duration,
+    },
+    Command {
+        program: String,
+        timeout: Duration,
+        managed: bool,
+    },
 }
 
 /// Picks the dialer. A managed policy owns the dialer completely: the
@@ -76,11 +86,11 @@ fn from_policy(policy: &Policy) -> Result<Dialer> {
             })
         }
         DialerMode::Command => {
-            validate_command(&policy.dialer.command)?;
-            validate_managed_command(&policy.dialer.command)?;
+            trust::ManagedCommand::open(&policy.dialer.command)?;
             Ok(Dialer::Command {
                 program: policy.dialer.command.clone(),
                 timeout,
+                managed: true,
             })
         }
     }
@@ -111,7 +121,11 @@ fn from_env(
             let program =
                 command.context("TERMINATOR_RELAY_DIALER_COMMAND is required for command mode")?;
             validate_command(&program)?;
-            Ok(Dialer::Command { program, timeout })
+            Ok(Dialer::Command {
+                program,
+                timeout,
+                managed: false,
+            })
         }
         other => bail!("Unknown TERMINATOR_RELAY_DIALER mode {other:?}; use os, proxy or command"),
     }
@@ -139,67 +153,6 @@ pub(super) fn validate_command(program: &str) -> Result<()> {
         "Dialer command must be an absolute path without control characters"
     );
     Ok(())
-}
-
-#[cfg(unix)]
-#[derive(Clone, Copy, Debug)]
-struct CommandAttrs {
-    uid: u32,
-    mode: u32,
-}
-
-#[cfg(unix)]
-fn check_command_attrs(attrs: CommandAttrs) -> Result<()> {
-    ensure!(
-        attrs.uid == 0,
-        "Managed dialer command must be owned by root"
-    );
-    ensure!(
-        attrs.mode & 0o022 == 0,
-        "Managed dialer command must not be group or other writable"
-    );
-    Ok(())
-}
-
-fn validate_managed_command(program: &str) -> Result<()> {
-    let meta = std::fs::symlink_metadata(program)
-        .with_context(|| format!("Managed dialer command {program} cannot be read"))?;
-    ensure!(
-        meta.file_type().is_file(),
-        "Managed dialer command must be a regular file"
-    );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        check_command_attrs(CommandAttrs {
-            uid: meta.uid(),
-            mode: meta.mode(),
-        })?;
-    }
-    #[cfg(windows)]
-    check_windows_command(program)?;
-    #[cfg(not(any(unix, windows)))]
-    let _ = &meta;
-    Ok(())
-}
-
-#[cfg(windows)]
-fn check_windows_command(program: &str) -> Result<()> {
-    use std::os::windows::io::AsRawHandle;
-    let file = std::fs::File::open(program)
-        .with_context(|| format!("Managed dialer command {program} cannot be opened"))?;
-    match terminator_sys::policy_file_trust(file.as_raw_handle()) {
-        Ok(()) => Ok(()),
-        Err(terminator_sys::PolicyTrustError::Owner) => {
-            anyhow::bail!("Managed dialer command must be owned by an administrator")
-        }
-        Err(terminator_sys::PolicyTrustError::Writable) => {
-            anyhow::bail!("Managed dialer command must not be writable by other users")
-        }
-        Err(terminator_sys::PolicyTrustError::Unreadable) => {
-            anyhow::bail!("Managed dialer command security cannot be read")
-        }
-    }
 }
 
 fn parse_proxy(proxy: &str) -> Result<(String, u16)> {
@@ -235,7 +188,17 @@ impl Dialer {
         match self {
             Self::Os { timeout } => os_connect(host, port, *timeout),
             Self::Proxy { proxy, timeout } => proxy_connect(proxy, host, port, *timeout),
-            Self::Command { program, timeout } => command::connect(program, host, port, *timeout),
+            Self::Command {
+                program,
+                timeout,
+                managed,
+            } => command::connect(command::Settings {
+                program,
+                host,
+                port,
+                timeout: *timeout,
+                managed: *managed,
+            }),
         }
     }
 }
@@ -251,13 +214,54 @@ fn remaining(deadline: Instant) -> Option<Duration> {
     (!left.is_zero()).then_some(left)
 }
 
+fn resolve_before<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+    deadline: Instant,
+    what: &str,
+) -> Result<T> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("relay-resolve".into())
+        .spawn(move || {
+            let _ = tx.send(work());
+        })
+        .with_context(|| format!("Cannot start the {what} resolver"))?;
+    let left = remaining(deadline).with_context(|| format!("{what} resolution timed out"))?;
+    match rx.recv_timeout(left) {
+        Ok(value) => Ok(value),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            bail!("{what} resolution timed out")
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            bail!("{what} resolution failed")
+        }
+    }
+}
+
+fn resolve_addresses(
+    host: &str,
+    port: u16,
+    deadline: Instant,
+    what: &str,
+) -> Result<Vec<std::net::SocketAddr>> {
+    let host = host.to_owned();
+    let resolved = resolve_before(
+        move || {
+            (host.as_str(), port)
+                .to_socket_addrs()
+                .map(|addresses| addresses.collect::<Vec<_>>())
+        },
+        deadline,
+        what,
+    )?;
+    let addresses = resolved.with_context(|| format!("Cannot resolve the {what}"))?;
+    ensure!(!addresses.is_empty(), "Cannot resolve the {what}");
+    Ok(addresses)
+}
+
 fn os_connect(host: &str, port: u16, timeout: Duration) -> Result<Io> {
-    let addresses: Vec<_> = (host, port)
-        .to_socket_addrs()
-        .context("Cannot resolve the relay host")?
-        .collect();
-    ensure!(!addresses.is_empty(), "Cannot resolve the relay host");
     let deadline = deadline(timeout);
+    let addresses = resolve_addresses(host, port, deadline, "relay host")?;
     let mut last = None;
     for address in addresses {
         let Some(left) = remaining(deadline) else {
@@ -325,14 +329,30 @@ fn proxy_connect(proxy: &str, host: &str, port: u16, timeout: Duration) -> Resul
         "Relay host is not valid"
     );
     let deadline = deadline(timeout);
-    let address = (proxy_host.as_str(), proxy_port)
-        .to_socket_addrs()
-        .context("Cannot resolve the proxy host")?
-        .next()
-        .context("Cannot resolve the proxy host")?;
-    let left = remaining(deadline).context("Proxy connect timed out")?;
-    let mut tcp =
-        TcpStream::connect_timeout(&address, left).context("Cannot reach the relay proxy")?;
+    let addresses = resolve_addresses(&proxy_host, proxy_port, deadline, "proxy host")?;
+    let mut last = None;
+    let mut tcp = None;
+    for address in addresses {
+        let Some(left) = remaining(deadline) else {
+            break;
+        };
+        match TcpStream::connect_timeout(&address, left) {
+            Ok(stream) => {
+                tcp = Some(stream);
+                break;
+            }
+            Err(error) => last = Some(error),
+        }
+    }
+    let mut tcp = match tcp {
+        Some(tcp) => tcp,
+        None => match last {
+            Some(error) => {
+                return Err(anyhow::Error::from(error)).context("Cannot reach the relay proxy");
+            }
+            None => bail!("Proxy connect timed out"),
+        },
+    };
     tcp.set_nodelay(true)?;
     tcp.set_write_timeout(Some(timeout))?;
     let authority = format!("{host}:{port}");

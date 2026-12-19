@@ -66,13 +66,18 @@ pub fn dev_loopback() -> bool {
 }
 
 /// `ws://127.0.0.1:PORT[/PATH]` with a valid port: the debug loopback form.
-fn loopback_problem(url: &str) -> Option<&'static str> {
+pub(crate) fn loopback_problem(url: &str) -> Option<&'static str> {
     let rest = url.strip_prefix(DEV_LOOPBACK_PREFIX)?;
     let (port, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
     let valid = port.parse::<u16>().is_ok_and(|p| p > 0)
         && path.bytes().all(|b| b.is_ascii_graphic())
         && !path.contains(['?', '#', '@']);
     (!valid).then_some("Relay URL must be ws://127.0.0.1:PORT[/PATH]")
+}
+
+/// True only for the exact debug loopback form (no env check here).
+pub(crate) fn valid_loopback_url(url: &str) -> bool {
+    url.starts_with(DEV_LOOPBACK_PREFIX) && loopback_problem(url).is_none()
 }
 
 impl Options {
