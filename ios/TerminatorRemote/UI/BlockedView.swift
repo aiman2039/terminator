@@ -8,31 +8,51 @@ struct BlockedView: View {
     let block: PairingBlock
     @State private var confirmForget = false
 
+    private var icon: String {
+        block == .daemonKeyChanged ? "exclamationmark.shield.fill" : "iphone.slash"
+    }
+
+    private var tone: Tone {
+        block == .daemonKeyChanged ? .danger : .warning
+    }
+
     var body: some View {
-        VStack(spacing: 20) {
-            Image(systemName: block == .daemonKeyChanged ? "exclamationmark.shield.fill" : "iphone.slash")
-                .font(.system(size: 56))
-                .foregroundStyle(block == .daemonKeyChanged ? .red : .orange)
-            Text(block.title)
-                .font(.title2.bold())
-                .multilineTextAlignment(.center)
-            Text(block.message)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-            Text("This iPhone does not connect to \(host.name) any more.")
-                .font(.footnote)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-            Button("Forget pairing", role: .destructive) { confirmForget = true }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
+        ScrollView {
+            VStack(spacing: Theme.Spacing.large) {
+                Image(systemName: icon)
+                    .font(.largeTitle)
+                    .foregroundStyle(tone.foreground)
+                    .accessibilityHidden(true)
+                    .frame(width: 84, height: 84)
+                    .background(tone.background, in: Circle())
+                Text(block.title)
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .multilineTextAlignment(.center)
+                Text(block.message)
+                    .font(.body)
+                    .foregroundStyle(Theme.textSecondary)
+                    .multilineTextAlignment(.center)
+                Text("This iPhone does not connect to \(host.name) any more.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textSecondary)
+                    .multilineTextAlignment(.center)
+                Button("Forget pairing", role: .destructive) { confirmForget = true }
+                    .buttonStyle(DestructiveButtonStyle(fullWidth: true))
+                    .accessibilityHint("Removes this computer from the iPhone. This cannot be undone.")
+            }
+            .padding(Theme.Spacing.section)
+            .frame(maxWidth: .infinity)
         }
-        .padding(32)
+        .background(Theme.groupedBackground)
         .confirmationDialog("Forget this computer?", isPresented: $confirmForget, titleVisibility: .visible) {
             Button("Forget pairing", role: .destructive) {
                 if hosts.hosts.count == 1, PushRegistration.enabled { PushRegistration.disable() }
                 hosts.forget(host)
             }
+        } message: {
+            Text("Also remove this iPhone on the computer.")
         }
+        .accessibilityElement(children: .contain)
     }
 }

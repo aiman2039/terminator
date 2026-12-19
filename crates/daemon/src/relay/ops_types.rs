@@ -1,7 +1,7 @@
 //! Types shared between the phone operations and the relay engine.
 use std::sync::Arc;
 use terminator_core::AgentState;
-use terminator_relay_proto::app::{NoticeItem, PERMISSION_REPLY};
+use terminator_relay_proto::app::{NoticeItem, PERMISSION_REPLY, RELAY_PING};
 
 use crate::remote_reply::api::Refusal;
 use crate::server::Shared;
@@ -80,7 +80,7 @@ pub(super) fn state_name(state: AgentState) -> String {
 /// The capabilities the phone sees with the notices; terminal access
 /// only while the computer switch is on.
 pub(super) fn capabilities(terminal: bool) -> Vec<String> {
-    let mut out = vec![PERMISSION_REPLY.to_owned()];
+    let mut out = vec![PERMISSION_REPLY.to_owned(), RELAY_PING.to_owned()];
     if terminal {
         out.push(terminator_relay_proto::term::CAPABILITY.to_owned());
         out.push(terminator_relay_proto::term::REFLOW_CAPABILITY.to_owned());

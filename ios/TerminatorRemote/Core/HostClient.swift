@@ -11,6 +11,23 @@ enum LinkStatus: Equatable {
     case locked
 }
 
+/// Counts consecutive unanswered heartbeats. One miss is tolerated so a
+/// single latency spike does not close healthy streams.
+struct HeartbeatTracker: Equatable {
+    static let missesBeforeClose = 2
+    private(set) var misses = 0
+
+    mutating func answered() {
+        misses = 0
+    }
+
+    /// Returns true when the session should close.
+    mutating func missed() -> Bool {
+        misses += 1
+        return misses >= Self.missesBeforeClose
+    }
+}
+
 /// One paired computer: its live connection, notices and terminal streams.
 /// The app keeps one per computer (`HostsModel`).
 @MainActor
@@ -18,10 +35,18 @@ final class HostClient: ObservableObject, Identifiable {
     @Published private(set) var pairing: Pairing
     @Published private(set) var status: LinkStatus = .idle
     @Published private(set) var notices: [Notice] = []
+    /// True after the first `notices`/`list` answer; views show loading before it.
+    @Published private(set) var hasLoadedNotices = false
     /// Capabilities the computer sent with its notices.
     @Published private(set) var capabilities: Set<String> = []
     /// `hosts_info`: projects and sessions (terminal access only).
-    @Published var hostsInfo: HostsInfo?
+    @Published var hostsInfo: HostsInfo? {
+        didSet { rebuildSessionCache() }
+    }
+    /// Live sessions grouped by project, rebuilt once per `hosts_info`.
+    @Published private(set) var sessionsByProject: [String: [SessionInfo]] = [:]
+    /// A `hosts_info` request is in flight; old data stays visible.
+    @Published var isLoadingHosts = false
     /// The relay refused with `rate_limited` while streams were open.
     @Published var relayOutdated = false
     /// A session made by `term_create`, to open next.
@@ -51,6 +76,8 @@ final class HostClient: ObservableObject, Identifiable {
     var createTimeout: Task<Void, Never>?
     private var pushToken: String?
     private var pushTokenSent = false
+    static let heartbeatEvery: Duration = .seconds(10)
+    static let heartbeatTimeout: Duration = .seconds(8)
 
     init(pairing: Pairing, engine: RelayEngine, store: HostStore) {
         self.pairing = pairing
@@ -60,6 +87,41 @@ final class HostClient: ObservableObject, Identifiable {
     }
 
     var name: String { pairing.computerName }
+
+    private func rebuildSessionCache() {
+        guard let sessions = hostsInfo?.sessions else {
+            sessionsByProject = [:]
+            return
+        }
+        sessionsByProject = Dictionary(grouping: sessions.filter(\.live), by: \.project)
+    }
+
+    /// Live sessions of one project, from the cached `hosts_info` groups.
+    func liveSessions(project id: String) -> [SessionInfo] {
+        sessionsByProject[id] ?? []
+    }
+
+    /// An open permission prompt of one session that this iPhone may answer.
+    func permissionPrompt(session id: String) -> Notice? {
+        notices.first { $0.session == id && canAnswer($0) }
+    }
+
+    /// Waits briefly for the connection loop to come online (notification tap).
+    func waitUntilOnline(timeout: Duration = .seconds(15)) async -> Bool {
+        if status == .online { return true }
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if status == .online { return true }
+            if pairing.blocked != nil {
+                return false
+            }
+            if case .locked = status {
+                return false
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return status == .online
+    }
 
     // MARK: Connection
 
@@ -148,7 +210,11 @@ final class HostClient: ObservableObject, Identifiable {
         openCounter = OpenCounter()
         status = .online
         online()
+        let heartbeat = Task { [weak self] in
+            await self?.runHeartbeat(rpc)
+        }
         defer {
+            heartbeat.cancel()
             if self.rpc === rpc {
                 self.rpc = nil
                 self.handshakeHash = nil
@@ -163,6 +229,48 @@ final class HostClient: ObservableObject, Identifiable {
             try await rpc.run(handlers())
         } onCancel: {
             Task { await rpc.shutdown() }
+        }
+    }
+
+    /// Pings the computer through the Noise session. A sleeping or dead
+    /// computer stops answering; two misses in a row close the session so
+    /// the loop reconnects. New daemons answer a tiny `ping`; older ones get
+    /// `list`, whose answer also refreshes the notices.
+    private func runHeartbeat(_ rpc: RPCChannel) async {
+        var tracker = HeartbeatTracker()
+        var pingRefused = false
+        while !Task.isCancelled {
+            try? await Task.sleep(for: Self.heartbeatEvery)
+            guard !Task.isCancelled, self.rpc === rpc else { return }
+            let usePing = !pingRefused && capabilities.contains(Capability.relayPing)
+            let request: AppRequest = usePing ? .ping : .list
+            do {
+                let reply = try await rpc.call(
+                    request,
+                    timeout: Self.heartbeatTimeout,
+                    closeOnTimeout: false
+                )
+                guard self.rpc === rpc else { return }
+                tracker.answered()
+                if request == .list, let items = reply.items {
+                    setNotices(items, capabilities: reply.capabilities)
+                }
+            } catch RPCError.refused {
+                guard self.rpc === rpc else { return }
+                tracker.answered()
+                // A daemon that does not answer `ping` still answers `list`.
+                if request == .ping { pingRefused = true }
+            } catch RPCError.timeout {
+                guard self.rpc === rpc else { return }
+                if tracker.missed() {
+                    await rpc.shutdownAfterTimeout()
+                    return
+                }
+            } catch {
+                guard self.rpc === rpc else { return }
+                await rpc.shutdown()
+                return
+            }
         }
     }
 
@@ -209,6 +317,7 @@ final class HostClient: ObservableObject, Identifiable {
     private func setNotices(_ items: [Notice], capabilities: [String]?) {
         notices = items
         self.capabilities = Set(capabilities ?? [])
+        hasLoadedNotices = true
     }
 
     // MARK: Operations
@@ -250,14 +359,29 @@ final class HostClient: ObservableObject, Identifiable {
         await refresh()
     }
 
+    /// Removes the notice at once; restores it at its old index on error.
     func dismiss(_ notice: Notice) async throws {
-        _ = try await call(.dismiss(notice: notice.id))
-        notices.removeAll { $0.id == notice.id }
+        try await removeOptimistically(notice) { .dismiss(notice: notice.id) }
     }
 
-    func snooze(_ notice: Notice) async throws {
-        _ = try await call(.snooze(notice: notice.id, minutes: 15))
-        notices.removeAll { $0.id == notice.id }
+    /// Removes the notice at once; restores it at its old index on error.
+    func snooze(_ notice: Notice, minutes: Int = 15) async throws {
+        try await removeOptimistically(notice) { .snooze(notice: notice.id, minutes: minutes) }
+    }
+
+    private func removeOptimistically(_ notice: Notice, request: () -> AppRequest) async throws {
+        let originalIndex = notices.firstIndex { $0.id == notice.id }
+        if originalIndex != nil {
+            notices = NoticeList.removing(notice.id, from: notices)
+        }
+        do {
+            _ = try await call(request())
+        } catch {
+            if let originalIndex {
+                notices = NoticeList.restoring(notice, at: originalIndex, to: notices)
+            }
+            throw error
+        }
     }
 
     func call(_ request: AppRequest) async throws -> IncomingMessage {

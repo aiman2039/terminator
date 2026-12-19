@@ -60,13 +60,52 @@ The legacy `target/package` directory is removed
 after restore in the disposable runner checkout. All new package, inspection and
 slice outputs live under `RUNNER_TEMP`, outside the compiler cache. Existing
 assembly destinations remain protected against overwriting.
+The iOS TestFlight job in the same trusted release workflow uses kache with the
+`ios-testflight` manifest/shard namespace, the `terminator` prefix, and the same
+R2 secret inputs. It runs the same macOS code path as native builds; when the
+secrets are absent the composite action is a no-op and the archive builds
+without kache. The job has `contents: read`, uses the `production-release`
+environment, receives no App Store Connect secrets at job level, writes the
+`.p8` key as 0600 for only the archive step, removes it after the step, and
+saves kache only on trusted `master` or tag refs. The release workflow has no
+`pull_request_target` or `workflow_run` trigger.
 
-Each build uploads `cargo-timings-TARGET` HTML reports for both the tooling and
-application builds, including available reports when a build fails. Cargo timing
-reports can also be generated locally with `cargo xtask package --timings`.
-Restoring a dependency cache does not imply that changed workspace sources or
-release links can be skipped. Compare reports and cache restore/save times on
-the next hosted run before claiming a speedup.
+The iOS pull request/CI workflow (`.github/workflows/ios.yml`) uses the shared
+R2 bucket under prefix and manifest namespace `ios-ci`, separate from the
+release `terminator` prefix. No new bucket is required. On a trusted `master`
+push, optional repository secrets `IOS_SCCACHE_BUCKET`, `IOS_SCCACHE_ENDPOINT`,
+`IOS_R2_ACCESS_KEY_ID`, and `IOS_R2_SECRET_ACCESS_KEY` override the shared
+`SCCACHE_*`/`R2_*` secrets. Pull request jobs never receive the release R2
+credentials; they use only `IOS_*` secrets (use a read-only key or separate
+bucket) or fall back to the Rust registry/workspace cache, the hash-keyed
+RelayCore cache, and the SwiftPM cache. If no credentials are available for a
+job, kache is skipped and the build uses the cache fallbacks.
+Owner-authored pull requests restore kache read-only: the composite action
+writes `remote_readonly = true` to the kache config, sets
+`KACHE_REMOTE_READONLY=1`, does not write the `BASH_ENV` protected-push
+identity, and the workflow does not run `kache-save`. Only a push to `master`
+writes the iOS cache. The job guard skips automatic `pull_request` runs for PRs
+not opened by `github.repository_owner`; forks never receive repository secrets
+even if the workflow guard is edited, so such runs also fall back without
+kache. Maintainers validate external PRs with `workflow_dispatch` on a trusted
+ref or a trusted branch push.
+
+`.github/actions/kache` takes `s3-prefix` (default `terminator`) and `read-only`
+(default `false`); `.github/actions/kache-save` takes the same inputs and skips
+saving when `read-only` is `true`. R2 credentials are passed only as inputs to
+those composite actions and become environment variables only inside the
+configure and save steps. Build steps do not receive AWS/R2 variables or App
+Store Connect secrets. The kache daemon still runs as the runner user and
+holds its remote credentials in its process, so same-runner build code can talk
+to the daemon by design. Do not run kache on untrusted pull requests; the
+owner-only guard, read-only PR mode, and a bucket-scoped key keep this boundary.
+A RelayCore cache key covers Xcode/SDK version plus Cargo.lock, Cargo.toml, the
+Cargo config, toolchain file, relay-proto sources, the xtask
+manifest/main/harness files, `ios_core.rs`, the vendored Askama derive macro and
+the workflow itself; a hit skips the Rust toolchain and Cargo work, and only
+`master` saves it. The iOS workflow `push` trigger runs only on `master`; pull
+requests use `pull_request` to avoid duplicate branch runs. It does not cache
+Xcode DerivedData across runs.
 
 ## Trigger a release
 

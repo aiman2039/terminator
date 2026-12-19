@@ -50,6 +50,7 @@ pub(super) fn answer_from(
             response.capabilities = Some(capabilities(terminal));
             return response;
         }
+        PhoneOp::Ping => return Response::ok(id),
         PhoneOp::Peek { notice } => match host.peek(&notice) {
             Ok(screen) => {
                 let mut response = Response::ok(id);

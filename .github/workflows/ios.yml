@@ -8,12 +8,21 @@ on:
       - 'ios/**'
       - 'crates/relay-proto/**'
       - 'crates/xtask/src/ios_core.rs'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/config.toml'
+      - 'rust-toolchain.toml'
       - '.github/workflows/ios.yml'
   push:
+    branches: [master]
     paths:
       - 'ios/**'
       - 'crates/relay-proto/**'
       - 'crates/xtask/src/ios_core.rs'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/config.toml'
+      - 'rust-toolchain.toml'
       - '.github/workflows/ios.yml'
   workflow_dispatch:
 
@@ -28,10 +37,17 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: '0'
   CARGO_HUSKY_DONT_INSTALL_HOOKS: 'true'
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+  HOMEBREW_NO_ANALYTICS: '1'
+  HOMEBREW_NO_INSTALL_CLEANUP: '1'
 
 jobs:
   ios:
     name: iOS app (simulator, unsigned)
+    # Defense in depth: never automatically run pull_request checks for PRs
+    # opened by other users. Maintainers run workflow_dispatch on a trusted ref
+    # or push the change through a trusted branch to validate external PRs.
+    if: github.event_name != 'pull_request' || github.event.pull_request.user.login == github.repository_owner
     # Apple Silicon runner: RelayCore.xcframework has arm64 slices only.
     runs-on: macos-15
     timeout-minutes: 60
@@ -39,63 +55,164 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      # Boot early: the first simulator boot takes minutes and overlaps Rust,
+      # Swift package resolution and the Swift build.
+      - name: Pick and boot a simulator
+        id: sim
+        run: |
+          set -euo pipefail
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          choices = []
+          for runtime, entries in devices.items():
+              if "iOS" not in runtime:
+                  continue
+              version = tuple(int(p) for p in runtime.split("iOS-")[-1].split("-") if p.isdigit())
+              for entry in entries:
+                  if entry.get("name", "").startswith("iPhone"):
+                      choices.append((version, entry["udid"]))
+          if not choices:
+              raise SystemExit(1)
+          choices.sort(reverse=True)
+          print(choices[0][1])
+          ')
+          echo "Simulator: $udid"
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$udid" >/dev/null 2>&1 || true
+      - name: Show Xcode
+        id: xcode
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-path
+          version="$(xcodebuild -version | tr '\n' '-' | tr -d ' ')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/SwiftPM" "$HOME/Library/Caches/org.swift.swiftpm"
+      # The exact source hash lets a hit skip the Rust toolchain and all Cargo
+      # work. Pull requests only restore; master saves after a successful build.
+      - name: Restore RelayCore cache
+        id: relay_core_cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ios/RelayCore.xcframework
+            ios/RelayCoreGenerated
+          key: ios-relaycore-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '.cargo/config.toml', 'rust-toolchain.toml', 'crates/relay-proto/**', 'crates/xtask/Cargo.toml', 'crates/xtask/src/main.rs', 'crates/xtask/src/harness/**', 'crates/xtask/src/ios_core.rs', 'vendor/askama_derive/**', '.github/workflows/ios.yml') }}
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        if: steps.relay_core_cache.outputs.cache-hit != 'true'
         with:
           toolchain: '1.97.1'
           targets: aarch64-apple-ios, aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.relay_core_cache.outputs.cache-hit != 'true'
         with:
+          # Bump prefix-key to publish a fresh cache that includes workspace
+          # crates (xtask, terminator-core and the relay core).
+          prefix-key: v1-rust-ios
           shared-key: ios
           cache-bin: false
+          cache-workspace-crates: true
+          cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/master' }}
+      # iOS cache uses the shared R2 bucket under the `ios-ci` prefix, separate
+      # from the release `terminator` prefix. On trusted master pushes, the
+      # release SCCACHE_*/R2_* secrets are used when IOS_* overrides are absent.
+      # PR jobs never receive the release R2 credentials; they use only optional
+      # IOS_* (recommended: a read-only key) or fall back to rust-cache.
+      # Secrets are passed only to the kache steps, so forks stay empty.
+      - name: Enable kache (iOS cache)
+        if: steps.relay_core_cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/kache
+        with:
+          manifest-key: ios-ci
+          s3-prefix: ios-ci
+          read-only: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/master') }}
+          s3-bucket: ${{ secrets.IOS_SCCACHE_BUCKET || (github.event_name == 'push' && github.ref == 'refs/heads/master' && secrets.SCCACHE_BUCKET) || '' }}
+          s3-endpoint: ${{ secrets.IOS_SCCACHE_ENDPOINT || (github.event_name == 'push' && github.ref == 'refs/heads/master' && secrets.SCCACHE_ENDPOINT) || '' }}
+          s3-access-key-id: ${{ secrets.IOS_R2_ACCESS_KEY_ID || (github.event_name == 'push' && github.ref == 'refs/heads/master' && secrets.R2_ACCESS_KEY_ID) || '' }}
+          s3-secret-access-key: ${{ secrets.IOS_R2_SECRET_ACCESS_KEY || (github.event_name == 'push' && github.ref == 'refs/heads/master' && secrets.R2_SECRET_ACCESS_KEY) || '' }}
       - name: Install XcodeGen
         run: brew install xcodegen
-      - name: Show Xcode
-        run: |
-          xcodebuild -version
-          xcrun --sdk iphonesimulator --show-sdk-path
+      - name: Restore SwiftPM cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ${{ runner.temp }}/SwiftPM
+            ~/Library/Caches/org.swift.swiftpm
+          # Xcode version is in the key and restore prefix so SwiftPM metadata
+          # never crosses Xcode upgrades. The fallback only reuses SwiftTerm's
+          # public checkout when project.yml changes within the same Xcode.
+          key: ios-swiftpm-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('ios/project.yml') }}
+          restore-keys: |
+            ios-swiftpm-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
       # Swift bindings (ios/RelayCoreGenerated) and ios/RelayCore.xcframework.
       - name: Build RelayCore
+        if: steps.relay_core_cache.outputs.cache-hit != 'true'
         run: cargo xtask ios-core --debug
+      - name: Save kache cache
+        if: always() && steps.relay_core_cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: ./.github/actions/kache-save
+        with:
+          s3-prefix: ios-ci
+          read-only: 'false'
+          s3-bucket: ${{ secrets.IOS_SCCACHE_BUCKET || secrets.SCCACHE_BUCKET }}
+          s3-endpoint: ${{ secrets.IOS_SCCACHE_ENDPOINT || secrets.SCCACHE_ENDPOINT }}
+          s3-access-key-id: ${{ secrets.IOS_R2_ACCESS_KEY_ID || secrets.R2_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.IOS_R2_SECRET_ACCESS_KEY || secrets.R2_SECRET_ACCESS_KEY }}
+      - name: Save RelayCore cache
+        if: steps.relay_core_cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/master'
+        continue-on-error: true
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ios/RelayCore.xcframework
+            ios/RelayCoreGenerated
+          key: ${{ steps.relay_core_cache.outputs.cache-primary-key }}
       - name: Generate the Xcode project
         working-directory: ios
         run: xcodegen generate
-      - name: Pick a simulator
-        id: sim
-        run: |
-          udid=$(xcrun simctl list devices available -j \
-            | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in sorted(d, reverse=True) if "iOS" in k for x in d[k] if x["name"].startswith("iPhone")))')
-          echo "Simulator: $udid"
-          echo "udid=$udid" >> "$GITHUB_OUTPUT"
-      - name: Build (iOS Simulator, no signing)
+      # One build produces the app and the test bundle for the test step.
+      - name: Build for testing (iOS Simulator, no signing)
         working-directory: ios
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
         run: |
-          xcodebuild build \
+          set -euo pipefail
+          xcodebuild build-for-testing \
             -project TerminatorRemote.xcodeproj \
             -scheme TerminatorRemote \
             -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' \
+            -destination "platform=iOS Simulator,id=$UDID" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SwiftPM" \
             -skipPackagePluginValidation \
             ARCHS=arm64 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=''
+            CODE_SIGN_IDENTITY='' \
+            COMPILER_INDEX_STORE_ENABLE=NO
+      - name: Wait for simulator
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: xcrun simctl bootstatus "$UDID" -b
       - name: Unit tests (simulator)
         working-directory: ios
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
         run: |
-          xcodebuild test \
-            -project TerminatorRemote.xcodeproj \
-            -scheme TerminatorRemote \
-            -configuration Debug \
-            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" \
-            -skipPackagePluginValidation \
-            ARCHS=arm64 \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=''
+          set -euo pipefail
+          shopt -s nullglob
+          xctestruns=("$RUNNER_TEMP/DerivedData"/Build/Products/*.xctestrun)
+          if [ "${#xctestruns[@]}" -ne 1 ]; then
+            echo "Expected one .xctestrun, found ${#xctestruns[@]}" >&2
+            ls -la "$RUNNER_TEMP/DerivedData/Build/Products" >&2 || true
+            exit 1
+          fi
+          xcodebuild test-without-building \
+            -xctestrun "${xctestruns[0]}" \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult"
       - name: Upload test results
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

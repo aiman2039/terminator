@@ -32,13 +32,23 @@ inputs:
     description: R2 secret access key
     required: false
     default: ''
+  s3-prefix:
+    description: R2 key prefix for this cache namespace (separate from other caches)
+    required: false
+    default: 'terminator'
+  read-only:
+    description: >-
+      Read the remote cache without a write identity or uploads. Use true for
+      pull requests and other jobs that must not write the cache.
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
     # The action installs kache, kache-engine, RUSTC_WRAPPER, the store paths,
     # and the executable/C/C++ settings. S3 is configured below so we can
     # control kache's CI write policy for the trusted release workflow.
-    - if: inputs.s3-bucket != '' && inputs.s3-access-key-id != ''
+    - if: inputs.s3-bucket != '' && inputs.s3-access-key-id != '' && inputs.s3-secret-access-key != ''
       uses: kunobi-ninja/kache-action@66f8e9fa2c4dc1d4e3e1b2018a2cd8161ae41288 # v1
       with:
         version: v2.5.1
@@ -53,17 +63,18 @@ runs:
         pr-comment: false
         job-summary: false
     - name: Configure kache remote
-      if: inputs.s3-bucket != '' && inputs.s3-access-key-id != ''
+      if: inputs.s3-bucket != '' && inputs.s3-access-key-id != '' && inputs.s3-secret-access-key != ''
       shell: bash
       env:
         KACHE_S3_BUCKET: ${{ inputs.s3-bucket }}
         KACHE_S3_ENDPOINT: ${{ inputs.s3-endpoint }}
         KACHE_S3_REGION: auto
-        KACHE_S3_PREFIX: terminator
+        KACHE_S3_PREFIX: ${{ inputs.s3-prefix }}
         AWS_ACCESS_KEY_ID: ${{ inputs.s3-access-key-id }}
         AWS_SECRET_ACCESS_KEY: ${{ inputs.s3-secret-access-key }}
         MANIFEST_KEY: ${{ inputs.manifest-key }}
         REMOTE: ${{ inputs.remote }}
+        READ_ONLY: ${{ inputs.read-only }}
       run: |
         set -euo pipefail
         toml_string() {
@@ -78,8 +89,17 @@ runs:
         fi
         config_file="$temp_posix/kache-remote.toml"
         env_file="$temp_posix/kache-ci-env.sh"
+        read_only=false
+        if [ "${READ_ONLY:-false}" = "true" ]; then
+          read_only=true
+        fi
         if [ "$REMOTE" = "true" ]; then
           {
+            if [ "$read_only" = true ]; then
+              echo '[cache]'
+              echo 'remote_readonly = true'
+              echo
+            fi
             echo '[cache.remote]'
             echo 'type = "s3"'
             printf 'bucket = "%s"\n' "$(toml_string "$KACHE_S3_BUCKET")"
@@ -91,29 +111,41 @@ runs:
           } > "$config_file"
           chmod 600 "$config_file"
           # GitHub reserves GITHUB_* in workflow env, so the runner ignores a
-          # workflow-level GITHUB_EVENT_NAME override. The runner's bash reads
-          # BASH_ENV for each later run step; exporting the protected-push
-          # identity there lets kache children write on this trusted release
-          # workflow. Do not use this action in PR or branch workflows.
-          {
-            echo 'export GITHUB_EVENT_NAME=push'
-            echo 'export GITHUB_REF_TYPE=branch'
-            echo 'export GITHUB_REF_PROTECTED=true'
-          } > "$env_file"
+          # workflow-level GITHUB_EVENT_NAME override. Only a trusted write job
+          # gets the protected-push BASH_ENV identity. Read-only jobs
+          # (pull_request) keep their normal identity and set
+          # KACHE_REMOTE_READONLY=1, so they can prefetch but not upload.
+          if [ "$read_only" = false ]; then
+            {
+              echo 'export GITHUB_EVENT_NAME=push'
+              echo 'export GITHUB_REF_TYPE=branch'
+              echo 'export GITHUB_REF_PROTECTED=true'
+            } > "$env_file"
+            chmod 600 "$env_file"
+          fi
         fi
         {
           echo "KACHE_MANIFEST_KEY=$MANIFEST_KEY"
           echo "KACHE_NAMESPACE=$MANIFEST_KEY"
           if [ "$REMOTE" = "true" ]; then
             echo "KACHE_CONFIG=$config_value"
-            echo "BASH_ENV=$temp_posix/kache-ci-env.sh"
+            if [ "$read_only" = true ]; then
+              echo "KACHE_REMOTE_READONLY=1"
+            else
+              echo "BASH_ENV=$temp_posix/kache-ci-env.sh"
+            fi
           fi
         } >> "$GITHUB_ENV"
         if [ "$REMOTE" = "true" ]; then
           export KACHE_CONFIG="$config_value"
           export KACHE_MANIFEST_KEY="$MANIFEST_KEY"
           export KACHE_NAMESPACE="$MANIFEST_KEY"
-          env GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=branch GITHUB_REF_PROTECTED=true \
+          if [ "$read_only" = true ]; then
+            export KACHE_REMOTE_READONLY=1
             kache daemon start
+          else
+            env GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=branch GITHUB_REF_PROTECTED=true \
+              kache daemon start
+          fi
           kache stats || true
         fi

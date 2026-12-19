@@ -2,6 +2,36 @@ import Foundation
 import Testing
 @testable import TerminatorRemote
 
+struct HeartbeatTests {
+    @Test func oneMissIsToleratedAndAReplyResetsMisses() {
+        var tracker = HeartbeatTracker()
+        let first = tracker.missed()
+        #expect(!first)
+        tracker.answered()
+        let second = tracker.missed()
+        #expect(!second)
+        let third = tracker.missed()
+        #expect(third)
+    }
+
+    @Test func channelErrorsSurviveAHeartbeatTimeout() {
+        let socketError = URLError(.timedOut)
+        #expect((RPCChannel.terminalError(socketError, timedOut: true) as? RPCError) == .timeout)
+        #expect((RPCChannel.terminalError(RPCError.closed, timedOut: true) as? RPCError) == .timeout)
+        #expect((RPCChannel.terminalError(socketError, timedOut: false) as? URLError)?.code == .timedOut)
+        for error in [ChannelError.revoked, .replaced, .relay("rate_limited"), .peerOffline] {
+            let mapped = RPCChannel.terminalError(error, timedOut: true)
+            #expect((mapped as? ChannelError) == error)
+        }
+    }
+
+    @Test func pingRequestHasTheWireShape() throws {
+        let data = try AppRequest.ping.json(id: 3)
+        #expect(String(data: data, encoding: .utf8) == #"{"id":3,"op":"ping"}"#)
+        #expect(Capability.relayPing == "relay-ping-v1")
+    }
+}
+
 struct ConnectDecisionTests {
     @Test func keyChangeBlocksAndNeverRetries() {
         #expect(ConnectDecision.after(RelayEngineError.wrongDaemon) == .block(.daemonKeyChanged))
