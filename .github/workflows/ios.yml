@@ -94,7 +94,7 @@ jobs:
           path: |
             ios/RelayCore.xcframework
             ios/RelayCoreGenerated
-          key: ios-relaycore-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '.cargo/config.toml', 'rust-toolchain.toml', 'crates/relay-proto/**', 'crates/xtask/src/ios_core.rs', 'vendor/askama_derive/**', '.github/workflows/ios.yml') }}
+          key: ios-relaycore-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '.cargo/config.toml', 'rust-toolchain.toml', 'crates/relay-proto/**', 'crates/xtask/Cargo.toml', 'crates/xtask/src/main.rs', 'crates/xtask/src/harness/**', 'crates/xtask/src/ios_core.rs', 'vendor/askama_derive/**', '.github/workflows/ios.yml') }}
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         if: steps.relay_core_cache.outputs.cache-hit != 'true'
         with:

@@ -9,9 +9,10 @@
   policy override.
 - Added a hash-keyed RelayCore output cache (`RelayCore.xcframework` and
   `RelayCoreGenerated`) that skips the Rust toolchain and Cargo work on an exact
-  hit, with saves only on `master`. Extended the SwiftPM cache with the SwiftPM
-  metadata directory and included the Xcode version in its key and restore
-  prefix.
+  hit, with saves only on `master`. Its key includes Xcode/SDK version, xtask
+  manifest/main/harness files, and the relay-proto sources. Extended the SwiftPM
+  cache with the SwiftPM metadata directory and included the Xcode version in
+  its key and restore prefix.
 - Local validation: `actionlint` passed for `ios.yml`; a lint copy of
   `release.yaml` without the pre-existing `parallel` wrapper passed;
   `shellcheck`, `bash -n`, `cargo fmt --all --check`, and `git diff --check`
