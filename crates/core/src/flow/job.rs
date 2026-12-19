@@ -35,14 +35,17 @@ pub fn headless_claude(command: &str, has_prompt: bool) -> Option<String> {
     Some(line)
 }
 
-/// Shell line that runs `command` with the prompt in `file`. OpenCode takes
-/// `--prompt`; its positional argument is a directory.
+/// Shell line that runs `command` with the prompt in `file`.
+/// OpenCode's positional argument is a directory; Copilot's is not
+/// interactive. The other supported CLIs take the prompt as the last
+/// positional argument.
 pub fn prompt_command(command: &str, file: &Path) -> String {
     let file = crate::quote(&file.to_string_lossy());
-    if agent_kind(command) == Some("opencode") {
-        format!("{command} --prompt \"$(cat {file})\"")
-    } else {
-        format!("{command} \"$(cat {file})\"")
+    let prompt = format!("\"$(cat {file})\"");
+    match agent_kind(command) {
+        Some("opencode") => format!("{command} --prompt {prompt}"),
+        Some("copilot") => format!("{command} -i {prompt}"),
+        _ => format!("{command} {prompt}"),
     }
 }
 
@@ -229,6 +232,36 @@ mod tests {
         );
         assert_eq!((job.cost_micros, job.turns), (Some(417_200), Some(7)));
         assert_eq!(job.usage_text(), "12.3k in · 2.1k out · $0.42");
+    }
+
+    #[test]
+    fn prompt_command_matches_each_supported_agent_cli() {
+        let file = Path::new("/data/plan.txt");
+        for command in [
+            "claude",
+            "codex",
+            "muse",
+            "grok",
+            "cursor-agent",
+            "gemini",
+            "droid",
+            "qwen",
+            "/opt/bin/claude --model opus",
+        ] {
+            assert_eq!(
+                prompt_command(command, file),
+                format!(r#"{command} "$(cat '/data/plan.txt')""#),
+                "{command}"
+            );
+        }
+        assert_eq!(
+            prompt_command("opencode --model x", file),
+            r#"opencode --model x --prompt "$(cat '/data/plan.txt')""#
+        );
+        assert_eq!(
+            prompt_command("copilot", file),
+            r#"copilot -i "$(cat '/data/plan.txt')""#
+        );
     }
 
     #[test]
