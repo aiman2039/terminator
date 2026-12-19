@@ -115,10 +115,11 @@ impl Repo {
     }
 
     fn resolve_relative(&self, path: &str) -> Result<String> {
-        if !path.starts_with('/') {
+        let candidate = Path::new(path);
+        if !candidate.is_absolute() {
             return Ok(path.to_owned());
         }
-        let root = self.project_root.to_string_lossy();
+        let root = self.project_root.to_string_lossy().replace('\\', "/");
         let root = root.trim_end_matches('/').to_owned();
         if path.trim_end_matches('/') == root {
             return Ok(String::new());
@@ -127,10 +128,10 @@ impl Repo {
         if let Some(rest) = path.strip_prefix(&prefix) {
             return Ok(rest.to_owned());
         }
-        let canonical = Path::new(path)
+        let canonical = candidate
             .canonicalize()
             .with_context(|| "Path is outside the project folder")?;
-        let text = canonical.to_string_lossy();
+        let text = canonical.to_string_lossy().replace('\\', "/");
         text.strip_prefix(&prefix)
             .with_context(|| "Path is outside the project folder")
             .map(str::to_owned)
