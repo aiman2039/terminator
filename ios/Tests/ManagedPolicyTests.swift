@@ -38,7 +38,8 @@ struct ManagedPolicyTests {
         #expect(policy.managed)
         #expect(policy.relayProblem(URL(string: "wss://relay.corp.example")!) == nil)
         #expect(policy.relayProblem(URL(string: "wss://other.example.com")!) != nil)
-        #expect(policy.relayAllows("wss://relay.corp.example/base"))
+        // The managed URL is one exact canonical URL. A base path needs allow_hosts.
+        #expect(!policy.relayAllows("wss://relay.corp.example/base"))
         #expect(!policy.relayAllows("wss://relay.corp.example.evil.test"))
     }
 
@@ -135,6 +136,7 @@ struct ManagedPolicyTests {
         {"version": 1, "relay": {"allow_hosts": ["relay.corp.test."], "allow_urls": ["wss://other.corp.test/base"]}}
         """))
         #expect(allow.relayAllows("wss://RELAY.CORP.TEST.:443/"))
+        #expect(allow.relayAllows("wss://relay.corp.test:443/base"))
         #expect(allow.relayAllows("wss://OTHER.corp.test:443/base/"))
         #expect(!allow.relayAllows("wss://other.corp.test/other"))
     }
