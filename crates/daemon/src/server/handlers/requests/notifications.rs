@@ -179,10 +179,10 @@ impl Shared {
                 .iter()
                 .any(|s| s.id == e.terminal_session_id && s.lifecycle.live());
             // The same proof as a live hook connection: the terminal's token.
-            let token = entry.token == self.auth
+            let token = constant_time_eq(&entry.token, &self.auth)
                 || self.runtime(&e.terminal_session_id).is_ok_and(|r| {
                     let r = relock(&r);
-                    !r.token.is_empty() && r.token == entry.token
+                    !r.token.is_empty() && constant_time_eq(&r.token, &entry.token)
                 });
             if !owned {
                 return false;

@@ -341,6 +341,14 @@ impl Shared {
                 )))
             }
             Request::RemoteRelay(control) => {
+                // Same-user IPC can reach this control path. Approve and
+                // Full control stay explicit desktop actions in the GUI
+                // (typed 6-digit code / scope menu) and remain available
+                // from `terminator-hook relay` automation; a mandatory UI
+                // round trip would break those clients without a protocol
+                // capability. If a stronger local confirmation becomes
+                // available, gate Control::Approve and
+                // Control::SetScope { scope: Control } here.
                 let effective = terminator_core::policy::EffectivePolicy::load();
                 if effective.policy.disable_terminal
                     && matches!(
@@ -359,9 +367,12 @@ impl Shared {
             }
             Request::RelayGateway(call) => {
                 let mut call = *call;
-                let options = relock(&self.state).settings.remote_relay.clone();
-                call.include_text = call.include_text && options.include_text;
-                call.terminal = call.terminal && options.terminal;
+                // Never trust options or identity fields from IPC alone: the
+                // target generation's local relay settings and managed policy
+                // are authoritative for notice text and terminal access.
+                let gate = crate::relay::bridge::local_gate(self);
+                call.include_text = call.include_text && gate.include_text;
+                call.terminal = call.terminal && gate.terminal;
                 let now = crate::relay::now_ms();
                 if call.now_ms == 0 || call.now_ms.abs_diff(now) > 60_000 {
                     call.now_ms = now;

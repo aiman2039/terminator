@@ -23,7 +23,9 @@ import {
   PEER_LEN,
   ROOM_TTL_MS,
   ROOMS_PER_IP_PER_DAY,
+  clientRateLimitKey,
   roomFromPath,
+  storedRateLimitKey,
   type ErrorCode,
 } from "./protocol";
 
@@ -139,6 +141,8 @@ export class Room extends DurableObject<Env> {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("expected websocket", { status: 426 });
     }
+    const ip = clientRateLimitKey(request.headers.get("CF-Connecting-IP"));
+    if (!ip) return new Response("missing client ip", { status: 400 });
     const pending = this.ctx.getWebSockets().filter((ws) => {
       const a = ws.deserializeAttachment() as Attachment | null;
       return a !== null && !a.role && !a.ended;
@@ -153,7 +157,7 @@ export class Room extends DurableObject<Env> {
     const nonce = b64urlEncode(randomBytes(NONCE_LEN));
     const att: Attachment = {
       room,
-      ip: request.headers.get("CF-Connecting-IP") ?? "unknown",
+      ip,
       nonce,
       dw: 0,
       dn: 0,
@@ -309,7 +313,9 @@ export class Room extends DurableObject<Env> {
         throw new FrameError("bad_sig", true);
       }
       if ((await this.ctx.storage.get<string>(K_DAEMON)) === undefined) {
-        const limiter = this.env.IP_LIMITER.get(this.env.IP_LIMITER.idFromName(att.ip));
+        const ip = storedRateLimitKey(att.ip);
+        if (!ip) throw new FrameError("bad_frame", true);
+        const limiter = this.env.IP_LIMITER.get(this.env.IP_LIMITER.idFromName(ip));
         if (!(await limiter.hit("room", ROOMS_PER_IP_PER_DAY, DAY_MS))) {
           throw new FrameError("rate_limited", true);
         }
@@ -497,12 +503,16 @@ export class Room extends DurableObject<Env> {
   private async setPairingLocked(o: Record<string, unknown>): Promise<void> {
     const hasVersion = Object.prototype.hasOwnProperty.call(o, "version");
     let version: number | undefined;
-    if (hasVersion) {
+    const last = (await this.ctx.storage.get<number>(K_PAIRING_VERSION)) ?? 0;
+    if (!hasVersion) {
+      // Once a versioned slot exists, an older unversioned frame is a replay
+      // or downgrade attempt. Unversioned rooms stay compatible with old daemons.
+      if (last > 0) throw new FrameError("bad_frame", false);
+    } else {
       const v = o.version;
       if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0) {
         throw new FrameError("bad_frame", false);
       }
-      const last = (await this.ctx.storage.get<number>(K_PAIRING_VERSION)) ?? 0;
       if (v <= last) throw new FrameError("bad_frame", false);
       version = v;
     }

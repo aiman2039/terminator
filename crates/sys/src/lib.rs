@@ -9,6 +9,8 @@ mod console;
 mod handle;
 #[cfg(unix)]
 mod local_time;
+#[cfg(unix)]
+mod peer_uid;
 mod pressure;
 mod session;
 mod shm;
@@ -25,6 +27,8 @@ mod threads;
 pub use console::{RawMode, dimensions};
 #[cfg(windows)]
 pub use handle::socket_into_handle;
+#[cfg(unix)]
+pub use peer_uid::unix_peer_uid;
 pub use pressure::{MemoryPressure, PressureLevel, memory_pressure};
 #[cfg(target_os = "linux")]
 pub use session::clear_cloexec_in_child;

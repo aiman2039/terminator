@@ -79,7 +79,7 @@ impl Shared {
         let sid = id();
         let review_files =
             matches!(launch, Launch::Review { .. }).then(|| review::Files::new(&self.paths, &sid));
-        let token = id();
+        let token = random_token();
         self.ensure_helper_available()?;
         let prepared = self.launch_command(command::LaunchInput {
             target: &target,

@@ -509,6 +509,7 @@ fn resume_replays_from_offset_or_resyncs() {
 #[test]
 fn policy_change_closes_streams_and_clears_notice_text() {
     let mut r = rig(Scope::Control, true);
+    relock(&r.f.shared.state).settings.remote_relay.include_text = true;
     let with_text = Ctx {
         service: &r.f.shared.remote_relay,
         host: &r.host,

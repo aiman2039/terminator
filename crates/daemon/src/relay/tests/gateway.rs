@@ -711,9 +711,95 @@ fn relay_gateway_intersects_target_policy_and_rejects_bad_callers() {
     );
     // A forged caller name is replaced by the stored device name: List still
     // works after the intersection and the local policy stays authoritative.
-    let third = old.handle(Request::RelayGateway(Box::new(call))).unwrap();
+    let third = old
+        .handle(Request::RelayGateway(Box::new(call.clone())))
+        .unwrap();
     let CoreResponse::RelayGateway(reply) = third else {
         panic!("expected RelayGateway reply");
     };
     assert!(reply.response.unwrap().ok);
+
+    // The target generation's local relay enable switch is authoritative too:
+    // an IPC caller cannot serve phone operations while the relay is off.
+    relock(&old.state).settings.remote_relay.terminal = true;
+    relock(&old.state).settings.remote_relay.enabled = false;
+    let disabled = old
+        .handle(Request::RelayGateway(Box::new(call.clone())))
+        .unwrap();
+    let CoreResponse::RelayGateway(reply) = disabled else {
+        panic!("expected RelayGateway reply");
+    };
+    let response = reply.response.unwrap();
+    assert_eq!(
+        response.error.as_deref(),
+        Some(terminator_relay_proto::term::error_code::FORBIDDEN)
+    );
+    assert!(response.items.is_none());
+    let direct = crate::relay::bridge::handle(&old, call.clone()).unwrap();
+    assert_eq!(
+        direct.response.unwrap().error.as_deref(),
+        Some(terminator_relay_proto::term::error_code::FORBIDDEN),
+        "direct local bridge path applies the same gate"
+    );
+    relock(&old.state).settings.remote_relay.enabled = true;
+}
+
+#[test]
+fn local_relay_gate_intersects_settings_and_policy() {
+    use crate::relay::bridge::{LocalGate, local_gate_for};
+    use terminator_core::policy::{EffectivePolicy, Policy};
+    use terminator_core::remote_relay::Options;
+    let options = Options {
+        enabled: true,
+        relay_url: "wss://relay.test".into(),
+        include_text: true,
+        terminal: true,
+    };
+    assert_eq!(
+        local_gate_for(&options, &EffectivePolicy::default()),
+        LocalGate {
+            enabled: true,
+            include_text: true,
+            terminal: true,
+        }
+    );
+    let mut off = options.clone();
+    off.enabled = false;
+    assert_eq!(
+        local_gate_for(&off, &EffectivePolicy::default()),
+        LocalGate {
+            enabled: false,
+            include_text: false,
+            terminal: false,
+        }
+    );
+    let restricted = EffectivePolicy {
+        policy: Policy::parse("version = 1\ndisable_terminal = true\ndisable_notice_text = true\n")
+            .unwrap(),
+        source: None,
+        error: None,
+    };
+    assert_eq!(
+        local_gate_for(&options, &restricted),
+        LocalGate {
+            enabled: true,
+            include_text: false,
+            terminal: false,
+        }
+    );
+    let relay_off = EffectivePolicy {
+        policy: Policy::parse("version = 1\n[relay]\ndisabled = true\n").unwrap(),
+        source: None,
+        error: None,
+    };
+    assert!(!local_gate_for(&options, &relay_off).enabled);
+    let failed = EffectivePolicy {
+        policy: Policy::restrictive(),
+        source: None,
+        error: Some("bad policy".into()),
+    };
+    assert!(!local_gate_for(&options, &failed).enabled);
+    let mut bad_url = options;
+    bad_url.relay_url = "http://relay.test".into();
+    assert!(!local_gate_for(&bad_url, &EffectivePolicy::default()).enabled);
 }

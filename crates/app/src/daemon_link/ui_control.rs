@@ -88,7 +88,7 @@ pub fn spawn(paths: Paths, service: Services) -> Result<Server> {
 /// first migration wrote; the OS temp cleaner and reboots remove it. Keep
 /// it and the root locks present while the GUI runs. Best effort.
 fn keep_runtime_files(paths: &Paths) {
-    let _ = runtime_dir::keep_token(&paths.auth(), &terminator_core::id());
+    let _ = runtime_dir::keep_token(&paths.auth(), &terminator_core::random_token());
     let _ = runtime_dir::touch(&paths.runtime.join("ui.lock"));
     let _ = runtime_dir::touch(&paths.runtime.join("daemon.lock"));
 }
@@ -224,7 +224,7 @@ async fn authenticated_request(
         })
         .await?;
     ensure!(
-        envelope.version == 1 && envelope.auth == token,
+        envelope.version == 1 && terminator_core::constant_time_eq(&envelope.auth, &token),
         "GUI authentication failed"
     );
     envelope.request.validate()?;

@@ -61,7 +61,9 @@ Daemon-only control frames (signed, so a relay breach cannot forge them):
 - `{"t":"pairing","slot":B64(JSON),"sig":…ctx("pairing",…)}`, slot JSON
   `{"version":N,"token_hash":B64,"expires_ms":N}`; `expires_ms` at most 10 minutes ahead.
   `version` grows for every signed opening and closing frame and the relay rejects a
-  version not above the last one. A slot `{}` or `{"version":N}`
+  version not above the last one. Once a version has been seen for a room, an
+  unversioned frame is rejected as `bad_frame` (older unversioned rooms stay compatible
+  until their first versioned frame). A slot `{}` or `{"version":N}`
   closes pairing and closes open pairing sockets. Outbound push frames share the
   60-per-10-s control budget: pushes stop at 45, queue one newest notice per device,
   and device-list/pairing/close frames use the reserved headroom.
@@ -84,10 +86,12 @@ removed"). When a new device socket replaces an old one, the relay tells the dae
 the old peer went offline before it sends the new peer online; the daemon drops the stale
 Noise session on either signal.
 
-Limits in the relay: 20 new sockets per IP per minute; per 10 s, the daemon socket may
+Limits in the relay: connections must carry a valid `CF-Connecting-IP` (missing or
+invalid is HTTP 400). IPv4 is counted exactly; IPv6 is counted by `/64` prefix (and
+IPv4-mapped IPv6 as its IPv4 address). 20 new sockets per IP key per minute; per 10 s, the daemon socket may
 send 2400 data frames and 16 MiB, a device socket 600 data frames and 2 MiB, and the
 daemon 60 control frames (an older relay with 60 data frames per 10 s answers
-`rate_limited`; the app then shows "Update your relay"); 10 rooms created per IP per day, pairing tokens tried 5 times per slot. Rooms with
+`rate_limited`; the app then shows "Update your relay"); 10 rooms created per IP key per day, pairing tokens tried 5 times per slot. Rooms with
 no hello for 30 days are deleted by a Durable Object alarm. WebSocket hibernation is
 required; heartbeat is `setWebSocketAutoResponse("ping","pong")`. No timers.
 
