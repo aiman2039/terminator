@@ -69,7 +69,9 @@ pub(crate) fn handle(shared: &Arc<Shared>, call: GatewayCall) -> anyhow::Result<
                     ..GatewayReply::default()
                 });
             }
-            GatewayOp::Input { .. } => return Ok(GatewayReply::default()),
+            GatewayOp::Input { .. } | GatewayOp::PushNotice { .. } => {
+                return Ok(GatewayReply::default());
+            }
             _ => {}
         }
     }
@@ -133,6 +135,15 @@ fn dispatch(ctx: &BridgeCtx<'_>, op: GatewayOp, reply: &mut GatewayReply) -> any
             let state = relock(&shared.state);
             reply.has_project = state.projects.iter().any(|p| p.id == project)
                 || state.remote_projects.iter().any(|p| p.id == project);
+        }
+        GatewayOp::PushNotice { notice } => {
+            if shared
+                .relay_owner
+                .load(std::sync::atomic::Ordering::Acquire)
+                && relock(&shared.state).settings.remote_relay.enabled
+            {
+                shared.remote_relay.queue_push_notice(notice);
+            }
         }
         other => return dispatch_hub(ctx, other, reply),
     }

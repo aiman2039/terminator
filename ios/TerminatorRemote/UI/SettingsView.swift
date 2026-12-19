@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UserNotifications
 
 struct SettingsView: View {
@@ -121,6 +122,19 @@ struct SettingsView: View {
                     tone: .warning,
                     actionTitle: "Open Settings",
                     action: { PushRegistration.openSystemSettings() }
+                )
+                .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 8, trailing: 8))
+                .listRowBackground(Color.clear)
+            } else if pushOn, let registrationError = PushRegistration.registrationError {
+                InlineBanner(
+                    text: "Push registration failed: \(registrationError)",
+                    icon: "exclamationmark.triangle.fill",
+                    tone: .warning,
+                    actionTitle: "Retry",
+                    action: {
+                        PushRegistration.recordRegistrationSuccess()
+                        UIApplication.shared.registerForRemoteNotifications()
+                    }
                 )
                 .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 8, trailing: 8))
                 .listRowBackground(Color.clear)

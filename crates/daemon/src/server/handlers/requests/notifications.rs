@@ -309,16 +309,25 @@ impl Shared {
                     item.ping = None;
                     item.should_os = false;
                 } else if let Some(nid) = item.nid.as_deref()
-                    && state.settings.remote_relay.enabled
-                    && self.relay_owner.load(std::sync::atomic::Ordering::Acquire)
                     && let Some(push) = push_notice_item(&state, nid)
                 {
                     pushes.push(push);
                 }
             }
         }
+        let owner = self.relay_owner.load(std::sync::atomic::Ordering::Acquire);
+        let relay_enabled = owner && relock(&self.state).settings.remote_relay.enabled;
         for push in pushes {
-            self.remote_relay.queue_push_notice(push);
+            if owner {
+                if relay_enabled {
+                    self.remote_relay.queue_push_notice(push);
+                }
+            } else {
+                // A draining generation has no relay socket: offer the notice
+                // to the active owner so it pushes before desktop focus can
+                // dismiss the notice.
+                crate::relay::gateway::forward_push_notice(self, push);
+            }
         }
         for item in &pending {
             if item.parent_invocation_id.is_none() {

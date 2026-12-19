@@ -8,24 +8,46 @@ final class TerminalViewport: ObservableObject {
     fileprivate var readableAction: (() -> Void)?
     fileprivate var selectedTextAction: (() -> String?)?
     fileprivate var readTextAction: (() -> String)?
+    fileprivate var dismissKeyboardAction: (() -> Void)?
+    fileprivate var scrollUpAction: (() -> Void)?
+    fileprivate var scrollDownAction: (() -> Void)?
 
     func fitWidth() { fitWidthAction?() }
     func readable() { readableAction?() }
     func selectedText() -> String? { selectedTextAction?() }
+    /// Full terminal text, including scrollback, without ANSI cells.
     func readText() -> String { readTextAction?() ?? "" }
+    func dismissKeyboard() { dismissKeyboardAction?() }
+    /// Scrolls terminal history by one page without sending any key.
+    func scrollUp() { scrollUpAction?() }
+    func scrollDown() { scrollDownAction?() }
 
     fileprivate func detach() {
         fitWidthAction = nil
         readableAction = nil
         selectedTextAction = nil
         readTextAction = nil
+        dismissKeyboardAction = nil
+        scrollUpAction = nil
+        scrollDownAction = nil
     }
 }
 
-/// SwiftTerm's `TerminalView` in a panning/zooming scroll view. With reflow
-/// the terminal text scale drives the font size and the phone resizes the
-/// PTY to fit the screen (pinch snaps to the saved presets). Older daemons
-/// fall back to the computer's cols × rows with Fit width and Readable size.
+/// Root container that reports size changes (keyboard, rotation) back to the
+/// coordinator even when SwiftUI does not call `updateUIView`.
+final class TerminalContainerView: UIView {
+    var onLayout: ((CGSize) -> Void)?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        onLayout?(bounds.size)
+    }
+}
+
+/// SwiftTerm's `TerminalView` in a panning/zooming scroll view (view mode,
+/// desktop grid). With reflow the terminal itself is the scrolling view: the
+/// phone grid fits the screen and SwiftTerm's own scroll view shows its
+/// scrollback. Pinch changes the saved text size and resizes the PTY.
 struct TerminalHost: UIViewRepresentable {
     @ObservedObject var model: TerminalModel
     @ObservedObject var bar: KeyBarState
@@ -33,7 +55,9 @@ struct TerminalHost: UIViewRepresentable {
     /// The cols × rows that fit the phone screen at the current font.
     @Binding var phoneSize: (rows: Int, cols: Int)?
     let textScale: Double
+    let readerActive: Bool
     let onScaleChange: (Double) -> Void
+    let onReaderText: (String) -> Void
     let openLink: (String) -> Void
 
     static let background = UIColor(red: 0.043, green: 0.063, blue: 0.09, alpha: 1)
@@ -43,76 +67,109 @@ struct TerminalHost: UIViewRepresentable {
             model: model,
             bar: bar,
             viewport: viewport,
+            phoneSize: $phoneSize,
             textScale: textScale,
+            readerActive: readerActive,
             onScaleChange: onScaleChange,
+            onReaderText: onReaderText,
             openLink: openLink
         )
     }
 
-    func makeUIView(context: Context) -> UIScrollView {
-        let scroll = UIScrollView()
-        scroll.minimumZoomScale = 0.2
-        scroll.maximumZoomScale = 4
-        scroll.bouncesZoom = !model.reflow
-        scroll.showsHorizontalScrollIndicator = false
-        scroll.showsVerticalScrollIndicator = true
-        scroll.indicatorStyle = .white
-        scroll.backgroundColor = Self.background
-        scroll.delegate = context.coordinator
-        let terminal = context.coordinator.terminal
-        terminal.terminalDelegate = context.coordinator
+    func makeUIView(context: Context) -> TerminalContainerView {
+        let container = TerminalContainerView()
+        container.backgroundColor = Self.background
+        let coordinator = context.coordinator
+        coordinator.container = container
+        let terminal = coordinator.terminal
+        terminal.terminalDelegate = coordinator
         terminal.inputAccessoryView = nil
-        scroll.addSubview(terminal)
+        container.onLayout = { [weak coordinator] size in coordinator?.containerLaidOut(size) }
         if model.reflow {
-            scroll.pinchGestureRecognizer?.isEnabled = false
+            terminal.isScrollEnabled = true
+            terminal.showsVerticalScrollIndicator = true
+            terminal.showsHorizontalScrollIndicator = false
+            terminal.indicatorStyle = .white
+            terminal.alwaysBounceVertical = true
+            terminal.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            terminal.frame = container.bounds
+            container.addSubview(terminal)
+            terminal.pinchGestureRecognizer?.isEnabled = false
             let pinch = UIPinchGestureRecognizer(
-                target: context.coordinator,
+                target: coordinator,
                 action: #selector(Coordinator.handlePinch(_:))
             )
-            scroll.addGestureRecognizer(pinch)
-        }
-        context.coordinator.scroll = scroll
-        context.coordinator.viewport.fitWidthAction = { [weak coordinator = context.coordinator] in
-            coordinator?.fitWidth()
-        }
-        context.coordinator.viewport.readableAction = { [weak coordinator = context.coordinator] in
-            coordinator?.readableSize()
-        }
-        context.coordinator.viewport.selectedTextAction = { [weak coordinator = context.coordinator] in
-            coordinator?.selectedText()
+            pinch.delegate = coordinator
+            terminal.addGestureRecognizer(pinch)
+            coordinator.scroll = nil
+        } else {
+            let scroll = UIScrollView()
+            scroll.minimumZoomScale = 0.2
+            scroll.maximumZoomScale = 4
+            scroll.bouncesZoom = true
+            scroll.showsHorizontalScrollIndicator = false
+            scroll.showsVerticalScrollIndicator = true
+            scroll.indicatorStyle = .white
+            scroll.backgroundColor = Self.background
+            scroll.delegate = coordinator
+            scroll.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            scroll.frame = container.bounds
+            terminal.isScrollEnabled = false
+            scroll.addSubview(terminal)
+            container.addSubview(scroll)
+            coordinator.scroll = scroll
         }
         let tap = UITapGestureRecognizer(
-            target: context.coordinator,
+            target: coordinator,
             action: #selector(Coordinator.handleViewTap(_:))
         )
         tap.cancelsTouchesInView = false
         terminal.addGestureRecognizer(tap)
-        context.coordinator.viewport.readTextAction = { [weak coordinator = context.coordinator] in
-            coordinator?.screenText() ?? ""
+        coordinator.viewport.fitWidthAction = { [weak coordinator = context.coordinator] in
+            coordinator?.fitWidth()
+        }
+        coordinator.viewport.readableAction = { [weak coordinator = context.coordinator] in
+            coordinator?.readableSize()
+        }
+        coordinator.viewport.selectedTextAction = { [weak coordinator = context.coordinator] in
+            coordinator?.selectedText()
+        }
+        coordinator.viewport.readTextAction = { [weak coordinator = context.coordinator] in
+            coordinator?.fullText() ?? ""
+        }
+        coordinator.viewport.dismissKeyboardAction = { [weak coordinator = context.coordinator] in
+            coordinator?.dismissKeyboard()
+        }
+        coordinator.viewport.scrollUpAction = { [weak coordinator = context.coordinator] in
+            coordinator?.scrollPage(up: true)
+        }
+        coordinator.viewport.scrollDownAction = { [weak coordinator = context.coordinator] in
+            coordinator?.scrollPage(up: false)
         }
         model.sink = { [weak coordinator = context.coordinator] action in coordinator?.apply(action) }
-        return scroll
+        return container
     }
 
-    func updateUIView(_ scroll: UIScrollView, context: Context) {
+    func updateUIView(_ container: TerminalContainerView, context: Context) {
         let coordinator = context.coordinator
+        coordinator.container = container
         coordinator.setTextScale(textScale)
         coordinator.terminal.allowsInput = model.state.controls
-        coordinator.layout(rows: model.state.rows, cols: model.state.cols, bounds: scroll.bounds.size)
-        coordinator.syncFocus()
-        let fit = coordinator.fittingSize(in: scroll.bounds.size)
-        if coordinator.fitChanged(to: fit) {
-            coordinator.record(fit: fit)
-            if phoneSize?.rows != fit.rows || phoneSize?.cols != fit.cols {
-                DispatchQueue.main.async { phoneSize = fit }
-            }
-            if model.reflow {
-                model.requestResize(rows: fit.rows, cols: fit.cols)
-            }
+        coordinator.setReaderActive(readerActive)
+        let bounds = model.reflow
+            ? container.bounds.size
+            : (coordinator.scroll?.bounds.size ?? container.bounds.size)
+        if model.reflow {
+            coordinator.reflowLayout(bounds: bounds)
+        } else {
+            coordinator.layout(rows: model.state.rows, cols: model.state.cols, bounds: bounds)
+            coordinator.refreshFit(bounds: bounds)
         }
+        coordinator.syncFocus()
     }
 
-    static func dismantleUIView(_ scroll: UIScrollView, coordinator: Coordinator) {
+    static func dismantleUIView(_ container: TerminalContainerView, coordinator: Coordinator) {
+        coordinator.stop()
         coordinator.model.sink = nil
         coordinator.viewport.detach()
     }
@@ -120,6 +177,8 @@ struct TerminalHost: UIViewRepresentable {
     /// A terminal that never becomes first responder while the phone is in view mode.
     final class ControlledTerminalView: TerminalView {
         var allowsInput = false
+        /// Desktop grid to keep while the view mode wraps the terminal in an
+        /// outer panning scroll view. Nil in reflow: the grid follows bounds.
         var forcedGrid: (rows: Int, cols: Int)?
 
         override var canBecomeFirstResponder: Bool { allowsInput }
@@ -142,36 +201,48 @@ struct TerminalHost: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, UIScrollViewDelegate, TerminalViewDelegate {
+    final class Coordinator: NSObject, UIScrollViewDelegate, TerminalViewDelegate, UIGestureRecognizerDelegate {
         let model: TerminalModel
         let bar: KeyBarState
         let viewport: TerminalViewport
         let terminal: ControlledTerminalView
+        private let phoneSize: Binding<(rows: Int, cols: Int)?>
+        weak var container: TerminalContainerView?
         weak var scroll: UIScrollView?
         private var shown: (rows: Int, cols: Int) = (0, 0)
         private var lastBounds = CGSize.zero
         private var scale: Double
         private let onScaleChange: (Double) -> Void
+        private let onReaderText: (String) -> Void
         private let openLink: (String) -> Void
         private var pinchStart: Double?
         private var lastFit: (rows: Int, cols: Int)?
         /// True while SwiftTerm processes terminal output. Query replies it
         /// emits from `send(source:data:)` must never become phone input.
         private var isFeeding = false
+        private var readerActive = false
+        private var readerScheduled = false
+        private var readerDirty = false
 
         init(
             model: TerminalModel,
             bar: KeyBarState,
             viewport: TerminalViewport,
+            phoneSize: Binding<(rows: Int, cols: Int)?>,
             textScale: Double,
+            readerActive: Bool,
             onScaleChange: @escaping (Double) -> Void,
+            onReaderText: @escaping (String) -> Void,
             openLink: @escaping (String) -> Void
         ) {
             self.model = model
             self.bar = bar
             self.viewport = viewport
+            self.phoneSize = phoneSize
+            self.readerActive = readerActive
             scale = model.reflow ? textScale : 1
             self.onScaleChange = onScaleChange
+            self.onReaderText = onReaderText
             self.openLink = openLink
             terminal = ControlledTerminalView(
                 frame: .zero,
@@ -181,6 +252,18 @@ struct TerminalHost: UIViewRepresentable {
             terminal.nativeBackgroundColor = TerminalHost.background
             terminal.nativeForegroundColor = UIColor(red: 0.86, green: 0.91, blue: 0.96, alpha: 1)
             terminal.isScrollEnabled = false
+        }
+
+        func stop() {
+            readerActive = false
+            readerDirty = false
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
         }
 
         func selectedText() -> String? {
@@ -237,6 +320,32 @@ struct TerminalHost: UIViewRepresentable {
             }
         }
 
+        func dismissKeyboard() {
+            if terminal.isFirstResponder { terminal.resignFirstResponder() }
+        }
+
+        /// One page of terminal history up or down. In an alternate-screen app
+        /// (vim, agent TUIs) Full control sends Page Up/Down so the app can
+        /// scroll its own view; view mode never sends input.
+        func scrollPage(up: Bool) {
+            let term = terminal.getTerminal()
+            if term.isCurrentBufferAlternate {
+                guard model.state.controls else { return }
+                if up {
+                    terminal.pageUp()
+                } else {
+                    terminal.pageDown()
+                }
+                return
+            }
+            let page = max(1, term.rows - 1)
+            if up {
+                terminal.scrollUp(lines: page)
+            } else {
+                terminal.scrollDown(lines: page)
+            }
+        }
+
         private var cell: CGSize {
             let font = terminal.font
             let width = ("W" as NSString).size(withAttributes: [.font: font]).width
@@ -248,15 +357,49 @@ struct TerminalHost: UIViewRepresentable {
             return min(1, scroll.bounds.width / terminal.frame.width)
         }
 
-        /// Sizes the terminal so it has exactly the computer's cols × rows.
+        /// Container size changed (keyboard, rotation): update layout and fit.
+        func containerLaidOut(_ size: CGSize) {
+            guard size.width > 0, size.height > 0 else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if self.model.reflow {
+                    self.reflowLayout(bounds: size)
+                } else {
+                    let bounds = self.scroll?.bounds.size ?? size
+                    self.layout(rows: self.model.state.rows, cols: self.model.state.cols, bounds: bounds)
+                    self.refreshFit(bounds: bounds)
+                }
+            }
+        }
+
+        /// Reflow: the terminal fills the phone container and SwiftTerm handles
+        /// its own scrollback. Only the fitted terminal grid is reported to the PTY.
+        func reflowLayout(bounds: CGSize) {
+            guard bounds.width > 0, bounds.height > 0 else { return }
+            if terminal.frame.size != bounds {
+                terminal.frame = CGRect(origin: .zero, size: bounds)
+            }
+            terminal.setNeedsLayout()
+            terminal.layoutIfNeeded()
+            let term = terminal.getTerminal()
+            let fit = (rows: max(4, term.rows), cols: max(10, term.cols))
+            guard fitChanged(to: fit) else { return }
+            record(fit: fit)
+            if phoneSize.wrappedValue?.rows != fit.rows || phoneSize.wrappedValue?.cols != fit.cols {
+                DispatchQueue.main.async { [phoneSize] in phoneSize.wrappedValue = fit }
+            }
+            model.requestResize(rows: fit.rows, cols: fit.cols)
+        }
+
+        /// Sizes the desktop-grid terminal inside the panning/zooming scroll view.
         func layout(rows: Int, cols: Int, bounds: CGSize) {
             guard let scroll, bounds.width > 0, bounds.height > 0 else { return }
             let wasAtBottom = lastBounds.height == 0 ||
                 scroll.contentOffset.y + lastBounds.height >= terminal.frame.height * scroll.zoomScale - 28
             let gridChanged = shown.rows != rows || shown.cols != cols
-            if gridChanged || terminal.frame.size != CGSize(width: cell.width * CGFloat(cols), height: cell.height * CGFloat(rows)) {
+            let size = CGSize(width: cell.width * CGFloat(cols), height: cell.height * CGFloat(rows))
+            if gridChanged || terminal.frame.size != size {
                 shown = (rows, cols)
-                let size = CGSize(width: cell.width * CGFloat(cols), height: cell.height * CGFloat(rows))
                 terminal.forcedGrid = (rows: rows, cols: cols)
                 terminal.frame = CGRect(origin: .zero, size: size)
                 terminal.resize(cols: cols, rows: rows)
@@ -271,24 +414,76 @@ struct TerminalHost: UIViewRepresentable {
             }
         }
 
-        /// Visible terminal text without ANSI cells, for the native text view.
-        func screenText() -> String {
+        func refreshFit(bounds: CGSize) {
+            guard bounds.width > 0, bounds.height > 0 else { return }
+            let fit = fittingSize(in: bounds)
+            if fitChanged(to: fit) {
+                record(fit: fit)
+                if phoneSize.wrappedValue?.rows != fit.rows || phoneSize.wrappedValue?.cols != fit.cols {
+                    DispatchQueue.main.async { [phoneSize] in phoneSize.wrappedValue = fit }
+                }
+                if model.reflow {
+                    model.requestResize(rows: fit.rows, cols: fit.cols)
+                }
+            }
+        }
+
+        /// Full terminal text, including scrollback, without ANSI cells.
+        func fullText() -> String {
             let term = terminal.getTerminal()
-            var lines: [String] = []
-            for row in 0..<term.rows {
-                guard let line = term.getLine(row: row) else { break }
-                let text = line.translateToString(
-                    trimRight: true,
+            func text(_ line: BufferLine) -> String {
+                line.translateToString(
+                    trimRight: false,
                     skipNullCellsFollowingWide: true,
                     characterProvider: { term.getCharacter(for: $0) }
                 )
-                lines.append(text.replacingOccurrences(of: "\u{0}", with: " "))
             }
-            while let last = lines.last,
-                  last.trimmingCharacters(in: .whitespaces).isEmpty {
-                lines.removeLast()
+            var lines: [TerminalReaderLine] = []
+            if term.isCurrentBufferAlternate {
+                for row in 0..<term.rows {
+                    guard let line = term.getLine(row: row) else { break }
+                    lines.append(TerminalReaderLine(text(line), wrapped: line.isWrapped))
+                }
+            } else {
+                var row = term.buffer.totalLinesTrimmed
+                while let line = term.getScrollInvariantLine(row: row) {
+                    lines.append(TerminalReaderLine(text(line), wrapped: line.isWrapped))
+                    row += 1
+                }
+                if lines.isEmpty {
+                    for r in 0..<term.rows {
+                        guard let line = term.getLine(row: r) else { break }
+                        lines.append(TerminalReaderLine(text(line), wrapped: line.isWrapped))
+                    }
+                }
             }
-            return lines.joined(separator: "\n")
+            return TerminalReaderText.clean(lines)
+        }
+
+        func setReaderActive(_ active: Bool) {
+            guard active != readerActive else { return }
+            readerActive = active
+            if active {
+                dismissKeyboard()
+                scheduleReaderRefresh()
+            } else {
+                readerDirty = false
+            }
+        }
+
+        private func scheduleReaderRefresh() {
+            readerDirty = true
+            guard readerActive, !readerScheduled else { return }
+            readerScheduled = true
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(220))
+                guard let self else { return }
+                self.readerScheduled = false
+                guard self.readerActive, self.readerDirty else { return }
+                self.readerDirty = false
+                self.onReaderText(self.fullText())
+                if self.readerDirty { self.scheduleReaderRefresh() }
+            }
         }
 
         func readableSize() {
@@ -338,13 +533,14 @@ struct TerminalHost: UIViewRepresentable {
         }
 
         func syncFocus() {
-            guard model.state.controls else {
+            guard model.state.controls, !readerActive else {
                 if terminal.isFirstResponder { terminal.resignFirstResponder() }
                 return
             }
             guard !terminal.isFirstResponder else { return }
             Task { @MainActor [weak self] in
-                guard let self, self.model.state.controls, !self.terminal.isFirstResponder else { return }
+                guard let self, self.model.state.controls, !self.readerActive,
+                      !self.terminal.isFirstResponder else { return }
                 _ = self.terminal.becomeFirstResponder()
             }
         }
@@ -353,11 +549,13 @@ struct TerminalHost: UIViewRepresentable {
             switch action {
             case .reset:
                 terminal.getTerminal().resetToInitialState()
+                scheduleReaderRefresh()
             case let .feed(data):
                 isFeeding = true
                 defer { isFeeding = false }
                 terminal.feed(byteArray: ArraySlice([UInt8](data)))
                 bar.applicationCursor = terminal.getTerminal().applicationCursor
+                scheduleReaderRefresh()
             case .ack, .resync:
                 break
             }

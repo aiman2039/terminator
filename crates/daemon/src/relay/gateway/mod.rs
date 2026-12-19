@@ -149,6 +149,40 @@ pub(super) fn call_target(
     }
 }
 
+/// Offers a push notice raised by a draining generation to the active owner.
+/// The active generation's bridge queues it; other draining generations
+/// ignore it. Best effort: a missing active generation loses only the early
+/// push, never the notice itself.
+pub(crate) fn forward_push_notice(
+    shared: &Shared,
+    notice: terminator_relay_proto::app::NoticeItem,
+) {
+    let Some(root) = &shared.catalog_paths else {
+        return;
+    };
+    let Ok(catalog) = terminator_core::generations::Catalog::open(root) else {
+        return;
+    };
+    let Ok(owners) = catalog.generations() else {
+        return;
+    };
+    let own = local_key(shared);
+    for generation in owners {
+        if generation.id == own || generation.status != terminator_core::generations::Status::Active
+        {
+            continue;
+        }
+        let call = base_call(GatewayOp::PushNotice {
+            notice: notice.clone(),
+        });
+        let paths = generation.paths();
+        let _ = terminator_core::rpc(
+            &paths,
+            terminator_core::Request::RelayGateway(Box::new(call)),
+        );
+    }
+}
+
 pub(super) fn base_call(op: GatewayOp) -> GatewayCall {
     GatewayCall {
         caller: GatewayCaller::default(),

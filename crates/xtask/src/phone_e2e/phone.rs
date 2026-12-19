@@ -147,7 +147,7 @@ impl Phone {
         socket.send(Message::text(frame.to_json()?))?;
         match read_text(&mut socket)? {
             ControlFrame::Ok { .. } => {}
-            ControlFrame::Error { code } => bail!("relay refused: {code:?}"),
+            ControlFrame::Error { code, .. } => bail!("relay refused: {code:?}"),
             other => bail!("unexpected relay frame {other:?}"),
         }
         let (mut start, msg1) = PhoneHandshake::start(&qr.room)?;

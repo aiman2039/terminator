@@ -30,6 +30,13 @@ pub enum ControlFrame {
     },
     Error {
         code: ErrorCode,
+        /// `push_failed` details from the relay (older relays omit them).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seq: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<u16>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
     Devices {
         list: String,

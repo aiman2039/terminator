@@ -1,15 +1,20 @@
 import SwiftUI
 import UIKit
+import UserNotifications
 
 /// The Agents inbox of every paired computer, tagged by computer.
 struct NoticesView: View {
     @EnvironmentObject private var hosts: HostsModel
     @EnvironmentObject private var links: LinkCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var replying: InboxItem?
     @State private var showSettings = false
     @State private var actionError: String?
     @State private var query = ""
+    @State private var pushEnabled = PushRegistration.enabled
+    @State private var pushStatus: UNAuthorizationStatus = .notDetermined
+    @State private var pushError: String?
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -105,6 +110,19 @@ struct NoticesView: View {
                             icon: "exclamationmark.triangle.fill",
                             tone: .danger,
                             dismiss: { self.actionError = nil }
+                        )
+                        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                        .listRowBackground(Color.clear)
+                    }
+                }
+                if let pushBanner {
+                    Section {
+                        InlineBanner(
+                            text: pushBanner.text,
+                            icon: pushBanner.icon,
+                            tone: pushBanner.tone,
+                            actionTitle: pushBanner.actionTitle,
+                            action: pushBanner.action
                         )
                         .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
                         .listRowBackground(Color.clear)
@@ -216,7 +234,71 @@ struct NoticesView: View {
             .onChange(of: hosts.inboxNotice) { _, message in
                 if let message { Announce.say(message) }
             }
+            .task { await refreshPush() }
+            .onChange(of: showSettings) { _, open in
+                if !open { Task { await refreshPush() } }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { Task { await refreshPush() } }
+            }
         }
+    }
+
+    private struct PushBanner {
+        let text: String
+        let icon: String
+        let tone: Tone
+        let actionTitle: String?
+        let action: (() -> Void)?
+    }
+
+    private var pushBanner: PushBanner? {
+        if pushStatus == .denied {
+            return PushBanner(
+                text: "Notifications are off in iPhone Settings. Turn them on to get alerts when an agent is done or waits for permission.",
+                icon: "bell.slash.fill",
+                tone: .warning,
+                actionTitle: "Open Settings",
+                action: { PushRegistration.openSystemSettings() }
+            )
+        }
+        if !pushEnabled {
+            return PushBanner(
+                text: "Notifications are off. Turn them on to get alerts when an agent is done or waits for permission.",
+                icon: "bell.slash.fill",
+                tone: .neutral,
+                actionTitle: "Turn on",
+                action: { Task { await enablePush() } }
+            )
+        }
+        if let pushError {
+            return PushBanner(
+                text: "Push registration failed: \(pushError)",
+                icon: "exclamationmark.triangle.fill",
+                tone: .warning,
+                actionTitle: "Retry",
+                action: {
+                    PushRegistration.recordRegistrationSuccess()
+                    UIApplication.shared.registerForRemoteNotifications()
+                    Task { await refreshPush() }
+                }
+            )
+        }
+        return nil
+    }
+
+    private func refreshPush() async {
+        pushEnabled = PushRegistration.enabled
+        pushStatus = await PushRegistration.authorizationStatus()
+        pushError = PushRegistration.registrationError
+    }
+
+    private func enablePush() async {
+        let granted = await PushRegistration.enable()
+        if !granted {
+            pushError = "Notifications were not allowed. Open Settings and turn on Notifications for Terminator Remote."
+        }
+        await refreshPush()
     }
 
     @ViewBuilder

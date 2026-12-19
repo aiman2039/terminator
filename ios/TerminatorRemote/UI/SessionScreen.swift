@@ -128,6 +128,7 @@ struct SessionScreen: View {
     @Environment(\.colorScheme) private var systemScheme
     @StateObject private var loader: SessionLoader
     @State private var pane: Pane
+    @State private var reader = false
 
     init(host: HostClient, opened: OpenedScreen) {
         self.host = host
@@ -137,6 +138,9 @@ struct SessionScreen: View {
     }
 
     private var terminalPane: Bool { pane == .terminal }
+    /// Reader uses the app's adaptive theme; the raw terminal stays dark.
+    private var terminalReader: Bool { terminalPane && reader }
+    private var darkChrome: Bool { terminalPane && !terminalReader }
 
     var body: some View {
         NavigationStack {
@@ -149,14 +153,14 @@ struct SessionScreen: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(paneBackground)
-                    .colorScheme(terminalPane ? .dark : systemScheme)
+                    .colorScheme(darkChrome ? .dark : systemScheme)
                 }
                 if host.status != .online && host.status != .idle {
                     ConnectionBanner(status: host.status, name: host.name, reconnect: { host.connect() })
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(paneBackground)
-                        .colorScheme(terminalPane ? .dark : systemScheme)
+                        .colorScheme(darkChrome ? .dark : systemScheme)
                 }
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -194,7 +198,7 @@ struct SessionScreen: View {
                 }
             }
             .toolbarBackground(paneBackground, for: .navigationBar)
-            .toolbarColorScheme(terminalPane ? .dark : systemScheme, for: .navigationBar)
+            .toolbarColorScheme(darkChrome ? .dark : systemScheme, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
         }
         .task(id: pane) {
@@ -207,13 +211,13 @@ struct SessionScreen: View {
     }
 
     private var paneBackground: Color {
-        terminalPane ? Theme.terminalBackground : Theme.groupedBackground
+        darkChrome ? Theme.terminalBackground : Theme.groupedBackground
     }
 
     @ViewBuilder private var content: some View {
         switch pane {
         case .chat: chatContent
-        case .terminal: terminalContent.colorScheme(.dark)
+        case .terminal: terminalContent.colorScheme(terminalReader ? systemScheme : .dark)
         }
     }
 
@@ -288,7 +292,8 @@ struct SessionScreen: View {
                     host: host,
                     session: opened.session,
                     canTakeControl: loader.fullControl,
-                    takeControl: { loader.retryTerminal(take: true) }
+                    takeControl: { loader.retryTerminal(take: true) },
+                    reader: $reader
                 )
                 .id(terminal.id)
             }

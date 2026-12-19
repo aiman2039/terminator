@@ -4,9 +4,27 @@ import UserNotifications
 /// Push on/off (Settings). Off sends an empty token so the daemon stops pushing.
 enum PushRegistration {
     private static let key = "pushEnabled"
+    private static let errorKey = "pushRegistrationError"
 
     static var enabled: Bool {
         UserDefaults.standard.bool(forKey: key)
+    }
+
+    /// Why APNs registration failed, shown in Settings and the Inbox hint.
+    static var registrationError: String? {
+        UserDefaults.standard.string(forKey: errorKey)
+    }
+
+    static func recordRegistrationSuccess() {
+        UserDefaults.standard.removeObject(forKey: errorKey)
+    }
+
+    static func recordRegistrationFailure(_ error: Error) {
+        let message = error.localizedDescription
+        UserDefaults.standard.set(
+            message.isEmpty ? "This iPhone could not register for notifications." : message,
+            forKey: errorKey
+        )
     }
 
     /// Current system permission, for the Settings error and Open Settings row.
@@ -21,7 +39,10 @@ enum PushRegistration {
         let options: UNAuthorizationOptions = [.alert, .sound, .badge]
         let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: options)) ?? false
         UserDefaults.standard.set(granted, forKey: key)
-        if granted { UIApplication.shared.registerForRemoteNotifications() }
+        if granted {
+            UserDefaults.standard.removeObject(forKey: errorKey)
+            UIApplication.shared.registerForRemoteNotifications()
+        }
         return granted
     }
 
@@ -31,6 +52,7 @@ enum PushRegistration {
     @MainActor
     static func disable() async {
         UserDefaults.standard.set(false, forKey: key)
+        UserDefaults.standard.removeObject(forKey: errorKey)
         UIApplication.shared.unregisterForRemoteNotifications()
         HostsModel.shared.setPushToken("")
         await HostsModel.shared.flushPushTokens()

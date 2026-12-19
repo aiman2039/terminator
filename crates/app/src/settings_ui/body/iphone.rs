@@ -243,7 +243,7 @@ impl App {
         settings_row(SettingsRowInput {
             ui,
             label: "Paired iPhones",
-            description: "Revoke closes the device's connection at once.",
+            description: "Revoke closes the device's connection at once. Push shows off until Notifications is on in the iPhone app.",
             add_control: |ui| {
                 if devices.is_empty() {
                     ui.weak("No paired iPhones");
@@ -255,7 +255,7 @@ impl App {
                             ui.weak("online");
                         }
                         if !device.push {
-                            ui.weak("no push");
+                            ui.weak("push off");
                         }
                         if ui.button("Revoke").clicked() {
                             revoke = Some(device.id.clone());

@@ -2,7 +2,7 @@
 //! The active generation holds the relay socket and forwards operations to
 //! the generation that owns a session, notice or stream.
 use serde::{Deserialize, Serialize};
-use terminator_relay_proto::app::{PhoneOp, Response};
+use terminator_relay_proto::app::{NoticeItem, PhoneOp, Response};
 
 /// The phone and Noise session that sent an operation.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -68,6 +68,11 @@ pub enum GatewayOp {
     /// Cancels queued and running review jobs of one device.
     ReviewCancelDevice {
         device: String,
+    },
+    /// A new notice raised by a draining generation, for the active owner to
+    /// push before the desktop can dismiss it.
+    PushNotice {
+        notice: NoticeItem,
     },
 }
 

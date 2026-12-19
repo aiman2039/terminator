@@ -320,8 +320,26 @@ impl Engine {
                 self.sync_devices(ctx);
                 self.send_slot(ctx);
             }
-            ControlFrame::Error { code } => {
-                let error = format!("The relay refused: {code:?}");
+            ControlFrame::Error {
+                code,
+                seq: _,
+                status,
+                reason,
+            } => {
+                let error = match code {
+                    terminator_relay_proto::control::ErrorCode::PushFailed => {
+                        let status = status.unwrap_or(0);
+                        let reason = reason.unwrap_or_else(|| {
+                            if status == 0 {
+                                "relay has no APNs key configured".to_owned()
+                            } else {
+                                "APNs refused the push".to_owned()
+                            }
+                        });
+                        format!("PushFailed: {reason} (APNs status {status})")
+                    }
+                    _ => format!("The relay refused: {code:?}"),
+                };
                 // After `ok`, an error such as `push_failed` answers one frame
                 // and the socket stays open: still connected. A refusal that
                 // closes the socket ends it in the worker.

@@ -24,11 +24,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        PushRegistration.recordRegistrationSuccess()
         let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
         Task { @MainActor in HostsModel.shared.setPushToken(hex) }
     }
 
-    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        PushRegistration.recordRegistrationFailure(error)
+    }
 }
 
 /// Shows alerts in the foreground and refreshes the list when one arrives or is opened.
