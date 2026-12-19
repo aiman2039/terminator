@@ -1,67 +1,158 @@
 import SwiftUI
 
-/// One line of text, typed on the computer without Enter.
+/// One line of text, typed on the computer without Enter. The sheet opens
+/// large with the field focused and a clear "Typed without Enter" note.
 struct ReplySheet: View {
     @EnvironmentObject private var client: HostClient
     @Environment(\.dismiss) private var dismiss
     let notice: Notice
+    var onSent: (() -> Void)? = nil
     @State private var text = ""
     @State private var sending = false
     @State private var error: String?
+    @State private var detent: PresentationDetent = .large
+    @FocusState private var fieldFocused: Bool
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    TextField("Reply", text: $text)
-                        .onChange(of: text) { _, value in
-                            let clean = ReplyText.sanitize(value)
-                            if clean != value { text = clean }
-                        }
-                        .submitLabel(.done)
-                } header: {
-                    Text("\(notice.agent) · \(notice.project)")
-                } footer: {
-                    Text("\(ReplyText.byteCount(text)) / \(ReplyText.maxBytes) bytes")
-                }
-                Section {
-                    Label("Typed without Enter", systemImage: "keyboard")
-                        .font(.headline)
-                    Text("The text is typed into the agent's terminal. Press Enter on the computer to send it.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                if let error {
-                    Section {
-                        Text(error).foregroundStyle(.red)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Spacing.large) {
+                    header
+                    if let error {
+                        InlineBanner(
+                            text: error,
+                            icon: "exclamationmark.triangle.fill",
+                            tone: .danger,
+                            dismiss: { self.error = nil }
+                        )
                     }
+                    notEnterNote
+                    replyField
                 }
+                .padding(Theme.Spacing.large)
             }
+            .background(Theme.groupedBackground)
             .navigationTitle("Reply")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
+                        .frame(minHeight: Theme.tapTarget)
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Type") { send() }
-                        .disabled(text.isEmpty || sending)
+            }
+            .safeAreaInset(edge: .bottom) { footer }
+            .task {
+                try? await Task.sleep(for: .milliseconds(180))
+                fieldFocused = true
+            }
+        }
+        .presentationDetents([.medium, .large], selection: $detent)
+        .presentationDragIndicator(.visible)
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(AgentName.display(notice.agent))
+                    .font(.headline)
+                    .foregroundStyle(Theme.textPrimary)
+                StatusBadge(
+                    text: NoticeStateText.text(notice.state),
+                    icon: NoticeStateText.icon(notice.state),
+                    tone: notice.state.contains("waiting") ? .warning : .neutral
+                )
+            }
+            Text(notice.project.isEmpty ? "No project" : notice.project)
+                .font(.subheadline)
+                .foregroundStyle(Theme.textSecondary)
+                .lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(AgentName.display(notice.agent)), \(notice.project)")
+    }
+
+    private var replyField: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Message to type")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.textSecondary)
+            TextField("Type a reply", text: $text, axis: .vertical)
+                .lineLimit(1...4)
+                .font(.body)
+                .textFieldStyle(.roundedBorder)
+                .focused($fieldFocused)
+                .submitLabel(.done)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .onChange(of: text) { _, value in
+                    let clean = ReplyText.sanitize(value)
+                    if clean != value { text = clean }
+                }
+                .accessibilityLabel("Reply text")
+                .accessibilityHint("Typed into the terminal without Enter.")
+            HStack {
+                Spacer()
+                Text("\(ReplyText.byteCount(text)) / \(ReplyText.maxBytes) bytes")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+        }
+    }
+
+    private var notEnterNote: some View {
+        Card(padding: 12) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "keyboard")
+                    .foregroundStyle(Theme.info)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Typed without Enter")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text("The text is typed into the agent's terminal. Nothing is sent. Press Enter on the computer to send it.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
                 }
             }
         }
-        .presentationDetents([.medium])
+        .accessibilityElement(children: .combine)
+    }
+
+    private var footer: some View {
+        VStack(spacing: 8) {
+            Button {
+                send()
+            } label: {
+                if sending {
+                    ProgressView().tint(.white)
+                } else {
+                    Label("Type", systemImage: "keyboard")
+                }
+            }
+            .buttonStyle(PrimaryButtonStyle(fullWidth: true))
+            .disabled(text.isEmpty || sending)
+            .accessibilityHint("Types the text on the computer. Does not press Enter.")
+        }
+        .padding(.horizontal, Theme.Spacing.large)
+        .padding(.vertical, Theme.Spacing.medium)
+        .background(.bar)
     }
 
     private func send() {
+        guard !sending else { return }
         sending = true
         Task {
             do {
                 try await client.reply(notice, text: text)
+                Announce.say("Text typed without Enter.")
+                sending = false
+                onSent?()
                 dismiss()
             } catch {
                 self.error = RemoteError.describe(error)
+                Announce.say(self.error ?? "")
+                sending = false
             }
-            sending = false
         }
     }
 }

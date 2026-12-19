@@ -9,7 +9,13 @@ enum PushRegistration {
         UserDefaults.standard.bool(forKey: key)
     }
 
-    /// Returns false when the user refused notifications.
+    /// Current system permission, for the Settings error and Open Settings row.
+    static func authorizationStatus() async -> UNAuthorizationStatus {
+        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
+    /// Returns false when the user refused notifications. The caller shows
+    /// the permission error and Open Settings action.
     @MainActor
     static func enable() async -> Bool {
         let options: UNAuthorizationOptions = [.alert, .sound, .badge]
@@ -24,5 +30,11 @@ enum PushRegistration {
         UserDefaults.standard.set(false, forKey: key)
         UIApplication.shared.unregisterForRemoteNotifications()
         HostsModel.shared.setPushToken("")
+    }
+
+    @MainActor
+    static func openSystemSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
     }
 }

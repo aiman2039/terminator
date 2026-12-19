@@ -455,6 +455,8 @@ fn project_list_excludes_editors_and_global_history_includes_other_projects() {
             args: vec!["resume".into(), "provider-1".into()],
         }),
         process: None,
+        parent_invocation_id: None,
+        name: None,
     }];
     app.preferences.expanded.insert("a".into(), true);
     let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.projects(ui));
@@ -515,6 +517,8 @@ fn project_sidebar_paints_a_working_agent_icon() {
         updated: 1,
         resume: None,
         process: None,
+        parent_invocation_id: None,
+        name: None,
     }];
     let presented = app.present_session("s");
     assert_eq!(presented.brand_icon, Some("AgentCodex"));

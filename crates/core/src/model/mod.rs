@@ -57,7 +57,7 @@ pub struct Project {
     pub layout: serde_json::Value,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Hash, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentState {
     Unknown,
@@ -114,6 +114,43 @@ pub struct HookEvent {
     pub usage: Option<crate::agent_workflow::AgentUsage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<crate::remote_relay::PromptSignal>,
+    /// True for an idle reminder (`idle_prompt`), not a waiting question.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub idle_reminder: bool,
+    /// Root invocation of a subagent event; the event's own invocation is
+    /// the child. Absent on older hooks and root-agent events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_invocation_id: Option<String>,
+    /// Subagent name or type for display; never a lifecycle source by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_name: Option<String>,
+    /// Provider child identifier; new daemons derive the child invocation
+    /// from it. Older daemons ignore it and keep the parent invocation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_id: Option<String>,
+    /// Provider turn identifier for grouping events of one turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+    /// True when a question/form reply or cancellation event closed input.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub question_resolved: bool,
+    /// True for a provider Notification event (passive alert, not a request).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub notification_only: bool,
+}
+
+impl HookEvent {
+    /// Invocation ID after applying the subagent child identity. Older
+    /// daemons ignore the new fields and keep the parent invocation.
+    #[must_use]
+    pub fn effective_invocation_id(&self) -> String {
+        match (&self.parent_invocation_id, &self.subagent_id) {
+            (Some(_), Some(id)) if !id.is_empty() => {
+                format!("{}:sub:{id}", self.agent_invocation_id)
+            }
+            _ => self.agent_invocation_id.clone(),
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resume {
@@ -145,6 +182,12 @@ pub struct Agent {
     /// same kind; unlinked hook events remain as "Last reported" state.
     #[serde(default)]
     pub process: Option<agents::ProcessIdentity>,
+    /// Root invocation when this record is a subagent (display only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_invocation_id: Option<String>,
+    /// Subagent name or type when this record is a subagent (display only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 impl Agent {
     /// A session is worth keeping in History only when an agent left a
@@ -156,6 +199,17 @@ impl Agent {
         self.resume.is_some()
     }
 }
+/// Why each notification channel sent or suppressed one alert. Diagnostic
+/// only: never holds command, prompt, or transcript text.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AlertTrace {
+    pub created: u64,
+    pub state: AgentState,
+    pub inbox: String,
+    pub os: String,
+    pub ntfy: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Notification {
     pub id: String,
@@ -170,6 +224,21 @@ pub struct Notification {
     pub dismissed: bool,
     pub resolved: bool,
     pub snoozed_until: u64,
+    /// Prompt signal key of an open `PermissionRequest`; `None` for passive
+    /// notices and non-permission notices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_key: Option<String>,
+    /// Provider turn identifier when reported; scopes closed-request dedupe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+    /// A passive permission/input alert (notification-only provider), never
+    /// a request the phone may answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub passive: bool,
+    /// A request ID conflict made this notice identity uncertain; phone
+    /// actions are refused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uncertain: bool,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Dismissal {
@@ -309,6 +378,9 @@ pub struct State {
     pub vnc_sessions: Vec<vnc::VncSession>,
     pub agents: Vec<Agent>,
     pub notifications: Vec<Notification>,
+    /// Recent channel decisions per session, bounded; diagnostic only.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub alert_traces: std::collections::BTreeMap<String, Vec<AlertTrace>>,
     pub terminal_notices: Vec<TerminalNotice>,
     /// Live agent-presence observations. Additive, never persisted, never a
     /// lifecycle source; absent on older daemons.
@@ -369,6 +441,8 @@ impl State {
         self.agents.retain(|a| !removed.contains(&a.session_id));
         self.notifications
             .retain(|n| !removed.contains(&n.session_id));
+        self.alert_traces
+            .retain(|session, _| !removed.contains(session));
         self.terminal_notices
             .retain(|n| !removed.contains(&n.session_id));
         self.presence.retain(|p| !removed.contains(&p.session_id));

@@ -28,6 +28,7 @@ extension Pairing: Identifiable {
 @MainActor
 final class HostsModel: ObservableObject {
     static let shared = HostsModel()
+    static let goneNoticeMessage = "Notice is gone."
 
     @Published private(set) var hosts: [HostClient] = []
     @Published private(set) var pairingProgress: PairingProgress?
@@ -39,10 +40,24 @@ final class HostsModel: ObservableObject {
     /// notice text stays off in the notification extension.
     @Published private(set) var policySyncFailed = false
 
+    /// Cached derived lists, rebuilt only when notices or capabilities change.
+    @Published private(set) var inbox: [InboxItem] = []
+    /// Number of notices answerable now (permission prompts) for the tab badge.
+    @Published private(set) var answerableCount = 0
+    /// Incremented only on host connection/block changes so views that show
+    /// connection state redraw without watching every host property.
+    @Published private(set) var hostRevision = 0
+
+    /// A notification tap or deep request to open one notice in the Inbox.
+    @Published var pendingRoute: NoticeRoute?
+    /// Shown as a banner on the Inbox after a tap whose notice is gone.
+    @Published var inboxNotice: String?
+
     private let engine: RelayEngine
     private let store: HostStore
     private var pairTask: Task<Void, Never>?
     private var watchers: [AnyCancellable] = []
+    private var snapshots: [String: NoticeHostSnapshot] = [:]
     private var pushToken: String?
     private var lastPolicy: ManagedPolicy?
     private var lastPublishAt: Date?
@@ -59,6 +74,7 @@ final class HostsModel: ObservableObject {
         lastPublishAt = Date()
         for pairing in store.loadAll() { add(pairing) }
         selected = hosts.first?.id
+        rebuildInbox()
     }
 
     /// Publishes the snapshot only when policy changed or the extension
@@ -108,12 +124,6 @@ final class HostsModel: ObservableObject {
         hosts.first { $0.id == id }
     }
 
-    /// Notices of every computer, newest first.
-    var inbox: [InboxItem] {
-        hosts.flatMap { host in host.notices.map { InboxItem(host: host.id, notice: $0) } }
-            .sorted { ($0.notice.createdMs ?? 0) > ($1.notice.createdMs ?? 0) }
-    }
-
     func connectAll() {
         hosts.forEach { $0.connect() }
     }
@@ -135,8 +145,55 @@ final class HostsModel: ObservableObject {
     func forget(_ host: HostClient) {
         host.forget()
         hosts.removeAll { $0.id == host.id }
+        snapshots[host.id] = nil
         rewatch()
+        rebuildInbox()
         if selected == host.id { selected = hosts.first?.id }
+    }
+
+    // MARK: Notice routing
+
+    /// Resolves a host and notice id against the live notice lists.
+    func openNotice(hostId: String, noticeId: String) -> NoticeOpen {
+        NoticeRouteResolver.resolve(
+            hostId: hostId,
+            noticeId: noticeId,
+            hosts: hosts.map(\.noticeSnapshot)
+        )
+    }
+
+    /// A notification tap: route by host and notice id only. Never reads the
+    /// alert title or body. A missing host or notice opens the Inbox with the
+    /// gone message. Face ID still gates every open and answer.
+    func handleNotificationTap(userInfo: [AnyHashable: Any]) async {
+        let tap = NoticeTap(userInfo: userInfo)
+        if let tap, let target = host(tap.hostId), target.pairing.blocked == nil {
+            if target.status != .online {
+                target.connect()
+                _ = await target.waitUntilOnline()
+            }
+            await target.refresh()
+        }
+        guard let tap else {
+            showInboxNotice(Self.goneNoticeMessage)
+            return
+        }
+        switch openNotice(hostId: tap.hostId, noticeId: tap.noticeId) {
+        case .permission, .peek:
+            inboxNotice = nil
+            pendingRoute = NoticeRoute(hostId: tap.hostId, noticeId: tap.noticeId)
+        case .gone:
+            if let target = host(tap.hostId), target.status != .online, target.pairing.blocked == nil {
+                showInboxNotice("Connect to the computer to open the notice.")
+            } else {
+                showInboxNotice(Self.goneNoticeMessage)
+            }
+        }
+    }
+
+    func showInboxNotice(_ message: String) {
+        pendingRoute = nil
+        inboxNotice = message
     }
 
     private func add(_ pairing: Pairing) {
@@ -144,14 +201,47 @@ final class HostsModel: ObservableObject {
         let client = HostClient(pairing: pairing, engine: engine, store: store)
         if let pushToken { client.setPushToken(pushToken) }
         hosts.append(client)
+        snapshots[client.id] = client.noticeSnapshot
         rewatch()
+        rebuildInbox()
     }
 
-    /// A change in any computer redraws the inbox.
+    /// A change in any computer redraws the views; notice changes rebuild the
+    /// cached inbox and answerable badge count.
     private func rewatch() {
-        watchers = hosts.map { host in
-            host.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        var all: [AnyCancellable] = []
+        for host in hosts {
+            // Notices and capabilities feed the cached inbox and badge count.
+            all.append(
+                Publishers.CombineLatest(host.$notices, host.$capabilities)
+                    .sink { [weak self, weak host] notices, capabilities in
+                        guard let self, let host else { return }
+                        self.snapshots[host.id] = NoticeHostSnapshot(
+                            id: host.id,
+                            notices: notices,
+                            capabilities: capabilities
+                        )
+                        self.rebuildInbox()
+                    }
+            )
+            // Only connection state, first load and blocks redraw list shells;
+            // rows observe their own HostClient for the rest.
+            all.append(
+                Publishers.CombineLatest3(host.$status, host.$hasLoadedNotices, host.$pairing)
+                    .sink { [weak self] _, _, _ in
+                        self?.hostRevision &+= 1
+                    }
+            )
         }
+        watchers = all
+    }
+
+    private func rebuildInbox() {
+        let live = hosts.compactMap { snapshots[$0.id] }
+        let items = NoticeInbox.items(hosts: live)
+        let count = NoticeInbox.answerableCount(hosts: live)
+        if items != inbox { inbox = items }
+        if count != answerableCount { answerableCount = count }
     }
 
     // MARK: Pairing

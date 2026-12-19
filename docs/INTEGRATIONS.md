@@ -6,12 +6,12 @@
 | --- | --- | --- | --- |
 | Claude Code | `~/.claude/settings.json` | Start, prompt/tool progress, input/permission notification, permission request, completion, failure, end | Installed CLI 2.1.260 identified; official hook schema and isolated installer/normalizer tests. No paid model run was made. |
 | Codex | `~/.codex/config.toml` under `hooks` | Start, prompt/tool progress, permission, input tool request, completion, interrupt/end | CLI 0.153.4 identified; its `hooks` feature is enabled. Configuration matches the upstream schema. Failure/input coverage depends on the events exposed by that CLI. |
-| OpenCode | `~/.config/opencode/plugins/terminator.js` | Session status/idle/error/end; permission and question (v1 and v2), matching Claude/Codex/Grok notification coverage | CLI 1.18.31 identified; dual-entry plugin (`server()` for 1.18.29+, `setup()` subscribe for V2). Generated sequence and invocation IDs avoid conflating repeated deliveries. Live provider combinations were not exercised. Existing installs need Settings → Agent hooks → Repair. |
+| OpenCode | `~/.config/opencode/plugins/terminator.js` | Session status/idle/error/end, execution started/succeeded/failed/interrupted, permission and question (v1/v2), form created/replied/cancelled | CLI 1.18.31 identified; dual-entry plugin (`server()` for 1.18.29+, `setup()` subscribe for V2). Generated sequence and invocation IDs avoid conflating repeated deliveries. Form payloads use nested `data.form`/`properties.form` session and id fields. Live provider combinations were not exercised. Existing installs need Settings → Agent hooks → Repair. |
 | Muse Code | `~/.config/muse/settings.json` (user hooks). Install also writes `~/.muse/hooks.json` for older CLIs and trusted project hooks. | Start, prompt/tool progress, permission, subagent start/stop, completion/end | CLI 1.4 reads user hooks from `settings.json`. Tool and subagent events use a different session id than Stop; the sidebar follows the conversation id so a later tool event does not stay Working. CLI 1.0.3-R2198.1 was tested with the offline echo provider. Its cleared hook environment is handled by ancestor correlation. |
 | Grok Build | `~/.grok/hooks/terminator.json` | Start, prompt/tool progress, input/permission notification, completion/failure/end | CLI 1.0.13 identified; official Grok hook format. Imported Claude hook commands are ignored when the actual agent is Grok, avoiding duplicate agent attribution. |
 | Cursor | `~/.cursor/hooks.json` | Session start, prompt submit, tool progress, assistant response, stop (completed / error / aborted), session end | User hooks, schema version 1. The command prints `{}` (or `{"continue":true}` for `beforeSubmitPrompt`) so Cursor does not treat an empty body as a block. Permission hooks are not installed: `preToolUse`, `beforeShellExecution`, `beforeMCPExecution`, `beforeReadFile`, and `subagentStart` block the action when the body does not match their schema. Cursor has no observer for a native approval or question dialog, so those states are not reported. Presence matches `cursor-agent` and the Node entrypoint under `cursor-agent/versions/<version>/index.js`. This supports the `agent` launcher without matching Grok's unrelated `agent` command or arbitrary `index.js` scripts. Hook ancestry uses the same command-line matcher. CLI 2026.10.19-6bbf2c4 in ask/print mode emitted only sessionStart/sessionEnd in a real Reply OK check. The sessionEnd reason maps completed to Completed and error to Failed; aborted stays Unknown, and window/user close stays Stopped. A preceding matching stop does not create a second notice. Completion appears in the inbox by default; select Completed under OS notifications for a desktop banner. |
 | Gemini CLI | `~/.gemini/settings.json` under `hooks` | Session start, prompt (`BeforeAgent`), tool progress (`AfterTool`), tool permission notification, turn end (`AfterAgent`), session end | Official hook reference (events, `session_id`, `hook_event_name`, `notification_type: ToolPermission`, timeout in milliseconds). Gemini parses hook stdout as JSON, so the command prints `{}`. No installed CLI was run. |
-| GitHub Copilot CLI | `~/.copilot/hooks/terminator.json` (version 1) | Session start, prompt submit, tool progress, stop | Official hooks configuration reference. PascalCase event names select the VS Code-compatible payload with `session_id` and `hook_event_name`. `permissionRequest` and `notification` exist only in camelCase, whose payload has no event name, so waiting states are not reported. `COPILOT_HOME` is not followed. No installed CLI was run. |
+| GitHub Copilot CLI | `~/.copilot/hooks/terminator.json` (version 1) | Session start, prompt submit, tool progress, stop, permission/question notification | Official hooks configuration reference. PascalCase event names select the VS Code-compatible payload with `session_id` and `hook_event_name`. The lowercase `notification` hook is asynchronous and carries `hook_event_name: "Notification"`, `sessionId` and `notification_type`; its `permission_prompt` and `elicitation_dialog` types map to waiting states. `permissionRequest` runs before automatic permission decisions and stays uninstalled. `COPILOT_HOME` is not followed. No installed CLI was run. |
 | Factory Droid | `~/.factory/settings.json` under `hooks` | Start, prompt/tool progress, input/permission notification, completion, end | Official hooks reference: Claude-compatible events and payload, timeout in seconds. No installed CLI was run. |
 | Qwen Code | `~/.qwen/settings.json` under `hooks` | Start, prompt/tool progress, input/permission notification, permission request, completion, failure, end | Official hooks documentation: Claude-compatible events and `notification_type` values, timeout in seconds. No installed CLI was run. |
 
@@ -67,13 +67,22 @@ Permission prompts (`permission-reply-v1`, used by the iPhone app, see
 made in the hook helper from the agent's own hook input. `PermissionRequest`
 opens a prompt with the tool name, a one-line summary of the tool input
 (command, file path, URL…, at most 160 characters) and a key (SHA-256 of tool
-name and input; the raw input never leaves the helper). `PostToolUse` and
-`PostToolUseFailure` close the prompt with the same key; `Stop`, `StopFailure`,
-`UserPromptSubmit`, `Interrupt` and `SessionEnd` close all. Claude Code's
-`Notification` with `permission_prompt` comes about 6 s after the prompt and is
-only a reminder: it never opens a prompt. Claude Code now also installs
-`PostToolUseFailure` (Repair adds it). Codex `Interrupt` resolves the run's
-open notices. The hook still prints no permission decision.
+name and input; the raw input never leaves the helper). Each open prompt is
+tracked by its own key: `PostToolUse` and `PostToolUseFailure` close only the
+matching notice and phone request; other tool activity never resolves another
+request. `Stop`, `StopFailure`, `UserPromptSubmit`, `Interrupt` and `SessionEnd`
+close all. Claude Code's `Notification` with `permission_prompt` comes about
+6 s after the prompt: with a matching open request it is only a reminder and
+never reopens a closed turn. Without a matching request it can raise a passive
+inbox alert for notification-only providers (such as sandbox network prompts);
+it never opens a phone answer. Exact duplicate deliveries with the same request
+ID and body change nothing; conflicting bodies under one ID keep the phone
+answer withheld. Claude `idle_prompt` is an idle reminder that keeps the
+Completed state, never Waiting input; `elicitation_dialog` stays Waiting input.
+Subagent events carry their own child invocation and never drive the parent
+session's lifecycle. Claude Code now also installs `PostToolUseFailure`
+(Repair adds it). Codex `Interrupt` resolves the run's open notices. The hook
+still prints no permission decision.
 
 Delivery: a `PermissionRequest` hook sends its event and waits for the
 daemon's reply at most 250 ms, so the agent shows its prompt almost at once
@@ -83,9 +92,12 @@ answers, the helper appends the event to `$data/hook-spool/events.jsonl`
 (folder 0700, file 0600, file lock, at most 256 events and 1 MiB, oldest
 dropped, events over 1 hour dropped). The daemon takes spooled events at start
 and before each new hook event, in order, with the terminal's token checked as
-for a live hook. An event for a session it does not own stays; an event older
-than the agent's last update changes nothing; a spooled `PermissionRequest`
-older than 60 s updates lifecycle but never offers a phone Allow.
+for a live hook. An event for a session it does not own stays. Replay compares
+each queued event with the state accepted before replay, keeps queued events
+of one run in order even in the same second, and applies all changes before
+publishing alerts or phone actions. An event older than the agent's last update
+changes nothing; a spooled event older than 60 s or with uncertain order
+updates lifecycle but never offers a phone Allow.
 
 These are capability targets, not an assertion that all providers report identical lifecycle events. A missing callback cannot reliably be replaced with “the terminal was silent.” In particular, failures and clarification prompts are only reported when the integration receives an appropriate event. CLI upgrades may change their configuration or payloads.
 
@@ -193,10 +205,12 @@ daemon. Telegram and keep-awake are not supported.
 
 Pushes are time-gated while the inbox keeps every notification: repeats
 from one agent run and state are held back for 60s, and any push holds
-back every other push for 60s, so a burst buzzes once. A state change
-from the same run (waiting, then completed) is its own budget. The
-Agents inbox likewise folds one session's pending notices into a
-single row; row actions apply to the whole group.
+back every other push for 60s, so a burst buzzes once. Permission and explicit
+question pushes use a separate urgent budget, so a completion push never hides
+them; urgent bursts are combined into one count and the open requests are
+rechecked just before sending. A state change from the same run (waiting, then
+completed) is its own budget. The Agents inbox likewise folds one session's
+pending notices into a single row; row actions apply to the whole group.
 
 ## Phone page (approve and reply from a phone)
 

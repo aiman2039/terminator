@@ -42,7 +42,7 @@ fn latest_agent<'a>(state: &'a State, session: &str) -> Option<&'a Agent> {
     state
         .agents
         .iter()
-        .filter(|agent| agent.session_id == session)
+        .filter(|agent| agent.session_id == session && agent.parent_invocation_id.is_none())
         .max_by_key(|agent| (agent.updated, agent.sequence))
 }
 
@@ -183,6 +183,8 @@ mod tests {
             updated: 100,
             resume: None,
             process: None,
+            parent_invocation_id: None,
+            name: None,
         }));
         state
     }

@@ -8,8 +8,17 @@ struct ChatStore: Equatable {
     /// The agent state the computer sent last; Send and submit is bound to it.
     private(set) var agentState: String?
     private(set) var ended: String?
+    /// True after the first `chat_turns` event (even when it has no turns).
+    private(set) var hasLoaded = false
+    /// Increments on each update so the view knows when to follow the newest turn.
+    private(set) var revision = 0
+
+    // Cached ordered views; rebuilt once per apply, never sorted in a view body.
+    private var visibleCache: [ChatTurn] = []
+    private var visibleAllCache: [ChatTurn] = []
 
     mutating func apply(_ new: [ChatTurn], first: UInt64, agentState: String?, statePresent: Bool = false) {
+        hasLoaded = true
         self.first = first
         for turn in new where turn.index >= first {
             turns[turn.index] = turn
@@ -20,17 +29,29 @@ struct ChatStore: Equatable {
         } else if statePresent {
             self.agentState = nil
         }
+        rebuild()
     }
 
     mutating func end(_ reason: String) {
         ended = reason
+        revision += 1
+    }
+
+    private mutating func rebuild() {
+        let ordered = turns.values.sorted { $0.index < $1.index }
+        visibleCache = ordered.filter { $0.role != "thinking" }
+        visibleAllCache = ordered
+        revision += 1
     }
 
     /// Turns in order. Thinking turns only when `showThinking`.
     func visible(showThinking: Bool) -> [ChatTurn] {
-        turns.values
-            .filter { showThinking || $0.role != "thinking" }
-            .sorted { $0.index < $1.index }
+        showThinking ? visibleAllCache : visibleCache
+    }
+
+    /// Unified diff turns in order, for the read-only Review screen.
+    var diffTurns: [ChatTurn] {
+        visibleCache.filter { $0.role == "diff" && !($0.unified ?? "").isEmpty }
     }
 
     /// Send and submit presses Enter only while the agent waits or is done.

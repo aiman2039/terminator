@@ -15,6 +15,10 @@ fn notice() -> Notification {
         dismissed: false,
         resolved: false,
         snoozed_until: 0,
+        prompt_key: None,
+        turn_id: None,
+        passive: false,
+        uncertain: false,
     }
 }
 

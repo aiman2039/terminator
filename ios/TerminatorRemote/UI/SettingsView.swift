@@ -1,81 +1,38 @@
 import SwiftUI
+import UserNotifications
 
 struct SettingsView: View {
     @EnvironmentObject private var hosts: HostsModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var pushOn = PushRegistration.enabled
+    @State private var permissionStatus: UNAuthorizationStatus = .notDetermined
+    @State private var permissionError: String?
     @State private var forgetting: HostClient?
     @State private var pairing = false
 
     var body: some View {
-        let policy = ManagedPolicy.load()
         NavigationStack {
-            Form {
-                if hosts.policySyncFailed {
-                    Section {
-                        Label(
-                            "Notice text is off in notifications because the managed policy could not be shared with the notification service.",
-                            systemImage: "exclamationmark.triangle"
-                        )
-                        .foregroundStyle(.orange)
-                        .font(.footnote)
-                    }
-                }
-                if policy.managed {
-                    Section {
-                        if let failure = policy.failure {
-                            Text("Managed policy is invalid and fails closed: \(failure)")
-                                .foregroundStyle(.red)
-                        }
-                        ForEach(Self.policyLines(policy), id: \.self) { line in
-                            Text(line).font(.footnote).foregroundStyle(.secondary)
-                        }
-                    } header: {
-                        Label("Managed by your organization", systemImage: "building.2")
-                    }
-                }
-                ForEach(hosts.hosts) { host in
-                    Section(host.name) {
-                        let pairing = host.pairing
-                        LabeledContent("Relay", value: pairing.relayURL.host() ?? pairing.relayURL.absoluteString)
-                        LabeledContent("Room", value: pairing.roomId)
-                        LabeledContent("Key", value: Self.fingerprint(pairing.daemonFingerprint))
-                        LabeledContent("This iPhone", value: pairing.deviceName)
-                        LabeledContent("Paired", value: pairing.pairedAt.formatted(date: .abbreviated, time: .shortened))
-                        if let scope = host.hostsInfo?.scope {
-                            LabeledContent("Access", value: Self.scopeText(scope))
-                        }
-                        Button("Forget pairing", role: .destructive) { forgetting = host }
-                    }
-                }
-                Section {
-                    Button("Pair another computer") { pairing = true }
-                        .disabled(policy.relay.disabled || policy.failure != nil)
-                } footer: {
-                    Text("Each computer has its own key on this iPhone.")
-                }
-                Section {
-                    Toggle("Notifications", isOn: $pushOn)
-                        .onChange(of: pushOn) { _, on in setPush(on) }
-                } footer: {
-                    Text("Alerts are encrypted on the computer. Notice text shows only if you allow it there.")
-                }
-                Section {
-                    Label("Face ID protects the key of this iPhone", systemImage: "faceid")
-                    Text("The app asks for Face ID once each time it opens, and again for each terminal or chat you open. If you change Face ID, pair again.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
+            List {
+                policySection
+                computersSection
+                notificationsSection
+                securitySection
             }
-            .onAppear { hosts.syncPolicy() }
+            .listStyle(.insetGrouped)
+            .background(Theme.groupedBackground)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
+                        .frame(minHeight: Theme.tapTarget)
                 }
             }
-            .sheet(isPresented: $pairing) { PairView() }
+            .sheet(isPresented: $pairing) {
+                PairView()
+                    .environmentObject(hosts)
+            }
             .confirmationDialog(
                 "Forget this computer?",
                 isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
@@ -85,6 +42,130 @@ struct SettingsView: View {
             } message: {
                 Text("Also remove this iPhone on the computer.")
             }
+            .task { await refreshPermission() }
+            .onAppear { hosts.syncPolicy() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { Task { await refreshPermission() } }
+            }
+        }
+    }
+
+    // MARK: Sections
+
+    @ViewBuilder private var policySection: some View {
+        if hosts.policySyncFailed {
+            Section {
+                InlineBanner(
+                    text: "Notice text is off in notifications because the managed policy could not be shared with the notification service.",
+                    icon: "exclamationmark.triangle.fill",
+                    tone: .warning
+                )
+                .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                .listRowBackground(Color.clear)
+            }
+        }
+        let policy = ManagedPolicy.load()
+        if policy.managed {
+            Section {
+                if let failure = policy.failure {
+                    Text("Managed policy is invalid and fails closed: \(failure)")
+                        .foregroundStyle(Theme.danger)
+                        .font(.footnote)
+                }
+                ForEach(Self.policyLines(policy), id: \.self) { line in
+                    Text(line)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            } header: {
+                SectionHeader(title: "Managed by your organization")
+            }
+        }
+    }
+
+    private var computersSection: some View {
+        Section {
+            ForEach(hosts.hosts) { host in
+                HostSettingsRow(host: host) { forgetting = host }
+                    .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
+            }
+            Button {
+                pairing = true
+            } label: {
+                Label("Pair another computer", systemImage: "plus.circle")
+                    .frame(minHeight: Theme.tapTarget)
+            }
+            .disabled(pairingDisabled)
+            .accessibilityHint("Opens the QR code scanner.")
+        } header: {
+            SectionHeader(title: "Computer access")
+        } footer: {
+            Text("Each computer has its own key on this iPhone. Access scope is set on the computer.")
+                .font(.footnote)
+                .foregroundStyle(Theme.textSecondary)
+        }
+    }
+
+    private var notificationsSection: some View {
+        Section {
+            Toggle("Notifications", isOn: $pushOn)
+                .frame(minHeight: Theme.tapTarget)
+                .onChange(of: pushOn) { _, on in setPush(on) }
+            if permissionStatus == .denied || permissionError != nil {
+                InlineBanner(
+                    text: permissionError ?? "Notifications are off in iPhone Settings. Turn them on to get alerts.",
+                    icon: "bell.slash.fill",
+                    tone: .warning,
+                    actionTitle: "Open Settings",
+                    action: { PushRegistration.openSystemSettings() }
+                )
+                .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 8, trailing: 8))
+                .listRowBackground(Color.clear)
+            }
+        } header: {
+            SectionHeader(title: "Notifications")
+        } footer: {
+            Text("Alerts are encrypted on the computer. Notice text shows only if you allow it there, and never on the lock screen or in a notification action.")
+                .font(.footnote)
+                .foregroundStyle(Theme.textSecondary)
+        }
+    }
+
+    private var securitySection: some View {
+        Section {
+            Card {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Face ID protects the key of this iPhone", systemImage: "faceid")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text("The app asks for Face ID once each time it opens, and again for each terminal or chat you open. Face ID is also required for each Allow once or Deny answer. If you change Face ID, pair again.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+            .listRowBackground(Color.clear)
+        } header: {
+            SectionHeader(title: "Security")
+        }
+    }
+
+    private var pairingDisabled: Bool {
+        let policy = ManagedPolicy.load()
+        return policy.relay.disabled || policy.failure != nil
+    }
+
+    // MARK: Actions
+
+    private func refreshPermission() async {
+        permissionStatus = await PushRegistration.authorizationStatus()
+        switch permissionStatus {
+        case .denied:
+            if pushOn { pushOn = false }
+        case .authorized, .provisional, .ephemeral:
+            permissionError = nil
+        default:
+            break
         }
     }
 
@@ -93,14 +174,27 @@ struct SettingsView: View {
         if hosts.hosts.count == 1, pushOn { PushRegistration.disable() }
         hosts.forget(host)
         forgetting = nil
+        Announce.say("Computer forgotten.")
         if hosts.hosts.isEmpty { dismiss() }
     }
 
     private func setPush(_ on: Bool) {
         if on {
-            Task { if !(await PushRegistration.enable()) { pushOn = false } }
+            permissionError = nil
+            Task {
+                let granted = await PushRegistration.enable()
+                await refreshPermission()
+                if !granted {
+                    pushOn = false
+                    permissionError = "Notifications were not allowed. Open Settings and turn on Notifications for Terminator Remote."
+                    Announce.say(permissionError ?? "")
+                }
+            }
         } else {
+            pushOn = false
+            permissionError = nil
             PushRegistration.disable()
+            Task { await refreshPermission() }
         }
     }
 
@@ -155,5 +249,70 @@ struct SettingsView: View {
     /// First 8 bytes of the pinned key fingerprint, in hex groups.
     static func fingerprint(_ data: Data) -> String {
         data.prefix(8).map { String(format: "%02X", $0) }.joined(separator: ":")
+    }
+}
+
+/// One computer block: access scope, connection details disclosure and Forget.
+private struct HostSettingsRow: View {
+    @ObservedObject var host: HostClient
+    let onForget: () -> Void
+    @State private var detailsExpanded = false
+
+    private var access: (text: String, icon: String, tone: Tone) {
+        if let scope = host.hostsInfo?.scope {
+            switch scope {
+            case "control":
+                return ("Full control", "lock.open.fill", .success)
+            case "view":
+                return ("View terminals", "eye", .info)
+            default:
+                return ("Notices only", "bell", .neutral)
+            }
+        }
+        if host.terminalAccess {
+            return ("Terminal access on", "antenna.radiowaves.left.and.right", .info)
+        }
+        return ("Notices only", "bell", .neutral)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(host.name)
+                        .font(.headline)
+                        .foregroundStyle(Theme.textPrimary)
+                    if let block = host.pairing.blocked {
+                        Text(block.title)
+                            .font(.caption)
+                            .foregroundStyle(Theme.danger)
+                    }
+                }
+                Spacer(minLength: 4)
+                StatusBadge(text: access.text, icon: access.icon, tone: access.tone)
+            }
+            Text("Change this access scope on the computer.")
+                .font(.footnote)
+                .foregroundStyle(Theme.textSecondary)
+            DisclosureGroup(isExpanded: $detailsExpanded) {
+                VStack(alignment: .leading, spacing: 8) {
+                    DetailRow(label: "Relay", value: host.pairing.relayURL.host() ?? host.pairing.relayURL.absoluteString)
+                    DetailRow(label: "Room", value: host.pairing.roomId)
+                    DetailRow(label: "Key", value: SettingsView.fingerprint(host.pairing.daemonFingerprint))
+                    DetailRow(label: "This iPhone", value: host.pairing.deviceName)
+                    DetailRow(label: "Paired", value: host.pairing.pairedAt.formatted(date: .abbreviated, time: .shortened))
+                }
+                .padding(.top, 8)
+            } label: {
+                Label("Connection details", systemImage: "key")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: Theme.tapTarget)
+            }
+            .accessibilityHint(detailsExpanded ? "Hides relay, room and key." : "Shows relay, room and key.")
+            Button("Forget pairing", role: .destructive) { onForget() }
+                .buttonStyle(DestructiveButtonStyle(fullWidth: true))
+                .accessibilityHint("Removes the pairing on this iPhone and its push secrets.")
+        }
+        .padding(.vertical, 2)
     }
 }

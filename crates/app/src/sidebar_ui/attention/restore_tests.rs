@@ -36,6 +36,8 @@ fn rebooted(restore: bool) -> (App, tempfile::TempDir, mpsc::Receiver<Job>) {
             args: vec!["--resume".into(), "p".into()],
         }),
         process: None,
+        parent_invocation_id: None,
+        name: None,
     }];
     if restore {
         state.capabilities = vec![agent_workflow::RESTORE_CAPABILITY.into()];

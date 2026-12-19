@@ -47,7 +47,7 @@ pub use ipc::{
     read_frame, rpc, sanitize_layout, write_frame,
 };
 pub use model::{
-    AGENT_PRESENCE_CAPABILITY, AGENT_QUOTA_CAPABILITY, Agent, AgentState,
+    AGENT_PRESENCE_CAPABILITY, AGENT_QUOTA_CAPABILITY, Agent, AgentState, AlertTrace,
     DIFF_CLOSE_SETTINGS_CAPABILITY, Dismissal, EDITOR_SPELL_CAPABILITY, EditorMode, HookEvent,
     Lifecycle, METADATA_SETTINGS_CAPABILITY, NOTIFICATION_SOUND_CAPABILITY, NTFY_CAPABILITY,
     Notification, PROJECT_INIT_CAPABILITY, Project, Resume, ReviewMode, SCREEN_CAPABILITY,
