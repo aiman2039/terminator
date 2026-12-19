@@ -50,6 +50,9 @@ impl App {
         }
         let editor = self.settings_draft.external_editor.clone();
         self.settings_draft = rebase(&self.state.settings, &self.settings_draft, live);
+        terminator_core::policy::EffectivePolicy::load()
+            .policy
+            .apply_to_settings(&mut self.settings_draft);
         if self.settings_draft.external_editor != editor {
             self.editor_preset = external_editor::selected(&self.settings_draft);
         }

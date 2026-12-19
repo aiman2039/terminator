@@ -22,6 +22,7 @@ mod ipc;
 pub mod local_history;
 pub mod metadata;
 mod model;
+pub mod policy;
 pub mod program_status;
 pub mod recovery;
 pub mod remote;

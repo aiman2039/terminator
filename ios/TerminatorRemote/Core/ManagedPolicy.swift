@@ -1,0 +1,320 @@
+import CoreFoundation
+import Foundation
+
+/// A policy refusal shown to the user. The connect loop stops for it.
+enum PolicyError: Error, Equatable, LocalizedError {
+    case refused(String)
+
+    var errorDescription: String? {
+        switch self {
+        case let .refused(message): return message
+        }
+    }
+}
+
+/// Errors that make a managed policy invalid. An invalid policy fails closed.
+enum ManagedPolicyError: Error, Equatable {
+    case unsupportedVersion(Int)
+    case invalid(String)
+    case unknownKey(String)
+}
+
+/// Managed enterprise policy for the iPhone app (`managed-policy-v1`).
+///
+/// MDM or an administrator sets the `TerminatorManagedPolicy` UserDefaults
+/// key to a dictionary (or a JSON string / data) with the same schema as the
+/// desktop `policy.toml`:
+///
+///     {
+///       "version": 1,
+///       "relay": {
+///         "disabled": false, "require_managed": true,
+///         "managed_url": "wss://relay.corp.example",
+///         "allow_urls": [], "allow_hosts": [], "deny_urls": [], "deny_hosts": []
+///       },
+///       "disable_terminal": false,
+///       "disable_notice_text": false,
+///       "disable_phone_page": false,
+///       "dialer": { "mode": "proxy", "proxy": "...", "command": "...", "timeout_seconds": 10 }
+///     }
+///
+/// Unknown keys, bad types or a bad value make the policy fail closed.
+struct ManagedPolicy: Equatable {
+    struct Relay: Equatable {
+        var disabled = false
+        var requireManaged = false
+        var managedURL: String?
+        var allowURLs: [String] = []
+        var allowHosts: [String] = []
+        var denyURLs: [String] = []
+        var denyHosts: [String] = []
+    }
+
+    static let userDefaultsKey = "TerminatorManagedPolicy"
+
+    var relay = Relay()
+    var disablePhonePage = false
+    var disableTerminal = false
+    var disableNoticeText = false
+    /// Present only when a managed value exists and is invalid.
+    var failure: String?
+    /// True when a managed key exists (valid or invalid).
+    var managed = false
+
+    static let unmanaged = ManagedPolicy()
+
+    /// A policy that turns remote features off after an invalid source.
+    static func failClosed(_ reason: String) -> ManagedPolicy {
+        var policy = ManagedPolicy()
+        policy.relay.disabled = true
+        policy.disableTerminal = true
+        policy.disableNoticeText = true
+        policy.disablePhonePage = true
+        policy.failure = reason
+        policy.managed = true
+        return policy
+    }
+
+    /// Reads the managed UserDefaults key. Absent means an unmanaged install.
+    static func load(defaults: UserDefaults = .standard) -> ManagedPolicy {
+        guard let value = defaults.object(forKey: userDefaultsKey) else {
+            return .unmanaged
+        }
+        do {
+            return try parse(value)
+        } catch {
+            return failClosed(describe(error))
+        }
+    }
+
+    static func describe(_ error: Error) -> String {
+        switch error {
+        case let ManagedPolicyError.unsupportedVersion(version):
+            return "Unsupported managed policy version \(version); expected 1."
+        case let ManagedPolicyError.invalid(detail):
+            return "Managed policy value is invalid: \(detail)."
+        case let ManagedPolicyError.unknownKey(key):
+            return "Managed policy has an unknown key: \(key)."
+        default:
+            return "Managed policy is invalid."
+        }
+    }
+
+    /// Parses a dictionary, JSON string or JSON/plist data with strict keys.
+    static func parse(_ value: Any) throws -> ManagedPolicy {
+        let dictionary = try dictionary(from: value)
+        var policy = ManagedPolicy()
+        policy.managed = true
+        try checkKeys(dictionary, allowed: [
+            "version", "relay", "disable_phone_page", "disable_terminal",
+            "disable_notice_text", "dialer", "terminal_control_minutes",
+        ], prefix: "")
+        if let version = dictionary["version"] {
+            let number = try int(version, "version")
+            guard number == 1 else { throw ManagedPolicyError.unsupportedVersion(number) }
+        }
+        policy.disablePhonePage = try bool(dictionary["disable_phone_page"], "disable_phone_page", default: false)
+        policy.disableTerminal = try bool(dictionary["disable_terminal"], "disable_terminal", default: false)
+        policy.disableNoticeText = try bool(dictionary["disable_notice_text"], "disable_notice_text", default: false)
+        if let minutes = dictionary["terminal_control_minutes"] {
+            let number = try int(minutes, "terminal_control_minutes")
+            guard (0...1440).contains(number) else {
+                throw ManagedPolicyError.invalid("terminal_control_minutes")
+            }
+        }
+        if let relayValue = dictionary["relay"] {
+            policy.relay = try parseRelay(relayValue)
+        }
+        if let dialerValue = dictionary["dialer"] {
+            try validateDialer(dialerValue)
+        }
+        try policy.validate()
+        return policy
+    }
+
+    private static func parseRelay(_ value: Any) throws -> Relay {
+        let dictionary = try dictionary(from: value, name: "relay")
+        try checkKeys(dictionary, allowed: [
+            "disabled", "require_managed", "managed_url", "allow_urls",
+            "allow_hosts", "deny_urls", "deny_hosts",
+        ], prefix: "relay.")
+        var relay = Relay()
+        relay.disabled = try bool(dictionary["disabled"], "relay.disabled", default: false)
+        relay.requireManaged = try bool(dictionary["require_managed"], "relay.require_managed", default: false)
+        if let raw = dictionary["managed_url"] {
+            relay.managedURL = try string(raw, "relay.managed_url")
+        }
+        relay.allowURLs = try strings(dictionary["allow_urls"], "relay.allow_urls")
+        relay.allowHosts = try strings(dictionary["allow_hosts"], "relay.allow_hosts")
+        relay.denyURLs = try strings(dictionary["deny_urls"], "relay.deny_urls")
+        relay.denyHosts = try strings(dictionary["deny_hosts"], "relay.deny_hosts")
+        return relay
+    }
+
+    private static func validateDialer(_ value: Any) throws {
+        let dictionary = try dictionary(from: value, name: "dialer")
+        try checkKeys(dictionary, allowed: ["mode", "proxy", "command", "timeout_seconds"], prefix: "dialer.")
+        let mode = try dictionary["mode"].map { try string($0, "dialer.mode") } ?? "os"
+        guard ["os", "proxy", "command"].contains(mode) else {
+            throw ManagedPolicyError.invalid("dialer.mode")
+        }
+        if let timeout = dictionary["timeout_seconds"] {
+            let number = try int(timeout, "dialer.timeout_seconds")
+            guard (0...120).contains(number) else {
+                throw ManagedPolicyError.invalid("dialer.timeout_seconds")
+            }
+        }
+        let proxy = try dictionary["proxy"].map { try string($0, "dialer.proxy") } ?? ""
+        let command = try dictionary["command"].map { try string($0, "dialer.command") } ?? ""
+        if mode == "proxy", !Self.validProxy(proxy) {
+            throw ManagedPolicyError.invalid("dialer.proxy")
+        }
+        if mode == "command", (!command.hasPrefix("/") || command.contains("\n") || command.contains("\0")) {
+            throw ManagedPolicyError.invalid("dialer.command")
+        }
+    }
+
+    private static func validProxy(_ text: String) -> Bool {
+        guard let parts = URLComponents(string: text), parts.scheme?.lowercased() == "http",
+              let host = parts.host, !host.isEmpty, parts.port != nil,
+              parts.user == nil, parts.password == nil,
+              parts.query == nil, parts.fragment == nil,
+              parts.path.isEmpty || parts.path == "/"
+        else { return false }
+        return true
+    }
+
+    private func validate() throws {
+        if relay.requireManaged && relay.managedURL == nil {
+            throw ManagedPolicyError.invalid("relay.require_managed needs relay.managed_url")
+        }
+        var urls: [String] = []
+        if let managedURL = relay.managedURL { urls.append(managedURL) }
+        urls.append(contentsOf: relay.allowURLs)
+        urls.append(contentsOf: relay.denyURLs)
+        for url in urls where Self.normalizeURL(url) == nil {
+            throw ManagedPolicyError.invalid("relay URL must be wss://HOST[:PORT][/PATH]")
+        }
+        for host in relay.allowHosts + relay.denyHosts where !Self.validHost(host) {
+            throw ManagedPolicyError.invalid("relay host list has a bad host name")
+        }
+        if let managedURL = relay.managedURL, !relayAllows(managedURL) {
+            throw ManagedPolicyError.invalid("relay.managed_url is refused by the relay rules")
+        }
+    }
+
+    /// True when `url` is an allowed relay URL under this policy.
+    func relayAllows(_ url: String) -> Bool {
+        guard !relay.disabled, let normalized = Self.normalizeURL(url) else { return false }
+        if let managed = relay.managedURL {
+            guard let normalizedManaged = Self.normalizeURL(managed), normalized == normalizedManaged else {
+                return false
+            }
+        }
+        let host = Self.host(of: normalized) ?? ""
+        if relay.denyURLs.contains(where: { Self.normalizeURL($0) == normalized }) { return false }
+        if relay.denyHosts.contains(where: { $0.caseInsensitiveCompare(host) == .orderedSame }) { return false }
+        if relay.allowURLs.isEmpty && relay.allowHosts.isEmpty { return true }
+        if relay.allowURLs.contains(where: { Self.normalizeURL($0) == normalized }) { return true }
+        return relay.allowHosts.contains { $0.caseInsensitiveCompare(host) == .orderedSame }
+    }
+
+    /// Why a relay URL is refused, or nil when it is allowed.
+    func relayProblem(_ url: URL) -> String? {
+        if let failure { return "Managed policy is invalid: \(failure)" }
+        if relayAllows(url.absoluteString) { return nil }
+        if relay.disabled { return "The relay is disabled by your organization." }
+        if relay.managedURL != nil { return "This computer uses a relay that is not managed by your organization." }
+        return "This relay is not allowed by your organization."
+    }
+
+    /// Terminal and chat access is served only when policy allows it.
+    var allowsTerminal: Bool { !disableTerminal && failure == nil && !relay.disabled }
+
+    /// Notice text is shown only when policy allows it.
+    var allowsNoticeText: Bool { !disableNoticeText && failure == nil }
+
+    // MARK: Parsing helpers
+
+    private static func dictionary(from value: Any, name: String? = nil) throws -> [String: Any] {
+        if let dictionary = value as? [String: Any] {
+            return dictionary
+        }
+        if let text = value as? String, let data = text.data(using: .utf8) {
+            return try dictionary(fromData: data, name: name)
+        }
+        if let data = value as? Data {
+            return try dictionary(fromData: data, name: name)
+        }
+        throw ManagedPolicyError.invalid(name ?? "policy")
+    }
+
+    private static func dictionary(fromData data: Data, name: String?) throws -> [String: Any] {
+        if let object = try? JSONSerialization.jsonObject(with: data),
+           let dictionary = object as? [String: Any] {
+            return dictionary
+        }
+        if let object = try? PropertyListSerialization.propertyList(from: data, format: nil),
+           let dictionary = object as? [String: Any] {
+            return dictionary
+        }
+        throw ManagedPolicyError.invalid(name ?? "policy")
+    }
+
+    private static func checkKeys(_ dictionary: [String: Any], allowed: Set<String>, prefix: String) throws {
+        for key in dictionary.keys where !allowed.contains(key) {
+            throw ManagedPolicyError.unknownKey(prefix + key)
+        }
+    }
+
+    private static func bool(_ value: Any?, _ name: String, default fallback: Bool) throws -> Bool {
+        guard let value else { return fallback }
+        guard let flag = value as? Bool else { throw ManagedPolicyError.invalid(name) }
+        return flag
+    }
+
+    private static func int(_ value: Any, _ name: String) throws -> Int {
+        if let number = value as? Int { return number }
+        if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+            return number.intValue
+        }
+        throw ManagedPolicyError.invalid(name)
+    }
+
+    private static func string(_ value: Any, _ name: String) throws -> String {
+        guard let text = value as? String else { throw ManagedPolicyError.invalid(name) }
+        return text
+    }
+
+    private static func strings(_ value: Any?, _ name: String) throws -> [String] {
+        guard let value else { return [] }
+        guard let list = value as? [Any] else { throw ManagedPolicyError.invalid(name) }
+        return try list.map { try string($0, name) }
+    }
+
+    private static func validHost(_ host: String) -> Bool {
+        guard !host.isEmpty, host.utf8.count <= 253 else { return false }
+        return host.utf8.allSatisfy { byte in
+            (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90)
+                || (byte >= 97 && byte <= 122) || byte == 46 || byte == 45
+        }
+    }
+
+    /// Normalizes `wss://HOST[:PORT][/PATH]`; nil for anything else.
+    static func normalizeURL(_ text: String) -> String? {
+        guard var parts = URLComponents(string: text), let host = parts.host, validHost(host),
+              parts.scheme?.lowercased() == "wss", parts.user == nil, parts.password == nil,
+              parts.query == nil, parts.fragment == nil
+        else { return nil }
+        parts.scheme = "wss"
+        let loweredHost = host.lowercased()
+        parts.host = loweredHost
+        if parts.path.hasSuffix("/") { parts.path.removeLast() }
+        guard let url = parts.url else { return nil }
+        return url.absoluteString
+    }
+
+    private static func host(of normalized: String) -> String? {
+        URLComponents(string: normalized)?.host?.lowercased()
+    }
+}

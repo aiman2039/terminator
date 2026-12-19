@@ -9,6 +9,7 @@
 mod audit;
 pub(crate) mod bridge;
 mod chat;
+mod dialer;
 mod engine;
 pub(crate) mod gate;
 pub(crate) mod gateway;
@@ -107,6 +108,12 @@ impl Service {
         }
     }
 
+    /// True when managed policy turns terminal access off or fails closed.
+    pub(crate) fn policy_blocks_terminal(&self) -> bool {
+        let effective = terminator_core::policy::EffectivePolicy::load();
+        effective.policy.disable_terminal || effective.error.is_some()
+    }
+
     /// Reloads the shared device file when another generation changed it.
     pub(crate) fn refresh_store(&self) {
         relock(&self.store).reload_if_changed();
@@ -141,6 +148,11 @@ impl Service {
             Control::Status => {}
             Control::Pair => {
                 ensure!(options.enabled, "Turn on the iPhone app first");
+                let effective = terminator_core::policy::EffectivePolicy::load();
+                ensure!(
+                    effective.policy.relay_allowed(&options.relay_url),
+                    "This relay URL is not allowed by your organization"
+                );
                 let identity = self.identity()?;
                 let secret = PairingSecret::generate();
                 let now_ms = now_ms();
@@ -172,7 +184,23 @@ impl Service {
                 self.queue(Command::Note(audit::entry(&id, "revoke", "", "")));
             }
             Control::SetScope { id, scope } => {
-                relock(&self.store).set_scope(&id, scope)?;
+                let effective = terminator_core::policy::EffectivePolicy::load();
+                ensure!(
+                    !(effective.policy.disable_terminal || effective.error.is_some())
+                        || scope == terminator_core::remote_relay::Scope::Notices,
+                    "Terminal access is disabled by your organization"
+                );
+                let expires = if scope == terminator_core::remote_relay::Scope::Control
+                    && effective.error.is_none()
+                    && effective.policy.terminal_control_minutes > 0
+                {
+                    terminator_core::now().checked_add(
+                        u64::from(effective.policy.terminal_control_minutes).saturating_mul(60),
+                    )
+                } else {
+                    None
+                };
+                relock(&self.store).set_scope_until(&id, scope, expires)?;
                 self.queue(Command::Note(audit::entry(&id, "scope", "", scope.wire())));
             }
             Control::StopRemote { device } => self.queue(Command::Stop { device }),

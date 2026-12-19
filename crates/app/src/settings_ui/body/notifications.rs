@@ -194,6 +194,8 @@ impl App {
     }
 
     fn ntfy_server_rows(&mut self, ui: &mut egui::Ui) {
+        let effective = terminator_core::policy::EffectivePolicy::load();
+        let text_disabled = effective.policy.disable_notice_text || effective.error.is_some();
         let options = &mut self.settings_draft.ntfy_options;
         settings_row(SettingsRowInput {
             ui,
@@ -224,7 +226,11 @@ impl App {
             label: "Notice text",
             description: "The notice text can contain the agent's question.",
             add_control: |ui| {
-                ui.checkbox(&mut options.include_text, "Include the notice text");
+                let response = ui.add_enabled(
+                    !text_disabled,
+                    egui::Checkbox::new(&mut options.include_text, "Include the notice text"),
+                );
+                response.on_disabled_hover_text("Disabled by your organization");
             },
         });
     }

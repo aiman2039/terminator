@@ -5,6 +5,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+use terminator_core::now;
 use terminator_core::remote_relay::{Device, Scope};
 use terminator_relay_proto::LocalSigner;
 use terminator_relay_proto::control::{DeviceEntry, DeviceList};
@@ -64,12 +65,22 @@ pub(super) struct StoredDevice {
     /// What the device may do (`remote-terminal-v1`); Notices by default.
     #[serde(default)]
     pub scope: Scope,
+    /// Unix seconds when Full control drops to View (managed policy expiry).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_expires: Option<u64>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Devices {
     version: u64,
     devices: Vec<StoredDevice>,
+}
+
+fn effective_scope(device: &StoredDevice, at: u64) -> Scope {
+    if device.scope == Scope::Control && device.scope_expires.is_some_and(|expires| at >= expires) {
+        return Scope::View;
+    }
+    device.scope
 }
 
 /// Paired devices, read once and written on every change.
@@ -157,14 +168,21 @@ impl Store {
 
     /// Status rows without key material.
     pub(super) fn views(&self, online: &[String]) -> Vec<Device> {
+        let at = now();
         self.devices()
-            .map(|d| Device {
-                id: d.id.clone(),
-                name: d.name.clone(),
-                created: d.created,
-                push: d.apns_token.is_some(),
-                online: online.contains(&d.id),
-                scope: d.scope,
+            .map(|d| {
+                let scope = effective_scope(d, at);
+                Device {
+                    id: d.id.clone(),
+                    name: d.name.clone(),
+                    created: d.created,
+                    push: d.apns_token.is_some(),
+                    online: online.contains(&d.id),
+                    scope,
+                    scope_expires: (scope == Scope::Control)
+                        .then_some(d.scope_expires)
+                        .flatten(),
+                }
             })
             .collect()
     }
@@ -189,6 +207,7 @@ impl Store {
                 apns_token: None,
                 push_seq: 0,
                 scope: Scope::default(),
+                scope_expires: None,
             });
             let extra = devices.len().saturating_sub(MAX_DEVICES);
             devices.drain(..extra);
@@ -220,7 +239,19 @@ impl Store {
 
     /// Sets a device's scope. The device list the relay holds does not
     /// change: the relay never sees scopes.
+    #[cfg(test)]
     pub(super) fn set_scope(&mut self, id: &str, scope: Scope) -> Result<()> {
+        self.set_scope_until(id, scope, None)
+    }
+
+    /// Sets a scope and, for Full control, an optional Unix expiry time.
+    /// Changing to a lower scope clears the expiry.
+    pub(super) fn set_scope_until(
+        &mut self,
+        id: &str,
+        scope: Scope,
+        expires: Option<u64>,
+    ) -> Result<()> {
         let device = self
             .data
             .devices
@@ -228,12 +259,20 @@ impl Store {
             .find(|d| d.id == id)
             .context("Unknown device")?;
         device.scope = scope;
+        device.scope_expires = if scope == Scope::Control {
+            expires
+        } else {
+            None
+        };
         self.save()
     }
 
-    /// A device's scope; Notices for an unknown device.
+    /// A device's effective scope; Notices for an unknown device. An expired
+    /// Full control drops to View.
     pub(super) fn scope(&self, id: &str) -> Scope {
-        self.find(id).map(|d| d.scope).unwrap_or_default()
+        self.find(id)
+            .map(|device| effective_scope(device, now()))
+            .unwrap_or_default()
     }
 
     /// The next push `seq` of a device, saved before it is used.

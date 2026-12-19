@@ -371,7 +371,7 @@ impl Hub {
 
 /// The computer switch and the device scope allow `need`.
 fn allowed(env: &Env<'_>, device: &str, need: Scope) -> Result<(), &'static str> {
-    if !env.enabled {
+    if !env.enabled || env.service.policy_blocks_terminal() {
         return Err(term_code::FORBIDDEN);
     }
     let store = relock(&env.service.store);

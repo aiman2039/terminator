@@ -103,6 +103,10 @@ final class HostsModel: ObservableObject {
 
     func startPairing(_ link: PairingLink, deviceName: String) {
         pairTask?.cancel()
+        if let problem = ManagedPolicy.load().relayProblem(link.relayURL) {
+            pairingProgress = .failed(problem)
+            return
+        }
         pairingProgress = .connecting
         pairTask = Task { await pair(link, deviceName: deviceName) }
     }

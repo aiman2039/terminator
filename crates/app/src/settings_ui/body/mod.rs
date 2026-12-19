@@ -12,6 +12,7 @@ mod hooks;
 mod iphone;
 mod iphone_terminal;
 mod languages;
+mod managed;
 mod notifications;
 mod phone;
 mod plugins;

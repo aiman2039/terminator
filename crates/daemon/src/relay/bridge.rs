@@ -22,6 +22,10 @@ pub(crate) fn handle(shared: &Arc<Shared>, call: GatewayCall) -> anyhow::Result<
         preferred_stream,
         op,
     } = call;
+    let effective = terminator_core::policy::EffectivePolicy::load();
+    let include_text = include_text && !effective.policy.disable_notice_text;
+    let terminal =
+        terminal && !effective.policy.disable_terminal && !effective.policy.relay.disabled;
     let env = Env {
         shared,
         service,

@@ -28,10 +28,14 @@ impl Ping {
             .collect();
         let subject = format!("{agent}: {}", event.state.label());
         let options = &settings.ntfy_options;
+        let effective = terminator_core::policy::EffectivePolicy::load();
+        let allow_text = options.include_text
+            && !effective.policy.disable_notice_text
+            && effective.error.is_none();
         let mut message = subject.clone();
         // Opt-in: the notice text can hold the agent's question.
         let text = notice_text(&event.summary);
-        if options.include_text && !text.is_empty() && text != event.state.label() {
+        if allow_text && !text.is_empty() && text != event.state.label() {
             message = format!("{message}\n{text}");
         }
         Self::build(settings, (&subject, message), "robot", &options.click)

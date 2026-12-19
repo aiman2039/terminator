@@ -8,8 +8,22 @@ struct SettingsView: View {
     @State private var pairing = false
 
     var body: some View {
+        let policy = ManagedPolicy.load()
         NavigationStack {
             Form {
+                if policy.managed {
+                    Section {
+                        if let failure = policy.failure {
+                            Text("Managed policy is invalid and fails closed: \(failure)")
+                                .foregroundStyle(.red)
+                        }
+                        ForEach(Self.policyLines(policy), id: \.self) { line in
+                            Text(line).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    } header: {
+                        Label("Managed by your organization", systemImage: "building.2")
+                    }
+                }
                 ForEach(hosts.hosts) { host in
                     Section(host.name) {
                         let pairing = host.pairing
@@ -26,6 +40,7 @@ struct SettingsView: View {
                 }
                 Section {
                     Button("Pair another computer") { pairing = true }
+                        .disabled(policy.relay.disabled || policy.failure != nil)
                 } footer: {
                     Text("Each computer has its own key on this iPhone.")
                 }
@@ -76,6 +91,29 @@ struct SettingsView: View {
         } else {
             PushRegistration.disable()
         }
+    }
+
+    /// Plain lines that show the effective managed policy.
+    static func policyLines(_ policy: ManagedPolicy) -> [String] {
+        var lines: [String] = []
+        if policy.relay.disabled {
+            lines.append("Relay connections: disabled")
+        } else if let url = policy.relay.managedURL {
+            lines.append("Managed relay: \(url)")
+        }
+        if !policy.relay.allowHosts.isEmpty {
+            lines.append("Allowed relay hosts: \(policy.relay.allowHosts.joined(separator: ", "))")
+        }
+        if !policy.relay.denyHosts.isEmpty {
+            lines.append("Denied relay hosts: \(policy.relay.denyHosts.joined(separator: ", "))")
+        }
+        if policy.disableTerminal {
+            lines.append("Terminal access: disabled")
+        }
+        if policy.disableNoticeText {
+            lines.append("Notice text: off")
+        }
+        return lines
     }
 
     static func scopeText(_ scope: String) -> String {

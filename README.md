@@ -88,7 +88,7 @@ Install Neovim for editing inside the app; Git comparisons need Neovim 0.10 or n
 
 *Screenshots from native app tests using sample projects.*
 
-[Setup and reference](docs/REFERENCE.md) · [Agent setup](docs/INTEGRATIONS.md) · [What's new](CHANGELOG.md) · [Development and testing](scripts/README.md)
+[Setup and reference](docs/REFERENCE.md) · [Agent setup](docs/INTEGRATIONS.md) · [Enterprise deployment](docs/ENTERPRISE_DEPLOYMENT.md) · [Security](SECURITY.md) · [What's new](CHANGELOG.md) · [Development and testing](scripts/README.md)
 
 ### Perforce
 

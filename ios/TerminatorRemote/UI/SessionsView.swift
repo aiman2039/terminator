@@ -192,10 +192,16 @@ private struct ProjectListView: View {
     }
 
     private var accessOffCard: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label("Terminal access is off", systemImage: "lock")
-                .font(.subheadline.weight(.semibold))
-            Text("Turn on Settings → Notifications → iPhone app → Allow terminal access on the computer, and give this iPhone View or Full control.")
+        let managedOff = !ManagedPolicy.load().allowsTerminal
+        return VStack(alignment: .leading, spacing: 4) {
+            Label(
+                managedOff ? "Terminal access is managed" : "Terminal access is off",
+                systemImage: "lock"
+            )
+            .font(.subheadline.weight(.semibold))
+            Text(managedOff
+                ? "Your organization turned off terminal access on this iPhone."
+                : "Turn on Settings → Notifications → iPhone app → Allow terminal access on the computer, and give this iPhone View or Full control.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }

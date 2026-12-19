@@ -145,6 +145,29 @@ fn device_changes_raise_the_list_version_and_survive_a_reload() {
 }
 
 #[test]
+fn expired_full_control_drops_to_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::load(dir.path());
+    let phone = LocalSigner::generate();
+    let id = store
+        .add(
+            DeviceEntry::new(&phone.public_key_bytes(), "iPhone").unwrap(),
+            5,
+            &[3; 32],
+        )
+        .unwrap();
+    store
+        .set_scope_until(&id, terminator_core::remote_relay::Scope::Control, Some(0))
+        .unwrap();
+    assert_eq!(store.scope(&id), terminator_core::remote_relay::Scope::View);
+    assert_eq!(
+        store.views(&[]).first().unwrap().scope,
+        terminator_core::remote_relay::Scope::View
+    );
+    assert!(store.views(&[]).first().unwrap().scope_expires.is_none());
+}
+
+#[test]
 fn a_reply_is_typed_without_enter_and_a_stale_reply_types_nothing() {
     let f = fixture();
     let host = SharedHost(Arc::clone(&f.shared));

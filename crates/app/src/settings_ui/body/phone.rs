@@ -61,6 +61,9 @@ impl App {
     }
 
     fn phone_page_rows(&mut self, ui: &mut egui::Ui) {
+        let effective = terminator_core::policy::EffectivePolicy::load();
+        let page_disabled = effective.policy.disable_phone_page || effective.error.is_some();
+        let text_disabled = effective.policy.disable_notice_text || effective.error.is_some();
         let options = &mut self.settings_draft.remote_reply;
         let status = self.phone_pairing.status.clone().unwrap_or_default();
         settings_row(SettingsRowInput {
@@ -68,7 +71,11 @@ impl App {
             label: "Phone page",
             description: "Serves a page on 127.0.0.1 only. Reach it through your own tunnel (Tailscale, ssh -L, Cloudflare Tunnel). Replies are typed without Enter.",
             add_control: |ui| {
-                ui.checkbox(&mut options.enabled, "Serve the phone page");
+                let response = ui.add_enabled(
+                    !page_disabled,
+                    egui::Checkbox::new(&mut options.enabled, "Serve the phone page"),
+                );
+                response.on_disabled_hover_text("Disabled by your organization");
                 match (&status.listening, &status.error) {
                     (Some(address), _) => {
                         ui.weak(format!("Listening on http://{address}"));
@@ -94,7 +101,11 @@ impl App {
             label: "Notice text on the phone",
             description: "The notice text can contain the agent's question and private prompt text.",
             add_control: |ui| {
-                ui.checkbox(&mut options.include_text, "Show the notice text");
+                let response = ui.add_enabled(
+                    !text_disabled,
+                    egui::Checkbox::new(&mut options.include_text, "Show the notice text"),
+                );
+                response.on_disabled_hover_text("Disabled by your organization");
             },
         });
     }
@@ -102,12 +113,16 @@ impl App {
     fn phone_pairing_row(&mut self, ui: &mut egui::Ui) {
         let mut pair = false;
         let code = self.phone_pairing.code.clone();
+        let effective = terminator_core::policy::EffectivePolicy::load();
+        let allowed = !effective.policy.disable_phone_page && effective.error.is_none();
         settings_row(SettingsRowInput {
             ui,
             label: "Pair a phone",
             description: "Open the page on the phone and type this code. It works once, for 5 minutes.",
             add_control: |ui| {
-                pair = ui.button("New pairing code").clicked();
+                let response = ui.add_enabled(allowed, egui::Button::new("New pairing code"));
+                pair = response.clicked();
+                response.on_disabled_hover_text("Disabled by your organization");
                 let left = code
                     .as_ref()
                     .map_or(0, |(_, expires)| expires.saturating_sub(now()));

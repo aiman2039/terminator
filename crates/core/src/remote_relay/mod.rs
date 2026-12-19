@@ -188,6 +188,9 @@ pub struct Device {
     pub online: bool,
     #[serde(default)]
     pub scope: Scope,
+    /// Unix seconds when Full control drops to View, when policy sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_expires: Option<u64>,
 }
 
 #[cfg(test)]

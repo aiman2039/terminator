@@ -3,14 +3,15 @@
 use anyhow::{Context, Result, anyhow};
 use rustls_platform_verifier::BuilderVerifierExt;
 use std::io::ErrorKind;
-use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Weak, atomic::Ordering};
 use std::time::{Duration, Instant};
+use terminator_core::policy::EffectivePolicy;
 use terminator_core::remote_relay::{Connection, Pairing};
 use terminator_relay_proto::frame::MAX_FRAME;
 use terminator_relay_proto::pairing::room_ws_url;
 use tungstenite::{Message, WebSocket, protocol::WebSocketConfig};
 
+use super::dialer::{self, Dialer};
 use super::engine::{Ctx, Engine, Out};
 use super::now_ms;
 use super::ops::SharedHost;
@@ -21,7 +22,6 @@ use crate::server::{Shared, relock};
 const POLL: Duration = Duration::from_millis(250);
 /// The read timeout while a phone stream or chat is open.
 const FAST_POLL: Duration = Duration::from_millis(20);
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The relay answers the text `ping` with `pong` without waking up.
 const PING_EVERY: Duration = Duration::from_secs(30);
 const MAX_BACKOFF: Duration = Duration::from_mins(1);
@@ -31,6 +31,7 @@ type Socket = WebSocket<Stream>;
 struct Link {
     socket: Socket,
     url: String,
+    dialer: Dialer,
     pinged: Instant,
     /// The read timeout now set.
     poll: Duration,
@@ -48,40 +49,41 @@ pub(super) fn run(weak: &Weak<Shared>) {
             break;
         }
         let service = &shared.remote_relay;
-        if !relay_allowed(&shared, &mut engine, &mut link) {
+        let effective = EffectivePolicy::load();
+        if !relay_allowed(&shared, &mut engine, &mut link, &effective.policy) {
             drop(shared);
             std::thread::sleep(Duration::from_secs(1));
             continue;
         }
-        let options = relock(&shared.state).settings.remote_relay.clone();
-        if engine.is_none() {
-            match service.identity() {
-                Ok(identity) => engine = Some(Engine::new(identity)),
-                Err(error) => {
-                    service.set_connection(Connection::Off, Some(format!("{error:#}")));
-                    drop(shared);
-                    std::thread::sleep(MAX_BACKOFF);
-                    continue;
-                }
-            }
+        let mut options = relock(&shared.state).settings.remote_relay.clone();
+        effective.policy.apply_to_relay_options(&mut options);
+        let Some(selected_dialer) = selected_dialer(service, &effective) else {
+            drop(shared);
+            std::thread::sleep(POLL);
+            continue;
+        };
+        if !ensure_engine(service, &mut engine) {
+            drop(shared);
+            std::thread::sleep(MAX_BACKOFF);
+            continue;
         }
         let Some(engine) = engine.as_mut() else {
             continue;
         };
-        if link.as_ref().is_some_and(|l| l.url != options.relay_url) {
+        if link
+            .as_ref()
+            .is_some_and(|l| l.url != options.relay_url || l.dialer != selected_dialer)
+        {
             link = None;
             engine.disconnected(service, &shared);
         }
         if link.is_none() && Instant::now() >= retry_at {
             service.set_connection(Connection::Connecting, None);
-            match open(&options.relay_url, engine) {
+            match open(&options.relay_url, engine, &selected_dialer) {
                 Ok(opened) => link = Some(opened),
                 Err(error) => {
                     service.set_connection(Connection::Connecting, Some(format!("{error:#}")));
-                    retry_at = Instant::now()
-                        .checked_add(backoff)
-                        .unwrap_or_else(Instant::now);
-                    backoff = backoff.saturating_mul(2).min(MAX_BACKOFF);
+                    retry_at = schedule_retry(&mut backoff);
                 }
             }
         }
@@ -106,13 +108,44 @@ pub(super) fn run(weak: &Weak<Shared>) {
                 link = None;
                 engine.disconnected(service, &shared);
                 service.set_connection(Connection::Connecting, Some(format!("{error:#}")));
-                retry_at = Instant::now()
-                    .checked_add(backoff)
-                    .unwrap_or_else(Instant::now);
-                backoff = backoff.saturating_mul(2).min(MAX_BACKOFF);
+                retry_at = schedule_retry(&mut backoff);
             }
         }
     }
+}
+
+fn ensure_engine(service: &super::Service, engine: &mut Option<Engine>) -> bool {
+    if engine.is_some() {
+        return true;
+    }
+    match service.identity() {
+        Ok(identity) => {
+            *engine = Some(Engine::new(identity));
+            true
+        }
+        Err(error) => {
+            service.set_connection(Connection::Off, Some(format!("{error:#}")));
+            false
+        }
+    }
+}
+
+fn selected_dialer(service: &super::Service, effective: &EffectivePolicy) -> Option<Dialer> {
+    match dialer::select(effective) {
+        Ok(dialer) => Some(dialer),
+        Err(error) => {
+            service.set_connection(Connection::Connecting, Some(format!("{error:#}")));
+            None
+        }
+    }
+}
+
+fn schedule_retry(backoff: &mut Duration) -> Instant {
+    let retry_at = Instant::now()
+        .checked_add(*backoff)
+        .unwrap_or_else(Instant::now);
+    *backoff = backoff.saturating_mul(2).min(MAX_BACKOFF);
+    retry_at
 }
 
 /// Only the active generation holds the relay room. A draining generation
@@ -122,11 +155,13 @@ fn relay_allowed(
     shared: &Arc<Shared>,
     engine: &mut Option<Engine>,
     link: &mut Option<Link>,
+    policy: &terminator_core::policy::Policy,
 ) -> bool {
     let owned = shared.relay_owner.load(Ordering::Acquire);
     let allowed = owned && (link.is_some() || catalog_owner(shared)) && {
-        let options = relock(&shared.state).settings.remote_relay.clone();
-        options.enabled && options.problem().is_none()
+        let mut options = relock(&shared.state).settings.remote_relay.clone();
+        policy.apply_to_relay_options(&mut options);
+        options.enabled && options.problem().is_none() && policy.relay_allowed(&options.relay_url)
     };
     if !allowed {
         turn_off(shared, engine, link);
@@ -220,7 +255,7 @@ fn step(link: &mut Link, engine: &mut Engine, mut ctx: Ctx<'_>) -> Result<()> {
     }
     let poll = if engine.busy() { FAST_POLL } else { POLL };
     if link.poll != poll {
-        link.socket.get_ref().tcp().set_read_timeout(Some(poll))?;
+        link.socket.get_ref().set_read_timeout(Some(poll))?;
         link.poll = poll;
     }
     flush(&mut link.socket)
@@ -249,7 +284,7 @@ fn would_block(error: &std::io::Error) -> bool {
 
 /// Connects to `RELAY/v1/rooms/ROOM/ws`. The relay's challenge arrives as
 /// the first frame and the engine answers it.
-fn open(relay_url: &str, engine: &mut Engine) -> Result<Link> {
+fn open(relay_url: &str, engine: &mut Engine, dialer: &Dialer) -> Result<Link> {
     let loopback = stream::loopback_url(relay_url, engine.room_id());
     let plain = loopback.is_some();
     let url = match loopback {
@@ -262,18 +297,11 @@ fn open(relay_url: &str, engine: &mut Engine) -> Result<Link> {
         .context("Relay URL has no host")?
         .to_owned();
     let port = parsed.port_or_known_default().unwrap_or(443);
-    let address = (host.as_str(), port)
-        .to_socket_addrs()
-        .context("Cannot resolve the relay host")?
-        .next()
-        .context("Cannot resolve the relay host")?;
-    let tcp =
-        TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).context("Cannot reach the relay")?;
-    tcp.set_read_timeout(Some(CONNECT_TIMEOUT))?;
-    tcp.set_write_timeout(Some(CONNECT_TIMEOUT))?;
-    tcp.set_nodelay(true)?;
+    let io = dialer.connect(&host, port)?;
+    io.set_read_timeout(Some(dialer.timeout()))?;
+    io.set_write_timeout(Some(dialer.timeout()))?;
     let stream = if plain {
-        Stream::Plain(tcp)
+        Stream::Plain(io)
     } else {
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let config = rustls::ClientConfig::builder_with_provider(provider)
@@ -282,7 +310,7 @@ fn open(relay_url: &str, engine: &mut Engine) -> Result<Link> {
             .with_no_client_auth();
         let name = rustls::pki_types::ServerName::try_from(host)?;
         let tls = rustls::ClientConnection::new(Arc::new(config), name)?;
-        Stream::Tls(Box::new(rustls::StreamOwned::new(tls, tcp)))
+        Stream::Tls(Box::new(rustls::StreamOwned::new(tls, io)))
     };
     let limits = WebSocketConfig::default()
         .max_message_size(Some(MAX_FRAME))
@@ -292,10 +320,12 @@ fn open(relay_url: &str, engine: &mut Engine) -> Result<Link> {
         tungstenite::HandshakeError::Failure(error) => anyhow!("Relay handshake failed: {error}"),
         tungstenite::HandshakeError::Interrupted(_) => anyhow!("Relay handshake timed out"),
     })?;
-    socket.get_ref().tcp().set_read_timeout(Some(POLL))?;
+    socket.get_ref().connected();
+    socket.get_ref().set_read_timeout(Some(POLL))?;
     Ok(Link {
         socket,
         url: relay_url.to_owned(),
+        dialer: dialer.clone(),
         pinged: Instant::now(),
         poll: POLL,
     })

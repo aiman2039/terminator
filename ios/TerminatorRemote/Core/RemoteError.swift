@@ -24,6 +24,7 @@ enum RemoteError {
         case ChannelError.peerOffline: return "The computer went offline."
         case DataFrame.Failure.badFrame: return "The relay sent a bad frame."
         case DataFrame.Failure.tooLarge: return "The relay sent a frame that is too large."
+        case let PolicyError.refused(message): return message
         case let ChannelError.relay(code): return relayText(code)
         case let RPCError.refused(code): return TermErrorText.text(code) ?? RemoteErrorText.text(code)
         case RPCError.timeout: return RemoteErrorText.text("timeout")

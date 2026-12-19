@@ -50,6 +50,9 @@ pub(crate) enum BrowseTarget {
 impl App {
     fn begin_settings_session(&mut self) {
         self.settings_draft = self.state.settings.clone();
+        terminator_core::policy::EffectivePolicy::load()
+            .policy
+            .apply_to_settings(&mut self.settings_draft);
         shortcuts::fill_defaults(&mut self.settings_draft.keybindings);
         self.editor_preset = external_editor::selected(&self.settings_draft);
         self.theme_draft = self.theme_committed.clone();
@@ -129,6 +132,9 @@ impl App {
 
     fn revert_settings_draft(&mut self) {
         self.settings_draft = self.state.settings.clone();
+        terminator_core::policy::EffectivePolicy::load()
+            .policy
+            .apply_to_settings(&mut self.settings_draft);
         shortcuts::fill_defaults(&mut self.settings_draft.keybindings);
         self.editor_preset = external_editor::selected(&self.settings_draft);
         self.theme_draft = self.theme_committed.clone();
@@ -254,6 +260,13 @@ impl App {
         self.settings_draft
             .validate()
             .map_err(|error| error.to_string())?;
+        let effective = terminator_core::policy::EffectivePolicy::load();
+        if let Some(reason) = effective
+            .policy
+            .forbidden_change(&self.state.settings, &self.settings_draft)
+        {
+            return Err(reason);
+        }
         if !self.settings_draft.shell.is_empty()
             && self
                 .settings_executable(&self.settings_draft.shell)

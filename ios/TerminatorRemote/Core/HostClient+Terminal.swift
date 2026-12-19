@@ -2,9 +2,10 @@ import Foundation
 
 /// Terminal and chat streams of one computer (`remote-terminal-v1`).
 extension HostClient {
-    /// The computer serves terminals to this iPhone (switch on, scope above Notices).
+    /// The computer serves terminals to this iPhone (switch on, scope above Notices)
+    /// and managed policy allows terminal access.
     var terminalAccess: Bool {
-        capabilities.contains(TermCapability.terminal)
+        capabilities.contains(TermCapability.terminal) && ManagedPolicy.load().allowsTerminal
     }
 
     /// The computer restores the desktop size when the phone leaves.
@@ -18,6 +19,9 @@ extension HostClient {
 
     /// Face ID, then `term_open`. `take` takes control from another iPhone.
     func openTerminal(_ session: SessionInfo, control: Bool, take: Bool = false) async throws -> TerminalModel {
+        guard ManagedPolicy.load().allowsTerminal else {
+            throw PolicyError.refused("Terminal access is disabled by your organization.")
+        }
         let controls = control && !session.viewOnly
         let mode = controls ? "control" : "view"
         let (auth, ctr) = try await signOpen(kind: "term", session: session.id, mode: mode)
@@ -38,6 +42,9 @@ extension HostClient {
 
     /// Face ID, then `chat_open`.
     func openChat(_ session: SessionInfo) async throws -> ChatModel {
+        guard ManagedPolicy.load().allowsTerminal else {
+            throw PolicyError.refused("Terminal access is disabled by your organization.")
+        }
         let (auth, ctr) = try await signOpen(kind: "chat", session: session.id, mode: "view")
         let reply = try await termCall(.chatOpen(session: session.id, auth: auth, openCtr: ctr))
         guard let opened = reply.opened else { throw RPCError.refused("invalid") }
@@ -49,6 +56,9 @@ extension HostClient {
 
     /// A new local shell; the computer answers later with `term_created`.
     func createTerminal(project: String) async throws {
+        guard ManagedPolicy.load().allowsTerminal else {
+            throw PolicyError.refused("Terminal access is disabled by your organization.")
+        }
         guard !createPending else { throw RPCError.refused("limit") }
         createdSession = nil
         createdError = nil

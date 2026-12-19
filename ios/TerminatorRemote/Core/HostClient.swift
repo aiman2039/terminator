@@ -131,6 +131,9 @@ final class HostClient: ObservableObject, Identifiable {
         guard PairingLink.roomMatches(pairing.roomId, fingerprint: pairing.daemonFingerprint) else {
             throw RelayEngineError.wrongDaemon
         }
+        if let problem = ManagedPolicy.load().relayProblem(pairing.relayURL) {
+            throw PolicyError.refused(problem)
+        }
         let key = try await unlock.key(blob: pairing.keyBlob, reason: "Connect to \(name)")
         let channel = SecureChannel(
             socketURL: pairing.socketURL,
@@ -240,7 +243,13 @@ final class HostClient: ObservableObject, Identifiable {
     }
 
     private func setNotices(_ items: [Notice], capabilities: [String]?) {
-        notices = items
+        let allowText = ManagedPolicy.load().allowsNoticeText
+        notices = allowText ? items : items.map { item in
+            Notice(
+                id: item.id, agent: item.agent, project: item.project, state: item.state,
+                createdMs: item.createdMs, text: nil, permission: item.permission, session: item.session
+            )
+        }
         self.capabilities = Set(capabilities ?? [])
     }
 

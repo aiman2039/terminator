@@ -6,6 +6,10 @@
 
 The Release workflow job `ios-testflight` runs the script after checks for stable tags when `vars.IOS_TESTFLIGHT` is `true`. Set the secrets `APP_STORE_CONNECT_KEY_P8` (the `.p8` file content), `APP_STORE_CONNECT_KEY_ID`, and `APP_STORE_CONNECT_ISSUER_ID`. The build number is the workflow run number.
 
+# SBOM
+
+`sh scripts/sbom.sh` (also `sh scripts/check.sh sbom`) runs `cargo xtask sbom`. It needs `cargo-cyclonedx` (`cargo install cargo-cyclonedx --locked`), generates CycloneDX 1.5 JSON SBOMs for every workspace member, checks each file, and copies them to `target/sbom` (or `--output DIR`). It removes the temporary files from crate folders and does not change release checks.
+
 # Phone relay
 
 `scripts/release-relay.sh` tests, typechecks, and deploys the Cloudflare relay in `relay/`. Log in once with `cd relay && npx wrangler login`, or set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. `--skip-checks` deploys without tests. See `relay/README.md` for the one-time APNs secrets.
