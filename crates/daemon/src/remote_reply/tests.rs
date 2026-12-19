@@ -290,6 +290,23 @@ fn a_stale_reply_is_refused_with_409_and_types_nothing() {
 }
 
 #[test]
+fn a_permission_notice_never_takes_a_text_reply() {
+    let f = fixture(false);
+    let token = f.paired();
+    {
+        let mut state = relock(&f.shared.state);
+        state.notifications[0].state = AgentState::WaitingPermission;
+        state.agents[0].state = AgentState::WaitingPermission;
+    }
+    let (status, body) = f.get("/api/notices", Some(&token));
+    assert_eq!(status, 200);
+    assert!(body.contains("\"replyable\":false"), "{body}");
+    let reply = r#"{"text":"1","state":"waiting_permission"}"#;
+    assert_eq!(f.post("/api/notices/n1/reply", &token, reply).0, 409);
+    assert!(f.typed().is_empty());
+}
+
+#[test]
 fn snooze_and_peek_work_only_on_listed_notices() {
     let f = fixture(false);
     let token = f.paired();
@@ -394,6 +411,66 @@ fn every_device_hash_is_compared_and_revoke_stops_a_token() {
         Some(Refused::Invalid)
     );
     assert!(pairing.authenticate(tokens[1].expose(), 4).is_ok());
+}
+
+#[test]
+fn a_revoke_in_another_generation_reloads_the_device_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut first = Pairing::new(dir.path());
+    let mut second = Pairing::new(dir.path());
+    let (code, _) = first.new_code(1).unwrap();
+    let token = first.pair(code.expose(), "phone", 2).unwrap();
+    assert!(second.authenticate(token.expose(), 3).is_ok());
+    let id = first.authenticate(token.expose(), 4).unwrap();
+    first.revoke(&id).unwrap();
+    assert_eq!(
+        second.authenticate(token.expose(), 5).err(),
+        Some(Refused::Invalid)
+    );
+}
+
+#[test]
+fn concurrent_pairing_writes_keep_every_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let barrier = Arc::new(std::sync::Barrier::new(4));
+    let mut threads = Vec::new();
+    for n in 0..4 {
+        let path = dir.path().to_path_buf();
+        let barrier = Arc::clone(&barrier);
+        threads.push(std::thread::spawn(move || {
+            let mut pairing = Pairing::new(&path);
+            let (code, _) = pairing.new_code(100 + n).unwrap();
+            barrier.wait();
+            pairing
+                .pair(code.expose(), &format!("phone{n}"), 200 + n)
+                .unwrap();
+        }));
+    }
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    let mut check = Pairing::new(dir.path());
+    assert_eq!(check.devices().len(), 4);
+}
+
+#[test]
+fn device_cache_reloads_on_content_change_with_the_same_stamp() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut pairing = Pairing::new(dir.path());
+    let (code, _) = pairing.new_code(1).unwrap();
+    let token = pairing.pair(code.expose(), "phone", 2).unwrap();
+    assert!(pairing.authenticate(token.expose(), 3).is_ok());
+    let file = dir.path().join("remote-reply-devices.json");
+    let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
+    let len = usize::try_from(std::fs::metadata(&file).unwrap().len()).unwrap();
+    std::fs::write(&file, vec![b' '; len]).unwrap();
+    let file = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+    file.set_times(std::fs::FileTimes::new().set_modified(modified))
+        .unwrap();
+    assert_eq!(
+        pairing.authenticate(token.expose(), 4).err(),
+        Some(Refused::Invalid)
+    );
 }
 
 #[test]

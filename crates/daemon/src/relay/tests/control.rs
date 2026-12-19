@@ -1,10 +1,11 @@
 //! iPhone full control (`remote-terminal-v1`): one controller, typed keys,
 //! paste, size, new terminals and chat send. Enter only on submit.
+use super::blocking_writer;
 use super::chat::{ID, codex_fixture, open_chat};
-use super::terminal::{Rig, events, response, rig};
+use super::terminal::{Rig, events, outputs, response, rig};
 use crate::server::relock;
 use std::time::{Duration, Instant};
-use terminator_core::remote_relay::Scope;
+use terminator_core::remote_relay::{Control, Scope};
 use terminator_relay_proto::app::{DaemonEvent, PhoneOp, error_code};
 use terminator_relay_proto::term::binary::Input;
 use terminator_relay_proto::term::{Mode, error_code as term_code, size_owner};
@@ -293,6 +294,122 @@ fn chat_send_stale_state_types_nothing() {
     );
     std::thread::sleep(Duration::from_millis(100));
     assert!(r.f.typed().is_empty());
+}
+
+/// Queues a second key behind a blocked first write, runs `cancel`, then
+/// releases the writer and returns everything that was typed.
+fn queued_key_after(r: &mut Rig, stream: u32, cancel: impl FnOnce(&mut Rig)) -> Vec<u8> {
+    let (unblock, started) = blocking_writer(&r.f.shared, "s1", r.f.typed.clone());
+    key(r, stream, 1, b"a");
+    started
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the first write started");
+    key(r, stream, 2, b"b");
+    cancel(r);
+    unblock.open();
+    assert_eq!(typed(r, 1), b"a");
+    std::thread::sleep(Duration::from_millis(50));
+    r.f.typed()
+}
+
+#[test]
+fn queued_input_is_cancelled_by_revoke_scope_pause_and_stop() {
+    let mut r = rig(Scope::Control, true);
+    let stream = control(&mut r);
+    let after = queued_key_after(&mut r, stream, |r| {
+        r.f.control(Control::Revoke {
+            id: r.device.clone(),
+        })
+        .unwrap();
+    });
+    assert_eq!(after, b"a", "revoked device");
+
+    let mut r = rig(Scope::Control, true);
+    let stream = control(&mut r);
+    let after = queued_key_after(&mut r, stream, |r| {
+        r.f.control(Control::SetScope {
+            id: r.device.clone(),
+            scope: Scope::View,
+        })
+        .unwrap();
+    });
+    assert_eq!(after, b"a", "scope drop");
+
+    let mut r = rig(Scope::Control, true);
+    let stream = control(&mut r);
+    let after = queued_key_after(&mut r, stream, |r| {
+        assert!(response(&r.ask(PhoneOp::TermPause { stream })).ok);
+    });
+    assert_eq!(after, b"a", "pause");
+
+    let mut r = rig(Scope::Control, true);
+    let stream = control(&mut r);
+    let after = queued_key_after(&mut r, stream, |r| {
+        r.f.control(Control::StopRemote {
+            device: Some(r.device.clone()),
+        })
+        .unwrap();
+        r.tick(0);
+    });
+    assert_eq!(after, b"a", "desktop Stop");
+}
+
+#[test]
+fn a_queued_notice_reply_is_cancelled_by_revoke() {
+    let mut r = rig(Scope::Control, true);
+    let stream = control(&mut r);
+    let (unblock, started) = blocking_writer(&r.f.shared, "s1", r.f.typed.clone());
+    key(&mut r, stream, 1, b"a");
+    started
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the first write started");
+    let reply = PhoneOp::Reply {
+        notice: "n1".into(),
+        state: "waiting_input".into(),
+        text: "reply".into(),
+    };
+    let device = r.device.clone();
+    let host = crate::relay::ops::SharedHost(std::sync::Arc::clone(&r.f.shared));
+    let answer = crate::relay::ops::answer(&host, (1, reply), (false, true), (&device, "phone"));
+    assert!(answer.ok, "{answer:?}");
+    r.f.control(Control::Revoke { id: device }).unwrap();
+    unblock.open();
+    assert_eq!(typed(&r, 1), b"a");
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(r.f.typed(), b"a", "the queued reply is cancelled");
+}
+
+#[test]
+fn unpause_without_pause_is_ignored_and_toggles_are_rate_limited() {
+    let mut r = rig(Scope::View, true);
+    let stream = response(&r.open(Mode::View)).opened.clone().unwrap().stream;
+    let ignored = r.ask(PhoneOp::TermUnpause { stream });
+    assert!(response(&ignored).ok);
+    assert!(outputs(&ignored).is_empty(), "no resync when not paused");
+    for _ in 0..4 {
+        assert!(response(&r.ask(PhoneOp::TermPause { stream })).ok);
+        assert!(response(&r.ask(PhoneOp::TermUnpause { stream })).ok);
+    }
+    assert!(response(&r.ask(PhoneOp::TermPause { stream })).ok);
+    let limited = r.ask(PhoneOp::TermUnpause { stream });
+    assert_eq!(error(&limited).as_deref(), Some(term_code::LIMIT));
+}
+
+#[test]
+fn term_create_is_bounded_per_device() {
+    let mut r = rig(Scope::Control, true);
+    let create = |r: &mut Rig| {
+        r.ask(PhoneOp::TermCreate {
+            project: "p1".into(),
+        })
+    };
+    assert!(response(&create(&mut r)).ok);
+    assert!(response(&create(&mut r)).ok);
+    assert_eq!(
+        error(&create(&mut r)).as_deref(),
+        Some(term_code::LIMIT),
+        "the third queued create is refused"
+    );
 }
 
 #[test]

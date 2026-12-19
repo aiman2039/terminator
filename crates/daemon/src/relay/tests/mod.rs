@@ -4,6 +4,7 @@ mod fake;
 mod gateway;
 mod permission;
 mod terminal;
+mod writer;
 
 use super::engine::{Ctx, Engine};
 use super::ops::{self, SharedHost};
@@ -27,6 +28,12 @@ struct Fixture {
     _dir: tempfile::TempDir,
     shared: Arc<Shared>,
     typed: Capture,
+}
+
+/// The shared daemon of one fixture, for module unit tests.
+pub(crate) fn shared_fixture() -> (tempfile::TempDir, Arc<Shared>) {
+    let f = fixture();
+    (f._dir, f.shared)
 }
 
 /// A daemon with one live session whose Codex agent waits for input on
@@ -71,6 +78,17 @@ impl Fixture {
         self.typed.0.lock().unwrap().clone()
     }
 
+    /// Waits until the writer typed at least `len` bytes.
+    fn wait_typed(&self, len: usize) -> Vec<u8> {
+        let deadline = std::time::Instant::now()
+            .checked_add(std::time::Duration::from_secs(5))
+            .unwrap_or_else(std::time::Instant::now);
+        while self.typed().len() < len && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        self.typed()
+    }
+
     fn control(&self, control: Control) -> anyhow::Result<terminator_core::remote_relay::Reply> {
         self.shared.remote_relay.control(control, &options())
     }
@@ -78,6 +96,61 @@ impl Fixture {
     fn pairing(&self) -> Pairing {
         self.shared.remote_relay.status().pairing
     }
+}
+
+/// Holds the session writer in its first PTY write until opened.
+#[derive(Clone)]
+pub(super) struct Unblock(Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>);
+
+impl Unblock {
+    pub(super) fn open(&self) {
+        let (lock, cv) = &*self.0;
+        *lock.lock().unwrap() = true;
+        cv.notify_all();
+    }
+}
+
+struct GateWriter {
+    typed: Capture,
+    started: Option<std::sync::mpsc::SyncSender<()>>,
+    gate: Unblock,
+}
+
+impl std::io::Write for GateWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if let Some(started) = self.started.take() {
+            let _ = started.send(());
+        }
+        let (lock, cv) = &*self.gate.0;
+        let mut open = lock.lock().unwrap();
+        while !*open {
+            open = cv.wait(open).unwrap();
+        }
+        self.typed.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Replaces the session writer with one that blocks on its first write.
+pub(super) fn blocking_writer(
+    shared: &Arc<Shared>,
+    session: &str,
+    typed: Capture,
+) -> (Unblock, std::sync::mpsc::Receiver<()>) {
+    let runtime = shared.runtime(session).unwrap();
+    let pair = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+    let gate = Unblock(Arc::clone(&pair));
+    let (started, rx) = std::sync::mpsc::sync_channel(1);
+    relock(&runtime).writer = Arc::new(std::sync::Mutex::new(Box::new(GateWriter {
+        typed,
+        started: Some(started),
+        gate,
+    })));
+    (Unblock(pair), rx)
 }
 
 /// `offset_ms` after the wall clock now.
@@ -153,33 +226,99 @@ fn a_reply_is_typed_without_enter_and_a_stale_reply_types_nothing() {
         state: "waiting_permission".into(),
         text: "yes".into(),
     };
-    let answer = ops::answer(&host, (1, stale), (false, false), "iPhone");
+    let answer = ops::answer(&host, (1, stale), (false, false), ("", "iPhone"));
     assert_eq!(answer.error.as_deref(), Some(error_code::STALE));
     assert!(f.typed().is_empty());
     let unknown = PhoneOp::Peek {
         notice: "other".into(),
     };
-    let answer = ops::answer(&host, (2, unknown), (false, false), "iPhone");
+    let answer = ops::answer(&host, (2, unknown), (false, false), ("", "iPhone"));
     assert_eq!(answer.error.as_deref(), Some(error_code::NOT_FOUND));
     let reply = PhoneOp::Reply {
         notice: "n1".into(),
         state: "waiting_input".into(),
         text: "yes please".into(),
     };
-    assert!(ops::answer(&host, (3, reply), (false, false), "iPhone").ok);
-    assert_eq!(f.typed(), b"yes please");
+    assert!(ops::answer(&host, (3, reply), (false, false), ("", "iPhone")).ok);
+    assert_eq!(f.wait_typed(10), b"yes please");
+}
+
+#[test]
+fn a_notice_reply_is_typed_off_the_relay_worker() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let (unblock, _started) = blocking_writer(&f.shared, "s1", f.typed.clone());
+    let reply = PhoneOp::Reply {
+        notice: "n1".into(),
+        state: "waiting_input".into(),
+        text: "yes please".into(),
+    };
+    let start = std::time::Instant::now();
+    assert!(ops::answer(&host, (1, reply), (false, false), ("", "iPhone")).ok);
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(1),
+        "the relay worker must not wait for a full PTY"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(f.typed().is_empty(), "the reply waits in the writer queue");
+    unblock.open();
+    assert_eq!(f.wait_typed(10), b"yes please");
+}
+
+#[test]
+fn a_reply_is_bound_to_its_notice_when_it_runs() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let (unblock, started) = blocking_writer(&f.shared, "s1", f.typed.clone());
+    let reply = |text: &str| PhoneOp::Reply {
+        notice: "n1".into(),
+        state: "waiting_input".into(),
+        text: text.into(),
+    };
+    assert!(ops::answer(&host, (1, reply("ok")), (false, false), ("", "iPhone")).ok);
+    started
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("first write started");
+    assert!(ops::answer(&host, (2, reply("no")), (false, false), ("", "iPhone")).ok);
+    relock(&f.shared.state).notifications[0].dismissed = true;
+    unblock.open();
+    assert_eq!(f.wait_typed(2), b"ok");
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(f.typed(), b"ok", "a dismissed notice takes no queued reply");
+}
+
+#[test]
+fn an_idle_writer_without_streams_exits_and_respawns() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let reply = PhoneOp::Reply {
+        notice: "n1".into(),
+        state: "waiting_input".into(),
+        text: "ok".into(),
+    };
+    assert!(ops::answer(&host, (1, reply.clone()), (false, false), ("", "iPhone")).ok);
+    assert_eq!(f.wait_typed(2), b"ok");
+    let deadline = std::time::Instant::now()
+        .checked_add(std::time::Duration::from_secs(3))
+        .unwrap_or_else(std::time::Instant::now);
+    while relock(&f.shared.remote_relay.hub).writer_count() != 0 {
+        assert!(std::time::Instant::now() < deadline, "writer did not exit");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(ops::answer(&host, (2, reply), (false, false), ("", "iPhone")).ok);
+    assert_eq!(f.wait_typed(4), b"okok", "a new writer starts after exit");
 }
 
 #[test]
 fn notice_text_is_listed_only_with_the_opt_in() {
     let f = fixture();
     let host = SharedHost(Arc::clone(&f.shared));
-    let hidden = ops::answer(&host, (1, PhoneOp::List), (false, false), "")
+    let hidden = ops::answer(&host, (1, PhoneOp::List), (false, false), ("", ""))
         .items
         .unwrap();
     assert_eq!(hidden[0].state, "waiting_input");
     assert_eq!(hidden[0].text, None);
-    let shown = ops::answer(&host, (2, PhoneOp::List), (true, false), "")
+    let shown = ops::answer(&host, (2, PhoneOp::List), (true, false), ("", ""))
         .items
         .unwrap();
     assert_eq!(shown[0].text.as_deref(), Some("private question"));
@@ -397,7 +536,7 @@ fn a_paired_iphone_lists_replies_dismisses_gets_pushes_and_revoke_kicks_it() {
         answer.as_slice(),
         [DaemonMessage::Response(Response { ok: true, .. })]
     ));
-    assert_eq!(f.typed(), b"ok", "typed without Enter");
+    assert_eq!(f.wait_typed(2), b"ok", "typed without Enter");
     let answer = phone.ask(
         &mut relay,
         (&mut engine, &c),

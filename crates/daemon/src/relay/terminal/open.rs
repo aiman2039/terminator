@@ -354,6 +354,7 @@ impl Hub {
         let tap = Arc::clone(term.tap.get_or_insert_with(Arc::default));
         term.pending.clear();
         term.pending_since = None;
+        term.reset_replay();
         let snapshot = host::snapshot(&runtime, &tap, register);
         let flags = (flags::SNAPSHOT_START | flags::RESYNC, flags::SNAPSHOT_END);
         for frame in term.frames(id, &snapshot, flags) {
@@ -368,7 +369,20 @@ impl Hub {
         stream: u32,
     ) -> Result<(), &'static str> {
         self.owned(caller, stream)?;
-        self.resync(env, stream);
+        let paused = match self.streams.get_mut(&stream).map(|s| &mut s.body) {
+            Some(Body::Term(term)) => {
+                term.toggle(env.now_ms)?;
+                if term.tap.is_some() {
+                    return Ok(());
+                }
+                term.epoch = term.epoch.saturating_add(1);
+                true
+            }
+            _ => false,
+        };
+        if paused {
+            self.resync(env, stream);
+        }
         Ok(())
     }
 }

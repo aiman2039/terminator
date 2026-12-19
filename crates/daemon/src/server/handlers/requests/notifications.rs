@@ -93,7 +93,10 @@ impl Shared {
     /// `fresh` is false for a spooled event older than the phone limit: it
     /// still updates lifecycle but opens no prompt the phone may answer.
     pub(super) fn on_hook(&self, event: HookEvent, fresh: bool) -> Result<Outcome> {
+        let session_lock = self.remote_relay.session_lock(&event.terminal_session_id);
+        let _session = relock(&session_lock);
         let _operation = relock(&self.terminal_operations);
+        let mut gate = relock(&self.remote_relay.gate);
         self.label_agent_run(&event);
         let should_os = relock(&self.state)
             .settings
@@ -116,7 +119,7 @@ impl Shared {
         drop(state);
         if applied {
             self.mark_turn(&turn.0, (&turn.1, &turn.2), turn.3);
-            relock(&self.remote_relay.gate).on_hook(&crate::relay::gate::HookMark {
+            gate.on_hook(&crate::relay::gate::HookMark {
                 session: &turn.0,
                 invocation: &turn.1,
                 state: turn.3,
@@ -124,6 +127,7 @@ impl Shared {
                 fresh,
             });
         }
+        drop(gate);
         if nid.is_some()
             && let Some(ping) = ping
             && relock(&self.ntfy_cooldown).allow(&key, now())

@@ -196,12 +196,8 @@ impl Engine {
         match frame.kind {
             FrameKind::PeerState => match frame.peer_online() {
                 Some(false) => self.peer_gone(frame.peer, ctx),
-                // A new socket for this peer replaces any stale Noise
-                // session. Its handshake must not be dropped as data.
-                Some(true) if self.peers.contains_key(&frame.peer) => {
-                    self.peer_gone(frame.peer, ctx);
-                }
-                _ => {}
+                Some(true) => self.peer_online(frame.peer, ctx),
+                None => {}
             },
             FrameKind::Data => self.on_data(frame.peer, &frame.body, ctx),
         }
@@ -214,6 +210,14 @@ impl Engine {
         if pairing_peer == Some(peer) {
             self.fail_pairing(ctx.service, "The iPhone went offline");
             self.close_slot();
+        }
+    }
+
+    /// The relay says this peer connected again: an older Noise session of
+    /// the same id is stale and the streams of it wait for `resume`.
+    fn peer_online(&mut self, peer: [u8; 16], ctx: &Ctx<'_>) {
+        if self.peers.remove(&peer).is_some() {
+            super::gateway::peer_gone(ctx.host.shared(), peer, super::now_ms());
         }
     }
 
@@ -302,10 +306,17 @@ impl Engine {
                     .find(device)
                     .map(|d| d.name.clone())
                     .unwrap_or_default();
-                ops::answer(ctx.host, (id, op), (ctx.include_text, ctx.terminal), &name)
+                ops::answer_from(
+                    ctx.host,
+                    (id, op),
+                    (ctx.include_text, ctx.terminal),
+                    (device, &name, msg.peer),
+                )
             }
         };
-        self.send_message(msg.peer, transport, &DaemonMessage::Response(response));
+        if response.deferred != Some(true) {
+            self.send_message(msg.peer, transport, &DaemonMessage::Response(response));
+        }
     }
 
     /// Sends a changed device list and ends sessions of removed devices.

@@ -1,11 +1,23 @@
 //! Allow and deny from the iPhone (`permission-reply-v1`): one fixed key,
 //! only while the hook-reported prompt is provably the one the phone shows.
-use super::{Fixture, fixture};
+use super::{Fixture, blocking_writer, fixture};
 use crate::relay::gate::{Gate, HookMark, key_for};
+
+struct FailWriter;
+
+impl std::io::Write for FailWriter {
+    fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("full"))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 use crate::relay::ops::{self, Host, SharedHost};
 use crate::server::relock;
 use std::sync::Arc;
-use terminator_core::remote_relay::PromptSignal;
+use terminator_core::remote_relay::{Control, PromptSignal};
 use terminator_core::*;
 use terminator_relay_proto::app::{PhoneOp, Response, error_code};
 
@@ -66,12 +78,21 @@ fn shown(host: &SharedHost) -> Option<(String, u64)> {
 }
 
 fn answer(host: &SharedHost, allow: bool, (notice, event_seq): (String, u64)) -> Response {
+    answer_from_peer(host, allow, (notice, event_seq), [0; 16])
+}
+
+fn answer_from_peer(
+    host: &SharedHost,
+    allow: bool,
+    (notice, event_seq): (String, u64),
+    peer: [u8; 16],
+) -> Response {
     let op = if allow {
         PhoneOp::Allow { notice, event_seq }
     } else {
         PhoneOp::Deny { notice, event_seq }
     };
-    ops::answer(host, (9, op), (false, false), "Test iPhone")
+    ops::answer_from(host, (9, op), (false, false), ("", "Test iPhone", peer))
 }
 
 fn stale(response: &Response) -> bool {
@@ -103,7 +124,7 @@ fn allow_sends_exactly_one_and_the_notice_is_used_once() {
     );
 
     assert!(answer(&host, true, prompt.clone()).ok);
-    assert_eq!(f.typed(), b"1");
+    assert_eq!(f.wait_typed(1), b"1");
     let state = relock(&f.shared.state);
     let notice = state
         .notifications
@@ -120,6 +141,7 @@ fn allow_sends_exactly_one_and_the_notice_is_used_once() {
 
     assert!(stale(&answer(&host, true, prompt.clone())));
     assert!(stale(&answer(&host, false, prompt)));
+    std::thread::sleep(std::time::Duration::from_millis(50));
     assert_eq!(f.typed(), b"1", "a second use sends nothing");
     no_enter(&f);
 }
@@ -131,7 +153,7 @@ fn deny_sends_exactly_escape() {
     Agent::new(&f, "codex").ask_permission("k1");
     let prompt = shown(&host).unwrap();
     assert!(answer(&host, false, prompt).ok);
-    assert_eq!(f.typed(), ESC);
+    assert_eq!(f.wait_typed(1), ESC);
     // A deny fires no hook: the daemon closed the notice itself.
     assert!(shown(&host).is_none());
 }
@@ -248,8 +270,462 @@ fn a_reply_still_never_sends_enter() {
         .validated()
         .unwrap()
         .op;
-    assert!(ops::answer(&host, (1, reply), (false, false), "").ok);
-    assert_eq!(f.typed(), b"go");
+    assert!(ops::answer(&host, (1, reply), (false, false), ("", "")).ok);
+    assert_eq!(f.wait_typed(2), b"go");
+}
+
+#[test]
+fn a_waiting_permission_notice_refuses_a_text_reply() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    Agent::new(&f, "codex").ask_permission("k1");
+    let notice = relock(&f.shared.state)
+        .notifications
+        .iter()
+        .rfind(|n| n.state == AgentState::WaitingPermission)
+        .unwrap()
+        .id
+        .clone();
+    let reply = PhoneOp::Reply {
+        notice,
+        state: "waiting_permission".into(),
+        text: "1".into(),
+    };
+    let response = ops::answer(&host, (1, reply), (false, false), ("", "Test iPhone"));
+    assert!(stale(&response));
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(f.typed().is_empty(), "a text reply never answers a prompt");
+    // Only the permission gate may answer it, with its fixed key.
+    let prompt = shown(&host).unwrap();
+    assert!(answer(&host, true, prompt).ok);
+    assert_eq!(f.wait_typed(1), b"1");
+}
+
+#[test]
+fn a_permission_answer_never_waits_on_a_full_pty() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    Agent::new(&f, "codex").ask_permission("k1");
+    let prompt = shown(&host).unwrap();
+    let (unblock, _started) = blocking_writer(&f.shared, "s1", f.typed.clone());
+    let start = std::time::Instant::now();
+    assert!(answer_from_peer(&host, true, prompt, [7; 16]).ok);
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(1),
+        "the relay worker must not wait for the PTY"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(f.typed().is_empty(), "the key waits in the writer queue");
+    unblock.open();
+    assert_eq!(f.wait_typed(1), b"1");
+    let out = relock(&f.shared.remote_relay.hub).take_out();
+    assert!(
+        out.iter().any(|(_, bytes)| matches!(
+            terminator_relay_proto::app::DaemonMessage::decode(bytes),
+            Ok(terminator_relay_proto::app::DaemonMessage::Response(
+                Response {
+                    id: 9,
+                    ok: true,
+                    ..
+                }
+            ))
+        )),
+        "the writer sends the final ok response"
+    );
+}
+
+#[test]
+fn a_queued_permission_key_is_bound_to_its_prompt() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let (unblock, started) = blocking_writer(&f.shared, "s1", f.typed.clone());
+    let reply = PhoneOp::Reply {
+        notice: "n1".into(),
+        state: "waiting_input".into(),
+        text: "ok".into(),
+    };
+    assert!(ops::answer(&host, (1, reply), (false, false), ("", "iPhone")).ok);
+    started
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("first write started");
+    let mut claude = Agent::new(&f, "claude");
+    claude.ask_permission("k1");
+    let prompt = shown(&host).unwrap();
+    assert!(answer_from_peer(&host, true, prompt, [7; 16]).ok);
+    // A new prompt of the same run opens before the old key is written.
+    claude.hook(AgentState::WaitingPermission, Some(open("k2")));
+    unblock.open();
+    assert_eq!(f.wait_typed(2), b"ok");
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(f.typed(), b"ok", "the old key must not answer a new prompt");
+    let out = relock(&f.shared.remote_relay.hub).take_out();
+    assert!(
+        out.iter().any(|(_, bytes)| matches!(
+            terminator_relay_proto::app::DaemonMessage::decode(bytes),
+            Ok(terminator_relay_proto::app::DaemonMessage::Response(
+                Response {
+                    id: 9,
+                    ok: false,
+                    ..
+                }
+            ))
+        )),
+        "the writer sends a stale final response"
+    );
+}
+
+#[test]
+fn a_full_writer_queue_rolls_back_a_permission_reservation() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let (unblock, started) = blocking_writer(&f.shared, "s1", f.typed.clone());
+    let reply = PhoneOp::Reply {
+        notice: "n1".into(),
+        state: "waiting_input".into(),
+        text: "ok".into(),
+    };
+    assert!(ops::answer(&host, (1, reply), (false, false), ("", "iPhone")).ok);
+    started
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("first write started");
+    let mut claude = Agent::new(&f, "claude");
+    claude.ask_permission("k1");
+    let prompt = shown(&host).unwrap();
+    for _ in 0..256 {
+        let job = crate::relay::terminal::Pending {
+            parts: vec![b"no".to_vec()],
+            device: "iPhone".into(),
+            session: "s1".into(),
+            expect: None,
+            origin: crate::relay::terminal::Origin::Reply {
+                notice: "stale".into(),
+            },
+            reserved: false,
+            permission: None,
+        };
+        assert!(
+            relock(&f.shared.remote_relay.hub)
+                .enqueue(&f.shared, job)
+                .is_ok(),
+            "queued job"
+        );
+    }
+    assert!(stale(&answer(&host, true, prompt.clone())));
+    let offered = shown(&host).expect("rollback offers the prompt again");
+    assert_eq!(offered, prompt);
+    unblock.open();
+    assert_eq!(f.wait_typed(2), b"ok");
+    let deadline = std::time::Instant::now()
+        .checked_add(std::time::Duration::from_secs(5))
+        .unwrap_or_else(std::time::Instant::now);
+    while relock(&f.shared.remote_relay.hub).writer_count() != 0 {
+        assert!(std::time::Instant::now() < deadline, "queue did not drain");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(f.typed(), b"ok", "rolled-back key is not typed");
+    assert!(answer(&host, true, prompt).ok);
+    assert_eq!(f.wait_typed(3), b"ok1");
+}
+
+#[test]
+fn a_stopped_queued_permission_key_rolls_back_its_prompt() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let (unblock, started) = blocking_writer(&f.shared, "s1", f.typed.clone());
+    let reply = PhoneOp::Reply {
+        notice: "n1".into(),
+        state: "waiting_input".into(),
+        text: "ok".into(),
+    };
+    assert!(ops::answer(&host, (1, reply), (false, false), ("", "iPhone")).ok);
+    started
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("first write started");
+    let mut claude = Agent::new(&f, "claude");
+    claude.ask_permission("k1");
+    let prompt = shown(&host).unwrap();
+    assert!(answer_from_peer(&host, true, prompt.clone(), [7; 16]).ok);
+    relock(&f.shared.remote_relay.hub).invalidate(None);
+    unblock.open();
+    assert_eq!(f.wait_typed(2), b"ok");
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(f.typed(), b"ok");
+    let offered = shown(&host).expect("stop rolls the prompt back");
+    assert_eq!(offered, prompt);
+}
+
+#[test]
+fn gate_take_rollback_restores_the_prompt() {
+    let mut gate = Gate::default();
+    let k1 = open("k1");
+    gate.on_hook(&mark(Some(&k1), true));
+    let prompt = gate.permission("n", ("s", "i"), 0).unwrap();
+    let ticket = gate.take("n", ("s", "i"), (prompt.event_seq, 0)).unwrap();
+    assert!(gate.permission("n", ("s", "i"), 0).is_none());
+    assert!(gate.reserved(("s", "i"), ticket.last()));
+    gate.rollback("n", ("s", "i"), ticket);
+    assert!(gate.permission("n", ("s", "i"), 0).is_some());
+}
+
+#[test]
+fn gate_rollback_under_another_take_keeps_the_other_used() {
+    let mut gate = Gate::default();
+    let k1 = open("k1");
+    let k2 = open("k2");
+    gate.on_hook(&HookMark {
+        session: "s",
+        invocation: "one",
+        state: AgentState::WaitingPermission,
+        signal: Some(&k1),
+        fresh: true,
+    });
+    gate.on_hook(&HookMark {
+        session: "s",
+        invocation: "two",
+        state: AgentState::WaitingPermission,
+        signal: Some(&k2),
+        fresh: true,
+    });
+    let p1 = gate.permission("n1", ("s", "one"), 0).unwrap();
+    let p2 = gate.permission("n2", ("s", "two"), 0).unwrap();
+    let t1 = gate.take("n1", ("s", "one"), (p1.event_seq, 0)).unwrap();
+    let t2 = gate.take("n2", ("s", "two"), (p2.event_seq, 0)).unwrap();
+    let t2_last = t2.last();
+    gate.rollback("n1", ("s", "one"), t1);
+    assert!(gate.permission("n1", ("s", "one"), 0).is_some());
+    assert!(gate.reserved(("s", "two"), t2_last));
+    gate.rollback("n2", ("s", "two"), t2);
+    assert!(!gate.reserved(("s", "two"), t2_last));
+    assert!(gate.permission("n2", ("s", "two"), 0).is_some());
+}
+
+#[test]
+fn gate_trim_keeps_a_reserved_run() {
+    let mut gate = Gate::default();
+    let k = open("k1");
+    gate.on_hook(&HookMark {
+        session: "s",
+        invocation: "reserved",
+        state: AgentState::WaitingPermission,
+        signal: Some(&k),
+        fresh: true,
+    });
+    let prompt = gate.permission("n1", ("s", "reserved"), 0).unwrap();
+    let ticket = gate
+        .take("n1", ("s", "reserved"), (prompt.event_seq, 0))
+        .unwrap();
+    let last = ticket.last();
+    for n in 0..600 {
+        let name = format!("other{n}");
+        gate.on_hook(&HookMark {
+            session: "s",
+            invocation: &name,
+            state: AgentState::Running,
+            signal: None,
+            fresh: true,
+        });
+    }
+    assert!(
+        gate.reserved(("s", "reserved"), last),
+        "trim must keep a reserved run"
+    );
+}
+
+#[test]
+fn permission_write_waits_for_the_pty_lock_before_the_session_lock() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let mut claude = Agent::new(&f, "claude");
+    claude.ask_permission("k1");
+    let prompt = shown(&host).unwrap();
+    let runtime = f.shared.runtime("s1").unwrap();
+    let writer = Arc::clone(&relock(&runtime).writer);
+    let held = relock(&writer);
+    assert!(answer_from_peer(&host, true, prompt, [7; 16]).ok);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let shared = Arc::clone(&f.shared);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let signal = open("k2");
+        let event = HookEvent {
+            protocol_version: PROTOCOL_VERSION,
+            event_id: "k2-pty-event".into(),
+            terminal_session_id: "s1".into(),
+            agent_invocation_id: "claude:run".into(),
+            agent_kind: "claude".into(),
+            provider_session_id: None,
+            state: AgentState::WaitingPermission,
+            request_id: None,
+            sequence: None,
+            summary: "Needs permission".into(),
+            details: String::new(),
+            resume: None,
+            process: None,
+            usage: None,
+            prompt: Some(signal),
+        };
+        let _ = tx.send(shared.handle(Request::Hook(event)).is_ok());
+    });
+    let hook_done = rx.recv_timeout(std::time::Duration::from_secs(1));
+    drop(held);
+    assert!(
+        hook_done.expect("same-session hook must not wait for the PTY mutex"),
+        "the hook succeeded while the permission writer waited for the PTY lock"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(
+        f.typed().is_empty(),
+        "the old key is canceled by the new hook"
+    );
+}
+
+#[test]
+fn a_same_session_hook_waits_for_the_permission_key_write() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let mut claude = Agent::new(&f, "claude");
+    claude.ask_permission("k1");
+    let prompt = shown(&host).unwrap();
+    let (unblock, started) = blocking_writer(&f.shared, "s1", f.typed.clone());
+    assert!(answer_from_peer(&host, true, prompt, [7; 16]).ok);
+    started
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("permission key write started");
+    let shared = Arc::clone(&f.shared);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let signal = open("k2");
+        let event = HookEvent {
+            protocol_version: PROTOCOL_VERSION,
+            event_id: "k2-event".into(),
+            terminal_session_id: "s1".into(),
+            agent_invocation_id: "claude:run".into(),
+            agent_kind: "claude".into(),
+            provider_session_id: None,
+            state: AgentState::WaitingPermission,
+            request_id: None,
+            sequence: None,
+            summary: "Needs permission".into(),
+            details: String::new(),
+            resume: None,
+            process: None,
+            usage: None,
+            prompt: Some(signal),
+        };
+        let _ = tx.send(shared.handle(Request::Hook(event)).is_ok());
+    });
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(
+        matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)),
+        "same-session hook waits for the key write"
+    );
+    unblock.open();
+    assert_eq!(f.wait_typed(1), b"1");
+    assert!(
+        rx.recv_timeout(std::time::Duration::from_secs(1))
+            .expect("hook finishes after the write")
+    );
+}
+
+#[test]
+fn permission_key_write_waits_for_the_authorization_lock() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let mut claude = Agent::new(&f, "claude");
+    claude.ask_permission("k1");
+    let prompt = shown(&host).unwrap();
+    let guard = f.shared.remote_relay.lock_device_authorization("").unwrap();
+    assert!(answer_from_peer(&host, true, prompt, [7; 16]).ok);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(
+        f.typed().is_empty(),
+        "the key waits for the authorization lock"
+    );
+    drop(guard);
+    assert_eq!(f.wait_typed(1), b"1");
+}
+
+#[test]
+fn a_blocked_permission_write_does_not_stall_unrelated_hooks_or_stops() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let mut claude = Agent::new(&f, "claude");
+    claude.ask_permission("k1");
+    let prompt = shown(&host).unwrap();
+    let mut other = relock(&f.shared.state).sessions[0].clone();
+    other.id = "s2".into();
+    relock(&f.shared.state).sessions.push(other);
+    let (unblock, started) = blocking_writer(&f.shared, "s1", f.typed.clone());
+    assert!(answer_from_peer(&host, true, prompt, [7; 16]).ok);
+    started
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("permission write started");
+    let shared = Arc::clone(&f.shared);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let event = HookEvent {
+            protocol_version: PROTOCOL_VERSION,
+            event_id: "s2-hook".into(),
+            terminal_session_id: "s2".into(),
+            agent_invocation_id: "other:run".into(),
+            agent_kind: "codex".into(),
+            provider_session_id: None,
+            state: AgentState::Running,
+            request_id: None,
+            sequence: None,
+            summary: String::new(),
+            details: String::new(),
+            resume: None,
+            process: None,
+            usage: None,
+            prompt: None,
+        };
+        let _ = tx.send(shared.handle(Request::Hook(event)).is_ok());
+    });
+    assert!(
+        rx.recv_timeout(std::time::Duration::from_secs(1))
+            .expect("hook on another session stalled"),
+        "the other session hook succeeded"
+    );
+    let shared = Arc::clone(&f.shared);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(
+            shared
+                .remote_relay
+                .control(
+                    Control::StopRemote {
+                        device: Some("other".into()),
+                    },
+                    &super::options(),
+                )
+                .is_ok(),
+        );
+    });
+    assert!(
+        rx.recv_timeout(std::time::Duration::from_secs(1))
+            .expect("Stop of another device stalled"),
+        "the other device Stop succeeded"
+    );
+    unblock.open();
+    assert_eq!(f.wait_typed(1), b"1");
+}
+
+#[test]
+fn a_failed_permission_key_write_restores_the_prompt() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let mut claude = Agent::new(&f, "claude");
+    claude.ask_permission("k1");
+    let prompt = shown(&host).unwrap();
+    let runtime = f.shared.runtime("s1").unwrap();
+    relock(&runtime).writer = Arc::new(std::sync::Mutex::new(Box::new(FailWriter)));
+    assert!(stale(&answer(&host, true, prompt.clone())));
+    assert_eq!(
+        shown(&host),
+        Some(prompt),
+        "a failed write restores the prompt"
+    );
 }
 
 #[test]
