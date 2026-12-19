@@ -23,6 +23,9 @@ pub struct GatewayCall {
     pub terminal: bool,
     pub room: String,
     pub now_ms: u64,
+    /// Wall-clock deadline for a review operation; 0 means no deadline.
+    #[serde(default)]
+    pub deadline_ms: u64,
     #[serde(default)]
     pub preferred_stream: Option<u32>,
     pub op: GatewayOp,
@@ -32,13 +35,28 @@ pub struct GatewayCall {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum GatewayOp {
-    Phone { id: u64, op: PhoneOp },
-    Input { plain: Vec<u8> },
+    Phone {
+        id: u64,
+        op: PhoneOp,
+    },
+    Input {
+        plain: Vec<u8>,
+    },
     Tick,
-    Stop { device: Option<String> },
-    PeerGone { peer: [u8; 16] },
+    Stop {
+        device: Option<String>,
+    },
+    PeerGone {
+        peer: [u8; 16],
+    },
     AllGone,
-    HasStream { stream: u32 },
+    HasStream {
+        stream: u32,
+    },
+    /// Whether this generation owns `project` (local or SSH).
+    HasProject {
+        project: String,
+    },
 }
 
 /// One plaintext for a phone, before the active generation encrypts it.
@@ -61,4 +79,6 @@ pub struct GatewayReply {
     pub busy: bool,
     #[serde(default)]
     pub has_stream: bool,
+    #[serde(default)]
+    pub has_project: bool,
 }

@@ -58,6 +58,8 @@ enum DiffParser {
         var rows: [DiffRow] = []
         var oldLine = 0
         var newLine = 0
+        var oldLeft = 0
+        var newLeft = 0
         var runId = 0
         var runStartIndex: Int?
         var runTotal = 0
@@ -81,33 +83,45 @@ enum DiffParser {
             runTotal = 0
         }
 
+        func metaLine(_ line: String) -> Bool {
+            line.hasPrefix("diff --git") || line.hasPrefix("diff --cc")
+                || line.hasPrefix("index ") || line.hasPrefix("new file")
+                || line.hasPrefix("deleted file") || line.hasPrefix("similarity ")
+                || line.hasPrefix("rename ") || line.hasPrefix("old mode")
+                || line.hasPrefix("new mode") || line.hasPrefix("Binary files ")
+        }
+
         for line in lines {
+            let inHunk = oldLeft > 0 || newLeft > 0
             if line.hasPrefix("@@") {
                 closeRun()
                 if let header = parseHunk(line) {
                     oldLine = header.oldStart
                     newLine = header.newStart
+                    oldLeft = header.oldCount
+                    newLeft = header.newCount
+                } else {
+                    oldLeft = 0
+                    newLeft = 0
                 }
                 rows.append(.hunk(line))
-            } else if line.hasPrefix("+++") || line.hasPrefix("---") || line.hasPrefix("diff --git")
-                        || line.hasPrefix("index ") || line.hasPrefix("new file") || line.hasPrefix("deleted file")
-                        || line.hasPrefix("similarity ") || line.hasPrefix("rename ")
-            {
+            } else if line.hasPrefix("\\") && inHunk {
+                rows.append(.note(line))
+            } else if !inHunk && (line.hasPrefix("+++") || line.hasPrefix("---") || metaLine(line)) {
                 closeRun()
                 rows.append(.meta(line))
-            } else if line.hasPrefix("\\") {
-                closeRun()
-                rows.append(.note(line))
             } else if line.hasPrefix("+") {
                 closeRun()
                 let text = String(line.dropFirst())
                 rows.append(.add(old: nil, new: newLine, text: text))
                 newLine += 1
+                newLeft = max(0, newLeft - 1)
             } else if line.hasPrefix("-") {
                 closeRun()
                 let text = String(line.dropFirst())
                 rows.append(.remove(old: oldLine, new: nil, text: text))
                 oldLine += 1
+                oldLeft = max(0, oldLeft - 1)
             } else if line.hasPrefix(" ") {
                 let text = String(line.dropFirst())
                 if runStartIndex == nil { runStartIndex = rows.count }
@@ -117,24 +131,36 @@ enum DiffParser {
                 runTotal += 1
                 oldLine += 1
                 newLine += 1
-            } else {
+                oldLeft = max(0, oldLeft - 1)
+                newLeft = max(0, newLeft - 1)
+            } else if line.hasPrefix("\\") {
                 closeRun()
                 rows.append(.note(line))
+            } else {
+                closeRun()
+                rows.append(.meta(line))
+                oldLeft = 0
+                newLeft = 0
             }
         }
         closeRun()
         return rows
     }
 
-    static func parseHunk(_ line: String) -> (oldStart: Int, newStart: Int)? {
+    static func parseHunk(_ line: String) -> (oldStart: Int, oldCount: Int, newStart: Int, newCount: Int)? {
         let parts = line.split(separator: " ")
         guard parts.count >= 3, parts[0] == "@@", parts[1].hasPrefix("-"), parts[2].hasPrefix("+") else {
             return nil
         }
-        let old = parts[1].dropFirst().split(separator: ",").first.flatMap { Int($0) }
-        let new = parts[2].dropFirst().split(separator: ",").first.flatMap { Int($0) }
-        guard let old, let new else { return nil }
-        return (old, new)
+        func range(_ token: Substring) -> (Int, Int)? {
+            let pieces = token.dropFirst().split(separator: ",", omittingEmptySubsequences: false)
+            guard let first = pieces.first.flatMap({ Int($0) }) else { return nil }
+            guard pieces.count > 1 else { return (first, 1) }
+            guard let count = Int(pieces[1]) else { return nil }
+            return (first, count)
+        }
+        guard let old = range(parts[1]), let new = range(parts[2]) else { return nil }
+        return (old.0, old.1, new.0, new.1)
     }
 
     /// Rows to show: fold long context runs unless their run id is expanded.

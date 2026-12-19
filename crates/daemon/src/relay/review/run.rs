@@ -1,7 +1,7 @@
 //! Safe read-only Git execution for phone review.
 //!
 //! Every call runs with `GIT_OPTIONAL_LOCKS=0`, hooks off, external
-//! diff/textconv off, a short timeout and an output limit. No command here
+//! diff/textconv off, a shared deadline and an output limit. No command here
 //! writes to the repository.
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
@@ -9,8 +9,10 @@ use std::process::Command;
 use std::time::Duration;
 use terminator_core::{CommandOptions, run_command};
 
-/// One review Git call must answer within this time.
-pub(super) const TIMEOUT: Duration = Duration::from_secs(10);
+/// Longest total time for one review operation (wall clock).
+pub(super) const OVERALL_MS: u64 = 8_000;
+/// Longest time for one Git call; the overall deadline can make it shorter.
+const CALL_TIMEOUT: Duration = Duration::from_secs(4);
 const STDERR_LIMIT: usize = 8 * 1024;
 const GLOBAL: &[&str] = &[
     "--no-pager",
@@ -25,6 +27,18 @@ const GLOBAL: &[&str] = &[
     "core.quotepath=false",
 ];
 
+/// Time left for one command under a wall-clock deadline.
+pub(super) fn remaining(deadline_ms: u64) -> Result<Duration> {
+    if deadline_ms == 0 {
+        return Ok(CALL_TIMEOUT);
+    }
+    let now = crate::relay::now_ms();
+    if now >= deadline_ms {
+        bail!("Review timed out");
+    }
+    Ok(Duration::from_millis(deadline_ms.saturating_sub(now)).min(CALL_TIMEOUT))
+}
+
 /// A Git repository that contains the project folder.
 pub(super) struct Repo {
     /// Repository top level, canonical.
@@ -33,25 +47,28 @@ pub(super) struct Repo {
     pub(super) prefix: String,
     /// Canonical project folder.
     pub(super) project_root: PathBuf,
+    pub(super) deadline_ms: u64,
 }
 
 impl Repo {
-    pub(super) fn open(project: &Path) -> Result<Self> {
-        let root = git_text(project, &["rev-parse", "--show-toplevel"], 16 * 1024)?;
+    pub(super) fn open(project: &Path, deadline_ms: u64) -> Result<Self> {
+        let root = git_text_at(project, deadline_ms, &["rev-parse", "--show-toplevel"])?;
         let root = PathBuf::from(root.trim())
             .canonicalize()
             .context("Project folder not found")?;
-        let prefix = git_text(project, &["rev-parse", "--show-prefix"], 16 * 1024)?;
+        let prefix = git_text_at(project, deadline_ms, &["rev-parse", "--show-prefix"])?;
         let prefix = prefix.trim_end_matches(['\r', '\n']).to_owned();
         if !prefix.is_empty() {
             terminator_core::remote::validate_relative(&prefix)
                 .map_err(|error| anyhow::anyhow!("{error}"))?;
+            reject_git_meta(&prefix)?;
         }
         let project_root = root.join(&prefix);
         Ok(Self {
             root,
             prefix,
             project_root,
+            deadline_ms,
         })
     }
 
@@ -62,10 +79,17 @@ impl Repo {
 
     /// Turns an absolute path inside the project folder into a
     /// project-relative path; relative paths pass through validated.
+    /// `.git` paths are refused for every review operation.
     pub(super) fn relative_path(&self, path: &str) -> Result<String> {
+        let relative = self.resolve_relative(path)?;
+        terminator_core::remote::validate_relative(&relative)
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        reject_git_meta(&relative)?;
+        Ok(relative)
+    }
+
+    fn resolve_relative(&self, path: &str) -> Result<String> {
         if !path.starts_with('/') {
-            terminator_core::remote::validate_relative(path)
-                .map_err(|error| anyhow::anyhow!("{error}"))?;
             return Ok(path.to_owned());
         }
         let root = self.project_root.to_string_lossy();
@@ -74,33 +98,29 @@ impl Repo {
             return Ok(String::new());
         }
         let prefix = format!("{root}/");
-        let relative = if let Some(rest) = path.strip_prefix(&prefix) {
-            rest.to_owned()
-        } else {
-            let canonical = Path::new(path)
-                .canonicalize()
-                .with_context(|| "Path is outside the project folder")?;
-            let text = canonical.to_string_lossy();
-            text.strip_prefix(&prefix)
-                .with_context(|| "Path is outside the project folder")?
-                .to_owned()
-        };
-        terminator_core::remote::validate_relative(&relative)
-            .map_err(|error| anyhow::anyhow!("{error}"))?;
-        Ok(relative)
+        if let Some(rest) = path.strip_prefix(&prefix) {
+            return Ok(rest.to_owned());
+        }
+        let canonical = Path::new(path)
+            .canonicalize()
+            .with_context(|| "Path is outside the project folder")?;
+        let text = canonical.to_string_lossy();
+        text.strip_prefix(&prefix)
+            .with_context(|| "Path is outside the project folder")
+            .map(str::to_owned)
     }
 
     /// A path on disk under the project folder; the parent must not escape
     /// it through a symbolic link.
     pub(super) fn disk_path(&self, path: &str) -> Result<PathBuf> {
-        terminator_core::remote::validate_relative(path)
-            .map_err(|error| anyhow::anyhow!("{error}"))?;
-        let joined = self.project_root.join(path);
+        let relative = self.relative_path(path)?;
+        reject_git_meta(&relative)?;
+        let joined = self.project_root.join(&relative);
         let parent = joined.parent().unwrap_or(&self.project_root);
         let canonical_parent = parent.canonicalize().with_context(|| {
             format!(
                 "Folder not found: {}",
-                path.rsplit('/').next().unwrap_or(path)
+                relative.rsplit('/').next().unwrap_or(&relative)
             )
         })?;
         if !canonical_parent.starts_with(&self.project_root) {
@@ -108,18 +128,49 @@ impl Repo {
         }
         Ok(canonical_parent.join(joined.file_name().context("Path has no file name")?))
     }
+
+    /// Runs `git` in the repository with the review safety flags.
+    pub(super) fn git(&self, args: &[&str], limit: usize) -> Result<Vec<u8>> {
+        git_at(&self.root, self.deadline_ms, args, limit)
+    }
+
+    /// Runs `git` and returns text, or an empty string when the command fails.
+    pub(super) fn git_optional(&self, args: &[&str], limit: usize) -> String {
+        self.git(args, limit)
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .unwrap_or_default()
+    }
 }
 
-/// Runs `git` in `root` with the review safety flags and a bounded output.
-pub(super) fn git(root: &Path, args: &[&str], limit: usize) -> Result<Vec<u8>> {
+/// Rejects any path with a `.git` component.
+pub(super) fn reject_git_meta(path: &str) -> Result<()> {
+    if is_git_meta(path) {
+        bail!("Path inside .git is not available");
+    }
+    Ok(())
+}
+
+/// True when a path has a `.git` component, in any letter case.
+pub(super) fn is_git_meta(path: &str) -> bool {
+    path.split(['/', '\\'])
+        .any(|part| part.eq_ignore_ascii_case(".git"))
+}
+
+fn git_at(root: &Path, deadline_ms: u64, args: &[&str], limit: usize) -> Result<Vec<u8>> {
     let mut all: Vec<&str> = GLOBAL.to_vec();
     all.extend_from_slice(args);
     let command = terminator_core::git::command(root, &all);
-    run(root, command, limit)
+    run(root, command, limit, deadline_ms)
+}
+
+fn git_text_at(root: &Path, deadline_ms: u64, args: &[&str]) -> Result<String> {
+    let bytes = git_at(root, deadline_ms, args, 16 * 1024)?;
+    String::from_utf8(bytes).context("Git output is not UTF-8")
 }
 
 /// Runs a command in `root` with inherited private Git variables removed.
-fn run(root: &Path, mut command: Command, limit: usize) -> Result<Vec<u8>> {
+fn run(root: &Path, mut command: Command, limit: usize, deadline_ms: u64) -> Result<Vec<u8>> {
+    let timeout = remaining(deadline_ms)?;
     command.current_dir(root);
     for key in [
         "GIT_DIR",
@@ -139,7 +190,7 @@ fn run(root: &Path, mut command: Command, limit: usize) -> Result<Vec<u8>> {
     let output = run_command(
         command,
         CommandOptions {
-            timeout: TIMEOUT,
+            timeout,
             stdout_limit: limit,
             stderr_limit: STDERR_LIMIT,
             ..CommandOptions::default()
@@ -147,19 +198,6 @@ fn run(root: &Path, mut command: Command, limit: usize) -> Result<Vec<u8>> {
     )
     .map_err(|error| anyhow::anyhow!("{}", clean_error(&error.to_string())))?;
     Ok(output.stdout)
-}
-
-/// Runs `git` and returns its text output, or an empty string when the
-/// command fails (for optional reads such as a missing upstream).
-pub(super) fn git_optional(root: &Path, args: &[&str], limit: usize) -> String {
-    git(root, args, limit)
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-        .unwrap_or_default()
-}
-
-fn git_text(root: &Path, args: &[&str], limit: usize) -> Result<String> {
-    let bytes = git(root, args, limit)?;
-    String::from_utf8(bytes).context("Git output is not UTF-8")
 }
 
 /// First line of a Git failure, bounded so it fits a relay response.
@@ -181,12 +219,10 @@ pub(super) fn clean_error(text: &str) -> String {
     }
 }
 
-/// Checks that `rev` names a commit (`rev^{commit}`). Only hashes and
-/// simple branch names from validated calls are passed here.
+/// Checks that `rev` names a commit (`rev^{commit}`).
 pub(super) fn resolve_commit(repo: &Repo, rev: &str) -> Result<String> {
     let spec = format!("{rev}^{{commit}}");
-    let out = git_optional(
-        &repo.root,
+    let out = repo.git_optional(
         &[
             "rev-parse",
             "--verify",
@@ -229,4 +265,26 @@ pub(super) fn nul_fields(bytes: &[u8]) -> Vec<String> {
         .filter(|part| !part.is_empty())
         .map(|part| String::from_utf8_lossy(part).into_owned())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deadline_in_the_past_is_refused() {
+        assert!(remaining(1).is_err());
+        assert!(remaining(0).is_ok());
+    }
+
+    #[test]
+    fn git_meta_paths_are_refused_in_any_case() {
+        for path in [".git", ".git/config", "sub/.GIT/HEAD", "a/.git"] {
+            assert!(is_git_meta(path), "{path}");
+            assert!(reject_git_meta(path).is_err());
+        }
+        for path in ["src/git.rs", ".github/workflows", "git/.gitignore"] {
+            assert!(!is_git_meta(path), "{path}");
+        }
+    }
 }

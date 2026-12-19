@@ -31,6 +31,10 @@ pub const MAX_BLAME_LINES: usize = 600;
 pub const MAX_COMMIT_FILES: usize = 100;
 /// Longest blame or diff line kept in one answer.
 pub const MAX_LINE: usize = 400;
+/// Longest path kept in one result row.
+pub const MAX_RESULT_PATH: usize = 512;
+/// Most PR/issue chips in one summary or commit.
+pub const MAX_CHIPS: usize = 5;
 /// Longest commit hash accepted.
 pub const MAX_HASH: usize = 64;
 

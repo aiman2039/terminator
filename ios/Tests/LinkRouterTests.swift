@@ -25,6 +25,15 @@ struct LinkRouterTests {
             "http://[::1]:5173/",
             "http://0.0.0.0:8000",
             "https://127.0.0.9:4443/x",
+            "http://localhost.:3000",
+            "http://app.localhost:3000",
+            "http://127.1:3000",
+            "http://2130706433:8080",
+            "http://0x7f000001:8080",
+            "http://0177.0.0.1:3000",
+            "http://[0:0:0:0:0:0:0:1]:3000",
+            "http://[::ffff:127.0.0.1]:3000",
+            "http://[::ffff:7f00:1]:3000",
         ] {
             let url = URL(string: text)!
             #expect(LinkRouter.isLoopback(url), "\(text)")
@@ -35,6 +44,8 @@ struct LinkRouterTests {
         }
         #expect(!LinkRouter.isLoopback(URL(string: "https://example.com")!))
         #expect(!LinkRouter.isLoopback(URL(string: "http://localhost.example.com")!))
+        #expect(!LinkRouter.isLoopback(URL(string: "http://128.0.0.1")!))
+        #expect(!LinkRouter.isLoopback(URL(string: "http://[2001:db8::1]")!))
     }
 
     @Test func fileURLsAndPathLineGoToNativeReview() {
@@ -134,6 +145,42 @@ struct LinkRouterTests {
         #expect(LinkRouter.parsePathLine("a/../b.rs:1", project: nil, room: nil) == nil)
         #expect(LinkRouter.parsePathLine("a\\b.rs:1", project: nil, room: nil) == nil)
         #expect(LinkRouter.parsePathLine("https://x.test:443", project: nil, room: nil) == nil)
+    }
+
+
+    @Test func fileRouteChoosesOnlyAnExplicitOrSingleProjectAndKeepsColumnOutOfLine() {
+        let projects = [
+            ProjectInfo(id: "p1", name: "One"),
+            ProjectInfo(id: "p2", name: "Two"),
+        ]
+        let explicit = HostsModel.fileRoute(
+            room: "R", project: "p2", path: "src/a.swift", line: nil, column: 7,
+            projects: projects
+        )
+        #expect((try? explicit.get()) == AppRoute(
+            room: "R",
+            destination: .project(id: "p2", tab: .files, path: "src/a.swift", line: nil)
+        ))
+        #expect(HostsModel.fileRoute(
+            room: nil, project: nil, path: "src/a.swift", line: 4, column: 2, projects: projects
+        ) == .failure(.missingProject))
+        #expect(HostsModel.fileRoute(
+            room: nil, project: "missing", path: "a", line: nil, column: nil, projects: projects
+        ) == .failure(.unknownProject))
+        let single = HostsModel.fileRoute(
+            room: nil, project: nil, path: "src/a.swift", line: 4, column: 2,
+            projects: [ProjectInfo(id: "only", name: "Only")]
+        )
+        #expect((try? single.get()) == AppRoute(
+            room: nil,
+            destination: .project(id: "only", tab: .files, path: "src/a.swift", line: 4)
+        ))
+        #expect(HostsModel.fileRoute(
+            room: nil, project: "p1", path: "a", line: 1, column: nil, projects: nil
+        ) == .success(AppRoute(
+            room: nil,
+            destination: .project(id: "p1", tab: .files, path: "a", line: 1)
+        )))
     }
 
     @Test func linkTextFindsURLsAndPathsButKeepsMarkdown() {

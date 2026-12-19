@@ -5,8 +5,9 @@ use crate::server::relock;
 use std::path::Path;
 use std::process::Command;
 use terminator_core::remote_relay::Scope;
-use terminator_relay_proto::app::{PhoneOp, Response};
+use terminator_relay_proto::app::{DaemonMessage, PhoneOp, Response};
 use terminator_relay_proto::review::{Payload, Scope as ReviewScope};
+use terminator_relay_proto::session::MAX_PLAINTEXT;
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -60,6 +61,25 @@ fn payload(msgs: &[Msg]) -> &Payload {
         .expect("review payload")
 }
 
+fn ask_review(r: &mut crate::relay::tests::terminal::Rig, op: PhoneOp) -> Vec<Msg> {
+    let mut msgs = r.ask(op);
+    let deadline = std::time::Instant::now()
+        .checked_add(std::time::Duration::from_secs(5))
+        .unwrap();
+    while !msgs
+        .iter()
+        .any(|m| matches!(m, Msg::Json(DaemonMessage::Response(_))))
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "review worker timed out"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        msgs.extend(r.tick(0));
+    }
+    msgs
+}
+
 fn register(r: &mut crate::relay::tests::terminal::Rig, repo: &Path) {
     let mut state = relock(&r.f.shared.state);
     if let Some(project) = state.projects.iter_mut().find(|project| project.id == "p1") {
@@ -82,7 +102,9 @@ fn review_needs_terminal_access_and_view_scope() {
         project: "p1".into(),
     };
     assert_eq!(
-        review_response(&r.ask(op.clone())).error.as_deref(),
+        review_response(&ask_review(&mut r, op.clone()))
+            .error
+            .as_deref(),
         Some("forbidden")
     );
     let list = r.ask(PhoneOp::List);
@@ -96,7 +118,9 @@ fn review_needs_terminal_access_and_view_scope() {
     );
     let mut notices = rig(Scope::Notices, true);
     assert_eq!(
-        review_response(&notices.ask(op.clone())).error.as_deref(),
+        review_response(&ask_review(&mut notices, op.clone()))
+            .error
+            .as_deref(),
         Some("forbidden")
     );
     let list = notices.ask(PhoneOp::List);
@@ -109,7 +133,9 @@ fn review_needs_terminal_access_and_view_scope() {
             .any(|c| c == "remote-review-v1")
     );
     assert_eq!(
-        review_response(&notices.ask(op)).error.as_deref(),
+        review_response(&ask_review(&mut notices, op))
+            .error
+            .as_deref(),
         Some("forbidden")
     );
 }
@@ -119,9 +145,12 @@ fn view_scope_reviews_a_local_project_read_only() {
     let dir = repo();
     let mut r = rig(Scope::View, true);
     register(&mut r, dir.path());
-    let summary = r.ask(PhoneOp::ReviewSummary {
-        project: "p1".into(),
-    });
+    let summary = ask_review(
+        &mut r,
+        PhoneOp::ReviewSummary {
+            project: "p1".into(),
+        },
+    );
     let Payload::Summary { summary } = payload(&summary) else {
         panic!("summary");
     };
@@ -139,10 +168,13 @@ fn view_scope_reviews_a_local_project_read_only() {
         summary.chips
     );
 
-    let unstaged = r.ask(PhoneOp::ReviewChanges {
-        project: "p1".into(),
-        scope: ReviewScope::Unstaged,
-    });
+    let unstaged = ask_review(
+        &mut r,
+        PhoneOp::ReviewChanges {
+            project: "p1".into(),
+            scope: ReviewScope::Unstaged,
+        },
+    );
     let Payload::Changes { changes, .. } = payload(&unstaged) else {
         panic!("changes");
     };
@@ -153,42 +185,54 @@ fn view_scope_reviews_a_local_project_read_only() {
     );
     assert!(changes.iter().any(|c| c.path == "src/lib.rs"));
 
-    let staged = r.ask(PhoneOp::ReviewChanges {
-        project: "p1".into(),
-        scope: ReviewScope::Staged,
-    });
+    let staged = ask_review(
+        &mut r,
+        PhoneOp::ReviewChanges {
+            project: "p1".into(),
+            scope: ReviewScope::Staged,
+        },
+    );
     let Payload::Changes { changes, .. } = payload(&staged) else {
         panic!("staged");
     };
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].path, "staged.txt");
 
-    let branch = r.ask(PhoneOp::ReviewChanges {
-        project: "p1".into(),
-        scope: ReviewScope::Branch,
-    });
+    let branch = ask_review(
+        &mut r,
+        PhoneOp::ReviewChanges {
+            project: "p1".into(),
+            scope: ReviewScope::Branch,
+        },
+    );
     let Payload::Changes { changes, .. } = payload(&branch) else {
         panic!("branch");
     };
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].path, "src/lib.rs");
 
-    let diff = r.ask(PhoneOp::ReviewDiff {
-        project: "p1".into(),
-        path: "src/lib.rs".into(),
-        scope: ReviewScope::Unstaged,
-    });
+    let diff = ask_review(
+        &mut r,
+        PhoneOp::ReviewDiff {
+            project: "p1".into(),
+            path: "src/lib.rs".into(),
+            scope: ReviewScope::Unstaged,
+        },
+    );
     let Payload::Diff { unified, added, .. } = payload(&diff) else {
         panic!("diff");
     };
     assert!(unified.contains("+four"), "{unified}");
     assert!(*added >= 1);
 
-    let new_diff = r.ask(PhoneOp::ReviewDiff {
-        project: "p1".into(),
-        path: "new.txt".into(),
-        scope: ReviewScope::Unstaged,
-    });
+    let new_diff = ask_review(
+        &mut r,
+        PhoneOp::ReviewDiff {
+            project: "p1".into(),
+            path: "new.txt".into(),
+            scope: ReviewScope::Unstaged,
+        },
+    );
     let Payload::Diff { unified, .. } = payload(&new_diff) else {
         panic!("untracked diff");
     };
@@ -197,11 +241,14 @@ fn view_scope_reviews_a_local_project_read_only() {
         "{unified}"
     );
 
-    let branch_diff = r.ask(PhoneOp::ReviewDiff {
-        project: "p1".into(),
-        path: "src/lib.rs".into(),
-        scope: ReviewScope::Branch,
-    });
+    let branch_diff = ask_review(
+        &mut r,
+        PhoneOp::ReviewDiff {
+            project: "p1".into(),
+            path: "src/lib.rs".into(),
+            scope: ReviewScope::Branch,
+        },
+    );
     let Payload::Diff { unified, .. } = payload(&branch_diff) else {
         panic!("branch diff");
     };
@@ -214,15 +261,21 @@ fn view_scope_reviews_files_history_blame_and_commits() {
     let dir = repo();
     let mut r = rig(Scope::View, true);
     register(&mut r, dir.path());
-    let summary = r.ask(PhoneOp::ReviewSummary {
-        project: "p1".into(),
-    });
+    let summary = ask_review(
+        &mut r,
+        PhoneOp::ReviewSummary {
+            project: "p1".into(),
+        },
+    );
     assert!(response(&summary).ok);
 
-    let tree = r.ask(PhoneOp::ReviewTree {
-        project: "p1".into(),
-        path: String::new(),
-    });
+    let tree = ask_review(
+        &mut r,
+        PhoneOp::ReviewTree {
+            project: "p1".into(),
+            path: String::new(),
+        },
+    );
     let Payload::Tree { entries, .. } = payload(&tree) else {
         panic!("tree");
     };
@@ -230,19 +283,25 @@ fn view_scope_reviews_files_history_blame_and_commits() {
     assert!(entries.iter().any(|e| e.name == "new.txt" && !e.directory));
     assert!(!entries.iter().any(|e| e.name == ".git"));
 
-    let search = r.ask(PhoneOp::ReviewSearch {
-        project: "p1".into(),
-        query: "lib".into(),
-    });
+    let search = ask_review(
+        &mut r,
+        PhoneOp::ReviewSearch {
+            project: "p1".into(),
+            query: "lib".into(),
+        },
+    );
     let Payload::Search { paths, .. } = payload(&search) else {
         panic!("search");
     };
     assert_eq!(paths, &vec!["src/lib.rs".to_owned()]);
 
-    let preview = r.ask(PhoneOp::ReviewPreview {
-        project: "p1".into(),
-        path: "src/lib.rs".into(),
-    });
+    let preview = ask_review(
+        &mut r,
+        PhoneOp::ReviewPreview {
+            project: "p1".into(),
+            path: "src/lib.rs".into(),
+        },
+    );
     let Payload::Preview { preview } = payload(&preview) else {
         panic!("preview");
     };
@@ -250,10 +309,13 @@ fn view_scope_reviews_files_history_blame_and_commits() {
     assert!(!preview.binary && !preview.truncated);
 
     let absolute = dir.path().join("src/lib.rs");
-    let absolute = r.ask(PhoneOp::ReviewPreview {
-        project: "p1".into(),
-        path: absolute.to_string_lossy().into_owned(),
-    });
+    let absolute = ask_review(
+        &mut r,
+        PhoneOp::ReviewPreview {
+            project: "p1".into(),
+            path: absolute.to_string_lossy().into_owned(),
+        },
+    );
     let Payload::Preview { preview } = payload(&absolute) else {
         panic!("absolute preview");
     };
@@ -262,28 +324,37 @@ fn view_scope_reviews_files_history_blame_and_commits() {
 
     let big = "x".repeat(30 * 1024);
     std::fs::write(dir.path().join("big.txt"), &big).unwrap();
-    let truncated = r.ask(PhoneOp::ReviewPreview {
-        project: "p1".into(),
-        path: "big.txt".into(),
-    });
+    let truncated = ask_review(
+        &mut r,
+        PhoneOp::ReviewPreview {
+            project: "p1".into(),
+            path: "big.txt".into(),
+        },
+    );
     let Payload::Preview { preview } = payload(&truncated) else {
         panic!("truncated preview");
     };
     assert!(preview.truncated && preview.text.len() <= 24 * 1024);
 
-    let history = r.ask(PhoneOp::ReviewHistory {
-        project: "p1".into(),
-        path: "src/lib.rs".into(),
-    });
+    let history = ask_review(
+        &mut r,
+        PhoneOp::ReviewHistory {
+            project: "p1".into(),
+            path: "src/lib.rs".into(),
+        },
+    );
     let Payload::History { commits, .. } = payload(&history) else {
         panic!("history");
     };
     assert!(commits.iter().any(|c| c.subject == "change lib (#12)"));
 
-    let blame = r.ask(PhoneOp::ReviewBlame {
-        project: "p1".into(),
-        path: "src/lib.rs".into(),
-    });
+    let blame = ask_review(
+        &mut r,
+        PhoneOp::ReviewBlame {
+            project: "p1".into(),
+            path: "src/lib.rs".into(),
+        },
+    );
     let Payload::Blame { lines, .. } = payload(&blame) else {
         panic!("blame");
     };
@@ -299,10 +370,13 @@ fn view_scope_reviews_files_history_blame_and_commits() {
     );
 
     let hash = commits[0].hash.clone();
-    let commit = r.ask(PhoneOp::ReviewCommit {
-        project: "p1".into(),
-        hash,
-    });
+    let commit = ask_review(
+        &mut r,
+        PhoneOp::ReviewCommit {
+            project: "p1".into(),
+            hash,
+        },
+    );
     let Payload::Commit { commit } = payload(&commit) else {
         panic!("commit");
     };
@@ -326,22 +400,31 @@ fn review_reports_bad_paths_missing_projects_and_ssh_limits() {
     let dir = repo();
     let mut r = rig(Scope::View, true);
     register(&mut r, dir.path());
-    let missing = r.ask(PhoneOp::ReviewSummary {
-        project: "nope".into(),
-    });
+    let missing = ask_review(
+        &mut r,
+        PhoneOp::ReviewSummary {
+            project: "nope".into(),
+        },
+    );
     assert_eq!(
         review_response(&missing).error.as_deref(),
         Some("not_found")
     );
-    let bad = r.ask(PhoneOp::ReviewPreview {
-        project: "p1".into(),
-        path: "missing.txt".into(),
-    });
+    let bad = ask_review(
+        &mut r,
+        PhoneOp::ReviewPreview {
+            project: "p1".into(),
+            path: "missing.txt".into(),
+        },
+    );
     assert_eq!(review_response(&bad).error.as_deref(), Some("failed"));
-    let outside_abs = r.ask(PhoneOp::ReviewPreview {
-        project: "p1".into(),
-        path: "/etc/hosts".into(),
-    });
+    let outside_abs = ask_review(
+        &mut r,
+        PhoneOp::ReviewPreview {
+            project: "p1".into(),
+            path: "/etc/hosts".into(),
+        },
+    );
     assert_eq!(
         review_response(&outside_abs).error.as_deref(),
         Some("failed")
@@ -370,13 +453,146 @@ fn review_reports_bad_paths_missing_projects_and_ssh_limits() {
         apps_command: None,
     };
     relock(&r.f.shared.state).remote_projects.push(remote);
-    let unsupported = r.ask(PhoneOp::ReviewSummary {
-        project: "r1".into(),
-    });
+    let unsupported = ask_review(
+        &mut r,
+        PhoneOp::ReviewSummary {
+            project: "r1".into(),
+        },
+    );
     assert_eq!(
         review_response(&unsupported).error.as_deref(),
         Some("unsupported")
     );
+}
+
+#[test]
+fn git_meta_paths_are_refused_for_every_path_operation() {
+    let dir = repo();
+    let mut r = rig(Scope::View, true);
+    register(&mut r, dir.path());
+    let absolute_git = dir.path().join(".git/HEAD").to_string_lossy().into_owned();
+    let ops = vec![
+        PhoneOp::ReviewTree {
+            project: "p1".into(),
+            path: ".git".into(),
+        },
+        PhoneOp::ReviewPreview {
+            project: "p1".into(),
+            path: ".git/HEAD".into(),
+        },
+        PhoneOp::ReviewPreview {
+            project: "p1".into(),
+            path: absolute_git.clone(),
+        },
+        PhoneOp::ReviewDiff {
+            project: "p1".into(),
+            path: ".git/HEAD".into(),
+            scope: ReviewScope::Unstaged,
+        },
+        PhoneOp::ReviewHistory {
+            project: "p1".into(),
+            path: ".git/HEAD".into(),
+        },
+        PhoneOp::ReviewBlame {
+            project: "p1".into(),
+            path: ".git/HEAD".into(),
+        },
+    ];
+    for op in ops {
+        let msgs = ask_review(&mut r, op);
+        assert_eq!(
+            review_response(&msgs).error.as_deref(),
+            Some("failed"),
+            "not refused"
+        );
+        let message = review_response(&msgs).message.as_deref().unwrap_or("");
+        assert!(message.contains(".git"), "{message}");
+    }
+}
+
+#[test]
+fn review_jobs_are_queued_and_rate_limited_per_device() {
+    let dir = repo();
+    let mut r = rig(Scope::View, true);
+    register(&mut r, dir.path());
+    let first = r.ask(PhoneOp::ReviewSummary {
+        project: "p1".into(),
+    });
+    assert!(
+        first
+            .iter()
+            .all(|m| !matches!(m, Msg::Json(DaemonMessage::Response(_)))),
+        "review must answer off the relay thread"
+    );
+    let mut waited = first;
+    let deadline = std::time::Instant::now()
+        .checked_add(std::time::Duration::from_secs(5))
+        .unwrap();
+    while !waited
+        .iter()
+        .any(|m| matches!(m, Msg::Json(DaemonMessage::Response(_))))
+    {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        waited.extend(r.tick(0));
+    }
+    assert!(review_response(&waited).ok);
+
+    let mut limited = rig(Scope::View, true);
+    register(&mut limited, dir.path());
+    for _ in 0..crate::relay::review::worker::REVIEWS_PER_MINUTE {
+        let msgs = ask_review(
+            &mut limited,
+            PhoneOp::ReviewSummary {
+                project: "nope".into(),
+            },
+        );
+        assert_eq!(review_response(&msgs).error.as_deref(), Some("not_found"));
+    }
+    let msgs = ask_review(
+        &mut limited,
+        PhoneOp::ReviewSummary {
+            project: "nope".into(),
+        },
+    );
+    assert_eq!(review_response(&msgs).error.as_deref(), Some("limit"));
+}
+
+#[test]
+fn review_tree_answer_fits_one_relay_frame() {
+    let dir = repo();
+    let long = "x".repeat(190);
+    for index in 0..240 {
+        let name = format!("f{index:03}-{long}.txt");
+        std::fs::write(dir.path().join(name), "x").unwrap();
+    }
+    let mut r = rig(Scope::View, true);
+    register(&mut r, dir.path());
+    let tree = ask_review(
+        &mut r,
+        PhoneOp::ReviewTree {
+            project: "p1".into(),
+            path: String::new(),
+        },
+    );
+    let response = review_response(&tree);
+    let encoded = serde_json::to_vec(&DaemonMessage::Response(response.clone())).unwrap();
+    assert!(
+        encoded.len() <= MAX_PLAINTEXT,
+        "response {} > {MAX_PLAINTEXT}",
+        encoded.len()
+    );
+    let Payload::Tree {
+        entries, truncated, ..
+    } = payload(&tree)
+    else {
+        panic!("tree");
+    };
+    assert!(*truncated);
+    assert!(entries.len() < 240);
+    for entry in entries {
+        assert!(entry.path.len() <= terminator_relay_proto::review::MAX_RESULT_PATH);
+    }
 }
 
 #[test]

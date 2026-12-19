@@ -5,10 +5,13 @@
 //! have a clean boundary here and answer `unsupported` until a remote
 //! backend is wired.
 mod chips;
+mod fit;
 mod history;
 mod run;
+mod sanitize;
 mod status;
 mod tree;
+pub(crate) mod worker;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -39,11 +42,21 @@ pub(crate) fn is_review(op: &PhoneOp) -> bool {
 }
 
 /// Handles one review operation; `None` for any other operation.
-pub(crate) fn handle(shared: &Arc<Shared>, id: u64, op: &PhoneOp) -> Option<Response> {
+pub(crate) fn handle(
+    shared: &Arc<Shared>,
+    id: u64,
+    op: &PhoneOp,
+    deadline_ms: u64,
+) -> Option<Response> {
     if !is_review(op) {
         return None;
     }
-    Some(execute(shared, id, op))
+    Some(execute(shared, id, op, deadline_ms))
+}
+
+/// Project id of a review operation, for owner routing and tests.
+pub(crate) fn project_id(op: &PhoneOp) -> Option<&str> {
+    project_id_of(op)
 }
 
 fn project_of(shared: &Shared, id: &str) -> Option<Project> {
@@ -61,7 +74,7 @@ fn project_of(shared: &Shared, id: &str) -> Option<Project> {
         .map(|_| Project::Remote)
 }
 
-fn execute(shared: &Arc<Shared>, id: u64, op: &PhoneOp) -> Response {
+fn execute(shared: &Arc<Shared>, id: u64, op: &PhoneOp, deadline_ms: u64) -> Response {
     let project_id = project_id_of(op).unwrap_or_default();
     let project = match project_of(shared, project_id) {
         Some(project) => project,
@@ -82,13 +95,21 @@ fn execute(shared: &Arc<Shared>, id: u64, op: &PhoneOp) -> Response {
     if !path.is_dir() {
         return Response::failed(id, error_code::NOT_FOUND, "Project folder not found.");
     }
-    let repo = match run::Repo::open(&path) {
+    let deadline_ms = if deadline_ms == 0 {
+        crate::relay::now_ms().saturating_add(run::OVERALL_MS)
+    } else {
+        deadline_ms
+    };
+    if crate::relay::now_ms() >= deadline_ms {
+        return Response::failed(id, error_code::FAILED, "Review timed out.");
+    }
+    let repo = match run::Repo::open(&path, deadline_ms) {
         Ok(repo) => repo,
         Err(error) => return Response::failed(id, error_code::FAILED, clean(&error.to_string())),
     };
     let pr_metadata = relock(&shared.state).settings.pr_metadata;
     match run_op(&repo, &name, op, pr_metadata) {
-        Ok(payload) => Response::with_review(id, payload),
+        Ok(payload) => fit::response(id, payload),
         Err(error) => Response::failed(id, error_code::FAILED, clean(&error.to_string())),
     }
 }

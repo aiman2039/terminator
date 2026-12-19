@@ -38,9 +38,11 @@ struct ReviewChangesView: View {
     @State private var scope: ReviewScope = .unstaged
     @State private var summary: ReviewSummary?
     @State private var changes: [ReviewChange] = []
+    @State private var changesTruncated = false
     @State private var loading = false
     @State private var error: String?
     @State private var refreshToken = 0
+    @State private var loadToken = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -163,6 +165,12 @@ struct ReviewChangesView: View {
                     }
                     .buttonStyle(.plain)
                 }
+                if changesTruncated {
+                    Text("Only the first \(changes.count) changes are shown.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
     }
@@ -180,16 +188,22 @@ struct ReviewChangesView: View {
 
     private func load() async {
         guard host.canReview else { return }
+        loadToken &+= 1
+        let token = loadToken
+        let requestedScope = scope
         loading = true
-        defer { loading = false }
+        defer { if token == loadToken { loading = false } }
         do {
             async let summaryTask = host.reviewSummary(project: project.id)
-            async let changesTask = host.reviewChanges(project: project.id, scope: scope)
+            async let changesTask = host.reviewChanges(project: project.id, scope: requestedScope)
             let (newSummary, newChanges) = try await (summaryTask, changesTask)
+            guard !Task.isCancelled, token == loadToken, requestedScope == scope else { return }
             summary = newSummary
-            changes = newChanges
+            changes = newChanges.changes
+            changesTruncated = newChanges.truncated
             error = nil
         } catch {
+            guard !Task.isCancelled, token == loadToken, requestedScope == scope else { return }
             self.error = RemoteError.describe(error)
         }
     }
@@ -251,6 +265,8 @@ struct ReviewFilesView: View {
     @State private var error: String?
     @State private var opened: ReviewFileTarget?
     @State private var refreshToken = 0
+    @State private var treeToken = 0
+    @State private var searchToken = 0
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -275,19 +291,30 @@ struct ReviewFilesView: View {
         }
         .task(id: trimmedQuery) {
             guard host.canReview else { return }
+            searchToken &+= 1
+            let token = searchToken
             let value = trimmedQuery
             if value.isEmpty {
                 search = nil
                 await loadTree()
                 return
             }
+            treeToken &+= 1
+            loading = false
+            if search?.query != value { search = nil }
             try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled, value == trimmedQuery else { return }
-            await runSearch(value)
+            guard !Task.isCancelled, token == searchToken, value == trimmedQuery else { return }
+            await runSearch(value, token: token)
         }
         .refreshable {
             if host.canReview {
-                if trimmedQuery.isEmpty { await loadTree() } else { await runSearch(trimmedQuery) }
+                if trimmedQuery.isEmpty {
+                    await loadTree()
+                } else {
+                    searchToken &+= 1
+                    let token = searchToken
+                    await runSearch(trimmedQuery, token: token)
+                }
             }
         }
         .navigationDestination(item: $opened) { target in
@@ -454,23 +481,31 @@ struct ReviewFilesView: View {
     }
 
     private func loadTree() async {
+        treeToken &+= 1
+        let token = treeToken
+        let requestedPath = path
         loading = true
-        defer { loading = false }
+        defer { if token == treeToken { loading = false } }
         do {
-            let result = try await host.reviewTree(project: project.id, path: path)
+            let result = try await host.reviewTree(project: project.id, path: requestedPath)
+            guard !Task.isCancelled, token == treeToken, requestedPath == path else { return }
             entries = result.entries
             truncated = result.truncated
             error = nil
         } catch {
+            guard !Task.isCancelled, token == treeToken, requestedPath == path else { return }
             self.error = RemoteError.describe(error)
         }
     }
 
-    private func runSearch(_ value: String) async {
+    private func runSearch(_ value: String, token: Int) async {
         do {
-            search = try await host.reviewSearch(project: project.id, query: value)
+            let result = try await host.reviewSearch(project: project.id, query: value)
+            guard !Task.isCancelled, token == searchToken, value == trimmedQuery else { return }
+            search = result
             error = nil
         } catch {
+            guard !Task.isCancelled, token == searchToken, value == trimmedQuery else { return }
             search = nil
             self.error = RemoteError.describe(error)
         }

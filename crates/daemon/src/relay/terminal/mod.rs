@@ -44,6 +44,7 @@ pub(crate) struct Env<'a> {
     pub enabled: bool,
     pub room: &'a str,
     pub now_ms: u64,
+    pub deadline_ms: u64,
 }
 
 /// The phone that sent a request.
@@ -205,7 +206,7 @@ impl Hub {
         (id, op): (u64, PhoneOp),
     ) -> Response {
         if super::review::is_review(&op) {
-            return super::review::handle(env.shared, id, &op)
+            return super::review::handle(env.shared, id, &op, env.deadline_ms)
                 .unwrap_or_else(|| Response::error(id, error_code::UNSUPPORTED));
         }
         let result = match op {

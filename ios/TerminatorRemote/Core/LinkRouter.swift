@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#endif
 
 /// Where a link goes inside the app.
 enum AppTab: String, Equatable, Hashable {
@@ -134,15 +137,76 @@ struct LinkRouter {
         return nil
     }
 
-    /// True for localhost, loopback IPv4/IPv6 and 0.0.0.0.
+    /// True for localhost (including trailing dot and `*.localhost`),
+    /// loopback and unspecified IPv4 forms (`127.1`, hex/decimal shorthand,
+    /// `0.0.0.0`) and IPv6 loopback / IPv4-mapped loopback forms.
     static func isLoopback(_ url: URL) -> Bool {
-        guard let host = url.host?.lowercased() else { return false }
-        let cleaned = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        return cleaned == "localhost"
-            || cleaned == "127.0.0.1"
-            || cleaned == "::1"
-            || cleaned == "0.0.0.0"
-            || cleaned.hasPrefix("127.")
+        guard let raw = url.host?.lowercased() else { return false }
+        var host = raw.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        while host.hasSuffix(".") { host.removeLast() }
+        if host == "localhost" || host.hasSuffix(".localhost") { return true }
+        if let value = ipv4Value(host), value == 0 || (value >> 24) == 127 { return true }
+        return isLoopbackIPv6(host)
+    }
+
+    static func ipv4Value(_ host: String) -> UInt32? {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...4).contains(parts.count) else { return nil }
+        var values: [UInt64] = []
+        for part in parts {
+            guard !part.isEmpty else { return nil }
+            let (radix, digits): (Int, Substring)
+            if part.hasPrefix("0x") {
+                radix = 16
+                digits = part.dropFirst(2)
+            } else if part.count > 1 && part.hasPrefix("0") {
+                radix = 8
+                digits = part.dropFirst()
+            } else {
+                radix = 10
+                digits = part
+            }
+            guard !digits.isEmpty, let value = UInt64(digits, radix: radix) else { return nil }
+            values.append(value)
+        }
+        switch values.count {
+        case 1:
+            guard values[0] <= UInt64(UInt32.max) else { return nil }
+            return UInt32(values[0])
+        case 2:
+            guard values[0] <= 0xff, values[1] <= 0xffffff else { return nil }
+            return UInt32(values[0]) << 24 | UInt32(values[1])
+        case 3:
+            guard values[0] <= 0xff, values[1] <= 0xff, values[2] <= 0xffff else { return nil }
+            return UInt32(values[0]) << 24 | UInt32(values[1]) << 16 | UInt32(values[2])
+        default:
+            guard values.allSatisfy({ $0 <= 0xff }) else { return nil }
+            return UInt32(values[0]) << 24 | UInt32(values[1]) << 16
+                | UInt32(values[2]) << 8 | UInt32(values[3])
+        }
+    }
+
+    static func isLoopbackIPv6(_ host: String) -> Bool {
+        #if canImport(Darwin)
+        var text = host
+        if let zone = text.firstIndex(of: "%") { text = String(text[..<zone]) }
+        var address = in6_addr()
+        guard inet_pton(AF_INET6, text, &address) == 1 else { return false }
+        let bytes = withUnsafeBytes(of: &address) { Array($0) }
+        guard bytes.count == 16 else { return false }
+        // :: and ::1.
+        if bytes.prefix(15).allSatisfy({ $0 == 0 }) && (bytes[15] == 0 || bytes[15] == 1) {
+            return true
+        }
+        // ::ffff:a.b.c.d (IPv4-mapped) where a.b.c.d is 127.x or 0.0.0.0.
+        if bytes.prefix(10).allSatisfy({ $0 == 0 }) && bytes[10] == 0xff && bytes[11] == 0xff {
+            let mapped = bytes[12]
+            return mapped == 127 || (mapped == 0 && bytes[13] == 0 && bytes[14] == 0 && bytes[15] == 0)
+        }
+        return false
+        #else
+        return host == "::1" || host == "::"
+        #endif
     }
 
     /// `terminator://pair|session|notice|project|file?...`

@@ -29,6 +29,11 @@ enum RootTab: Hashable {
     case projects
 }
 
+enum FileRouteFailure: Error, Equatable {
+    case missingProject
+    case unknownProject
+}
+
 /// A session opened from outside (deep link or Ask agent).
 struct PresentedSession: Identifiable {
     let id = UUID()
@@ -137,16 +142,53 @@ final class HostsModel: ObservableObject {
             )
         case let .file(project, path, line, column):
             selectedTab = .projects
-            let resolved = project ?? host.hostsInfo?.projects.first?.id
-            guard let resolved else {
-                routeError = "This file link has no project. Open it from a project in Review."
-                return
-            }
-            pendingRoute = AppRoute(
+            switch Self.fileRoute(
                 room: route.room,
-                destination: .project(id: resolved, tab: .files, path: path, line: line ?? column)
-            )
+                project: project,
+                path: path,
+                line: line,
+                column: column,
+                projects: host.hostsInfo?.projects
+            ) {
+            case let .success(resolved):
+                pendingRoute = resolved
+            case .failure(.missingProject):
+                routeError = "This file link needs a project. Open the project in Review first."
+            case .failure(.unknownProject):
+                routeError = "This project is not on the computer."
+            }
         }
+    }
+
+    /// Resolves a `terminator://file` link to a project route. When the
+    /// link omits `project`, it is valid only if the computer has one
+    /// usable project. A column is never treated as a line number.
+    nonisolated static func fileRoute(
+        room: String?,
+        project: String?,
+        path: String,
+        line: Int?,
+        column: Int?,
+        projects: [ProjectInfo]?
+    ) -> Result<AppRoute, FileRouteFailure> {
+        let resolved: String
+        if let project {
+            if let projects, !projects.contains(where: { $0.id == project }) {
+                return .failure(.unknownProject)
+            }
+            resolved = project
+        } else {
+            let usable = (projects ?? []).filter { !$0.missing }
+            guard usable.count == 1, let only = usable.first else {
+                return .failure(.missingProject)
+            }
+            resolved = only.id
+        }
+        _ = column
+        return .success(AppRoute(
+            room: room,
+            destination: .project(id: resolved, tab: .files, path: path, line: line)
+        ))
     }
 
     /// A notification tap routes by room and notice, after a refresh.

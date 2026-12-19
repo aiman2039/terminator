@@ -1,5 +1,5 @@
 //! File history, blame and one commit view.
-use super::run::{Repo, git, git_optional, resolve_commit, truncate};
+use super::run::{Repo, resolve_commit, truncate};
 use anyhow::{Result, bail};
 use terminator_relay_proto::review::{
     BlameLine, CommitDetail, HistoryEntry, MAX_BLAME_LINES, MAX_COMMIT_FILES, MAX_HISTORY,
@@ -15,8 +15,7 @@ pub(super) fn history(repo: &Repo, path: &str) -> Result<Payload> {
     let path = path.as_str();
     let git_path = repo.git_path(path);
     let limit = MAX_HISTORY.saturating_add(1).to_string();
-    let bytes = git(
-        &repo.root,
+    let bytes = repo.git(
         &[
             "log",
             "--follow",
@@ -71,8 +70,7 @@ pub(super) fn blame(repo: &Repo, path: &str) -> Result<Payload> {
     let path = path.as_str();
     let git_path = repo.git_path(path);
     let range = format!("1,{}", MAX_BLAME_LINES.saturating_add(1));
-    let bytes = git(
-        &repo.root,
+    let bytes = repo.git(
         &["blame", "--line-porcelain", "-L", &range, "--", &git_path],
         2 * 1024 * 1024,
     )?;
@@ -194,8 +192,7 @@ pub(super) fn commit(repo: &Repo, hash: &str) -> Result<Payload> {
 
 fn commit_header(repo: &Repo, resolved: &str) -> Result<Header> {
     let format = "%H%x1f%h%x1f%an%x1f%ae%x1f%ad%x1f%s%x1f%B";
-    let header = git_optional(
-        &repo.root,
+    let header = repo.git_optional(
         &[
             "show",
             "-s",
@@ -226,8 +223,7 @@ fn commit_files(
     repo: &Repo,
     resolved: &str,
 ) -> Result<(Vec<terminator_relay_proto::review::Change>, bool)> {
-    let status_bytes = git(
-        &repo.root,
+    let status_bytes = repo.git(
         &[
             "show",
             "--name-status",
@@ -260,8 +256,7 @@ fn commit_files(
 }
 
 fn commit_diff(repo: &Repo, resolved: &str) -> Result<(String, bool)> {
-    let diff_bytes = git(
-        &repo.root,
+    let diff_bytes = repo.git(
         &[
             "show",
             "--format=",
@@ -321,6 +316,11 @@ fn ymd(secs: i64) -> String {
         mp.saturating_add(3)
     } else {
         mp.saturating_sub(9)
+    };
+    let year = if month <= 2 {
+        year.saturating_add(1)
+    } else {
+        year
     };
     format!("{year:04}-{month:02}-{day:02}")
 }

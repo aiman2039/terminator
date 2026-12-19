@@ -88,6 +88,8 @@ pub(crate) struct Service {
     /// The generation that owns each phone stream (its catalog generation
     /// id, or `local` without a catalog).
     pub(crate) stream_owners: Mutex<HashMap<u32, String>>,
+    /// Blocking read-only review work (`remote-review-v1`).
+    pub(crate) review: review::worker::Worker,
 }
 
 impl Service {
@@ -105,6 +107,7 @@ impl Service {
             hub: Mutex::new(terminal::Hub::default()),
             next_stream: AtomicU32::new(u32::from_le_bytes(keys::random_bytes::<4>()) | 1),
             stream_owners: Mutex::new(HashMap::new()),
+            review: review::worker::Worker::new(),
         }
     }
 

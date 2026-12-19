@@ -19,6 +19,7 @@ pub(crate) fn handle(shared: &Arc<Shared>, call: GatewayCall) -> anyhow::Result<
         terminal,
         room,
         now_ms,
+        deadline_ms,
         preferred_stream,
         op,
     } = call;
@@ -28,6 +29,7 @@ pub(crate) fn handle(shared: &Arc<Shared>, call: GatewayCall) -> anyhow::Result<
         enabled: terminal,
         room: &room,
         now_ms,
+        deadline_ms,
     };
     let caller = Caller {
         peer: device.peer,
@@ -77,6 +79,11 @@ pub(crate) fn handle(shared: &Arc<Shared>, call: GatewayCall) -> anyhow::Result<
             let mut hub = relock(&service.hub);
             reply.has_stream = hub.has_stream(stream);
             ctx.record(&mut hub, &mut reply);
+        }
+        GatewayOp::HasProject { project } => {
+            let state = relock(&shared.state);
+            reply.has_project = state.projects.iter().any(|p| p.id == project)
+                || state.remote_projects.iter().any(|p| p.id == project);
         }
     }
     Ok(reply)

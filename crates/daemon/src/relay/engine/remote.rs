@@ -19,9 +19,10 @@ impl Engine {
         (plain, ctx): (Vec<u8>, &Ctx<'_>),
     ) -> Option<Vec<u8>> {
         let h = transport.handshake_hash().to_vec();
+        let device_name = device.clone();
         let caller = Caller {
             peer,
-            device,
+            device: &device_name,
             h: &h,
         };
         let env = (
@@ -42,6 +43,36 @@ impl Engine {
         let Ok(PhoneRequest { id, op }) = PhoneRequest::decode(&plain) else {
             return Some(plain);
         };
+        if crate::relay::review::is_review(&op) {
+            let now = if ctx.now_ms == 0 {
+                crate::relay::now_ms()
+            } else {
+                ctx.now_ms
+            };
+            let job = crate::relay::review::worker::Job {
+                shared: std::sync::Arc::downgrade(ctx.host.shared()),
+                peer,
+                device: device_name,
+                h: h.clone(),
+                include_text: ctx.include_text,
+                terminal: ctx.terminal,
+                room: self.identity.room_id.clone(),
+                now_ms: now,
+                deadline_ms: crate::relay::review::worker::deadline_from(now),
+                id,
+                op,
+            };
+            match ctx.service.review.submit(job, now) {
+                Ok(()) => self.busy = true,
+                Err(code) => {
+                    let message = DaemonMessage::Response(
+                        terminator_relay_proto::app::Response::error(id, code),
+                    );
+                    self.send_message(peer, transport, &message);
+                }
+            }
+            return None;
+        }
         let Some(reply) = gateway::terminal_op(ctx.host.shared(), caller, env, (id, op)) else {
             return Some(plain);
         };
@@ -50,6 +81,25 @@ impl Engine {
         }
         self.flush_out(reply.out, Some((peer, transport)));
         None
+    }
+
+    /// Sends finished review answers to the phone session that asked.
+    pub(super) fn tick_review(&mut self, ctx: &Ctx<'_>) {
+        for item in ctx.service.review.take_done() {
+            let Some(Peer::Session(mut transport, device)) = self.peers.remove(&item.peer) else {
+                continue;
+            };
+            if transport.handshake_hash() == item.h.as_slice() {
+                self.send_message(
+                    item.peer,
+                    &mut transport,
+                    &DaemonMessage::Response(item.response),
+                );
+            }
+            self.peers
+                .insert(item.peer, Peer::Session(transport, device));
+        }
+        self.busy |= ctx.service.review.busy();
     }
 
     /// Ends phone streams on a desktop Stop.

@@ -28,12 +28,14 @@ struct ReviewFileScreen: View {
     @State private var highlightLine: Int?
     @State private var preview: ReviewPreview?
     @State private var history: [ReviewHistoryEntry] = []
+    @State private var historyTruncated = false
     @State private var blame: [ReviewBlameLine] = []
     @State private var blameTruncated = false
     @State private var loading = false
     @State private var error: String?
     @State private var selection: ReviewLineSelection?
     @State private var refreshToken = 0
+    @State private var loadToken = 0
     @AppStorage("reviewFileTextSize") private var fontSize = 13.0
     @State private var pinchStart: Double?
 
@@ -248,6 +250,12 @@ struct ReviewFileScreen: View {
                         }
                         .buttonStyle(.plain)
                     }
+                    if historyTruncated {
+                        Text("Only the first \(history.count) commits are shown.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 .padding(12)
             }
@@ -323,21 +331,32 @@ struct ReviewFileScreen: View {
     }
 
     private func load() async {
+        loadToken &+= 1
+        let token = loadToken
+        let requestedMode = mode
         loading = true
-        defer { loading = false }
+        defer { if token == loadToken { loading = false } }
         do {
-            switch mode {
+            switch requestedMode {
             case .file:
-                preview = try await host.reviewPreview(project: project.id, path: path)
+                let result = try await host.reviewPreview(project: project.id, path: path)
+                guard !Task.isCancelled, token == loadToken, mode == requestedMode else { return }
+                preview = result
             case .history:
-                history = try await host.reviewHistory(project: project.id, path: path)
+                let result = try await host.reviewHistory(project: project.id, path: path)
+                guard !Task.isCancelled, token == loadToken, mode == requestedMode else { return }
+                history = result.commits
+                historyTruncated = result.truncated
             case .blame:
                 let result = try await host.reviewBlame(project: project.id, path: path)
+                guard !Task.isCancelled, token == loadToken, mode == requestedMode else { return }
                 blame = result.lines
                 blameTruncated = result.truncated
             }
+            guard !Task.isCancelled, token == loadToken, mode == requestedMode else { return }
             error = nil
         } catch {
+            guard !Task.isCancelled, token == loadToken, mode == requestedMode else { return }
             self.error = RemoteError.describe(error)
         }
     }
@@ -363,6 +382,7 @@ struct ReviewCommitScreen: View {
     @State private var selection: ReviewLineSelection?
     @State private var openedFile: CommitFileTarget?
     @State private var refreshToken = 0
+    @State private var loadToken = 0
 
     var body: some View {
         ScrollView {
@@ -484,12 +504,18 @@ struct ReviewCommitScreen: View {
     }
 
     private func load() async {
+        loadToken &+= 1
+        let token = loadToken
+        let requestedHash = hash
         loading = true
-        defer { loading = false }
+        defer { if token == loadToken { loading = false } }
         do {
-            commit = try await host.reviewCommit(project: project.id, hash: hash)
+            let result = try await host.reviewCommit(project: project.id, hash: requestedHash)
+            guard !Task.isCancelled, token == loadToken, requestedHash == hash else { return }
+            commit = result
             error = nil
         } catch {
+            guard !Task.isCancelled, token == loadToken, requestedHash == hash else { return }
             self.error = RemoteError.describe(error)
         }
     }

@@ -29,7 +29,7 @@ pub(super) fn tree(repo: &Repo, path: &str) -> Result<Payload> {
         if name.is_empty()
             || name == "."
             || name == ".."
-            || name == ".git"
+            || name.eq_ignore_ascii_case(".git")
             || name.contains('/')
             || name.chars().any(char::is_control)
         {
@@ -102,7 +102,9 @@ pub(super) fn search(repo: &Repo, query: &str) -> Result<Payload> {
             };
             rest.to_owned()
         };
-        if terminator_core::remote::validate_relative(&relative).is_err() {
+        if terminator_core::remote::validate_relative(&relative).is_err()
+            || super::run::is_git_meta(&relative)
+        {
             continue;
         }
         if !relative.to_lowercase().contains(&needle) {
@@ -123,8 +125,7 @@ pub(super) fn search(repo: &Repo, query: &str) -> Result<Payload> {
 }
 
 fn git_optional_bytes(repo: &Repo) -> Result<Vec<u8>> {
-    super::run::git(
-        &repo.root,
+    repo.git(
         &[
             "ls-files",
             "-z",

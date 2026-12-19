@@ -19,11 +19,15 @@ extension HostClient {
         return summary
     }
 
-    func reviewChanges(project: String, scope: ReviewScope) async throws -> [ReviewChange] {
-        guard case let .changes(_, changes, _) = try await reviewCall(.reviewChanges(project: project, scope: scope)) else {
+    func reviewChanges(
+        project: String, scope: ReviewScope
+    ) async throws -> (changes: [ReviewChange], truncated: Bool) {
+        guard case let .changes(_, changes, truncated) = try await reviewCall(
+            .reviewChanges(project: project, scope: scope)
+        ) else {
             throw RPCError.refused("invalid")
         }
-        return changes
+        return (changes, truncated)
     }
 
     func reviewDiff(project: String, path: String, scope: ReviewScope) async throws -> ReviewDiff {
@@ -54,11 +58,15 @@ extension HostClient {
         return preview
     }
 
-    func reviewHistory(project: String, path: String) async throws -> [ReviewHistoryEntry] {
-        guard case let .history(_, commits, _) = try await reviewCall(.reviewHistory(project: project, path: path)) else {
+    func reviewHistory(
+        project: String, path: String
+    ) async throws -> (commits: [ReviewHistoryEntry], truncated: Bool) {
+        guard case let .history(_, commits, truncated) = try await reviewCall(
+            .reviewHistory(project: project, path: path)
+        ) else {
             throw RPCError.refused("invalid")
         }
-        return commits
+        return (commits, truncated)
     }
 
     func reviewBlame(project: String, path: String) async throws -> (lines: [ReviewBlameLine], truncated: Bool) {

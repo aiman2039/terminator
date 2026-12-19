@@ -15,6 +15,8 @@ pub(crate) struct NoticeView {
     pub label: &'static str,
     pub session: String,
     pub project: String,
+    /// Used by the relay only; never serialized on the loopback phone page.
+    #[serde(skip_serializing)]
     pub project_id: String,
     pub created: u64,
     pub snoozed: bool,

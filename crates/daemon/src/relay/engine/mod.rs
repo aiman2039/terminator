@@ -367,6 +367,7 @@ impl Engine {
             self.check_notices(ctx);
         }
         self.tick_terminal(ctx);
+        self.tick_review(ctx);
     }
 
     /// Streams are open: the worker polls fast.

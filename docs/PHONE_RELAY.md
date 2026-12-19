@@ -254,12 +254,22 @@ Phone → daemon JSON operations:
 - `review_commit {project,hash}` → `{"kind":"commit",commit:{hash,short,author,email,date,subject,message,files,unified,truncated,chips}}`.
 
 The response field is `review` with `ok:true`. A failed review request has
-`ok:false, error:"failed"|"invalid"|"not_found"|"forbidden"|"unsupported"` and an optional
-`message` for display. Answers are bounded for one relay data frame: text, diff, blame
-and commit text at most 24 KiB, 300 file rows, 100 search matches, 50 history entries,
-600 blame lines and 100 commit files. A preview or diff request accepts a project-relative
-path or an absolute path inside the project folder. `terminator://file`, `path:line` and
-`file://` links route to native review; loopback http(s) never opens Safari on the phone.
+`ok:false, error:"failed"|"invalid"|"not_found"|"forbidden"|"unsupported"|"limit"` and an
+optional `message` for display. Answers are bounded for one relay data frame: text, diff,
+blame and commit text at most 24 KiB, 300 file rows, 100 search matches, 50 history
+entries, 600 blame lines and 100 commit files. Paths in result rows are at most 512
+characters, control characters are replaced, and the serialized answer is trimmed until
+it fits one frame (with `truncated` set). A preview or diff request accepts a
+project-relative path or an absolute path inside the project folder; `.git` paths are
+refused. Remote URL credentials are rejected for chips.
+
+Review operations run on a small worker pool, not on the relay worker thread. One review
+operation has an 8 s overall deadline and uses the remaining time for each Git or CLI
+call. Each device may submit 60 review operations per minute, and the queue holds at most
+8 jobs. The gateway routes a review operation (including `HasProject`) to the live
+generation that owns the project, so a draining generation can answer. `terminator://file`,
+`path:line` and `file://` links route to native review; loopback http(s) never opens Safari
+on the phone.
 
 The daemon taps output with a bounded 1 MiB buffer that never blocks the PTY reader;
 an overflow drops the buffer and sends a resync snapshot. It flushes a stream when 16 KiB

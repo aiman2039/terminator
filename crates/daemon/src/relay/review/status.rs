@@ -1,5 +1,5 @@
 //! Summary, changes and unified diff for one local project.
-use super::run::{Repo, git, git_optional, truncate};
+use super::run::{Repo, truncate};
 use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
 use terminator_relay_proto::review::{
@@ -52,8 +52,7 @@ fn changes_for(repo: &Repo, scope: Scope) -> Result<(Vec<Change>, bool)> {
     let mut truncated = false;
     let (raw_changes, stats) = match scope {
         Scope::Unstaged => {
-            let output = git(
-                &repo.root,
+            let output = repo.git(
                 &[
                     "status",
                     "--porcelain=v1",
@@ -74,8 +73,7 @@ fn changes_for(repo: &Repo, scope: Scope) -> Result<(Vec<Change>, bool)> {
             (parsed, stats)
         }
         Scope::Staged => {
-            let output = git(
-                &repo.root,
+            let output = repo.git(
                 &[
                     "diff",
                     "--cached",
@@ -95,8 +93,7 @@ fn changes_for(repo: &Repo, scope: Scope) -> Result<(Vec<Change>, bool)> {
                 return Ok((Vec::new(), false));
             };
             let spec = format!("{base}...HEAD");
-            let output = git(
-                &repo.root,
+            let output = repo.git(
                 &["diff", "--name-status", "-z", "--find-renames", &spec, "--"],
                 1024 * 1024,
             )?;
@@ -182,7 +179,7 @@ fn strip_project(repo: &Repo, path: &str) -> Option<String> {
 type StatMap = HashMap<String, (Option<u32>, Option<u32>)>;
 
 fn numstat(repo: &Repo, args: &[&str]) -> Result<StatMap> {
-    let bytes = git(&repo.root, args, 1024 * 1024)?;
+    let bytes = repo.git(args, 1024 * 1024)?;
     let mut stats = StatMap::new();
     let mut parts = bytes.split(|byte| *byte == 0);
     while let Some(part) = parts.next() {
@@ -213,11 +210,7 @@ fn numstat(repo: &Repo, args: &[&str]) -> Result<StatMap> {
 }
 
 fn branch_name(repo: &Repo) -> String {
-    let text = git_optional(
-        &repo.root,
-        &["symbolic-ref", "--short", "--quiet", "HEAD"],
-        4096,
-    );
+    let text = repo.git_optional(&["symbolic-ref", "--short", "--quiet", "HEAD"], 4096);
     let name = text.trim();
     if name.is_empty() {
         "Detached HEAD".into()
@@ -227,11 +220,7 @@ fn branch_name(repo: &Repo) -> String {
 }
 
 fn head_short(repo: &Repo) -> Option<String> {
-    let hash = git_optional(
-        &repo.root,
-        &["rev-parse", "--verify", "--quiet", "HEAD"],
-        4096,
-    );
+    let hash = repo.git_optional(&["rev-parse", "--verify", "--quiet", "HEAD"], 4096);
     (hash.trim().len() >= 8).then(|| short_hash(hash.trim()))
 }
 
@@ -241,8 +230,7 @@ fn short_hash(hash: &str) -> String {
 
 fn resolve_ref(repo: &Repo, reference: &str) -> Option<String> {
     let spec = format!("{reference}^{{commit}}");
-    let out = git_optional(
-        &repo.root,
+    let out = repo.git_optional(
         &[
             "rev-parse",
             "--verify",
@@ -263,8 +251,7 @@ fn resolve_ref(repo: &Repo, reference: &str) -> Option<String> {
 /// no common base.
 pub(super) fn base_commit(repo: &Repo) -> Option<String> {
     let mut candidates: Vec<String> = vec!["@{upstream}".into()];
-    let origin_head = git_optional(
-        &repo.root,
+    let origin_head = repo.git_optional(
         &[
             "symbolic-ref",
             "--short",
@@ -284,7 +271,7 @@ pub(super) fn base_commit(repo: &Repo) -> Option<String> {
         let Some(other) = resolve_ref(repo, &candidate) else {
             continue;
         };
-        let out = git_optional(&repo.root, &["merge-base", "HEAD", &other], 4096);
+        let out = repo.git_optional(&["merge-base", "HEAD", &other], 4096);
         let base = out.trim();
         let valid =
             (40..=64).contains(&base.len()) && base.bytes().all(|byte| byte.is_ascii_hexdigit());
@@ -333,8 +320,7 @@ fn raw_diff(repo: &Repo, scope: Scope, path: &str) -> Result<(String, bool)> {
             if status.status == "??" {
                 return Ok((synthetic_untracked(repo, path)?, false));
             }
-            git(
-                &repo.root,
+            repo.git(
                 &[
                     "diff",
                     "--no-color",
@@ -352,8 +338,7 @@ fn raw_diff(repo: &Repo, scope: Scope, path: &str) -> Result<(String, bool)> {
             if !list.iter().any(|change| change.path == path) {
                 bail!("This file has no staged changes; refresh.");
             }
-            git(
-                &repo.root,
+            repo.git(
                 &[
                     "diff",
                     "--cached",
@@ -370,8 +355,7 @@ fn raw_diff(repo: &Repo, scope: Scope, path: &str) -> Result<(String, bool)> {
         Scope::Branch => {
             let base = base_commit(repo).context("No base branch for comparison")?;
             let spec = format!("{base}...HEAD");
-            git(
-                &repo.root,
+            repo.git(
                 &[
                     "diff",
                     "--no-color",

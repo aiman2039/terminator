@@ -131,6 +131,7 @@ struct ReviewDiffView: View {
     @State private var selection: ReviewLineSelection?
     @State private var openedFile: ReviewFileTarget?
     @State private var refreshToken = 0
+    @State private var loadToken = 0
 
     init(host: HostClient, project: ProjectInfo, path: String, scope: ReviewScope, files: [ReviewChange]) {
         self.host = host
@@ -291,13 +292,22 @@ struct ReviewDiffView: View {
     }
 
     private func load() async {
-        guard !path.isEmpty else { return }
+        let requestedPath = path
+        guard !requestedPath.isEmpty else { return }
+        loadToken &+= 1
+        let token = loadToken
+        if diff?.path != requestedPath { diff = nil }
         loading = true
-        defer { loading = false }
+        defer { if token == loadToken { loading = false } }
         do {
-            diff = try await host.reviewDiff(project: project.id, path: path, scope: scope)
+            let result = try await host.reviewDiff(
+                project: project.id, path: requestedPath, scope: scope
+            )
+            guard !Task.isCancelled, token == loadToken, requestedPath == path else { return }
+            diff = result
             error = nil
         } catch {
+            guard !Task.isCancelled, token == loadToken, requestedPath == path else { return }
             diff = nil
             self.error = RemoteError.describe(error)
         }

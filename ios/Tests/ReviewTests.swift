@@ -23,6 +23,8 @@ struct ReviewDecodingTests {
     @Test func decodesChangesDiffTreeSearchPreviewHistoryBlameCommit() throws {
         let changes = try message(#"{"id":2,"ok":true,"review":{"kind":"changes","scope":"staged","changes":[{"path":"a.rs","status":"M ","added":2,"deleted":1}],"truncated":false}}"#)
         #expect(changes.review == .changes(scope: .staged, changes: [ReviewChange(path: "a.rs", status: "M ", added: 2, deleted: 1)], truncated: false))
+        let truncatedChanges = try message(#"{"id":2,"ok":true,"review":{"kind":"changes","scope":"branch","changes":[],"truncated":true}}"#)
+        #expect(truncatedChanges.review == .changes(scope: .branch, changes: [], truncated: true))
 
         let diff = try message(#"{"id":3,"ok":true,"review":{"kind":"diff","path":"a.rs","scope":"unstaged","unified":"@@ -1 +1 @@\n-old\n+new","added":1,"deleted":1}}"#)
         guard case let .diff(parsedDiff) = try #require(diff.review) else {
@@ -65,6 +67,8 @@ struct ReviewDecodingTests {
             return
         }
         #expect(commits.first?.subject == "Change")
+        let truncatedHistory = try message(#"{"id":8,"ok":true,"review":{"kind":"history","path":"a.rs","commits":[],"truncated":true}}"#)
+        #expect(truncatedHistory.review == .history(path: "a.rs", commits: [], truncated: true))
 
         let blame = try message(#"{"id":9,"ok":true,"review":{"kind":"blame","path":"a.rs","lines":[{"line":1,"hash":"0000000000000000000000000000000000000000","short":"Working tree","author":"","date":"","summary":"","text":"new","uncommitted":true}],"truncated":false}}"#)
         guard case let .blame(_, lines, _) = try #require(blame.review) else {
@@ -124,6 +128,37 @@ struct DiffParserTests {
         #expect(rows[1].displayLine == 1)
         #expect(rows[2].displayLine == 2)
         #expect(rows[3].displayLine == 2)
+    }
+
+
+    @Test func linesStartingWithPlusPlusOrMinusMinusAreContentInsideAHunk() {
+        let rows = DiffParser.parse("@@ -1,2 +1,2 @@\n---old\n+++new\n keep\n")
+        #expect(rows.contains(.remove(old: 1, new: nil, text: "--old")))
+        #expect(rows.contains(.add(old: nil, new: 1, text: "++new")))
+        #expect(!rows.contains { row in
+            if case let .meta(text) = row { return text == "---old" || text == "+++new" }
+            return false
+        })
+    }
+
+    @Test func secondFileHeaderAfterTheHunkIsMetaAgain() {
+        let text = """
+        --- a/one
+        +++ b/one
+        @@ -1 +1 @@
+        -a
+        +b
+        --- a/two
+        +++ b/two
+        @@ -1 +1 @@
+        -c
+        +d
+        """
+        let rows = DiffParser.parse(text)
+        #expect(rows.contains(.meta("--- a/two")))
+        #expect(rows.contains(.meta("+++ b/two")))
+        #expect(rows.contains(.remove(old: 1, new: nil, text: "c")))
+        #expect(rows.contains(.add(old: nil, new: 1, text: "d")))
     }
 
     @Test func longContextRunFoldsAndExpands() {

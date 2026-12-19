@@ -347,6 +347,69 @@ fn only_the_catalog_owner_may_hold_the_relay_room() {
 }
 
 #[test]
+fn review_routes_to_the_generation_that_owns_the_project() {
+    use std::process::Command;
+    let f = fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.email", "fixture@example.invalid"]);
+    git(&["config", "user.name", "Fixture"]);
+    std::fs::write(dir.path().join("a.txt"), "old owner\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "base"]);
+    relock(&f.active.shared.state)
+        .projects
+        .retain(|project| project.id != "p1");
+    if let Some(project) = relock(&f.old.shared.state)
+        .projects
+        .iter_mut()
+        .find(|project| project.id == "p1")
+    {
+        project.path = dir.path().to_path_buf();
+    }
+    let entry = DeviceEntry::new(&f.signer.public_key_bytes(), "Test iPhone").unwrap();
+    {
+        let mut store = relock(&f.old.shared.remote_relay.store);
+        if store.find(&f.device).is_none() {
+            store.add(entry, 1, &[7; 32]).unwrap();
+        }
+        store.set_scope(&f.device, Scope::Control).unwrap();
+    }
+    let caller = crate::relay::terminal::Caller {
+        peer: keys::unb64_array::<16>(&f.device).unwrap(),
+        device: &f.device,
+        h: b"fixture-handshake",
+    };
+    let reply = gateway::terminal_op(
+        &f.active.shared,
+        caller,
+        (false, true, &f.room, 1),
+        (
+            31,
+            PhoneOp::ReviewSummary {
+                project: "p1".into(),
+            },
+        ),
+    )
+    .unwrap();
+    let response = reply.response.unwrap();
+    assert!(response.ok, "{response:?}");
+    assert!(
+        response.review.is_some(),
+        "review did not route to old owner"
+    );
+}
+
+#[test]
 fn an_old_notice_answer_is_refused_after_the_owner_gate_refuses_it() {
     let f = fixture();
     let response = ops::answer(

@@ -13,7 +13,7 @@ use super::terminal::Caller;
 use crate::server::{Shared, relock};
 
 pub(crate) use notices::{all_notices, notice_op};
-pub(crate) use terminal::{all_gone, input, peer_gone, stop, terminal_op, tick};
+pub(crate) use terminal::{all_gone, input, peer_gone, review_op, stop, terminal_op, tick};
 
 #[derive(Clone)]
 pub(super) struct Target {
@@ -156,6 +156,7 @@ pub(super) fn base_call(op: GatewayOp) -> GatewayCall {
         terminal: false,
         room: String::new(),
         now_ms: 0,
+        deadline_ms: 0,
         preferred_stream: None,
         op,
     }
@@ -182,6 +183,7 @@ pub(super) fn make_call(
         terminal,
         room: room.to_owned(),
         now_ms,
+        deadline_ms: 0,
         preferred_stream,
         op,
     }
