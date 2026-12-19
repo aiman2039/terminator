@@ -28,7 +28,11 @@ extension Pairing: Identifiable {
 @MainActor
 final class HostsModel: ObservableObject {
     static let shared = HostsModel()
-    static let goneNoticeMessage = "Notice is gone."
+    nonisolated static let goneNoticeMessage = "Notice is gone."
+    /// Neutral fallback for a notification tap that does not identify a live
+    /// notice (for example when the extension did not add the notice id).
+    nonisolated static let fallbackNoticeMessage = "Open Inbox to find this notice."
+    nonisolated static let notificationTapTimeout: Duration = .seconds(5)
 
     @Published private(set) var hosts: [HostClient] = []
     @Published private(set) var pairingProgress: PairingProgress?
@@ -47,8 +51,10 @@ final class HostsModel: ObservableObject {
 
     /// A notification tap or deep request to open one notice in the Inbox.
     @Published var pendingRoute: NoticeRoute?
-    /// Shown as a banner on the Inbox after a tap whose notice is gone.
+    /// Shown as a banner on the Inbox after a tap that could not open a notice.
     @Published var inboxNotice: String?
+    /// True while a notification tap waits for the computer and refreshes notices.
+    @Published private(set) var resolvingNotificationTap = false
 
     private let engine: RelayEngine
     private let store: HostStore
@@ -108,19 +114,32 @@ final class HostsModel: ObservableObject {
     }
 
     /// A notification tap: route by host and notice id only. Never reads the
-    /// alert title or body. A missing host or notice opens the Inbox with the
-    /// gone message. Face ID still gates every open and answer.
-    func handleNotificationTap(userInfo: [AnyHashable: Any]) async {
+    /// alert title or body. A tap without a notice id (for example when the
+    /// extension did not decrypt it) or a missing notice opens the Inbox with
+    /// a neutral message. Face ID still gates every open and answer.
+    func handleNotificationTap(
+        userInfo: [AnyHashable: Any],
+        timeout: Duration = HostsModel.notificationTapTimeout
+    ) async {
+        resolvingNotificationTap = true
+        defer { resolvingNotificationTap = false }
+        inboxNotice = nil
         let tap = NoticeTap(userInfo: userInfo)
         if let tap, let target = host(tap.hostId), target.pairing.blocked == nil {
             if target.status != .online {
                 target.connect()
-                _ = await target.waitUntilOnline()
+                _ = await target.waitUntilOnline(timeout: timeout)
             }
-            await target.refresh()
+            if target.status == .online {
+                await target.refresh()
+            }
         }
         guard let tap else {
-            showInboxNotice(Self.goneNoticeMessage)
+            showInboxNotice(Self.fallbackNoticeMessage)
+            return
+        }
+        if let target = host(tap.hostId), target.pairing.blocked == nil, target.status != .online {
+            showInboxNotice("Connect to the computer to open the notice.")
             return
         }
         switch openNotice(hostId: tap.hostId, noticeId: tap.noticeId) {
@@ -128,11 +147,7 @@ final class HostsModel: ObservableObject {
             inboxNotice = nil
             pendingRoute = NoticeRoute(hostId: tap.hostId, noticeId: tap.noticeId)
         case .gone:
-            if let target = host(tap.hostId), target.status != .online, target.pairing.blocked == nil {
-                showInboxNotice("Connect to the computer to open the notice.")
-            } else {
-                showInboxNotice(Self.goneNoticeMessage)
-            }
+            showInboxNotice(Self.fallbackNoticeMessage)
         }
     }
 

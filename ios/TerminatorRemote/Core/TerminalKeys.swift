@@ -17,6 +17,34 @@ enum BarKey: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    /// Explicit VoiceOver name. Glyphs and the Ctrl latch never rely on the
+    /// visible key cap text.
+    var accessibilityLabel: String {
+        switch self {
+        case .escape: return "Escape"
+        case .tab: return "Tab"
+        case .control: return "Control"
+        case .up: return "Arrow up"
+        case .down: return "Arrow down"
+        case .left: return "Arrow left"
+        case .right: return "Arrow right"
+        case .interrupt: return "Interrupt"
+        case .pipe: return "Pipe"
+        case .tilde: return "Tilde"
+        case .slash: return "Slash"
+        }
+    }
+
+    var accessibilityHint: String {
+        switch self {
+        case .control: return "Sends the next typed key with Control."
+        case .interrupt: return "Sends Control C to stop the program."
+        case .escape: return "Sends Escape."
+        case .tab: return "Sends Tab."
+        default: return "Sends this key to the computer."
+        }
+    }
+
     /// The bytes this key sends; `nil` for the Ctrl latch. Arrows follow the
     /// program's cursor-key mode (`applicationCursor`).
     func bytes(applicationCursor: Bool = false) -> Data? {

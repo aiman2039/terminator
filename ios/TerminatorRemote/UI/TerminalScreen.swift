@@ -88,22 +88,16 @@ struct TerminalScreen: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
             } else if canTakeControl {
-                HStack(spacing: 10) {
-                    Image(systemName: "hand.raised.fill")
-                        .foregroundStyle(Theme.warning)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("View only")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.textPrimary)
-                        Text("Take control to type and use the keyboard.")
-                            .font(.caption)
-                            .foregroundStyle(Theme.textSecondary)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        takeControlText
+                        Spacer(minLength: 6)
+                        takeControlButton
                     }
-                    Spacer(minLength: 6)
-                    Button("Take control") { takeControl() }
-                        .buttonStyle(PrimaryButtonStyle())
-                        .accessibilityHint("Asks for Face ID. The other iPhone becomes view only.")
+                    VStack(alignment: .leading, spacing: 8) {
+                        takeControlText
+                        takeControlButton
+                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
@@ -118,6 +112,29 @@ struct TerminalScreen: View {
                 .padding(.vertical, 4)
             }
         }
+    }
+
+    private var takeControlText: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "hand.raised.fill")
+                .foregroundStyle(Theme.warning)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("View only")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                Text("Take control to type and use the keyboard.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var takeControlButton: some View {
+        Button("Take control") { takeControl() }
+            .buttonStyle(PrimaryButtonStyle())
+            .accessibilityHint("Asks for Face ID. The other iPhone becomes view only.")
     }
 
     private var actionsMenu: some View {
@@ -179,6 +196,9 @@ struct TerminalScreen: View {
     private func send(_ key: BarKey) {
         if key == .control {
             bar.ctrlLatched.toggle()
+            Announce.say(bar.ctrlLatched
+                ? "Control on. The next typed key is sent with Control."
+                : "Control off.")
         } else if let bytes = key.bytes(applicationCursor: bar.applicationCursor) {
             model.type(bytes)
         }
@@ -269,7 +289,9 @@ struct KeyBar: View {
                         .tint(key == .control && bar.ctrlLatched ? Theme.accent : Theme.textSecondary)
                         .font(.themeMono(.callout))
                         .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
-                        .accessibilityLabel(key.rawValue == "^" ? "Control" : key.rawValue)
+                        .accessibilityLabel(key.accessibilityLabel)
+                        .accessibilityValue(key == .control ? (bar.ctrlLatched ? "On" : "Off") : "")
+                        .accessibilityHint(key.accessibilityHint)
                         .accessibilityAddTraits(key == .control && bar.ctrlLatched ? .isSelected : [])
                 }
             }

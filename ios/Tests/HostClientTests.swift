@@ -1,0 +1,193 @@
+import Foundation
+import Testing
+@testable import TerminatorRemote
+
+private final class MemorySecretStore: SecretStore {
+    var items: [String: Data] = [:]
+
+    func read(_ account: String) -> Data? { items[account] }
+    func write(_ data: Data, account: String) throws { items[account] = data }
+    func delete(_ account: String) { items[account] = nil }
+}
+
+private struct UnusedRelayEngine: RelayEngine {
+    func makeSession(roomId: String, daemonFingerprint: Data) throws -> RelaySession {
+        throw RelayEngineError.coreNotLinked
+    }
+}
+
+private let testRoom = "AAAAAAAAAAAAAAAAAAAAAA"
+private let testFingerprint = Data(count: 32)
+
+private func makeTestPairing(blocked: PairingBlock? = nil) -> Pairing {
+    Pairing(
+        relayURL: URL(string: "wss://relay.example.com")!,
+        roomId: testRoom,
+        daemonFingerprint: testFingerprint,
+        deviceId: "device",
+        deviceName: "iPhone",
+        keyBlob: Data([1, 2, 3]),
+        pairedAt: Date(timeIntervalSince1970: 0),
+        blocked: blocked
+    )
+}
+
+private func makeTestStore(pairing: Pairing? = nil) throws -> HostStore {
+    let store = HostStore(
+        keychain: MemorySecretStore(),
+        push: PushSecretsStore(store: MemorySecretStore())
+    )
+    if let pairing {
+        try store.save(pairing, pushKey: Data(repeating: 7, count: 32))
+    }
+    return store
+}
+
+@MainActor
+private func makeTestHost() throws -> HostClient {
+    HostClient(pairing: makeTestPairing(), engine: UnusedRelayEngine(), store: try makeTestStore())
+}
+
+private func testNotice(_ id: String) -> Notice {
+    Notice(id: id, agent: "claude", project: "web", state: "waiting_input", createdMs: 10, text: nil)
+}
+
+private func decodeHostsInfo(_ project: String) throws -> HostsInfo {
+    let json = #"{"projects":[{"id":"\#(project)","name":"\#(project)"}],"sessions":[],"scope":"control"}"#
+    return try JSONDecoder().decode(HostsInfo.self, from: Data(json.utf8))
+}
+
+private actor LoadGate {
+    private(set) var calls = 0
+    private var waiters: [CheckedContinuation<HostsInfo, Error>] = []
+
+    func fetch() async throws -> HostsInfo {
+        calls += 1
+        return try await withCheckedThrowingContinuation { waiters.append($0) }
+    }
+
+    func succeed(_ info: HostsInfo) {
+        let pending = waiters
+        waiters.removeAll()
+        pending.forEach { $0.resume(returning: info) }
+    }
+
+    func fail(_ error: Error) {
+        let pending = waiters
+        waiters.removeAll()
+        pending.forEach { $0.resume(throwing: error) }
+    }
+}
+
+@MainActor
+struct HostClientLoadHostsTests {
+    @Test func concurrentCallersShareTheInFlightResult() async throws {
+        let host = try makeTestHost()
+        let gate = LoadGate()
+        let expected = try decodeHostsInfo("one")
+
+        let first = Task { try await host.loadHosts { try await gate.fetch() } }
+        while !host.isLoadingHosts { await Task.yield() }
+        while await gate.calls == 0 { await Task.yield() }
+
+        var secondFinished = false
+        let second = Task {
+            try await host.loadHosts { try await gate.fetch() }
+            secondFinished = true
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(await gate.calls == 1, "the second caller joins the in-flight load")
+        #expect(!secondFinished, "the second caller waits for the shared result")
+        #expect(host.hostsInfo == nil, "the second caller does not return an empty loading result")
+
+        await gate.succeed(expected)
+        try await first.value
+        #expect(host.hostsInfo == expected)
+        try await second.value
+        #expect(secondFinished)
+        #expect(host.hostsInfo == expected)
+        #expect(!host.isLoadingHosts)
+        #expect(await gate.calls == 1)
+    }
+
+    @Test func concurrentCallersShareFailureAndRetryLater() async throws {
+        let host = try makeTestHost()
+        let gate = LoadGate()
+
+        let first = Task { try await host.loadHosts { try await gate.fetch() } }
+        while !host.isLoadingHosts { await Task.yield() }
+        while await gate.calls == 0 { await Task.yield() }
+        let second = Task { try await host.loadHosts { try await gate.fetch() } }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(await gate.calls == 1)
+
+        await gate.fail(RPCError.timeout)
+        guard case .failure(let firstError) = await first.result else {
+            Issue.record("first load should fail")
+            return
+        }
+        guard case .failure(let secondError) = await second.result else {
+            Issue.record("second load should fail")
+            return
+        }
+        #expect((firstError as? RPCError) == .timeout)
+        #expect((secondError as? RPCError) == .timeout)
+        #expect(host.hostsInfo == nil)
+        #expect(!host.isLoadingHosts)
+
+        let recovered = try decodeHostsInfo("recovered")
+        try await host.loadHosts { recovered }
+        #expect(host.hostsInfo == recovered)
+        #expect(!host.isLoadingHosts)
+    }
+}
+
+@MainActor
+struct HostClientOptimisticRemoveTests {
+    @Test func successKeepsTheNoticeRemoved() async throws {
+        let host = try makeTestHost()
+        let first = testNotice("n1")
+        let second = testNotice("n2")
+        let third = testNotice("n3")
+        host.setNoticesForTesting([first, second, third], capabilities: [])
+
+        try await host.removeOptimistically(second) {}
+        #expect(host.notices.map(\.id) == ["n1", "n3"])
+    }
+
+    @Test func errorRestoresTheNoticeAtItsOldIndex() async throws {
+        let host = try makeTestHost()
+        let first = testNotice("n1")
+        let second = testNotice("n2")
+        let third = testNotice("n3")
+        host.setNoticesForTesting([first, second, third], capabilities: [])
+
+        do {
+            try await host.removeOptimistically(second) { throw RPCError.closed }
+            Issue.record("expected the failed remove to throw")
+        } catch let error as RPCError {
+            #expect(error == .closed)
+        }
+        #expect(host.notices.map(\.id) == ["n1", "n2", "n3"])
+    }
+
+    @Test func newerNoticeDuringFailureStaysAndTheOldNoticeReturns() async throws {
+        let host = try makeTestHost()
+        let first = testNotice("n1")
+        let second = testNotice("n2")
+        let third = testNotice("n3")
+        let newer = testNotice("n4")
+        host.setNoticesForTesting([first, second, third], capabilities: [])
+
+        do {
+            try await host.removeOptimistically(second) {
+                host.setNoticesForTesting([newer, first, third], capabilities: [])
+                throw RPCError.timeout
+            }
+            Issue.record("expected the failed remove to throw")
+        } catch let error as RPCError {
+            #expect(error == .timeout)
+        }
+        #expect(host.notices.map(\.id) == ["n4", "n2", "n1", "n3"])
+    }
+}

@@ -266,8 +266,10 @@ Plaintext JSON `{"title":…,"body":…,"notice":ID}`; `body` is present only wi
 notice-text opt-in. Push `c` = base64url(`seq` u64 BE || ciphertext || tag); `seq` starts at 1.
 In notice items, `created_ms: 0` means "no time". The app's
 notification service extension decrypts and replaces the alert, and rejects a `seq` it saw.
-The APNs body also carries `"r": ROOM_ID` (not secret: the relay knows it), so an app
-paired with more than one computer picks that computer's push key and `seq` record.
+When the notice-text opt-in is on, the decrypted `body` replaces the generic alert body,
+so iOS can show it on the lock screen and in notification previews. The APNs body also
+carries `"r": ROOM_ID` (not secret: the relay knows it), so an app paired with more than
+one computer picks that computer's push key and `seq` record.
 APNs key (`.p8`), key id, team id and topic are Worker secrets.
 
 ## End-to-end test without an iPhone

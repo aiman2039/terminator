@@ -73,6 +73,18 @@ struct NoticesView: View {
     var body: some View {
         NavigationStack {
             List {
+                if hosts.resolvingNotificationTap {
+                    Section {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("Finding this notice…")
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.textSecondary)
+                        }
+                        .padding(.vertical, 10)
+                        .listRowBackground(Color.clear)
+                    }
+                }
                 if let message = hosts.inboxNotice {
                     Section {
                         InlineBanner(
@@ -422,15 +434,15 @@ struct NoticeRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(AgentName.display(notice.agent))
-                    .font(.headline)
-                    .foregroundStyle(Theme.textPrimary)
-                Spacer(minLength: 4)
-                if let created = notice.created {
-                    Text(created, style: .relative)
-                        .font(.caption)
-                        .foregroundStyle(Theme.textSecondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    agentTitle
+                    Spacer(minLength: 4)
+                    createdText
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    agentTitle
+                    createdText
                 }
             }
             HStack(spacing: 6) {
@@ -474,6 +486,21 @@ struct NoticeRow: View {
         .accessibilityLabel(accessibilityText)
         .accessibilityValue(answerable ? "Can answer on this iPhone" : "")
         .accessibilityHint(answerable ? "Opens the permission review." : "Opens the screen snapshot.")
+    }
+
+    private var agentTitle: some View {
+        Text(AgentName.display(notice.agent))
+            .font(.headline)
+            .foregroundStyle(Theme.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var createdText: some View {
+        if let created = notice.created {
+            Text(created, style: .relative)
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+        }
     }
 
     private var accessibilityText: String {

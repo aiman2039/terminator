@@ -91,7 +91,7 @@ struct SettingsView: View {
         } header: {
             SectionHeader(title: "Notifications")
         } footer: {
-            Text("Alerts are encrypted on the computer. Notice text shows only if you allow it there, and never on the lock screen or in a notification action.")
+            Text("Alerts are encrypted on the computer. Notice text shows only if you allow it there. If notice text is on, iPhone can show it on the lock screen and in notification previews.")
                 .font(.footnote)
                 .foregroundStyle(Theme.textSecondary)
         }
@@ -198,19 +198,16 @@ private struct HostSettingsRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(host.name)
-                        .font(.headline)
-                        .foregroundStyle(Theme.textPrimary)
-                    if let block = host.pairing.blocked {
-                        Text(block.title)
-                            .font(.caption)
-                            .foregroundStyle(Theme.danger)
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    nameBlock
+                    Spacer(minLength: 4)
+                    accessBadge
                 }
-                Spacer(minLength: 4)
-                StatusBadge(text: access.text, icon: access.icon, tone: access.tone)
+                VStack(alignment: .leading, spacing: 6) {
+                    nameBlock
+                    accessBadge
+                }
             }
             Text("Change this access scope on the computer.")
                 .font(.footnote)
@@ -235,5 +232,24 @@ private struct HostSettingsRow: View {
                 .accessibilityHint("Removes the pairing on this iPhone and its push secrets.")
         }
         .padding(.vertical, 2)
+    }
+
+    private var nameBlock: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(host.name)
+                .font(.headline)
+                .foregroundStyle(Theme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let block = host.pairing.blocked {
+                Text(block.title)
+                    .font(.caption)
+                    .foregroundStyle(Theme.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var accessBadge: some View {
+        StatusBadge(text: access.text, icon: access.icon, tone: access.tone)
     }
 }

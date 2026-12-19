@@ -107,6 +107,7 @@ struct DiffFileCard: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
                 Spacer(minLength: 4)
@@ -117,9 +118,10 @@ struct DiffFileCard: View {
                 } label: {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
                         .font(.subheadline)
-                        .frame(minWidth: 36, minHeight: 36)
+                        .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
                 .foregroundStyle(Theme.accent)
                 .accessibilityLabel(copied ? "Path copied" : "Copy file path")
             }
@@ -267,17 +269,16 @@ struct DiffSummaryCard: View {
                         .truncationMode(.middle)
                     Spacer(minLength: 4)
                 }
-                HStack(spacing: 6) {
-                    if added > 0 {
-                        StatusBadge(text: "\(added) added", icon: "plus", tone: .success)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        counts
+                        Spacer(minLength: 4)
+                        reviewButton
                     }
-                    if removed > 0 {
-                        StatusBadge(text: "\(removed) removed", icon: "minus", tone: .danger)
+                    VStack(alignment: .leading, spacing: 6) {
+                        counts
+                        reviewButton
                     }
-                    Spacer(minLength: 4)
-                    Button("Review") { showReview = true }
-                        .buttonStyle(SecondaryButtonStyle())
-                        .accessibilityHint("Opens the read-only diff review.")
                 }
             }
         }
@@ -294,6 +295,21 @@ struct DiffSummaryCard: View {
             ReviewSheet(files: files)
         }
     }
+
+    @ViewBuilder private var counts: some View {
+        if added > 0 {
+            StatusBadge(text: "\(added) added", icon: "plus", tone: .success)
+        }
+        if removed > 0 {
+            StatusBadge(text: "\(removed) removed", icon: "minus", tone: .danger)
+        }
+    }
+
+    private var reviewButton: some View {
+        Button("Review") { showReview = true }
+            .buttonStyle(SecondaryButtonStyle())
+            .accessibilityHint("Opens the read-only diff review.")
+    }
 }
 
 /// Sheet wrapper for a read-only review.
@@ -308,6 +324,7 @@ struct ReviewSheet: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Done") { dismiss() }
+                            .frame(minHeight: Theme.tapTarget)
                     }
                 }
         }

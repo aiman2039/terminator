@@ -159,3 +159,116 @@ struct NoticeInboxTests {
         #expect(NoticeStateText.text("some_new_state") == "Some new state")
     }
 }
+
+private final class TapMemoryStore: SecretStore {
+    var items: [String: Data] = [:]
+
+    func read(_ account: String) -> Data? { items[account] }
+    func write(_ data: Data, account: String) throws { items[account] = data }
+    func delete(_ account: String) { items[account] = nil }
+}
+
+private struct TapRelayEngine: RelayEngine {
+    func makeSession(roomId: String, daemonFingerprint: Data) throws -> RelaySession {
+        throw RelayEngineError.coreNotLinked
+    }
+}
+
+private let tapRoom = "AAAAAAAAAAAAAAAAAAAAAA"
+
+@MainActor
+private func tapModel(blocked: PairingBlock? = nil) throws -> HostsModel {
+    let pairing = Pairing(
+        relayURL: URL(string: "wss://relay.example.com")!,
+        roomId: tapRoom,
+        daemonFingerprint: Data(count: 32),
+        deviceId: "device",
+        deviceName: "iPhone",
+        keyBlob: Data([1, 2, 3]),
+        pairedAt: Date(timeIntervalSince1970: 0),
+        blocked: blocked
+    )
+    let store = HostStore(
+        keychain: TapMemoryStore(),
+        push: PushSecretsStore(store: TapMemoryStore())
+    )
+    try store.save(pairing, pushKey: Data(repeating: 7, count: 32))
+    return HostsModel(engine: TapRelayEngine(), store: store)
+}
+
+@MainActor
+struct NotificationTapRoutingTests {
+    @Test func tapWithoutNoticeIdUsesTheNeutralFallbackEvenWhenNoticesExist() async throws {
+        let model = try tapModel()
+        let host = try #require(model.host(tapRoom))
+        host.setStatusForTesting(.online)
+        host.setNoticesForTesting([notice("n1")], capabilities: [])
+
+        await model.handleNotificationTap(userInfo: ["r": tapRoom], timeout: .zero)
+        #expect(model.pendingRoute == nil)
+        #expect(model.inboxNotice == HostsModel.fallbackNoticeMessage)
+        #expect(!model.resolvingNotificationTap)
+    }
+
+    @Test func missingNoticeUsesTheNeutralFallback() async throws {
+        let model = try tapModel()
+        let host = try #require(model.host(tapRoom))
+        host.setStatusForTesting(.online)
+        host.setNoticesForTesting([notice("n1")], capabilities: [])
+
+        await model.handleNotificationTap(
+            userInfo: ["r": tapRoom, "notice": "missing"],
+            timeout: .zero
+        )
+        #expect(model.pendingRoute == nil)
+        #expect(model.inboxNotice == HostsModel.fallbackNoticeMessage)
+    }
+
+    @Test func offlineHostAsksToConnectInsteadOfSayingGone() async throws {
+        let model = try tapModel()
+        let host = try #require(model.host(tapRoom))
+        host.setStatusForTesting(.offline("The computer went offline."))
+        host.setNoticesForTesting([notice("n1")], capabilities: [])
+
+        await model.handleNotificationTap(
+            userInfo: ["r": tapRoom, "notice": "n1"],
+            timeout: .zero
+        )
+        #expect(model.pendingRoute == nil)
+        #expect(model.inboxNotice == "Connect to the computer to open the notice.")
+        try? await Task.sleep(for: .milliseconds(20))
+        host.disconnect()
+    }
+
+    @Test func blockedHostDoesNotConnectAndShowsTheNeutralFallback() async throws {
+        let model = try tapModel(blocked: .revoked)
+        let host = try #require(model.host(tapRoom))
+        #expect(host.pairing.blocked == .revoked)
+
+        await model.handleNotificationTap(
+            userInfo: ["r": tapRoom, "notice": "n1"],
+            timeout: .zero
+        )
+        #expect(model.pendingRoute == nil)
+        #expect(model.inboxNotice == HostsModel.fallbackNoticeMessage)
+        #expect(host.status == .idle)
+    }
+
+    @Test func liveNoticeStillRoutesToPermission() async throws {
+        let model = try tapModel()
+        let host = try #require(model.host(tapRoom))
+        host.setStatusForTesting(.online)
+        host.setNoticesForTesting(
+            [notice("n1", permission: prompt)],
+            capabilities: [Capability.permissionReply]
+        )
+
+        await model.handleNotificationTap(
+            userInfo: ["r": tapRoom, "notice": "n1"],
+            timeout: .zero
+        )
+        #expect(model.inboxNotice == nil)
+        #expect(model.pendingRoute == NoticeRoute(hostId: tapRoom, noticeId: "n1"))
+        #expect(!model.resolvingNotificationTap)
+    }
+}

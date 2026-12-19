@@ -30,10 +30,11 @@ struct RootView: View {
         .onAppear { routeToInboxIfNeeded() }
         .onChange(of: client.pendingRoute) { _, _ in routeToInboxIfNeeded() }
         .onChange(of: client.inboxNotice) { _, _ in routeToInboxIfNeeded() }
+        .onChange(of: client.resolvingNotificationTap) { _, _ in routeToInboxIfNeeded() }
     }
 
     private func routeToInboxIfNeeded() {
-        if client.pendingRoute != nil || client.inboxNotice != nil {
+        if client.pendingRoute != nil || client.inboxNotice != nil || client.resolvingNotificationTap {
             tab = .inbox
         }
     }
