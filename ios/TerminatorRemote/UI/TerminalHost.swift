@@ -6,13 +6,16 @@ import UIKit
 final class TerminalViewport: ObservableObject {
     fileprivate var fitWidthAction: (() -> Void)?
     fileprivate var readableAction: (() -> Void)?
+    fileprivate var readTextAction: (() -> String)?
 
     func fitWidth() { fitWidthAction?() }
     func readable() { readableAction?() }
+    func readText() -> String { readTextAction?() ?? "" }
 
     fileprivate func detach() {
         fitWidthAction = nil
         readableAction = nil
+        readTextAction = nil
     }
 }
 
@@ -70,6 +73,9 @@ struct TerminalHost: UIViewRepresentable {
         context.coordinator.viewport.readableAction = { [weak coordinator = context.coordinator] in
             coordinator?.readableSize()
         }
+        context.coordinator.viewport.readTextAction = { [weak coordinator = context.coordinator] in
+            coordinator?.screenText() ?? ""
+        }
         model.sink = { [weak coordinator = context.coordinator] action in coordinator?.apply(action) }
         return scroll
     }
@@ -81,11 +87,14 @@ struct TerminalHost: UIViewRepresentable {
         coordinator.layout(rows: model.state.rows, cols: model.state.cols, bounds: scroll.bounds.size)
         coordinator.syncFocus()
         let fit = coordinator.fittingSize(in: scroll.bounds.size)
-        if phoneSize?.rows != fit.rows || phoneSize?.cols != fit.cols {
-            DispatchQueue.main.async { phoneSize = fit }
-        }
-        if model.reflow {
-            model.requestResize(rows: fit.rows, cols: fit.cols)
+        if coordinator.fitChanged(to: fit) {
+            coordinator.record(fit: fit)
+            if phoneSize?.rows != fit.rows || phoneSize?.cols != fit.cols {
+                DispatchQueue.main.async { phoneSize = fit }
+            }
+            if model.reflow {
+                model.requestResize(rows: fit.rows, cols: fit.cols)
+            }
         }
     }
 
@@ -130,6 +139,7 @@ struct TerminalHost: UIViewRepresentable {
         private var scale: Double
         private let onScaleChange: (Double) -> Void
         private var pinchStart: Double?
+        private var lastFit: (rows: Int, cols: Int)?
 
         init(
             model: TerminalModel,
@@ -141,11 +151,11 @@ struct TerminalHost: UIViewRepresentable {
             self.model = model
             self.bar = bar
             self.viewport = viewport
-            scale = textScale
+            scale = model.reflow ? textScale : 1
             self.onScaleChange = onScaleChange
             terminal = ControlledTerminalView(
                 frame: .zero,
-                font: Self.font(textScale)
+                font: Self.font(model.reflow ? textScale : 1)
             )
             super.init()
             terminal.nativeBackgroundColor = TerminalHost.background
@@ -161,6 +171,7 @@ struct TerminalHost: UIViewRepresentable {
         }
 
         func setTextScale(_ value: Double) {
+            let value = model.reflow ? value : 1
             guard value != scale else { return }
             scale = value
             terminal.font = Self.font(value)
@@ -172,14 +183,15 @@ struct TerminalHost: UIViewRepresentable {
             switch gesture.state {
             case .began:
                 pinchStart = scale
-            case .ended, .cancelled:
+            case .ended:
                 guard let start = pinchStart else { return }
                 pinchStart = nil
                 let target = TerminalTextScale.snapped(start * Double(gesture.scale))
                 if target != scale {
-                    scale = target
                     onScaleChange(target)
                 }
+            case .cancelled:
+                pinchStart = nil
             default:
                 break
             }
@@ -219,6 +231,26 @@ struct TerminalHost: UIViewRepresentable {
             }
         }
 
+        /// Visible terminal text without ANSI cells, for the native text view.
+        func screenText() -> String {
+            let term = terminal.getTerminal()
+            var lines: [String] = []
+            for row in 0..<term.rows {
+                guard let line = term.getLine(row: row) else { break }
+                let text = line.translateToString(
+                    trimRight: true,
+                    skipNullCellsFollowingWide: true,
+                    characterProvider: { term.getCharacter(for: $0) }
+                )
+                lines.append(text.replacingOccurrences(of: "\u{0}", with: " "))
+            }
+            while let last = lines.last,
+                  last.trimmingCharacters(in: .whitespaces).isEmpty {
+                lines.removeLast()
+            }
+            return lines.joined(separator: "\n")
+        }
+
         func readableSize() {
             guard !model.reflow, let scroll else { return }
             applyZoom(1)
@@ -252,6 +284,17 @@ struct TerminalHost: UIViewRepresentable {
             let cols = max(10, Int(bounds.width / max(cell.width, 1)))
             let rows = max(4, Int(bounds.height / max(cell.height, 1)))
             return (rows, cols)
+        }
+
+        /// True only when the fitted grid changed, so SwiftUI updates do not
+        /// repeat the same PTY resize.
+        func fitChanged(to fit: (rows: Int, cols: Int)) -> Bool {
+            guard let lastFit else { return true }
+            return lastFit.rows != fit.rows || lastFit.cols != fit.cols
+        }
+
+        func record(fit: (rows: Int, cols: Int)) {
+            lastFit = fit
         }
 
         func syncFocus() {

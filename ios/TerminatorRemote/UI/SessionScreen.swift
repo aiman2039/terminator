@@ -1,5 +1,116 @@
 import SwiftUI
-import UIKit
+
+/// Loads the chat and terminal streams of one session. Each pane has its own
+/// generation-guarded tracker and task: switching panes starts or reuses that
+/// pane's own load and never waits on the other pane.
+@MainActor
+final class SessionLoader: ObservableObject {
+    @Published private(set) var chatTracker = PaneLoadTracker()
+    @Published private(set) var terminalTracker = PaneLoadTracker()
+    @Published private(set) var chat: ChatModel?
+    @Published private(set) var terminal: TerminalModel?
+
+    private let host: HostClient
+    private let session: SessionInfo
+    private let control: Bool
+    private var chatTask: Task<Void, Never>?
+    private var terminalTask: Task<Void, Never>?
+
+    init(host: HostClient, opened: OpenedScreen) {
+        self.host = host
+        session = opened.session
+        control = opened.control
+    }
+
+    var canControl: Bool {
+        control && host.hostsInfo?.canControl == true
+    }
+
+    var fullControl: Bool {
+        canControl && !session.viewOnly
+    }
+
+    func ensureChat() {
+        guard chatTracker.needsLoad(hasModel: chat != nil) else { return }
+        let generation = chatTracker.begin()
+        chatTask?.cancel()
+        chatTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let model = try await self.host.openChat(self.session) { [weak self] stage in
+                    self?.chatTracker.advance(to: stage, generation: generation)
+                }
+                guard !self.chatTracker.isStale(generation: generation) else {
+                    model.close()
+                    return
+                }
+                self.chat = model
+                self.chatTracker.succeed(generation: generation)
+                self.chatTask = nil
+            } catch {
+                guard !self.chatTracker.isStale(generation: generation) else { return }
+                self.chatTracker.fail(generation: generation, message: RemoteError.describe(error))
+                self.chatTask = nil
+            }
+        }
+    }
+
+    func ensureTerminal(take: Bool = false) {
+        // Reuse a load that is already in flight; only Take control reopens a ready pane.
+        if terminalTracker.isLoading { return }
+        guard terminalTracker.needsLoad(hasModel: terminal != nil, force: take) else { return }
+        let generation = terminalTracker.begin()
+        terminalTask?.cancel()
+        terminalTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let opened = try await self.host.openTerminal(
+                    self.session,
+                    control: self.canControl,
+                    take: take
+                ) { [weak self] stage in
+                    self?.terminalTracker.advance(to: stage, generation: generation)
+                }
+                guard !self.terminalTracker.isStale(generation: generation) else {
+                    opened.close()
+                    return
+                }
+                let previous = self.terminal
+                self.terminal = opened
+                self.terminalTracker.succeed(generation: generation)
+                self.terminalTask = nil
+                if previous !== opened { previous?.close() }
+            } catch {
+                guard !self.terminalTracker.isStale(generation: generation) else { return }
+                self.terminalTracker.fail(generation: generation, message: RemoteError.describe(error))
+                self.terminalTask = nil
+            }
+        }
+    }
+
+    func retryChat() {
+        ensureChat()
+    }
+
+    func retryTerminal(take: Bool = false) {
+        ensureTerminal(take: take)
+    }
+
+    func close() {
+        chatTracker.reset()
+        terminalTracker.reset()
+        chatTask?.cancel()
+        terminalTask?.cancel()
+        chatTask = nil
+        terminalTask = nil
+        let openChat = chat
+        let openTerminal = terminal
+        chat = nil
+        terminal = nil
+        openChat?.close()
+        openTerminal?.close()
+    }
+}
 
 /// One session full screen: its terminal, or its agent chat. Each open asks
 /// for Face ID (a fresh signature bound to this connection).
@@ -10,20 +121,17 @@ struct SessionScreen: View {
         var id: String { rawValue }
     }
 
-    private static let terminalBackground = Color(red: 0.043, green: 0.063, blue: 0.09)
-
     @ObservedObject var host: HostClient
     let opened: OpenedScreen
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var systemScheme
+    @StateObject private var loader: SessionLoader
     @State private var pane: Pane
-    @State private var terminal: TerminalModel?
-    @State private var chat: ChatModel?
-    @State private var error: String?
-    @State private var busy = false
 
     init(host: HostClient, opened: OpenedScreen) {
         self.host = host
         self.opened = opened
+        _loader = StateObject(wrappedValue: SessionLoader(host: host, opened: opened))
         _pane = State(initialValue: opened.session.chat ? .chat : .terminal)
     }
 
@@ -39,21 +147,29 @@ struct SessionScreen: View {
                     .pickerStyle(.segmented)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(terminalPane ? Self.terminalBackground : Color(uiColor: .systemGroupedBackground))
-                    .colorScheme(terminalPane ? .dark : .light)
+                    .background(paneBackground)
+                    .colorScheme(terminalPane ? .dark : systemScheme)
+                }
+                if host.status != .online && host.status != .idle {
+                    ConnectionBanner(status: host.status, name: host.name, reconnect: { host.connect() })
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(paneBackground)
+                        .colorScheme(terminalPane ? .dark : systemScheme)
                 }
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .background(terminalPane ? Self.terminalBackground : Color(uiColor: .systemGroupedBackground))
+            .background(paneBackground)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { close() } label: {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 17, weight: .semibold))
+                            .font(.body.weight(.semibold))
+                            .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
                     }
-                    .accessibilityLabel("Close")
+                    .accessibilityLabel("Close session")
                 }
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 1) {
@@ -68,96 +184,142 @@ struct SessionScreen: View {
                         }
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    StatusPill(
-                        text: fullControl ? "Full control" : "View only",
-                        color: fullControl ? .green : .gray
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    StatusBadge(
+                        text: loader.fullControl ? "Full control" : "View only",
+                        icon: loader.fullControl ? "lock.open.fill" : "eye",
+                        tone: loader.fullControl ? .success : .neutral
                     )
                 }
             }
-            .toolbarBackground(
-                terminalPane ? Self.terminalBackground : Color(uiColor: .systemBackground),
-                for: .navigationBar
-            )
+            .toolbarBackground(paneBackground, for: .navigationBar)
             .toolbarColorScheme(terminalPane ? .dark : .light, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
         }
-        .task(id: pane) { await ensureOpen(take: false) }
+        .task(id: pane) {
+            switch pane {
+            case .chat: loader.ensureChat()
+            case .terminal: loader.ensureTerminal()
+            }
+        }
+        .onDisappear { loader.close() }
+    }
+
+    private var paneBackground: Color {
+        terminalPane ? Theme.terminalBackground : Theme.groupedBackground
     }
 
     @ViewBuilder private var content: some View {
-        if let error {
-            VStack(spacing: 12) {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.title2)
-                    .foregroundStyle(.orange)
-                Text(error).multilineTextAlignment(.center)
-                if error == TermErrorText.text("busy") && fullControl {
-                    Button("Take control") { Task { await ensureOpen(take: true) } }
-                        .buttonStyle(.borderedProminent)
+        switch pane {
+        case .chat: chatContent
+        case .terminal: terminalContent.colorScheme(.dark)
+        }
+    }
+
+    // MARK: Chat pane
+
+    @ViewBuilder private var chatContent: some View {
+        if let chat = loader.chat {
+            VStack(spacing: 0) {
+                if case let .failed(message) = loader.chatTracker.phase {
+                    InlineBanner(
+                        text: message,
+                        icon: "exclamationmark.triangle.fill",
+                        tone: .danger,
+                        actionTitle: "Try again",
+                        action: { loader.retryChat() }
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
                 }
-                Button("Try again") { Task { await ensureOpen(take: false) } }
-                    .buttonStyle(.bordered)
+                ChatView(model: chat, host: host, canSend: loader.fullControl)
             }
-            .padding()
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(uiColor: .systemGroupedBackground))
-        } else if pane == .chat, let chat {
-            ChatView(model: chat, host: host, canSend: canControl)
-        } else if pane == .terminal, let terminal {
-            TerminalScreen(
-                model: terminal,
-                canTakeControl: fullControl,
-                takeControl: { Task { await reopenControl() } }
+        } else if case let .failed(message) = loader.chatTracker.phase {
+            ErrorStateView(
+                title: "Chat did not open",
+                message: message,
+                retryTitle: "Try again",
+                retry: { loader.retryChat() }
             )
-            .id(terminal.id)
+            .background(Theme.groupedBackground)
         } else {
-            ProgressView("Waiting for Face ID…")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(uiColor: .systemGroupedBackground))
+            LoadingStateView(title: loadMessage(.chat, loader.chatTracker.phase))
+                .background(Theme.groupedBackground)
         }
     }
 
-    /// The computer allows this iPhone to control (scope is Full control).
-    private var canControl: Bool {
-        opened.control && host.hostsInfo?.canControl == true
-    }
+    // MARK: Terminal pane
 
-    /// This session can send input: control allowed and not a view-only editor.
-    private var fullControl: Bool {
-        canControl && !opened.session.viewOnly
-    }
-
-    private func ensureOpen(take: Bool) async {
-        guard !busy else { return }
-        busy = true
-        defer { busy = false }
-        do {
-            switch pane {
-            case .chat where chat == nil:
-                chat = try await host.openChat(opened.session)
-            case .terminal where terminal == nil || take:
-                let previous = terminal
-                let openedTerminal = try await host.openTerminal(opened.session, control: canControl, take: take)
-                terminal = openedTerminal
-                previous?.close()
-            default:
-                break
+    @ViewBuilder private var terminalContent: some View {
+        if let terminal = loader.terminal {
+            VStack(spacing: 0) {
+                switch loader.terminalTracker.phase {
+                case let .loading(stage):
+                    InlineBanner(
+                        text: loadMessage(.terminal, .loading(stage)),
+                        icon: stage == .faceID ? "faceid" : "antenna.radiowaves.left.and.right",
+                        tone: .info
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+                case let .failed(message):
+                    let busy = message == TermErrorText.text("busy")
+                    InlineBanner(
+                        text: message,
+                        icon: "exclamationmark.triangle.fill",
+                        tone: .danger,
+                        actionTitle: busy && loader.fullControl ? "Take control" : "Try again",
+                        action: {
+                            if busy && loader.fullControl {
+                                loader.retryTerminal(take: true)
+                            } else {
+                                loader.retryTerminal()
+                            }
+                        }
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+                default:
+                    EmptyView()
+                }
+                TerminalScreen(
+                    model: terminal,
+                    host: host,
+                    session: opened.session,
+                    canTakeControl: loader.fullControl,
+                    takeControl: { loader.retryTerminal(take: true) }
+                )
+                .id(terminal.id)
             }
-            error = nil
-        } catch {
-            self.error = RemoteError.describe(error)
+        } else if case let .failed(message) = loader.terminalTracker.phase {
+            let busy = message == TermErrorText.text("busy") && loader.fullControl
+            ErrorStateView(
+                title: "Terminal did not open",
+                message: message,
+                retryTitle: "Try again",
+                retry: { loader.retryTerminal() },
+                secondaryTitle: busy ? "Take control" : nil,
+                secondary: busy ? { loader.retryTerminal(take: true) } : nil
+            )
+            .background(Theme.terminalBackground)
+        } else {
+            LoadingStateView(title: loadMessage(.terminal, loader.terminalTracker.phase))
+                .background(Theme.terminalBackground)
         }
     }
 
-    /// Take control: an explicit tap; the other iPhone gets view only.
-    private func reopenControl() async {
-        await ensureOpen(take: true)
+    private func loadMessage(_ target: Pane, _ phase: PanePhase) -> String {
+        let stage = phase.loadStage ?? .faceID
+        switch (target, stage) {
+        case (.chat, .faceID): return "Waiting for Face ID to open chat…"
+        case (.chat, .connecting): return "Opening chat…"
+        case (.terminal, .faceID): return "Waiting for Face ID to open terminal…"
+        case (.terminal, .connecting): return "Connecting to terminal…"
+        }
     }
 
     private func close() {
-        terminal?.close()
-        chat?.close()
+        loader.close()
         dismiss()
     }
 }

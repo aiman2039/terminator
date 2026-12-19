@@ -88,16 +88,26 @@ pub(crate) fn reply_session(state: &State, id: &str, seen: AgentState) -> Result
         .iter()
         .find(|n| n.id == id)
         .ok_or(Refusal::NotFound)?;
-    let waiting = matches!(
-        notice.state,
-        AgentState::WaitingInput | AgentState::WaitingPermission
-    );
+    let waiting = match notice.state {
+        AgentState::WaitingInput => true,
+        // Passive permission alerts open no phone answer. Older persisted
+        // permission notices predate the flag and stay replyable.
+        AgentState::WaitingPermission => !notice.passive,
+        _ => false,
+    };
     let agent_waits = state
         .agents
         .iter()
         .find(|a| a.invocation_id == notice.invocation_id)
         .is_some_and(|a| a.state == notice.state);
-    if notice.dismissed || notice.resolved || notice.state != seen || !waiting || !agent_waits {
+    if notice.dismissed
+        || notice.resolved
+        || notice.uncertain
+        || notice.snoozed_until > terminator_core::now()
+        || notice.state != seen
+        || !waiting
+        || !agent_waits
+    {
         return Err(Refusal::Stale);
     }
     live_session(state, &notice.session_id).map_err(|_| Refusal::Stale)
@@ -112,7 +122,7 @@ fn live_session(state: &State, session: &str) -> Result<String, Refusal> {
         .ok_or(Refusal::NotFound)
 }
 
-fn clean_text(summary: &str) -> String {
+pub(crate) fn clean_text(summary: &str) -> String {
     summary
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })

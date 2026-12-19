@@ -39,6 +39,9 @@ pub(super) struct Diagnostics {
     pub(super) hook: Option<terminator_core::Agent>,
     pub(super) support: OwnerSupport,
     pub(super) hook_linked: bool,
+    pub(super) open_requests: usize,
+    pub(super) children: Vec<String>,
+    pub(super) alert_notes: Vec<String>,
 }
 
 impl AgentPresentation {
@@ -67,6 +70,9 @@ impl AgentPresentation {
             hook_linked: d.hook_linked,
             status_label: &self.status_label,
             unread: self.unread,
+            open_requests: d.open_requests,
+            children: &d.children,
+            alert_notes: &d.alert_notes,
             now,
         })
     }

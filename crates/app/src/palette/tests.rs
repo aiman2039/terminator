@@ -284,6 +284,10 @@ fn waiting_agent_is_a_direct_result_and_resolved_notice_disappears() {
         dismissed: false,
         resolved: false,
         snoozed_until: 0,
+        prompt_key: None,
+        turn_id: None,
+        passive: false,
+        uncertain: false,
     });
     app.palette.query = "permission".into();
     assert!(

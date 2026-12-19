@@ -148,7 +148,7 @@ impl Shared {
     /// Marks "Before agent run" in the project's timeline when a hook moves
     /// an agent into `Running`. Hook lifecycle only; never terminal text.
     pub(super) fn label_agent_run(&self, event: &HookEvent) {
-        if event.state != AgentState::Running {
+        if event.state != AgentState::Running || event.parent_invocation_id.is_some() {
             return;
         }
         let root = {

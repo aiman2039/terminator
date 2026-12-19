@@ -28,7 +28,7 @@ Terminal links: the widget extracts the token under the pointer; the GUI file wo
 
 ## Identity and persistence
 
-A terminal ID is independent of its project path, PID, or provider conversation. Invocation IDs include the agent process identity and provider session. Hook events are deduplicated, and sequence numbers are honored when provided. Notification read/dismissal state is distinct from the observed agent state.
+A terminal ID is independent of its project path, PID, or provider conversation. Invocation IDs include the agent process identity and provider session; subagent events use a child invocation and never drive the parent's lifecycle. Hook events are deduplicated, exact duplicate requests change nothing, and sequence numbers are honored when provided. Open permission requests resolve per request key, not per run. Notification read/dismissal state is distinct from the observed agent state; bounded per-session alert traces explain each channel's send or suppression without prompt text.
 
 Environment-based session capabilities are the fast path. For agents such as Muse that clear hook environments, installers include the local endpoint paths. The helper must then find an actual live ancestor shell in this daemon's inventory. It never correlates by working directory or window title. A provider running in an unrelated shared process cannot be assigned to a terminal by this fallback.
 

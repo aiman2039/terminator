@@ -1,23 +1,30 @@
 import SwiftUI
+import UIKit
 
 /// Scan or paste the QR link from Settings → Notifications → Phone on the computer.
 struct PairView: View {
     @EnvironmentObject private var client: HostsModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scanning = false
     @State private var pasted = ""
+    @State private var pastedExpanded = false
     @State private var deviceName = "iPhone"
     @State private var linkError: String?
 
     var body: some View {
         NavigationStack {
-            Form {
-                if let progress = client.pairingProgress {
-                    progressSection(progress)
-                } else {
-                    startSection
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Spacing.large) {
+                    if let progress = client.pairingProgress {
+                        progressSection(progress)
+                    } else {
+                        startSections
+                    }
                 }
+                .padding(Theme.Spacing.large)
             }
+            .background(Theme.groupedBackground)
             .navigationTitle("Pair")
             .sheet(isPresented: $scanning) { scannerSheet }
             .onAppear(perform: takeOpenedLink)
@@ -33,79 +40,201 @@ struct PairView: View {
         client.startPairing(link, deviceName: deviceName)
     }
 
-    private var startSection: some View {
-        Group {
-            Section {
-                Text("On the computer, open Settings → Notifications → iPhone app and click Pair iPhone.")
-                Button("Scan QR code") { scanning = true }
-                    .disabled(!QRScannerView.isAvailable)
-                if !QRScannerView.isAvailable {
-                    Text("The camera scanner is not available. Paste the link below.")
+    private var startSections: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.large) {
+            Card {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Pair this iPhone", systemImage: "qrcode.viewfinder")
+                        .font(.headline)
+                        .foregroundStyle(Theme.textPrimary)
+                    Text("On the computer, open Settings → Notifications → iPhone app and click Pair iPhone.")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                if QRScannerView.isAvailable {
+                    Button {
+                        scanning = true
+                    } label: {
+                        Label("Scan QR code", systemImage: "qrcode.viewfinder")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(PrimaryButtonStyle(fullWidth: true))
+                    .accessibilityHint("Opens the camera to scan the pairing QR code.")
+                } else {
+                    InlineBanner(
+                        text: "The camera scanner is not available. Paste the pairing link below.",
+                        icon: "camera.fill",
+                        tone: .warning
+                    )
+                }
+                Text("The QR code is on the computer screen. Hold the phone so it is inside the frame.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+
+            pasteSection
+
+            Card(padding: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Name on the computer")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                    TextField("iPhone", text: $deviceName)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("Name on the computer")
+                    Text("The computer shows this name when you approve the iPhone.")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+
+            Card(padding: 12) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Face check and approval", systemImage: "faceid")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text("Face ID protects the key of this iPhone. After scanning, type the six-digit code in Terminator on the computer and click Approve iPhone. The code matches this iPhone and that computer.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
+                    Text("If the code is not shown, or the computer does not ask for it, cancel and start pairing again.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
                 }
             }
-            Section("Or paste the link") {
-                TextField("terminator://pair?…", text: $pasted, axis: .vertical)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .font(.system(.footnote, design: .monospaced))
-                Button("Pair") { use(pasted) }
-                    .disabled(pasted.isEmpty)
-                if let linkError {
-                    Text(linkError).foregroundStyle(.red)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var pasteSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                let animation = Theme.animation(reduceMotion)
+                if reduceMotion {
+                    pastedExpanded.toggle()
+                } else {
+                    withAnimation(animation) { pastedExpanded.toggle() }
                 }
+            } label: {
+                HStack {
+                    Label("Paste pairing link", systemImage: "doc.on.clipboard")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Image(systemName: pastedExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                }
+                .frame(minHeight: Theme.tapTarget)
+                .contentShape(Rectangle())
             }
-            Section("Name on the computer") {
-                TextField("iPhone", text: $deviceName)
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.accent)
+            .accessibilityHint(pastedExpanded ? "Hides the link field." : "Shows the link field.")
+            if pastedExpanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("terminator://pair?…", text: $pasted, axis: .vertical)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.system(.footnote, design: .monospaced))
+                        .textFieldStyle(.roundedBorder)
+                        .lineLimit(2...5)
+                        .accessibilityLabel("Pairing link")
+                    if let linkError {
+                        InlineBanner(
+                            text: linkError,
+                            icon: "exclamationmark.triangle.fill",
+                            tone: .danger,
+                            dismiss: { self.linkError = nil }
+                        )
+                    }
+                    Button("Pair with link") { use(pasted) }
+                        .buttonStyle(SecondaryButtonStyle(fullWidth: true))
+                        .disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .padding(12)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
+                        .strokeBorder(Theme.cardBorder, lineWidth: 1)
+                )
             }
         }
     }
 
     @ViewBuilder
     private func progressSection(_ progress: PairingProgress) -> some View {
-        Section {
-            switch progress {
-            case .connecting:
-                HStack {
-                    ProgressView()
-                    Text("Connecting to the computer…")
-                }
-            case let .confirm(code):
-                VStack(spacing: 12) {
-                    Text("\(code.prefix(3)) \(code.suffix(3))")
-                        .font(.system(size: 44, weight: .semibold, design: .monospaced))
-                        .accessibilityLabel(code.map(String.init).joined(separator: " "))
-                    Text("Enter this code on your computer")
-                        .font(.headline)
-                    Text("Type it in Terminator to approve this iPhone.")
+        switch progress {
+        case .connecting:
+            Card {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Connecting to the computer…")
+                            .font(.headline)
+                            .foregroundStyle(Theme.textPrimary)
+                    }
+                    Text("Keep the QR code visible on the computer until this step ends.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
+                    Button("Cancel") { client.cancelPairing() }
+                        .buttonStyle(SecondaryButtonStyle(fullWidth: true))
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical)
-            case let .failed(message):
-                Text(message).foregroundStyle(.red)
             }
-            Button(progress.isFailure ? "Try again" : "Cancel", role: progress.isFailure ? nil : .cancel) {
-                client.cancelPairing()
+            .accessibilityElement(children: .combine)
+        case let .confirm(code):
+            Card {
+                VStack(alignment: .leading, spacing: 14) {
+                    Label("Enter this code on your computer", systemImage: "number")
+                        .font(.headline)
+                        .foregroundStyle(Theme.textPrimary)
+                    Text("\(code.prefix(3)) \(code.suffix(3))")
+                        .font(.system(.largeTitle, design: .monospaced, weight: .semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.35)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 12)
+                        .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
+                        .accessibilityLabel(code.map(String.init).joined(separator: " "))
+                        .accessibilityHint("Six-digit code. Type it on the computer.")
+                        .textSelection(.enabled)
+                    Text("Type it in Terminator on the computer, then click Approve iPhone. The Face ID check already matched this iPhone's key.")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.textSecondary)
+                    Text("Only click Approve if this code matches the one on the computer. If it does not match, cancel and start again.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                }
             }
+            Button("Cancel pairing") { client.cancelPairing() }
+                .buttonStyle(SecondaryButtonStyle(fullWidth: true))
+        case let .failed(message):
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    InlineBanner(
+                        text: message,
+                        icon: "exclamationmark.triangle.fill",
+                        tone: .danger
+                    )
+                    Text("Nothing was paired. Check the computer and try again.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+            Button("Try again") { client.cancelPairing() }
+                .buttonStyle(PrimaryButtonStyle(fullWidth: true))
         }
     }
 
     private var scannerSheet: some View {
-        NavigationStack {
-            QRScannerView { text in
+        ScannerSheet(
+            onScan: { text in
                 scanning = false
                 use(text)
-            }
-            .ignoresSafeArea()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { scanning = false }
-                }
-            }
-        }
+            },
+            onCancel: { scanning = false }
+        )
     }
 
     private func use(_ text: String) {
@@ -115,13 +244,84 @@ struct PairView: View {
             client.startPairing(link, deviceName: deviceName)
         } catch {
             linkError = "This is not a Terminator pairing link."
+            Announce.say(linkError ?? "")
         }
     }
 }
 
-private extension PairingProgress {
-    var isFailure: Bool {
-        if case .failed = self { return true }
-        return false
+/// Full-screen scanner with a frame, guidance, and a camera error with Open Settings.
+private struct ScannerSheet: View {
+    let onScan: (String) -> Void
+    let onCancel: () -> Void
+    @State private var cameraError: String?
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if let cameraError {
+                    VStack(spacing: Theme.Spacing.medium) {
+                        ErrorStateView(
+                            title: "Camera is not available",
+                            message: cameraError,
+                            retryTitle: nil,
+                            retry: nil,
+                            secondaryTitle: "Open Settings",
+                            secondary: { PushRegistration.openSystemSettings() }
+                        )
+                        Button("Cancel") { onCancel() }
+                            .buttonStyle(SecondaryButtonStyle())
+                            .padding(.bottom, Theme.Spacing.large)
+                    }
+                } else {
+                    QRScannerView(
+                        onScan: onScan,
+                        onFailure: { message in cameraError = message }
+                    )
+                    .ignoresSafeArea()
+                    ScannerFrameOverlay()
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { onCancel() }
+                        .frame(minHeight: Theme.tapTarget)
+                }
+            }
+            .toolbarColorScheme(.dark, for: .navigationBar)
+            .navigationTitle("Scan QR code")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+/// The scanner frame and plain guidance text.
+private struct ScannerFrameOverlay: View {
+    var body: some View {
+        VStack(spacing: Theme.Spacing.large) {
+            Spacer()
+            ZStack {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.95), lineWidth: 3)
+                    .frame(width: 250, height: 250)
+                Image(systemName: "qrcode.viewfinder")
+                    .font(.system(size: 44, weight: .light))
+                    .foregroundStyle(Color.white.opacity(0.7))
+                    .accessibilityHidden(true)
+            }
+            .accessibilityHidden(true)
+            Text("Hold the pairing QR code inside the frame")
+                .font(.headline)
+                .foregroundStyle(Color.white)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Color.black.opacity(0.6), in: Capsule())
+                .padding(.horizontal, 24)
+            Spacer()
+        }
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Hold the pairing QR code inside the frame.")
     }
 }

@@ -410,6 +410,8 @@ fn muse_tool_records_do_not_outrank_the_conversation() {
             updated: 10,
             resume: None,
             process: None,
+            parent_invocation_id: None,
+            name: None,
         },
         crate::Agent {
             invocation_id: "tool".into(),
@@ -421,6 +423,8 @@ fn muse_tool_records_do_not_outrank_the_conversation() {
             updated: 50,
             resume: None,
             process: None,
+            parent_invocation_id: None,
+            name: None,
         },
     ];
     let selected = select_session_agent(&agents, "s").unwrap();
@@ -441,6 +445,8 @@ fn muse_new_conversation_replaces_a_finished_one() {
             updated: 10,
             resume: None,
             process: None,
+            parent_invocation_id: None,
+            name: None,
         },
         crate::Agent {
             invocation_id: "new".into(),
@@ -452,6 +458,8 @@ fn muse_new_conversation_replaces_a_finished_one() {
             updated: 40,
             resume: None,
             process: None,
+            parent_invocation_id: None,
+            name: None,
         },
         crate::Agent {
             invocation_id: "tool".into(),
@@ -463,6 +471,8 @@ fn muse_new_conversation_replaces_a_finished_one() {
             updated: 50,
             resume: None,
             process: None,
+            parent_invocation_id: None,
+            name: None,
         },
     ];
     let selected = select_session_agent(&agents, "s").unwrap();

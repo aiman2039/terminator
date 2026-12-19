@@ -7,54 +7,191 @@ struct PeekView: View {
     let notice: Notice
     @State private var screen: String?
     @State private var error: String?
+    @State private var loading = false
     @State private var replying = false
+    @State private var acting = false
 
     var body: some View {
-        ScrollView([.vertical, .horizontal]) {
-            if let screen {
-                Text(screen)
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                    .fixedSize()
-                    .padding()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else if let error {
-                Text(error).foregroundStyle(.red).padding()
-            } else {
-                ProgressView().padding()
+        VStack(spacing: 0) {
+            summary
+            // Show an error before any stale screen content.
+            if let error {
+                InlineBanner(
+                    text: error,
+                    icon: "exclamationmark.triangle.fill",
+                    tone: .danger,
+                    actionTitle: "Try again",
+                    action: { Task { await load() } },
+                    dismiss: { self.error = nil }
+                )
+                .padding(.horizontal, Theme.Spacing.medium)
+                .padding(.top, Theme.Spacing.small)
             }
+            content
         }
-        .navigationTitle(notice.agent)
+        .background(Theme.groupedBackground)
+        .navigationTitle("Peek")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .refreshable { await load() }
-        .toolbar {
-            ToolbarItemGroup(placement: .bottomBar) {
-                Button("Reply") { replying = true }
-                Spacer()
-                Button("Snooze 15 min") { run { try await client.snooze(notice) } }
-                Button("Dismiss", role: .destructive) { run { try await client.dismiss(notice) } }
-            }
+        .safeAreaInset(edge: .bottom) { bottomBar }
+        .sheet(isPresented: $replying) {
+            ReplySheet(notice: notice, onSent: { dismiss() })
+                .environmentObject(client)
         }
-        .sheet(isPresented: $replying) { ReplySheet(notice: notice) }
+    }
+
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(AgentName.display(notice.agent))
+                    .font(.headline)
+                    .foregroundStyle(Theme.textPrimary)
+                StatusBadge(
+                    text: NoticeStateText.text(notice.state),
+                    icon: NoticeStateText.icon(notice.state),
+                    tone: notice.state.contains("waiting") ? .warning : .neutral
+                )
+                Spacer()
+                if let created = notice.created {
+                    Text(created, style: .relative)
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+            Text(notice.project.isEmpty ? "No project" : notice.project)
+                .font(.subheadline)
+                .foregroundStyle(Theme.textSecondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, Theme.Spacing.large)
+        .padding(.vertical, Theme.Spacing.small)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface)
+        .overlay(alignment: .bottom) { Divider().overlay(Theme.separator) }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var content: some View {
+        if let screen {
+            VStack(spacing: 0) {
+                if loading {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("Refreshing screen…")
+                            .font(.caption)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    .padding(.vertical, 6)
+                }
+                ScrollView([.vertical, .horizontal]) {
+                    Text(screen)
+                        .font(.themeMono(.caption))
+                        .foregroundStyle(Theme.textPrimary)
+                        .textSelection(.enabled)
+                        .fixedSize()
+                        .padding()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.codeBackground)
+                }
+                if error != nil {
+                    Text("Showing the last screen. The refresh failed.")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                        .padding(.vertical, 6)
+                }
+            }
+        } else if loading {
+            LoadingStateView(title: "Loading screen…")
+        } else {
+            EmptyStateView(
+                icon: "rectangle.dashed",
+                title: "No screen available",
+                message: "This notice has no screen snapshot yet. Try again.",
+                actionTitle: "Try again",
+                action: { Task { await load() } }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var bottomBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                replying = true
+            } label: {
+                Label("Reply", systemImage: "arrowshape.turn.up.left.fill")
+            }
+            .buttonStyle(PrimaryButtonStyle(fullWidth: true))
+            .disabled(acting)
+            .accessibilityHint("Opens the one-line reply sheet. Text is typed without Enter.")
+
+            Menu {
+                Button {
+                    act { try await client.snooze(notice, minutes: 15) }
+                } label: {
+                    Label("Snooze 15 min", systemImage: "clock")
+                }
+                Button {
+                    act { try await client.snooze(notice, minutes: 60) }
+                } label: {
+                    Label("Snooze 1 hour", systemImage: "clock.badge")
+                }
+                Divider()
+                Button(role: .destructive) {
+                    act { try await client.dismiss(notice) }
+                } label: {
+                    Label("Dismiss", systemImage: "trash")
+                }
+            } label: {
+                Label("More", systemImage: "ellipsis.circle")
+                    .font(.headline)
+                    .foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: Theme.tapTarget)
+                    .background(
+                        Theme.surface,
+                        in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                            .strokeBorder(Theme.separator, lineWidth: 1)
+                    )
+            }
+            .disabled(acting)
+            .accessibilityLabel("More actions")
+            .accessibilityHint("Snooze or dismiss this notice.")
+        }
+        .padding(.horizontal, Theme.Spacing.medium)
+        .padding(.vertical, Theme.Spacing.small)
+        .background(.bar)
     }
 
     private func load() async {
+        if loading { return }
+        loading = true
+        defer { loading = false }
         do {
             screen = try await client.peek(notice)
             error = nil
         } catch {
             self.error = RemoteError.describe(error)
+            Announce.say(self.error ?? "")
         }
     }
 
-    private func run(_ work: @escaping () async throws -> Void) {
+    private func act(_ work: @escaping () async throws -> Void) {
+        guard !acting else { return }
+        acting = true
         Task {
             do {
                 try await work()
+                acting = false
                 dismiss()
             } catch {
                 self.error = RemoteError.describe(error)
+                Announce.say(self.error ?? "")
+                acting = false
             }
         }
     }

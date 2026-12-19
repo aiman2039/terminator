@@ -5,6 +5,8 @@ import UIKit
 /// control adds the keyboard, the key bar, Paste and Resize to phone.
 struct TerminalScreen: View {
     @ObservedObject var model: TerminalModel
+    @ObservedObject var host: HostClient
+    let session: SessionInfo
     let canTakeControl: Bool
     let takeControl: () -> Void
     @StateObject private var bar = KeyBarState()
@@ -13,10 +15,13 @@ struct TerminalScreen: View {
     @State private var error: String?
     @State private var phoneSize: (rows: Int, cols: Int)?
     @State private var textScale = TerminalTextScale.load()
+    @State private var readText = ""
+    @State private var showReadText = false
 
     var body: some View {
         VStack(spacing: 0) {
             banner
+            PermissionBanner(host: host, sessionId: session.id)
             if !model.state.controls {
                 accessBanner
             }
@@ -33,7 +38,7 @@ struct TerminalScreen: View {
                 KeyBar(bar: bar) { key in send(key) }
             }
         }
-        .background(Color(red: 0.043, green: 0.063, blue: 0.09))
+        .background(Theme.terminalBackground)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 actionsMenu
@@ -41,6 +46,9 @@ struct TerminalScreen: View {
         }
         .onAppear { model.setVisible(true) }
         .onDisappear { model.setVisible(false) }
+        .sheet(isPresented: $showReadText, onDismiss: { readText = "" }) {
+            TerminalTextSheet(text: readText)
+        }
         .confirmationDialog(
             "Paste more than one line?",
             isPresented: Binding(get: { pasteText != nil }, set: { if !$0 { pasteText = nil } }),
@@ -54,55 +62,60 @@ struct TerminalScreen: View {
 
     @ViewBuilder private var banner: some View {
         if let ended = model.state.ended {
-            Text(TermErrorText.ended(ended))
-                .font(.footnote)
-                .padding(6)
-                .frame(maxWidth: .infinity)
-                .background(.orange.opacity(0.2))
+            InlineBanner(
+                text: TermErrorText.ended(ended),
+                icon: "flag.checkered",
+                tone: .warning
+            )
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
         } else if let error {
-            Text(error)
-                .font(.footnote)
-                .padding(6)
-                .frame(maxWidth: .infinity)
-                .background(.red.opacity(0.15))
+            InlineBanner(
+                text: error,
+                icon: "exclamationmark.triangle.fill",
+                tone: .danger,
+                dismiss: { self.error = nil }
+            )
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
         }
     }
 
     @ViewBuilder private var accessBanner: some View {
         if model.state.ended == nil {
             if model.session.viewOnly {
-                Text("Editors are view only.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(8)
-                    .frame(maxWidth: .infinity)
-                    .background(Color(uiColor: .secondarySystemBackground))
+                InlineBanner(text: "Editors are view only.", icon: "eye", tone: .neutral)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
             } else if canTakeControl {
                 HStack(spacing: 10) {
                     Image(systemName: "hand.raised.fill")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Theme.warning)
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("View only")
                             .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.textPrimary)
                         Text("Take control to type and use the keyboard.")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.textSecondary)
                     }
                     Spacer(minLength: 6)
                     Button("Take control") { takeControl() }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
+                        .buttonStyle(PrimaryButtonStyle())
+                        .accessibilityHint("Asks for Face ID. The other iPhone becomes view only.")
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
-                .background(Color.orange.opacity(0.12))
+                .background(Theme.warningBackground)
             } else {
-                Text("View only. Turn on Full control for this iPhone on the computer.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(8)
-                    .frame(maxWidth: .infinity)
-                    .background(Color(uiColor: .secondarySystemBackground))
+                InlineBanner(
+                    text: "View only. Turn on Full control for this iPhone on the computer.",
+                    icon: "eye",
+                    tone: .neutral
+                )
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
             }
         }
     }
@@ -111,6 +124,18 @@ struct TerminalScreen: View {
         Menu {
             Button { askPaste() } label: { Label("Paste", systemImage: "doc.on.clipboard") }
                 .disabled(!model.state.controls)
+            Button {
+                let text = viewport.readText()
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    error = "No terminal text to read."
+                } else {
+                    readText = text
+                    showReadText = true
+                }
+            } label: {
+                Label("Read as text", systemImage: "doc.text")
+            }
+            Divider()
             if model.reflow {
                 Menu {
                     ForEach(TerminalTextScale.presets, id: \.self) { value in
@@ -134,8 +159,13 @@ struct TerminalScreen: View {
                     Text("A desktop window holds this terminal's size.")
                 }
             }
+            if model.session.viewOnly {
+                Divider()
+                Text("Editors are view only.")
+            }
         } label: {
             Image(systemName: "ellipsis.circle")
+                .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
         }
         .accessibilityLabel("Terminal actions")
     }
@@ -143,6 +173,7 @@ struct TerminalScreen: View {
     private func setTextScale(_ value: Double) {
         textScale = value
         TerminalTextScale.save(value)
+        Announce.say("Text size \(TerminalTextScale.label(value)).")
     }
 
     private func send(_ key: BarKey) {
@@ -173,6 +204,48 @@ struct TerminalScreen: View {
     }
 }
 
+/// The visible terminal screen as native, selectable iOS text that follows
+/// Dynamic Type and wraps to the phone width.
+private struct TerminalTextSheet: View {
+    let text: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(text)
+                    .font(.system(.body, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            .background(Theme.groupedBackground)
+            .navigationTitle("Terminal text")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Done") { dismiss() }
+                        .frame(minHeight: Theme.tapTarget)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        UIPasteboard.general.setItems(
+                            [[UIPasteboard.typeAutomatic: text]],
+                            options: [UIPasteboard.OptionsKey.localOnly: true]
+                        )
+                        copied = true
+                        Announce.say("Terminal text copied.")
+                    } label: {
+                        Label(copied ? "Copied" : "Copy all", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    }
+                    .accessibilityHint("Copies the terminal text.")
+                }
+            }
+        }
+    }
+}
+
 /// Shared state of the key bar and the terminal view.
 @MainActor
 final class KeyBarState: ObservableObject {
@@ -193,13 +266,16 @@ struct KeyBar: View {
                 ForEach(BarKey.allCases) { key in
                     Button(key.rawValue) { press(key) }
                         .buttonStyle(.bordered)
-                        .tint(key == .control && bar.ctrlLatched ? .accentColor : .secondary)
-                        .font(.system(.callout, design: .monospaced))
+                        .tint(key == .control && bar.ctrlLatched ? Theme.accent : Theme.textSecondary)
+                        .font(.themeMono(.callout))
+                        .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
+                        .accessibilityLabel(key.rawValue == "^" ? "Control" : key.rawValue)
+                        .accessibilityAddTraits(key == .control && bar.ctrlLatched ? .isSelected : [])
                 }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
         }
-        .background(.bar)
+        .background(Theme.terminalSurface)
     }
 }
