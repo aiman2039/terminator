@@ -148,8 +148,10 @@ allow `1`, deny ESC. It never sends Enter, `2`, or an "always" key. Another agen
 
 Else the answer is `stale` and nothing is typed. A queued answer gets its final `ok` or
 `stale` response after the writer checks and writes the key; the check runs under the
-PTY writer lock. After the key, the daemon resolves the notice (a deny fires no hook) and
-adds "Answered from iPhone NAME: Allow once|Deny" to its details. A spooled `PermissionRequest` (see `docs/INTEGRATIONS.md`) older than 60 s never
+PTY writer lock, the session commit lock and the device authorization lock. A blocked
+write stalls only that session and device, not other hooks or authorization changes.
+After the key, the daemon resolves the notice (a deny fires no hook) and adds
+"Answered from iPhone NAME: Allow once|Deny" to its details. A spooled `PermissionRequest` (see `docs/INTEGRATIONS.md`) older than 60 s never
 offers Allow. Prompt state is memory only.
 
 Rules kept from the phone page: allowlist only; reply is one line, at most 2 KiB, control

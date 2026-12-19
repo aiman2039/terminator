@@ -22,7 +22,11 @@ use terminator_core::remote_relay::{Attachment, Scope};
 use terminator_relay_proto::app::{DaemonEvent, DaemonMessage, PhoneOp, Response, error_code};
 use terminator_relay_proto::term::{Mode, end_reason, error_code as term_code};
 
+#[cfg(test)]
+pub(crate) use control::Job;
 pub(crate) use control::{Origin, Pending, PermissionJob};
+#[cfg(test)]
+pub(crate) use writer::{test_drain_queued, test_write};
 
 use super::Service;
 use super::audit;

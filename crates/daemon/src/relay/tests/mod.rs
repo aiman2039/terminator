@@ -4,6 +4,7 @@ mod fake;
 mod gateway;
 mod permission;
 mod terminal;
+mod writer;
 
 use super::engine::{Ctx, Engine};
 use super::ops::{self, SharedHost};

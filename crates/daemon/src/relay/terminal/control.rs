@@ -66,7 +66,7 @@ pub(crate) struct Pending {
 
 /// One queued write: its byte runs in order, and the checks it needs before
 /// each PTY write.
-pub(super) struct Job {
+pub(crate) struct Job {
     pub parts: Vec<Vec<u8>>,
     pub device: String,
     pub session: String,
