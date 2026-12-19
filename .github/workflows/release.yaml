@@ -567,11 +567,29 @@ jobs:
           targets: aarch64-apple-ios, aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          prefix-key: v1-rust-ios
           shared-key: ios
           cache-bin: false
+          cache-workspace-crates: true
+          cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Install XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_ANALYTICS: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
         run: brew install xcodegen
+      - name: Show Xcode
+        run: |
+          xcodebuild -version
+          mkdir -p "$RUNNER_TEMP/SwiftPM"
+      - name: Restore SwiftPM cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/SwiftPM
+          key: ios-swiftpm-${{ runner.os }}-${{ hashFiles('ios/project.yml') }}
+          restore-keys: |
+            ios-swiftpm-${{ runner.os }}-
       - name: Write the App Store Connect key
         env:
           ASC_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
@@ -585,6 +603,8 @@ jobs:
           chmod 600 "$RUNNER_TEMP/AuthKey.p8"
           echo "ASC_KEY_FILE=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
       - name: Archive and upload to TestFlight
+        env:
+          IOS_SWIFT_PM_CACHE: ${{ runner.temp }}/SwiftPM
         run: scripts/release-ios.sh --build "$TERMINATOR_BUILD_NUMBER"
 
   upload-draft:

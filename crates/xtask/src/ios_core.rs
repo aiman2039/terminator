@@ -21,19 +21,22 @@ pub fn run(debug: bool) -> Result<()> {
     let release: &[&str] = if debug { &[] } else { &["--release"] };
 
     // 1. Swift bindings from a host build (library mode reads UniFFI metadata).
+    // These outputs do not depend on the iOS profile, so always use the debug
+    // profile: bindings generation is faster and shares the host cache with
+    // simulator builds even when archiving a release XCFramework.
     xshell::cmd!(
         shell,
-        "cargo rustc -p {PACKAGE} --lib {release...} --features uniffi --crate-type cdylib"
+        "cargo rustc -p {PACKAGE} --lib --features uniffi --crate-type cdylib"
     )
     .run()?;
-    let host_lib = root.join(format!("target/{profile}/{LIB}.{}", host_dylib_ext()));
+    let host_lib = root.join(format!("target/debug/{LIB}.{}", host_dylib_ext()));
     let generated = root.join("ios/RelayCoreGenerated");
     let headers = generated.join("include");
     if generated.exists() {
         std::fs::remove_dir_all(&generated)?;
     }
     std::fs::create_dir_all(&headers)?;
-    xshell::cmd!(shell, "cargo run -p {PACKAGE} {release...} --features uniffi-cli --bin uniffi-bindgen -- generate --library {host_lib} --language swift --out-dir {generated}").run()?;
+    xshell::cmd!(shell, "cargo run -p {PACKAGE} --features uniffi-cli --bin uniffi-bindgen -- generate --library {host_lib} --language swift --out-dir {generated}").run()?;
     move_headers(&generated, &headers)?;
     println!("Swift bindings: {}", generated.display());
 
