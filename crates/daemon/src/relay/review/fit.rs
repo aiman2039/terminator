@@ -26,16 +26,6 @@ fn trim_text(text: &mut String, truncated: &mut bool) -> bool {
     true
 }
 
-fn trim_path(change: Option<&mut Change>, truncated: &mut bool) -> bool {
-    let Some(change) = change else { return false };
-    if change.path.len() <= 32 {
-        return false;
-    }
-    change.path = truncate(&change.path, change.path.len() / 2).0;
-    *truncated = true;
-    true
-}
-
 fn trim_summary(summary: &mut terminator_relay_proto::review::Summary) -> bool {
     if summary.chips.pop().is_some() {
         return true;
@@ -50,11 +40,17 @@ fn trim_summary(summary: &mut terminator_relay_proto::review::Summary) -> bool {
 }
 
 fn trim_changes(changes: &mut Vec<Change>, truncated: &mut bool) -> bool {
+    if changes.is_empty() {
+        return false;
+    }
     if reduce(changes) {
         *truncated = true;
         return true;
     }
-    trim_path(changes.first_mut(), truncated)
+    // Never cut a path: drop the last row instead.
+    changes.clear();
+    *truncated = true;
+    true
 }
 
 fn trim_commit(commit: &mut terminator_relay_proto::review::CommitDetail) -> bool {
@@ -93,18 +89,16 @@ fn trim_once(payload: &mut Payload) -> bool {
         Payload::Search {
             paths, truncated, ..
         } => {
+            if paths.is_empty() {
+                return false;
+            }
             if reduce(paths) {
                 *truncated = true;
                 return true;
             }
-            if let Some(path) = paths.first_mut()
-                && path.len() > 32
-            {
-                *path = truncate(path, path.len() / 2).0;
-                *truncated = true;
-                return true;
-            }
-            false
+            paths.clear();
+            *truncated = true;
+            true
         }
         Payload::Preview { preview } => {
             if preview.base64.take().is_some() {
@@ -238,6 +232,48 @@ mod tests {
             assert!(!change.path.chars().any(char::is_control));
             assert!(!change.status.chars().any(char::is_control));
         }
+    }
+
+    #[test]
+    fn long_or_control_paths_are_dropped_not_cut() {
+        let prefix = "a".repeat(MAX_RESULT_PATH.saturating_add(8));
+        let changes = vec![
+            Change {
+                path: format!("{prefix}x"),
+                status: "M ".into(),
+                added: None,
+                deleted: None,
+            },
+            Change {
+                path: "ok/a.rs".into(),
+                status: "M ".into(),
+                added: Some(1),
+                deleted: None,
+            },
+            Change {
+                path: "bad\npath.rs".into(),
+                status: "M ".into(),
+                added: None,
+                deleted: None,
+            },
+        ];
+        let response = self::response(
+            6,
+            Payload::Changes {
+                scope: terminator_relay_proto::review::Scope::Unstaged,
+                changes,
+                truncated: false,
+            },
+        );
+        let Some(Payload::Changes {
+            changes, truncated, ..
+        }) = response.review.as_deref()
+        else {
+            panic!("changes");
+        };
+        assert!(*truncated);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].path, "ok/a.rs");
     }
 
     #[test]

@@ -51,9 +51,11 @@ fn review_requests_validate_on_decode() {
         r#"{"id":4,"op":"review_search","project":"p","query":" "}"#,
         r#"{"id":5,"op":"review_commit","project":"p","hash":"-x"}"#,
         r#"{"id":6,"op":"review_blame","project":"p","path":""}"#,
+        r#"{"id":7,"op":"review_cancel","request":0}"#,
     ] {
         assert!(request(bad).is_err(), "{bad}");
     }
+    assert!(request(r#"{"id":8,"op":"review_cancel","request":3}"#).is_ok());
 }
 
 #[test]

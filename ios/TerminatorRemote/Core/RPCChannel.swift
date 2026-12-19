@@ -72,7 +72,11 @@ actor RPCChannel {
         timeout: Duration = RPCChannel.timeout,
         closeOnTimeout: Bool = true
     ) async throws -> IncomingMessage {
-        try await exchange(timeout: timeout, closeOnTimeout: closeOnTimeout) { try request.json(id: $0) }.message
+        try await exchange(
+            timeout: timeout,
+            closeOnTimeout: closeOnTimeout,
+            cancellable: request.isReview
+        ) { try request.json(id: $0) }.message
     }
 
     /// A terminal or chat request; returns its terminal fields.
@@ -117,18 +121,23 @@ actor RPCChannel {
         id reservedId: Int? = nil,
         timeout: Duration = RPCChannel.timeout,
         closeOnTimeout: Bool = true,
+        cancellable: Bool = false,
         _ body: (Int) throws -> Data
     ) async throws -> (id: Int, message: IncomingMessage, raw: Data) {
         guard !closed else { throw RPCError.closed }
         let id = reservedId ?? reserveId()
         let data = try body(id)
-        let reply: (IncomingMessage, Data) = try await withCheckedThrowingContinuation { continuation in
-            pending[id] = continuation
-            enqueue(.request(id: id, data: data))
-            Task {
-                try? await Task.sleep(for: timeout)
-                self.expire(id, closeOnTimeout: closeOnTimeout)
+        let reply: (IncomingMessage, Data) = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                pending[id] = continuation
+                enqueue(.request(id: id, data: data))
+                Task {
+                    try? await Task.sleep(for: timeout)
+                    self.expire(id, closeOnTimeout: closeOnTimeout)
+                }
             }
+        } onCancel: {
+            Task { await self.cancelPending(id, notifyComputer: cancellable) }
         }
         if reply.0.ok == false {
             let code = reply.0.error ?? "unknown"
@@ -276,6 +285,19 @@ actor RPCChannel {
 
     private func finish(_ id: Int, _ result: Result<(IncomingMessage, Data), Error>) {
         pending.removeValue(forKey: id)?.resume(with: result)
+    }
+
+    /// A canceled review Task stops waiting and asks the computer to cancel
+    /// the queued or running job. The cancel frame has no pending waiter;
+    /// its response is ignored.
+    private func cancelPending(_ id: Int, notifyComputer: Bool) {
+        guard let waiting = pending.removeValue(forKey: id) else { return }
+        waiting.resume(throwing: CancellationError())
+        guard notifyComputer, !closed else { return }
+        let cancelId = Self.requestIds.nextId()
+        let object: [String: Any] = ["id": cancelId, "op": "review_cancel", "request": id]
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return }
+        enqueue(.request(id: cancelId, data: data))
     }
 
     /// A request that did not answer in time means the session is dead:

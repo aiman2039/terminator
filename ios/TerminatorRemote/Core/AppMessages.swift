@@ -137,6 +137,19 @@ enum AppRequest: Equatable {
     case reviewHistory(project: String, path: String)
     case reviewBlame(project: String, path: String)
     case reviewCommit(project: String, hash: String)
+    /// Cancels one queued or running review request on this phone session.
+    case reviewCancel(request: Int)
+
+    /// Review requests can be canceled on the computer when the Task ends.
+    var isReview: Bool {
+        switch self {
+        case .reviewSummary, .reviewChanges, .reviewDiff, .reviewTree, .reviewSearch,
+             .reviewPreview, .reviewHistory, .reviewBlame, .reviewCommit:
+            return true
+        default:
+            return false
+        }
+    }
 
     func json(id: Int) throws -> Data {
         var object: [String: Any] = ["id": id]
@@ -207,6 +220,9 @@ enum AppRequest: Equatable {
             object["op"] = "review_commit"
             object["project"] = project
             object["hash"] = hash
+        case let .reviewCancel(request):
+            object["op"] = "review_cancel"
+            object["request"] = request
         }
         return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }

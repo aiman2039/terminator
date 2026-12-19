@@ -180,6 +180,10 @@ pub enum PhoneOp {
         project: String,
         hash: String,
     },
+    /// Cancels one queued or running review request of this phone session.
+    ReviewCancel {
+        request: u64,
+    },
 }
 
 /// Removes control characters (newlines included); refuses an empty or

@@ -1,9 +1,13 @@
 //! Sanitize review payload strings, paths and row counts.
+//!
+//! Result path rows are never cut: a row with a control character, a `.git`
+//! component or a path longer than [`MAX_RESULT_PATH`] is dropped and the
+//! answer sets `truncated`. Top-level paths are already validated requests.
 use super::chips::clean_http_url;
 use super::run::{is_git_meta, truncate};
 use terminator_relay_proto::review::{
     Change, Chip, MAX_BLAME_LINES, MAX_CHIPS, MAX_COMMIT_FILES, MAX_FILES, MAX_HISTORY, MAX_LINE,
-    MAX_RESULT_PATH, MAX_SEARCH, MAX_TEXT, Payload,
+    MAX_PATH, MAX_RESULT_PATH, MAX_SEARCH, MAX_TEXT, Payload,
 };
 
 /// One-line text with controls replaced by spaces and a character limit.
@@ -27,6 +31,17 @@ pub(super) fn block(text: &str, max_bytes: usize) -> String {
     truncate(&clean, max_bytes).0
 }
 
+fn valid_result_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.chars().count() <= MAX_RESULT_PATH
+        && !path.chars().any(char::is_control)
+        && !is_git_meta(path)
+}
+
+fn clean_top_path(path: &str) -> String {
+    line(path, MAX_PATH)
+}
+
 fn sanitize_chip(chip: &mut Chip) {
     chip.kind = line(&chip.kind, 16);
     chip.title = line(&chip.title, 160);
@@ -43,16 +58,16 @@ fn sanitize_chips(chips: &mut Vec<Chip>) {
     chips.retain(|chip| !chip.url.is_empty());
 }
 
-fn sanitize_change(change: &mut Change) -> bool {
-    let before = change.path.len();
-    change.path = line(&change.path, MAX_RESULT_PATH);
-    change.status = line(&change.status, 8);
-    change.path.len() < before
-}
-
-fn filter_changes(changes: &mut Vec<Change>, truncated: &mut bool) {
+fn sanitize_changes(changes: &mut Vec<Change>, truncated: &mut bool) {
+    if changes.len() > MAX_FILES {
+        changes.truncate(MAX_FILES);
+        *truncated = true;
+    }
+    for change in changes.iter_mut() {
+        change.status = line(&change.status, 8);
+    }
     let before = changes.len();
-    changes.retain(|change| !change.path.is_empty() && !is_git_meta(&change.path));
+    changes.retain(|change| valid_result_path(&change.path));
     *truncated |= changes.len() < before;
 }
 
@@ -65,35 +80,18 @@ fn sanitize_summary(summary: &mut terminator_relay_proto::review::Summary) {
     sanitize_chips(&mut summary.chips);
 }
 
-fn sanitize_changes(changes: &mut Vec<Change>, truncated: &mut bool) {
-    if changes.len() > MAX_FILES {
-        changes.truncate(MAX_FILES);
-        *truncated = true;
-    }
-    for change in changes.iter_mut() {
-        *truncated |= sanitize_change(change);
-    }
-    filter_changes(changes, truncated);
-}
-
 fn sanitize_tree(
     path: &mut String,
     entries: &mut Vec<terminator_relay_proto::review::TreeEntry>,
     truncated: &mut bool,
 ) {
-    *path = line(path, MAX_RESULT_PATH);
+    *path = clean_top_path(path);
     if entries.len() > MAX_FILES {
         entries.truncate(MAX_FILES);
         *truncated = true;
     }
-    for entry in entries.iter_mut() {
-        let before = entry.path.len();
-        entry.name = line(&entry.name, 255);
-        entry.path = line(&entry.path, MAX_RESULT_PATH);
-        *truncated |= entry.path.len() < before;
-    }
     let before = entries.len();
-    entries.retain(|entry| !entry.path.is_empty() && !is_git_meta(&entry.path));
+    entries.retain(|entry| valid_result_path(&entry.path) && !entry.name.is_empty());
     *truncated |= entries.len() < before;
 }
 
@@ -103,18 +101,13 @@ fn sanitize_search(query: &mut String, paths: &mut Vec<String>, truncated: &mut 
         paths.truncate(MAX_SEARCH);
         *truncated = true;
     }
-    for path in paths.iter_mut() {
-        let before = path.len();
-        *path = line(path, MAX_RESULT_PATH);
-        *truncated |= path.len() < before;
-    }
     let before = paths.len();
-    paths.retain(|path| !path.is_empty() && !is_git_meta(path));
+    paths.retain(|path| valid_result_path(path));
     *truncated |= paths.len() < before;
 }
 
 fn sanitize_preview(preview: &mut terminator_relay_proto::review::Preview) {
-    preview.path = line(&preview.path, MAX_RESULT_PATH);
+    preview.path = clean_top_path(&preview.path);
     preview.media_type = preview.media_type.as_deref().map(|s| line(s, 64));
     let before = preview.text.len();
     preview.text = block(&preview.text, MAX_TEXT);
@@ -130,7 +123,7 @@ fn sanitize_history(
     commits: &mut Vec<terminator_relay_proto::review::HistoryEntry>,
     truncated: &mut bool,
 ) {
-    *path = line(path, MAX_RESULT_PATH);
+    *path = clean_top_path(path);
     if commits.len() > MAX_HISTORY {
         commits.truncate(MAX_HISTORY);
         *truncated = true;
@@ -151,7 +144,7 @@ fn sanitize_blame(
     lines: &mut Vec<terminator_relay_proto::review::BlameLine>,
     truncated: &mut bool,
 ) {
-    *path = line(path, MAX_RESULT_PATH);
+    *path = clean_top_path(path);
     if lines.len() > MAX_BLAME_LINES {
         lines.truncate(MAX_BLAME_LINES);
         *truncated = true;
@@ -183,10 +176,7 @@ fn sanitize_commit(commit: &mut terminator_relay_proto::review::CommitDetail) {
         commit.files.truncate(MAX_COMMIT_FILES);
         commit.truncated = true;
     }
-    for file in &mut commit.files {
-        commit.truncated |= sanitize_change(file);
-    }
-    filter_changes(&mut commit.files, &mut commit.truncated);
+    sanitize_changes(&mut commit.files, &mut commit.truncated);
     let before = commit.chips.len();
     sanitize_chips(&mut commit.chips);
     commit.truncated |= commit.chips.len() < before;
@@ -204,7 +194,7 @@ pub(super) fn sanitize(payload: &mut Payload) {
             truncated,
             ..
         } => {
-            *path = line(path, MAX_RESULT_PATH);
+            *path = clean_top_path(path);
             let before = unified.len();
             *unified = block(unified, MAX_TEXT);
             *truncated |= unified.len() < before;

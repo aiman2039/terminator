@@ -559,6 +559,95 @@ fn review_jobs_are_queued_and_rate_limited_per_device() {
 }
 
 #[test]
+fn unauthorized_review_is_refused_before_the_rate_limit_and_queue() {
+    let dir = repo();
+    let mut r = rig(Scope::Notices, true);
+    register(&mut r, dir.path());
+    for _ in 0..(crate::relay::review::worker::REVIEWS_PER_MINUTE + 2) {
+        let msgs = ask_review(
+            &mut r,
+            PhoneOp::ReviewSummary {
+                project: "p1".into(),
+            },
+        );
+        assert_eq!(review_response(&msgs).error.as_deref(), Some("forbidden"));
+    }
+    relock(&r.f.shared.remote_relay.store)
+        .set_scope(&r.device, Scope::View)
+        .unwrap();
+    let msgs = ask_review(
+        &mut r,
+        PhoneOp::ReviewSummary {
+            project: "p1".into(),
+        },
+    );
+    assert!(
+        review_response(&msgs).ok,
+        "authorized request was rate limited"
+    );
+
+    let mut off = rig(Scope::View, false);
+    register(&mut off, dir.path());
+    for _ in 0..(crate::relay::review::worker::REVIEWS_PER_MINUTE + 2) {
+        let msgs = ask_review(
+            &mut off,
+            PhoneOp::ReviewSummary {
+                project: "p1".into(),
+            },
+        );
+        assert_eq!(review_response(&msgs).error.as_deref(), Some("forbidden"));
+    }
+    relock(&off.f.shared.state).settings.remote_relay.terminal = true;
+    let msgs = ask_review(
+        &mut off,
+        PhoneOp::ReviewSummary {
+            project: "p1".into(),
+        },
+    );
+    assert!(
+        review_response(&msgs).ok,
+        "switch off filled the rate limit"
+    );
+}
+
+#[test]
+fn review_worker_reads_the_current_switch_before_running() {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    let dir = repo();
+    let mut r = rig(Scope::View, true);
+    register(&mut r, dir.path());
+    let now = crate::relay::now_ms();
+    let job = crate::relay::review::worker::Job {
+        shared: Arc::downgrade(&r.f.shared),
+        peer: [0; 16],
+        device: r.device.clone(),
+        h: Vec::new(),
+        include_text: false,
+        room: "room".into(),
+        now_ms: now,
+        deadline_ms: crate::relay::review::worker::deadline_from(now),
+        id: 501,
+        op: PhoneOp::ReviewSummary {
+            project: "p1".into(),
+        },
+        cancel: Arc::new(AtomicBool::new(false)),
+    };
+    relock(&r.f.shared.state).settings.remote_relay.terminal = false;
+    let denied = crate::relay::review::worker::execute_for(&r.f.shared, &job);
+    assert_eq!(denied.error.as_deref(), Some("forbidden"));
+    assert!(denied.review.is_none());
+    relock(&r.f.shared.state).settings.remote_relay.enabled = false;
+    relock(&r.f.shared.state).settings.remote_relay.terminal = true;
+    let relay_off = crate::relay::review::worker::execute_for(&r.f.shared, &job);
+    assert_eq!(relay_off.error.as_deref(), Some("forbidden"));
+    relock(&r.f.shared.state).settings.remote_relay.enabled = true;
+    let allowed = crate::relay::review::worker::execute_for(&r.f.shared, &job);
+    assert!(allowed.ok, "{allowed:?}");
+    assert!(allowed.review.is_some());
+}
+
+#[test]
 fn review_tree_answer_fits_one_relay_frame() {
     let dir = repo();
     let long = "x".repeat(190);

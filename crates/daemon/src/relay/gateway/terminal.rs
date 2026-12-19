@@ -89,20 +89,32 @@ pub(crate) fn terminal_op(
     terminal_op_with(shared, caller, ctx, (id, op, 0))
 }
 
-fn review_target(shared: &Arc<Shared>, project: &str) -> Option<Target> {
+enum ReviewTarget {
+    Owner(Target),
+    /// A live generation did not answer `HasProject`: it is older code.
+    Unsupported,
+    Missing,
+}
+
+fn review_target(shared: &Arc<Shared>, project: &str) -> ReviewTarget {
     let mut targets = live_targets(shared);
     targets.sort_by_key(|target| !target.local);
+    let mut older = false;
     for target in targets {
         let call = base_call(GatewayOp::HasProject {
             project: project.to_owned(),
         });
-        if let Ok(reply) = call_target(shared, &target, call)
-            && reply.has_project
-        {
-            return Some(target);
+        match call_target(shared, &target, call) {
+            Ok(reply) if reply.has_project => return ReviewTarget::Owner(target),
+            Ok(_) => {}
+            Err(_) => older = true,
         }
     }
-    None
+    if older {
+        ReviewTarget::Unsupported
+    } else {
+        ReviewTarget::Missing
+    }
 }
 
 fn terminal_op_with(
@@ -118,11 +130,23 @@ fn terminal_op_with(
         return None;
     }
     let review_project = crate::relay::review::project_id(&op);
-    let (target, preferred) = if let Some(project) = review_project {
-        (
-            review_target(shared, project).unwrap_or_else(|| local_target(shared)),
-            None,
-        )
+    let route = review_project.map(|project| review_target(shared, project));
+    if matches!(route, Some(ReviewTarget::Unsupported)) {
+        return Some(GatewayReply {
+            response: Some(PhoneResponse::failed(
+                id,
+                error_code::UNSUPPORTED,
+                "Review is not available for this project on an older daemon generation.",
+            )),
+            ..GatewayReply::default()
+        });
+    }
+    let (target, preferred) = if let Some(route) = route {
+        let target = match route {
+            ReviewTarget::Owner(target) => target,
+            ReviewTarget::Unsupported | ReviewTarget::Missing => local_target(shared),
+        };
+        (target, None)
     } else if let Some(session) = session_of_op(&op) {
         (
             session_target(shared, session).unwrap_or_else(|| local_target(shared)),

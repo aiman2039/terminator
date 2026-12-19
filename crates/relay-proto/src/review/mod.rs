@@ -301,6 +301,9 @@ pub fn validate(op: &PhoneOp) -> Result<()> {
             check_project(project)?;
             check_hash(hash)?;
         }
+        PhoneOp::ReviewCancel { request } if *request == 0 => {
+            return Err(Error::Invalid("bad request".into()));
+        }
         _ => {}
     }
     Ok(())

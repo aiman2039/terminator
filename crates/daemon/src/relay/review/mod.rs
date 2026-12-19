@@ -15,8 +15,10 @@ pub(crate) mod worker;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use terminator_core::remote_relay::{Options, Scope};
 use terminator_relay_proto::app::{PhoneOp, Response, error_code};
 use terminator_relay_proto::review::Payload;
+use terminator_relay_proto::term::error_code as term_code;
 
 use crate::server::{Shared, relock};
 
@@ -57,6 +59,22 @@ pub(crate) fn handle(
 /// Project id of a review operation, for owner routing and tests.
 pub(crate) fn project_id(op: &PhoneOp) -> Option<&str> {
     project_id_of(op)
+}
+
+/// Current computer options and device access for review. The caller must
+/// check this before queue admission and again before a worker executes.
+pub(crate) fn access(shared: &Shared, device: &str) -> Result<Options, &'static str> {
+    let options = relock(&shared.state).settings.remote_relay.clone();
+    if !options.enabled || !options.terminal {
+        return Err(term_code::FORBIDDEN);
+    }
+    shared.remote_relay.refresh_store();
+    let store = relock(&shared.remote_relay.store);
+    match store.find(device) {
+        Some(found) if found.scope >= Scope::View => Ok(options),
+        Some(_) => Err(term_code::FORBIDDEN),
+        None => Err(error_code::NOT_FOUND),
+    }
 }
 
 fn project_of(shared: &Shared, id: &str) -> Option<Project> {

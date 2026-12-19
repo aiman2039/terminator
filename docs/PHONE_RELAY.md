@@ -265,11 +265,16 @@ refused. Remote URL credentials are rejected for chips.
 
 Review operations run on a small worker pool, not on the relay worker thread. One review
 operation has an 8 s overall deadline and uses the remaining time for each Git or CLI
-call. Each device may submit 60 review operations per minute, and the queue holds at most
-8 jobs. The gateway routes a review operation (including `HasProject`) to the live
-generation that owns the project, so a draining generation can answer. `terminator://file`,
-`path:line` and `file://` links route to native review; loopback http(s) never opens Safari
-on the phone.
+call. Access (the current relay and terminal switches and the device scope) is checked
+before rate admission, and the worker checks the current switches and scope again before
+it runs. `review_cancel {request}` cancels a queued job or marks a running job to stop at
+the next Git/CLI call; the app sends it when a review Task is cancelled. Each device may
+submit 60 review operations per minute, and the queue holds at most 8 jobs. The gateway
+routes a review operation (including `HasProject`) to the live generation that owns the
+project, so a draining generation can answer; an older generation that cannot answer
+`HasProject` gets `unsupported`. Result rows with an oversize or control path are dropped
+with `truncated` instead of cutting the path. `terminator://file`, `path:line` and
+`file://` links route to native review; loopback http(s) never opens Safari on the phone.
 
 The daemon taps output with a bounded 1 MiB buffer that never blocks the PTY reader;
 an overflow drops the buffer and sends a resync snapshot. It flushes a stream when 16 KiB

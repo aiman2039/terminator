@@ -410,6 +410,38 @@ fn review_routes_to_the_generation_that_owns_the_project() {
 }
 
 #[test]
+fn older_generation_without_has_project_answers_unsupported() {
+    let mut f = fixture();
+    relock(&f.active.shared.state)
+        .projects
+        .retain(|project| project.id != "p1");
+    f.stop.store(true, Ordering::Release);
+    if let Some(server) = f.server.take() {
+        let _ = server.join();
+    }
+    let caller = crate::relay::terminal::Caller {
+        peer: keys::unb64_array::<16>(&f.device).unwrap(),
+        device: &f.device,
+        h: b"fixture-handshake",
+    };
+    let reply = gateway::terminal_op(
+        &f.active.shared,
+        caller,
+        (false, true, &f.room, 1),
+        (
+            41,
+            PhoneOp::ReviewSummary {
+                project: "p1".into(),
+            },
+        ),
+    )
+    .unwrap();
+    let response = reply.response.unwrap();
+    assert_eq!(response.error.as_deref(), Some("unsupported"));
+    assert!(response.review.is_none());
+}
+
+#[test]
 fn an_old_notice_answer_is_refused_after_the_owner_gate_refuses_it() {
     let f = fixture();
     let response = ops::answer(

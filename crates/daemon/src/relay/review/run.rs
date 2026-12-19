@@ -4,10 +4,30 @@
 //! diff/textconv off, a shared deadline and an output limit. No command here
 //! writes to the repository.
 use anyhow::{Context, Result, bail};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use terminator_core::{CommandOptions, run_command};
+
+thread_local! {
+    static CANCEL: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+}
+
+/// Sets the cancellation flag for review work on this worker thread.
+pub(super) fn set_cancel(flag: Option<Arc<AtomicBool>>) -> Option<Arc<AtomicBool>> {
+    CANCEL.with(|slot| slot.replace(flag))
+}
+
+fn is_canceled() -> bool {
+    CANCEL.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+    })
+}
 
 /// Longest total time for one review operation (wall clock).
 pub(super) const OVERALL_MS: u64 = 8_000;
@@ -29,6 +49,9 @@ const GLOBAL: &[&str] = &[
 
 /// Time left for one command under a wall-clock deadline.
 pub(super) fn remaining(deadline_ms: u64) -> Result<Duration> {
+    if is_canceled() {
+        bail!("Review canceled");
+    }
     if deadline_ms == 0 {
         return Ok(CALL_TIMEOUT);
     }

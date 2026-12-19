@@ -1,7 +1,7 @@
 //! Terminal and chat routing (`remote-terminal-v1`): binary messages and
 //! terminal operations go to the hub; its plaintexts are encrypted for
 //! each peer here, in the order the hub made them.
-use terminator_relay_proto::app::{DaemonMessage, PhoneRequest};
+use terminator_relay_proto::app::{DaemonMessage, PhoneOp, PhoneRequest};
 use terminator_relay_proto::session::Transport;
 use terminator_relay_proto::term::binary::{self, Kind};
 
@@ -43,6 +43,12 @@ impl Engine {
         let Ok(PhoneRequest { id, op }) = PhoneRequest::decode(&plain) else {
             return Some(plain);
         };
+        if let PhoneOp::ReviewCancel { request } = &op {
+            ctx.service.review.cancel(peer, *request);
+            let message = DaemonMessage::Response(terminator_relay_proto::app::Response::ok(id));
+            self.send_message(peer, transport, &message);
+            return None;
+        }
         if crate::relay::review::is_review(&op) {
             let now = if ctx.now_ms == 0 {
                 crate::relay::now_ms()
@@ -55,12 +61,12 @@ impl Engine {
                 device: device_name,
                 h: h.clone(),
                 include_text: ctx.include_text,
-                terminal: ctx.terminal,
                 room: self.identity.room_id.clone(),
                 now_ms: now,
                 deadline_ms: crate::relay::review::worker::deadline_from(now),
                 id,
                 op,
+                cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             };
             match ctx.service.review.submit(job, now) {
                 Ok(()) => self.busy = true,
