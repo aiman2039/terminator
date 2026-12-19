@@ -188,7 +188,7 @@ fn the_gateway_routes_notices_streams_and_input_to_the_old_owner() {
             state: "waiting_input".into(),
             text: "yes".into(),
         },
-        "",
+        ("", ""),
     )
     .unwrap();
     assert!(reply.ok, "{reply:?}");
@@ -541,7 +541,7 @@ fn an_old_notice_answer_is_refused_after_the_owner_gate_refuses_it() {
             },
         ),
         (false, false),
-        "Test iPhone",
+        ("", "Test iPhone"),
     );
     assert!(!response.ok);
     assert!(f.old.typed.0.lock().unwrap().is_empty());

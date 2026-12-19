@@ -1,12 +1,11 @@
-//! Full control requests: paste, resize, a new terminal and a chat send.
+//! Full control requests: paste, resize and a chat send.
 //! Nothing here presses Enter, except a chat send with `submit`.
-use std::sync::{Arc, Mutex};
+use terminator_core::AgentState;
 use terminator_core::remote_relay::Scope;
-use terminator_core::{AgentState, Request};
-use terminator_relay_proto::app::{DaemonEvent, error_code};
+use terminator_relay_proto::app::error_code;
 use terminator_relay_proto::term::{Mode, error_code as term_code};
 
-use super::control::Job;
+use super::control::{Origin, Pending};
 use super::stream::Body;
 use super::{Caller, Env, Hub, allowed, host};
 use crate::server::relock;
@@ -14,9 +13,6 @@ use crate::server::relock;
 /// Pasted and chat bytes per device per minute.
 const PASTE_BYTES_PER_MINUTE: usize = 256 * 1024;
 const MINUTE_MS: u64 = 60_000;
-
-/// A `term_create` answer from its helper thread: peer, request id, result.
-pub(super) type Created = Arc<Mutex<Vec<([u8; 16], u64, Result<String, String>)>>>;
 
 /// Terminal paste bytes: line breaks become CR like a desktop paste, and
 /// the markers wrap it when the program enabled bracketed paste. Trailing
@@ -82,14 +78,6 @@ impl Hub {
         Ok(())
     }
 
-    fn queue(&mut self, env: &Env<'_>, session: &str, job: Job) -> Result<(), &'static str> {
-        match self.writer(env, session) {
-            Some(writer) if writer.send(job) => Ok(()),
-            Some(_) => Err(term_code::LIMIT),
-            None => Err(error_code::NOT_FOUND),
-        }
-    }
-
     pub(super) fn paste(
         &mut self,
         env: &Env<'_>,
@@ -98,16 +86,26 @@ impl Hub {
     ) -> Result<(), &'static str> {
         allowed(env, caller.device, Scope::Control)?;
         let session = self.control_session(caller, stream)?;
+        let epoch = match self.streams.get(&stream).map(|s| &s.body) {
+            Some(Body::Term(term)) if term.tap.is_some() => term.epoch,
+            _ => return Err(term_code::FORBIDDEN),
+        };
         let runtime = host::live_runtime(env.shared, &session).ok_or(error_code::NOT_FOUND)?;
         let bracketed = relock(&runtime).parser.screen().bracketed_paste();
         let bytes = paste_bytes(text, bracketed);
         self.paste_budget(env, caller.device, bytes.len())?;
-        let job = Job {
-            parts: vec![bytes],
-            expect: None,
-            device: caller.device.to_owned(),
-        };
-        self.queue(env, &session, job)?;
+        self.enqueue(
+            env.shared,
+            Pending {
+                parts: vec![bytes],
+                device: caller.device.to_owned(),
+                session: session.clone(),
+                expect: None,
+                origin: Origin::Term { stream, epoch },
+                reserved: false,
+                permission: None,
+            },
+        )?;
         self.audit(
             env,
             caller.device,
@@ -168,9 +166,14 @@ impl Hub {
         let shown = match self.streams.get_mut(&stream) {
             Some(s) => match &mut s.body {
                 Body::Term(t) => {
+                    t.toggle(env.now_ms)?;
+                    if t.tap.is_none() {
+                        return Ok(());
+                    }
                     t.tap = None;
                     t.pending.clear();
                     t.pending_since = None;
+                    t.epoch = t.epoch.saturating_add(1);
                     let sized = t.phone_sized;
                     t.phone_sized = false;
                     Some((s.session.clone(), sized))
@@ -227,64 +230,6 @@ impl Hub {
         }
     }
 
-    /// A new local shell in `project`, made off the relay worker; the
-    /// answer comes as a `term_created` event.
-    pub(super) fn create(
-        &mut self,
-        env: &Env<'_>,
-        caller: Caller<'_>,
-        (id, project): (u64, &str),
-    ) -> Result<(), &'static str> {
-        let local = relock(&env.shared.state)
-            .projects
-            .iter()
-            .any(|p| p.id == project);
-        if !local {
-            return Err(error_code::NOT_FOUND);
-        }
-        let shared = Arc::clone(env.shared);
-        let created = Arc::clone(&self.created);
-        let (peer, project) = (caller.peer, project.to_owned());
-        let request = Request::Create {
-            project: project.clone(),
-            cwd: None,
-            file: None,
-            line: None,
-            column: None,
-            editor: false,
-        };
-        std::thread::Builder::new()
-            .name("relay-create".into())
-            .spawn(move || {
-                let result = match shared.handle(request) {
-                    Ok(terminator_core::Response::Created(session)) => Ok(session.id),
-                    Ok(_) => Err("unexpected answer".to_owned()),
-                    Err(error) => Err(error.to_string()),
-                };
-                relock(&created).push((peer, id, result));
-            })
-            .map_err(|_| term_code::LIMIT)?;
-        self.audit(env, caller.device, ("term_create", "", &project));
-        Ok(())
-    }
-
-    /// Sends finished `term_create` answers.
-    pub(super) fn tick_created(&mut self) {
-        let done = std::mem::take(&mut *relock(&self.created));
-        for (peer, request, result) in done {
-            let (session, error) = match result {
-                Ok(session) => (Some(session), None),
-                Err(error) => (None, Some(error)),
-            };
-            let event = DaemonEvent::TermCreated {
-                request,
-                session,
-                error,
-            };
-            self.event(peer, event);
-        }
-    }
-
     /// Types `text` into the chat's agent while its state is still
     /// `seen`; Enter follows only with `submit`, and only when the agent
     /// waits for input or has completed.
@@ -314,12 +259,18 @@ impl Hub {
         if submit {
             parts.push(b"\r".to_vec());
         }
-        let job = Job {
-            parts,
-            expect: Some((session.clone(), state)),
-            device: caller.device.to_owned(),
-        };
-        self.queue(env, &session, job)?;
+        self.enqueue(
+            env.shared,
+            Pending {
+                parts,
+                device: caller.device.to_owned(),
+                session: session.clone(),
+                expect: Some(state),
+                origin: Origin::Chat { stream: chat },
+                reserved: false,
+                permission: None,
+            },
+        )?;
         let detail = format!(
             "{} bytes{}",
             text.len(),

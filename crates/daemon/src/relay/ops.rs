@@ -4,85 +4,46 @@
 //! through the daemon's own Notice request. Allow and deny send one fixed
 //! key (`permission-reply-v1`, see `gate`), never Enter.
 use std::sync::Arc;
-use terminator_core::{AgentState, Dismissal, State, now};
-use terminator_relay_proto::app::{
-    NoticeItem, PERMISSION_REPLY, PhoneOp, RELAY_PING, Response, error_code,
-};
+use terminator_core::{AgentState, Dismissal};
+use terminator_relay_proto::app::{NoticeItem, PhoneOp, Response, error_code};
 
-use super::gate::{self, Closed};
-use crate::remote_reply::api::{self, Refusal};
+pub(super) use super::ops_local::LocalHost;
+pub(super) use super::ops_types::{
+    Answer, Host, NoticeReply, PermissionReply, PromptRefusal, capabilities, state_name,
+    with_sessions,
+};
+use crate::remote_reply::api::Refusal;
 use crate::server::{Shared, relock};
 
-/// Most notices in one message; newest first.
-const MAX_ITEMS: usize = 50;
 /// Peek text limit, so the answer fits one data frame.
 const MAX_SCREEN: usize = 48 * 1024;
 
-/// Why an allow or deny was refused.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum PromptRefusal {
-    NotFound,
-    /// The prompt may have closed or changed: nothing was typed.
-    Stale,
-    /// No key map for this agent: nothing was typed.
-    UnsupportedAgent,
-}
-
-impl From<Refusal> for PromptRefusal {
-    fn from(refusal: Refusal) -> Self {
-        match refusal {
-            Refusal::NotFound => Self::NotFound,
-            Refusal::Stale => Self::Stale,
-        }
-    }
-}
-
-/// One answer to a permission prompt.
-pub(super) struct Answer<'a> {
-    pub notice: &'a str,
-    pub event_seq: u64,
-    pub allow: bool,
-    /// The paired iPhone's name, for the inbox.
-    pub device: &'a str,
-}
-
-/// What the relay client may read and do in the daemon.
-pub(super) trait Host {
-    fn notices(&self, include_text: bool) -> Vec<NoticeItem>;
-    fn peek(&self, notice: &str) -> Result<String, Refusal>;
-    /// Types `text` without Enter, only while the notice is still open in
-    /// state `seen` and its agent still waits.
-    fn reply(&self, notice: &str, seen: AgentState, text: &str) -> Result<(), Refusal>;
-    fn notice_action(&self, notice: &str, action: &str) -> Result<(), Refusal>;
-    /// Sends the agent's allow-once or deny key, only while the gate holds.
-    fn permission(&self, answer: &Answer<'_>) -> Result<(), PromptRefusal>;
-    /// The daemon, for terminal and chat streams (`remote-terminal-v1`).
-    fn shared(&self) -> &Arc<Shared>;
-}
-
-/// The capabilities the phone sees with the notices; terminal access
-/// only while the computer switch is on.
-pub(super) fn capabilities(terminal: bool) -> Vec<String> {
-    let mut out = vec![PERMISSION_REPLY.to_owned(), RELAY_PING.to_owned()];
-    if terminal {
-        out.push(terminator_relay_proto::term::CAPABILITY.to_owned());
-        out.push(terminator_relay_proto::term::REFLOW_CAPABILITY.to_owned());
-        out.push(terminator_relay_proto::review::CAPABILITY.to_owned());
-        out.push(terminator_relay_proto::review::AUTH_CAPABILITY.to_owned());
-    }
-    out
-}
-
-/// Answers one validated phone operation from `device` (its name). `Apns`
-/// is the caller's.
+/// Answers one phone operation with no relay peer (unit tests).
+#[cfg(test)]
 pub(super) fn answer(
     host: &dyn Host,
     (id, op): (u64, PhoneOp),
     (include_text, terminal): (bool, bool),
-    device: &str,
+    (device_id, device): (&str, &str),
+) -> Response {
+    answer_from(
+        host,
+        (id, op),
+        (include_text, terminal),
+        (device_id, device, [0; 16]),
+    )
+}
+
+/// Answers one phone operation from a relay peer; a queued permission
+/// answer returns a deferred marker and sends its final response later.
+pub(super) fn answer_from(
+    host: &dyn Host,
+    (id, op): (u64, PhoneOp),
+    (include_text, terminal): (bool, bool),
+    (device_id, device, peer): (&str, &str, [u8; 16]),
 ) -> Response {
     let allow = matches!(op, PhoneOp::Allow { .. });
-    let done = match op {
+    let done: Result<PermissionReply, PromptRefusal> = match op {
         PhoneOp::List => {
             let mut response = Response::ok(id);
             response.items = Some(with_sessions(host.notices(include_text), terminal));
@@ -93,7 +54,7 @@ pub(super) fn answer(
         PhoneOp::Peek { notice } => match host.peek(&notice) {
             Ok(screen) => {
                 let mut response = Response::ok(id);
-                response.screen = Some(truncate(screen, MAX_SCREEN));
+                response.screen = Some(super::gateway::truncate_text(screen, MAX_SCREEN));
                 return response;
             }
             Err(refusal) => Err(refusal.into()),
@@ -103,248 +64,77 @@ pub(super) fn answer(
             state,
             text,
         } => match parse_state(&state) {
-            Some(seen) => host.reply(&notice, seen, &text).map_err(Into::into),
+            Some(seen) => host
+                .reply(&NoticeReply {
+                    device: device_id,
+                    notice: &notice,
+                    seen,
+                    text: &text,
+                })
+                .map_err(Into::into)
+                .map(|()| PermissionReply::Done),
             None => Err(PromptRefusal::Stale),
         },
-        PhoneOp::Dismiss { notice } => host.notice_action(&notice, "dismiss").map_err(Into::into),
+        PhoneOp::Dismiss { notice } => host
+            .notice_action(&notice, "dismiss")
+            .map_err(Into::into)
+            .map(|()| PermissionReply::Done),
         PhoneOp::Snooze { notice, minutes } => {
             let seconds = u64::from(minutes).saturating_mul(60);
             host.notice_action(&notice, &format!("snooze-for:{seconds}"))
                 .map_err(Into::into)
+                .map(|()| PermissionReply::Done)
         }
         PhoneOp::Allow { notice, event_seq } | PhoneOp::Deny { notice, event_seq } => host
             .permission(&Answer {
                 notice: &notice,
                 event_seq,
                 allow,
+                device_id,
                 device,
+                peer,
+                request: id,
             }),
         // Apns is the engine's; terminal and chat ops are the hub's.
         _ => return Response::error(id, error_code::UNSUPPORTED),
     };
     match done {
-        Ok(()) => Response::ok(id),
+        Ok(PermissionReply::Done) => Response::ok(id),
+        Ok(PermissionReply::Deferred) => {
+            let mut response = Response::ok(id);
+            response.deferred = Some(true);
+            response
+        }
         Err(PromptRefusal::Stale) => Response::error(id, error_code::STALE),
         Err(PromptRefusal::NotFound) => Response::error(id, error_code::NOT_FOUND),
         Err(PromptRefusal::UnsupportedAgent) => Response::error(id, error_code::UNSUPPORTED_AGENT),
     }
 }
 
-/// Notice sessions go to the phone only with terminal access on.
-pub(super) fn with_sessions(mut items: Vec<NoticeItem>, terminal: bool) -> Vec<NoticeItem> {
-    if !terminal {
-        for item in &mut items {
-            item.session = None;
-            item.project_id = None;
-        }
-    }
-    items
-}
-
 fn parse_state(state: &str) -> Option<AgentState> {
     serde_json::from_value(serde_json::Value::String(state.to_owned())).ok()
 }
 
-/// The wire name of a state (`waiting_input`).
-fn state_name(state: AgentState) -> String {
-    serde_json::to_value(state)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .unwrap_or_default()
-}
-
-fn truncate(mut text: String, max: usize) -> String {
-    if text.len() > max {
-        let mut end = max;
-        while !text.is_char_boundary(end) {
-            end = end.saturating_sub(1);
+/// Marks the notice resolved and records who answered: a deny fires no
+/// hook, so nothing else would close it.
+pub(crate) fn record_answer(shared: &Shared, notice: &str, allow: bool, device: &str) {
+    let mut state = relock(&shared.state);
+    let dismiss = state.settings.dismissal == Dismissal::OnResolve;
+    if let Some(n) = state.notifications.iter_mut().find(|n| n.id == notice) {
+        n.resolved = true;
+        n.dismissed |= dismiss;
+        let verb = if allow { "Allow once" } else { "Deny" };
+        let line = format!("Answered from iPhone {device}: {verb}");
+        if !n.details.is_empty() {
+            n.details.push('\n');
         }
-        text.truncate(end);
+        n.details.push_str(&line);
     }
-    text
-}
-
-/// The agent run of a permission notice: `(session, invocation, agent)`.
-/// Only the newest open WaitingPermission notice of a run answers for it.
-fn prompt_run(state: &State, notice: &str) -> Option<(String, String, String)> {
-    let n = state.notifications.iter().find(|n| n.id == notice)?;
-    let now = terminator_core::now();
-    if n.snoozed_until > now || n.uncertain {
-        return None;
-    }
-    let open = |m: &&terminator_core::Notification| {
-        !m.dismissed
-            && !m.resolved
-            && !m.uncertain
-            && m.snoozed_until <= now
-            && m.state == AgentState::WaitingPermission
-            && m.session_id == n.session_id
-            && m.invocation_id == n.invocation_id
-    };
-    let newest = state
-        .notifications
-        .iter()
-        .filter(open)
-        .max_by_key(|m| m.created)?;
-    if newest.id != n.id {
-        return None;
-    }
-    let agent = state
-        .agents
-        .iter()
-        .find(|a| a.invocation_id == n.invocation_id && a.session_id == n.session_id)?;
-    Some((
-        n.session_id.clone(),
-        n.invocation_id.clone(),
-        agent.kind.clone(),
-    ))
-}
-
-/// One generation's own state and sessions, used by its relay bridge.
-pub(super) struct LocalHost(pub Arc<Shared>);
-
-impl LocalHost {
-    fn last_input(&self, session: &str) -> Option<u64> {
-        let runtime = self.0.runtime(session).ok()?;
-        let last = relock(&runtime).last_input;
-        Some(last)
-    }
-
-    /// Marks the notice resolved and records who answered: a deny fires no
-    /// hook, so nothing else would close it.
-    fn record_answer(&self, answer: &Answer<'_>) {
-        let mut state = relock(&self.0.state);
-        let dismiss = state.settings.dismissal == Dismissal::OnResolve;
-        if let Some(n) = state
-            .notifications
-            .iter_mut()
-            .find(|n| n.id == answer.notice)
-        {
-            n.resolved = true;
-            n.dismissed |= dismiss;
-            let verb = if answer.allow { "Allow once" } else { "Deny" };
-            let line = format!("Answered from iPhone {}: {verb}", answer.device);
-            if !n.details.is_empty() {
-                n.details.push('\n');
-            }
-            n.details.push_str(&line);
-        }
-        state.revision = state.revision.saturating_add(1);
-        drop(state);
-        self.0
-            .persist_pending
-            .store(true, std::sync::atomic::Ordering::Release);
-    }
-}
-
-impl Host for LocalHost {
-    fn shared(&self) -> &Arc<Shared> {
-        &self.0
-    }
-
-    fn notices(&self, include_text: bool) -> Vec<NoticeItem> {
-        let (views, runs) = {
-            let state = relock(&self.0.state);
-            let views: Vec<_> = api::notices(&state, include_text, now())
-                .into_iter()
-                .take(MAX_ITEMS)
-                .collect();
-            let runs: Vec<_> = views
-                .iter()
-                .map(|v| {
-                    (v.state == AgentState::WaitingPermission)
-                        .then(|| prompt_run(&state, &v.id))
-                        .flatten()
-                        .filter(|(_, _, agent)| gate::key_for(agent, true).is_some())
-                })
-                .collect();
-            (views, runs)
-        };
-        views
-            .into_iter()
-            .zip(runs)
-            .map(|(n, run)| {
-                let permission = run.and_then(|(session, invocation, _)| {
-                    let last = self.last_input(&session)?;
-                    relock(&self.0.remote_relay.gate).permission(
-                        &n.id,
-                        (&session, &invocation),
-                        last,
-                    )
-                });
-                NoticeItem {
-                    id: n.id,
-                    agent: n.agent,
-                    project: n.project,
-                    project_id: Some(n.project_id),
-                    state: state_name(n.state),
-                    created_ms: n.created.saturating_mul(1000),
-                    text: n.text,
-                    permission,
-                    session: Some(n.session),
-                }
-            })
-            .collect()
-    }
-
-    fn peek(&self, notice: &str) -> Result<String, Refusal> {
-        let session = api::peek_session(&relock(&self.0.state), notice)?;
-        let runtime = self.0.runtime(&session).map_err(|_| Refusal::NotFound)?;
-        let text = relock(&runtime).parser.screen().contents();
-        Ok(text)
-    }
-
-    fn reply(&self, notice: &str, seen: AgentState, text: &str) -> Result<(), Refusal> {
-        let session = api::reply_session(&relock(&self.0.state), notice, seen)?;
-        let runtime = self.0.runtime(&session).map_err(|_| Refusal::Stale)?;
-        self.0
-            .forward_input(&runtime, text.as_bytes())
-            .map_err(|_| Refusal::Stale)
-    }
-
-    fn notice_action(&self, notice: &str, action: &str) -> Result<(), Refusal> {
-        let request = terminator_core::Request::Notice {
-            id: notice.to_owned(),
-            action: action.to_owned(),
-        };
-        match self.0.handle(request) {
-            Ok(terminator_core::Response::Ok) => Ok(()),
-            _ => Err(Refusal::NotFound),
-        }
-    }
-
-    fn permission(&self, answer: &Answer<'_>) -> Result<(), PromptRefusal> {
-        let shared = &self.0;
-        // Hook events and client input take this lock too: nothing can
-        // come between the checks and the reservation below.
-        let operation = relock(&shared.terminal_operations);
-        let (session, invocation, agent) = {
-            let state = relock(&shared.state);
-            api::reply_session(&state, answer.notice, AgentState::WaitingPermission)?;
-            prompt_run(&state, answer.notice).ok_or(PromptRefusal::Stale)?
-        };
-        let key = gate::key_for(&agent, answer.allow).ok_or(PromptRefusal::UnsupportedAgent)?;
-        let runtime = shared.runtime(&session).map_err(|_| PromptRefusal::Stale)?;
-        let writer = {
-            let mut gate = relock(&shared.remote_relay.gate);
-            let mut rt = relock(&runtime);
-            if rt.ended || rt.closing {
-                return Err(PromptRefusal::Stale);
-            }
-            let run = (session.as_str(), invocation.as_str());
-            gate.take(answer.notice, run, (answer.event_seq, rt.last_input))
-                .map_err(|Closed::Stale| PromptRefusal::Stale)?;
-            rt.last_input = gate.next_tick();
-            rt.inputs_in_flight = rt.inputs_in_flight.saturating_add(1);
-            Arc::clone(&rt.writer)
-        };
-        drop(operation);
-        shared
-            .write_reserved(&runtime, &writer, key)
-            .map_err(|_| PromptRefusal::Stale)?;
-        self.record_answer(answer);
-        Ok(())
-    }
+    state.revision = state.revision.saturating_add(1);
+    drop(state);
+    shared
+        .persist_pending
+        .store(true, std::sync::atomic::Ordering::Release);
 }
 
 /// The active relay generation as the host: notices and notice operations
@@ -390,7 +180,7 @@ impl Host for SharedHost {
             PhoneOp::Peek {
                 notice: notice.to_owned(),
             },
-            "",
+            ("", ""),
         )?;
         if response.ok {
             Ok(response.screen.unwrap_or_default())
@@ -399,16 +189,16 @@ impl Host for SharedHost {
         }
     }
 
-    fn reply(&self, notice: &str, seen: AgentState, text: &str) -> Result<(), Refusal> {
+    fn reply(&self, reply: &NoticeReply<'_>) -> Result<(), Refusal> {
         let response = super::gateway::notice_op(
             &self.0,
-            notice,
+            reply.notice,
             PhoneOp::Reply {
-                notice: notice.to_owned(),
-                state: state_name(seen),
-                text: text.to_owned(),
+                notice: reply.notice.to_owned(),
+                state: state_name(reply.seen),
+                text: reply.text.to_owned(),
             },
-            "",
+            (reply.device, ""),
         )?;
         refusal(&response)
     }
@@ -429,11 +219,11 @@ impl Host for SharedHost {
                 notice: notice.to_owned(),
             }
         };
-        let response = super::gateway::notice_op(&self.0, notice, op, "")?;
+        let response = super::gateway::notice_op(&self.0, notice, op, ("", ""))?;
         refusal(&response)
     }
 
-    fn permission(&self, answer: &Answer<'_>) -> Result<(), PromptRefusal> {
+    fn permission(&self, answer: &Answer<'_>) -> Result<PermissionReply, PromptRefusal> {
         let op = if answer.allow {
             PhoneOp::Allow {
                 notice: answer.notice.to_owned(),
@@ -445,8 +235,24 @@ impl Host for SharedHost {
                 event_seq: answer.event_seq,
             }
         };
-        let response = super::gateway::notice_op(&self.0, answer.notice, op, answer.device)
-            .map_err(|_| PromptRefusal::Stale)?;
-        prompt_refusal(&response)
+        let response = super::gateway::notice_op_from(
+            &self.0,
+            answer.notice,
+            op,
+            super::gateway::NoticeCaller {
+                device: answer.device_id,
+                name: answer.device,
+                peer: answer.peer,
+                request: answer.request,
+            },
+        )
+        .map_err(|_| PromptRefusal::Stale)?;
+        let deferred = response.ok && response.deferred == Some(true);
+        prompt_refusal(&response)?;
+        Ok(if deferred {
+            PermissionReply::Deferred
+        } else {
+            PermissionReply::Done
+        })
     }
 }

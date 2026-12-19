@@ -51,11 +51,11 @@ pub(crate) fn handle(shared: &Arc<Shared>, call: GatewayCall) -> anyhow::Result<
         preferred_stream,
     };
     let mut reply = GatewayReply::default();
-    dispatch(&ctx, op, &mut reply);
+    dispatch(&ctx, op, &mut reply)?;
     Ok(reply)
 }
 
-fn dispatch(ctx: &BridgeCtx<'_>, op: GatewayOp, reply: &mut GatewayReply) {
+fn dispatch(ctx: &BridgeCtx<'_>, op: GatewayOp, reply: &mut GatewayReply) -> anyhow::Result<()> {
     let shared = ctx.shared;
     let service = ctx.service;
     match op {
@@ -89,40 +89,55 @@ fn dispatch(ctx: &BridgeCtx<'_>, op: GatewayOp, reply: &mut GatewayReply) {
             reply.has_project = state.projects.iter().any(|p| p.id == project)
                 || state.remote_projects.iter().any(|p| p.id == project);
         }
-        other => dispatch_hub(ctx, other, reply),
+        other => return dispatch_hub(ctx, other, reply),
     }
+    Ok(())
 }
 
-fn dispatch_hub(ctx: &BridgeCtx<'_>, op: GatewayOp, reply: &mut GatewayReply) {
-    let mut hub = relock(&ctx.service.hub);
+fn dispatch_hub(
+    ctx: &BridgeCtx<'_>,
+    op: GatewayOp,
+    reply: &mut GatewayReply,
+) -> anyhow::Result<()> {
     match op {
-        GatewayOp::Input { plain } => {
-            hub.input(&ctx.env, ctx.caller, &plain);
-            ctx.record(&mut hub, reply);
-        }
-        GatewayOp::Tick => {
-            hub.tick(&ctx.env);
-            ctx.record(&mut hub, reply);
-        }
         GatewayOp::Stop { device } => {
+            let service = ctx.service;
+            let _device_locks = service.lock_stop_devices(device.as_deref())?;
+            let _authorization = relock(&service.authorization);
+            let _file_lock = service.lock_authorization()?;
+            let mut hub = relock(&service.hub);
             hub.stop(&ctx.env, device.as_deref());
             ctx.record(&mut hub, reply);
         }
-        GatewayOp::PeerGone { peer } => {
-            hub.peer_gone(ctx.env.shared, peer, ctx.env.now_ms);
-            ctx.record(&mut hub, reply);
+        other => {
+            let mut hub = relock(&ctx.service.hub);
+            match other {
+                GatewayOp::Input { plain } => {
+                    hub.input(&ctx.env, ctx.caller, &plain);
+                    ctx.record(&mut hub, reply);
+                }
+                GatewayOp::Tick => {
+                    hub.tick(&ctx.env);
+                    ctx.record(&mut hub, reply);
+                }
+                GatewayOp::PeerGone { peer } => {
+                    hub.peer_gone(ctx.env.shared, peer, ctx.env.now_ms);
+                    ctx.record(&mut hub, reply);
+                }
+                GatewayOp::AllGone => {
+                    hub.all_gone(ctx.env.shared, ctx.env.now_ms);
+                    hub.publish(&ctx.env);
+                    ctx.record(&mut hub, reply);
+                }
+                GatewayOp::HasStream { stream } => {
+                    reply.has_stream = hub.has_stream(stream);
+                    ctx.record(&mut hub, reply);
+                }
+                _ => {}
+            }
         }
-        GatewayOp::AllGone => {
-            hub.all_gone(ctx.env.shared, ctx.env.now_ms);
-            hub.publish(&ctx.env);
-            ctx.record(&mut hub, reply);
-        }
-        GatewayOp::HasStream { stream } => {
-            reply.has_stream = hub.has_stream(stream);
-            ctx.record(&mut hub, reply);
-        }
-        _ => {}
     }
+    Ok(())
 }
 
 /// A draining generation runs review work on its own worker and waits for
@@ -200,11 +215,11 @@ impl BridgeCtx<'_> {
             } else {
                 self.caller_name.to_owned()
             };
-            ops::answer(
+            ops::answer_from(
                 &LocalHost(Arc::clone(self.shared)),
                 (id, op),
                 (self.include_text, self.terminal),
-                &name,
+                (self.caller.device, &name, self.caller.peer),
             )
         }));
     }

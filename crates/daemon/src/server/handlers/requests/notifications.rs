@@ -219,6 +219,20 @@ impl Shared {
         if events.is_empty() {
             return Ok(false);
         }
+        // Lock every session of this batch in a stable order, then the gate:
+        // hook events and permission key writes of one session never interleave.
+        let mut sessions: Vec<String> = events
+            .iter()
+            .map(|(event, _)| event.terminal_session_id.clone())
+            .collect();
+        sessions.sort_unstable();
+        sessions.dedup();
+        let session_locks: Vec<_> = sessions
+            .iter()
+            .map(|session| self.remote_relay.session_lock(session))
+            .collect();
+        let _session_guards: Vec<_> = session_locks.iter().map(|lock| relock(lock)).collect();
+        let mut gate = relock(&self.remote_relay.gate);
         let mut labelled = HashSet::new();
         for (event, _) in &events {
             if event.state == AgentState::Running
@@ -308,7 +322,7 @@ impl Shared {
             if item.parent_invocation_id.is_none() {
                 self.mark_turn(&item.session, (&item.invocation, &item.kind), item.state);
             }
-            relock(&self.remote_relay.gate).on_hook(&crate::relay::gate::HookMark {
+            gate.on_hook(&crate::relay::gate::HookMark {
                 session: &item.session,
                 invocation: &item.invocation,
                 state: item.state,
@@ -318,6 +332,7 @@ impl Shared {
                 fresh: item.fresh,
             });
         }
+        drop(gate);
         let mut traces = Vec::new();
         for item in &mut pending {
             let inbox: &str = if item.created && item.nid.is_none() {

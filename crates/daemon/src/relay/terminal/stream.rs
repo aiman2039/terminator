@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use terminator_relay_proto::chat::ChatTurn;
 use terminator_relay_proto::term::binary::{Output, flags};
-use terminator_relay_proto::term::{MAX_OUTPUT_CHUNK, Mode};
+use terminator_relay_proto::term::{ACK_WINDOW, MAX_OUTPUT_CHUNK, Mode, error_code as term_code};
 
 use super::tap::Tap;
 
@@ -31,6 +31,10 @@ pub(super) struct Term {
     pub sent: u64,
     pub acked: u64,
     pub replay: VecDeque<Frame>,
+    /// Bytes in `replay`, capped at `ACK_WINDOW`.
+    replay_bytes: usize,
+    /// Oldest offset removed from `replay` or replaced by a resync.
+    replay_start: u64,
     /// Taken from the tap, not sent yet.
     pub pending: Vec<u8>,
     pub pending_since: Option<Instant>,
@@ -43,6 +47,11 @@ pub(super) struct Term {
     pub seq: Option<u32>,
     /// Typed-key frame times (ms) in the last second.
     pub inputs: VecDeque<u64>,
+    /// Bumped on pause, unpause and demotion; queued input of an older
+    /// epoch is cancelled.
+    pub epoch: u64,
+    /// Pause/unpause times (ms) in the last second.
+    toggles: VecDeque<u64>,
 }
 
 impl Term {
@@ -53,6 +62,8 @@ impl Term {
             sent: 0,
             acked: 0,
             replay: VecDeque::new(),
+            replay_bytes: 0,
+            replay_start: 0,
             pending: Vec::new(),
             pending_since: None,
             size: None,
@@ -60,6 +71,46 @@ impl Term {
             last_key: None,
             seq: None,
             inputs: VecDeque::new(),
+            epoch: 0,
+            toggles: VecDeque::new(),
+        }
+    }
+
+    /// Counts one pause or unpause; `LIMIT` above the per-second limit.
+    pub(super) fn toggle(&mut self, now_ms: u64) -> Result<(), &'static str> {
+        const TOGGLES_PER_SECOND: usize = 10;
+        while self
+            .toggles
+            .front()
+            .is_some_and(|at| now_ms.saturating_sub(*at) >= 1000)
+        {
+            self.toggles.pop_front();
+        }
+        if self.toggles.len() >= TOGGLES_PER_SECOND {
+            return Err(term_code::LIMIT);
+        }
+        self.toggles.push_back(now_ms);
+        Ok(())
+    }
+
+    /// Clears the replay for a resync snapshot that starts at `sent`.
+    pub(super) fn reset_replay(&mut self) {
+        self.replay.clear();
+        self.replay_bytes = 0;
+        self.replay_start = self.sent;
+    }
+
+    /// Drops the oldest replay frames above `ACK_WINDOW`: a resume from a
+    /// dropped offset gets a new resync snapshot.
+    fn trim_replay(&mut self) {
+        let cap = usize::try_from(ACK_WINDOW).unwrap_or(usize::MAX);
+        while self.replay_bytes > cap {
+            let Some(front) = self.replay.pop_front() else {
+                self.replay_bytes = 0;
+                break;
+            };
+            self.replay_bytes = self.replay_bytes.saturating_sub(front.bytes.len());
+            self.replay_start = self.replay_start.max(front.end());
         }
     }
 
@@ -95,7 +146,9 @@ impl Term {
             if let Ok(encoded) = encode(stream, &frame) {
                 out.push(encoded);
             }
+            self.replay_bytes = self.replay_bytes.saturating_add(frame.bytes.len());
             self.replay.push_back(frame);
+            self.trim_replay();
         }
         out
     }
@@ -104,14 +157,21 @@ impl Term {
     pub(super) fn ack(&mut self, off: u64) {
         let off = off.min(self.sent);
         self.acked = self.acked.max(off);
-        while self.replay.front().is_some_and(|f| f.end() <= self.acked) {
-            self.replay.pop_front();
+        while let Some(front) = self.replay.front() {
+            if front.end() > self.acked {
+                break;
+            }
+            let front = self.replay.pop_front();
+            if let Some(front) = front {
+                self.replay_bytes = self.replay_bytes.saturating_sub(front.bytes.len());
+                self.replay_start = self.replay_start.max(front.end());
+            }
         }
     }
 
     /// Frames from `last_off` on, for a resume; `None` when they are gone.
     pub(super) fn replay_from(&mut self, stream: u32, last_off: u64) -> Option<Vec<Vec<u8>>> {
-        if last_off > self.sent || last_off < self.acked {
+        if last_off > self.sent || last_off < self.acked || last_off < self.replay_start {
             return None;
         }
         self.ack(last_off);
@@ -176,5 +236,56 @@ impl Stream {
             Body::Term(term) => term.mode.as_str(),
             Body::Chat(_) => "chat",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_stays_inside_the_ack_window_and_resync_resets_it() {
+        let mut term = Term::new(Mode::View, Arc::new(Tap::default()));
+        let chunk = vec![b'x'; MAX_OUTPUT_CHUNK];
+        for _ in 0..12 {
+            term.frames(1, &chunk, (0, 0));
+        }
+        let bytes: usize = term.replay.iter().map(|frame| frame.bytes.len()).sum();
+        assert!(
+            bytes <= usize::try_from(ACK_WINDOW).unwrap(),
+            "{bytes} replay bytes"
+        );
+        assert_eq!(term.acked, 0, "drop must not fake a phone ack");
+        assert!(
+            term.replay_start > 0,
+            "dropped frames move the replay floor"
+        );
+        assert!(
+            term.replay_from(1, 0).is_none(),
+            "a dropped offset needs a resync"
+        );
+        let before = term.sent;
+        term.reset_replay();
+        assert!(term.replay.is_empty());
+        assert_eq!((term.acked, term.sent), (0, before));
+        assert_eq!(term.replay_start, before);
+        let snapshot = vec![b's'; MAX_OUTPUT_CHUNK * 2];
+        term.frames(1, &snapshot, (0, 0));
+        let bytes: usize = term.replay.iter().map(|frame| frame.bytes.len()).sum();
+        assert!(
+            bytes <= usize::try_from(ACK_WINDOW).unwrap(),
+            "{bytes} replay bytes"
+        );
+        assert!(term.replay_from(1, before).is_some());
+    }
+
+    #[test]
+    fn pause_and_unpause_toggles_are_rate_limited() {
+        let mut term = Term::new(Mode::Control, Arc::new(Tap::default()));
+        for _ in 0..10 {
+            assert!(term.toggle(1000).is_ok());
+        }
+        assert_eq!(term.toggle(1000), Err(term_code::LIMIT));
+        assert!(term.toggle(2000).is_ok(), "the next second is open");
     }
 }

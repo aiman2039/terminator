@@ -14,19 +14,38 @@ interface Bucket {
  * State lives at most until the end of the next UTC day: then an alarm deletes it.
  */
 export class IpLimiter extends DurableObject<Env> {
+  private tail: Promise<void> = Promise.resolve();
+
+  /** Runs state changes one at a time: reads and writes never interleave. */
+  private async locked<T>(run: () => Promise<T>): Promise<T> {
+    const previous = this.tail;
+    let release!: () => void;
+    this.tail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      return await run();
+    } finally {
+      release();
+    }
+  }
+
   /** Counts one event; false (and not counted) when `limit` is reached in this window. */
   async hit(bucket: string, limit: number, windowMs: number): Promise<boolean> {
-    const now = Date.now();
-    const w = Math.floor(now / windowMs);
-    const rec = await this.ctx.storage.get<Bucket>(bucket);
-    const cur: Bucket = rec && rec.w === w ? rec : { w, n: 0 };
-    if (cur.n >= limit) return false;
-    cur.n += 1;
-    await this.ctx.storage.put(bucket, cur);
-    if ((await this.ctx.storage.getAlarm()) === null) {
-      await this.ctx.storage.setAlarm((Math.floor(now / DAY_MS) + 1) * DAY_MS);
-    }
-    return true;
+    return this.locked(async () => {
+      const now = Date.now();
+      const w = Math.floor(now / windowMs);
+      const rec = await this.ctx.storage.get<Bucket>(bucket);
+      const cur: Bucket = rec && rec.w === w ? rec : { w, n: 0 };
+      if (cur.n >= limit) return false;
+      cur.n += 1;
+      await this.ctx.storage.put(bucket, cur);
+      if ((await this.ctx.storage.getAlarm()) === null) {
+        await this.ctx.storage.setAlarm((Math.floor(now / DAY_MS) + 1) * DAY_MS);
+      }
+      return true;
+    });
   }
 
   async alarm(): Promise<void> {
