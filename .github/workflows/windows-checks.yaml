@@ -51,13 +51,13 @@ jobs:
           drive-size: 40GB
           env-mapping: |
             CARGO_TARGET_DIR,{{ DEV_DRIVE }}/target
-      # Windows: less debug info (smaller objects and PDBs), the bundled
+      # Windows: no debug info (smaller objects and PDBs), the bundled
       # rust-lld linker, and one Clippy pass (scripts/check.sh).
       - name: Windows build speed settings
         shell: bash
         run: |
           {
-            echo "CARGO_PROFILE_DEV_DEBUG=line-tables-only"
+            echo "CARGO_PROFILE_DEV_DEBUG=0"
             echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe"
             echo "TERMINATOR_CLIPPY_ONE_PASS=1"
           } >> "$GITHUB_ENV"
@@ -127,13 +127,13 @@ jobs:
           drive-size: 40GB
           env-mapping: |
             CARGO_TARGET_DIR,{{ DEV_DRIVE }}/target
-      # Windows: less debug info (smaller objects and PDBs) and the bundled
+      # Windows: no debug info (smaller objects and PDBs) and the bundled
       # rust-lld linker.
       - name: Windows build speed settings
         shell: bash
         run: |
           {
-            echo "CARGO_PROFILE_DEV_DEBUG=line-tables-only"
+            echo "CARGO_PROFILE_DEV_DEBUG=0"
             echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe"
           } >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable

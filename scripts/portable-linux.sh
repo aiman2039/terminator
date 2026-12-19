@@ -12,19 +12,25 @@ fi
 # PORTABLE_CACHE_DIR keeps the Cargo target and registry on the host, so CI
 # can save and restore them; local runs keep a named Docker volume.
 if [ -n "${PORTABLE_CACHE_DIR:-}" ]; then
-    mkdir -p "$PORTABLE_CACHE_DIR/target" "$PORTABLE_CACHE_DIR/registry" "$PORTABLE_CACHE_DIR/git"
-    cache="-v $PORTABLE_CACHE_DIR/target:/target -v $PORTABLE_CACHE_DIR/registry:/root/.cargo/registry -v $PORTABLE_CACHE_DIR/git:/root/.cargo/git"
+    mkdir -p "$PORTABLE_CACHE_DIR/target" "$PORTABLE_CACHE_DIR/registry" "$PORTABLE_CACHE_DIR/git" "$PORTABLE_CACHE_DIR/kache"
+    # One mount for target and kache lets kache restore with reflinks or
+    # hardlinks instead of copying across separate bind mounts.
+    cache="-v $PORTABLE_CACHE_DIR:/portable-cache -v $PORTABLE_CACHE_DIR/registry:/root/.cargo/registry -v $PORTABLE_CACHE_DIR/git:/root/.cargo/git"
+    target_dir=/portable-cache/target
     kache_store="$PORTABLE_CACHE_DIR/kache"
+    kache_container_store=/portable-cache/kache
     kache_config="$PORTABLE_CACHE_DIR/kache-config.toml"
 else
     cache="-v terminator-portable-target:/target"
+    target_dir=/target
     kache_store="$PWD/target/portable-kache-store"
+    kache_container_store=/kache
     kache_config="$PWD/target/portable-kache-config.toml"
 fi
-kache="$(sh scripts/kache-docker-args.sh "$kache_config" "$kache_store")"
+kache="$(sh scripts/kache-docker-args.sh "$kache_config" "$kache_store" "$kache_container_store")"
 # shellcheck disable=SC2086 # $cache and $kache are docker arguments without spaces in paths.
 docker run --rm -v "$PWD":/src -v "$out":/out $cache $kache \
-    -e CARGO_TARGET_DIR=/target -e TERMINATOR_DATA_DIR=/tmp/terminator-data \
+    -e CARGO_TARGET_DIR="$target_dir" -e TERMINATOR_DATA_DIR=/tmp/terminator-data \
     terminator-portable-build sh -c '
         status=0; cargo run --locked -p xtask -- package --portable --output /out || status=$?
         # The container daemon stops with the container; save the manifest and
