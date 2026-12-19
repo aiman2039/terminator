@@ -128,7 +128,7 @@ struct PairView: View {
                 .frame(minHeight: Theme.tapTarget)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             .foregroundStyle(Theme.accent)
             .accessibilityHint(pastedExpanded ? "Hides the link field." : "Shows the link field.")
             if pastedExpanded {
@@ -181,24 +181,25 @@ struct PairView: View {
                         .buttonStyle(SecondaryButtonStyle(fullWidth: true))
                 }
             }
-            .accessibilityElement(children: .combine)
+            // Keep the Cancel button as its own VoiceOver element.
+            .accessibilityElement(children: .contain)
         case let .confirm(code):
             Card {
                 VStack(alignment: .leading, spacing: 14) {
                     Label("Enter this code on your computer", systemImage: "number")
                         .font(.headline)
                         .foregroundStyle(Theme.textPrimary)
-                    Text("\(code.prefix(3)) \(code.suffix(3))")
-                        .font(.system(.largeTitle, design: .monospaced, weight: .semibold))
-                        .foregroundStyle(Theme.textPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.35)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 12)
-                        .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
-                        .accessibilityLabel(code.map(String.init).joined(separator: " "))
-                        .accessibilityHint("Six-digit code. Type it on the computer.")
-                        .textSelection(.enabled)
+                    ViewThatFits(in: .horizontal) {
+                        pairingCode(code, style: .largeTitle)
+                        pairingCode(code, style: .title)
+                        pairingCode(code, style: .headline)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 12)
+                    .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(code.map(String.init).joined(separator: " "))
+                    .accessibilityHint("Six-digit code. Type it on the computer.")
                     Text("Type it in Terminator on the computer, then click Approve iPhone. The Face ID check already matched this iPhone's key.")
                         .font(.subheadline)
                         .foregroundStyle(Theme.textSecondary)
@@ -225,6 +226,15 @@ struct PairView: View {
             Button("Try again") { client.cancelPairing() }
                 .buttonStyle(PrimaryButtonStyle(fullWidth: true))
         }
+    }
+
+    private func pairingCode(_ code: String, style: Font.TextStyle) -> some View {
+        Text("\(code.prefix(3)) \(code.suffix(3))")
+            .font(.system(style, design: .monospaced, weight: .semibold))
+            .foregroundStyle(Theme.textPrimary)
+            .lineLimit(1)
+            .textSelection(.enabled)
+            .padding(.horizontal, 4)
     }
 
     private var scannerSheet: some View {

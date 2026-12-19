@@ -63,7 +63,7 @@ struct StatusBadge: View {
                 .accessibilityHidden(true)
             Text(text)
                 .font(.caption2.weight(.semibold))
-                .lineLimit(2)
+                .lineLimit(3)
                 .multilineTextAlignment(.leading)
         }
         .foregroundStyle(tone.foreground)
@@ -117,12 +117,24 @@ struct IconButton: View {
                 .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
         .accessibilityLabel(label)
     }
 }
 
 // MARK: Button styles
+
+/// Gives plain buttons a visible pressed state without changing their layout.
+struct PressableButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.55 : 1)
+            .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.98 : 1))
+            .animation(Theme.animation(reduceMotion), value: configuration.isPressed)
+    }
+}
 
 struct PrimaryButtonStyle: ButtonStyle {
     var fullWidth = false
@@ -140,7 +152,8 @@ struct PrimaryButtonStyle: ButtonStyle {
                     .opacity(configuration.isPressed ? 0.8 : 1),
                 in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
             )
-            .opacity(isEnabled ? 1 : 0.65)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.65)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
             .contentShape(Rectangle())
     }
 }
@@ -164,7 +177,8 @@ struct SecondaryButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
                     .strokeBorder(Theme.separator, lineWidth: 1)
             )
-            .opacity(isEnabled ? 1 : 0.55)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.55)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
             .contentShape(Rectangle())
     }
 }
@@ -181,10 +195,11 @@ struct DestructiveButtonStyle: ButtonStyle {
             .padding(.vertical, 10)
             .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: Theme.tapTarget)
             .background(
-                Theme.dangerBackground.opacity(configuration.isPressed ? 1.4 : 1),
+                Theme.dangerBackground,
                 in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
             )
-            .opacity(isEnabled ? 1 : 0.55)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.55)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
             .contentShape(Rectangle())
     }
 }
@@ -240,7 +255,7 @@ struct PermissionBanner: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(AgentName.title(prompt)). Needs your answer.")
             .accessibilityHint("Opens the permission review screen.")
@@ -254,15 +269,27 @@ struct DetailRow: View {
     let value: String
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(label)
-                .font(.subheadline)
-                .foregroundStyle(Theme.textSecondary)
-            Spacer(minLength: 8)
-            Text(value)
-                .font(.subheadline)
-                .foregroundStyle(Theme.textPrimary)
-                .multilineTextAlignment(.trailing)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(label)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textSecondary)
+                Spacer(minLength: 8)
+                Text(value)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textPrimary)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textSecondary)
+                Text(value)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(label): \(value)")

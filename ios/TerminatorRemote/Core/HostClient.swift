@@ -47,6 +47,8 @@ final class HostClient: ObservableObject, Identifiable {
     @Published private(set) var sessionsByProject: [String: [SessionInfo]] = [:]
     /// A `hosts_info` request is in flight; old data stays visible.
     @Published var isLoadingHosts = false
+    /// The one in-flight `hosts_info` task shared by concurrent callers.
+    var hostsLoadTask: Task<HostsInfo, Error>?
     /// Incremented when managed policy hides review; views clear cached data.
     @Published private(set) var reviewPolicyEpoch = 0
     /// Local Full control expired by managed policy; streams become view only.
@@ -115,7 +117,7 @@ final class HostClient: ObservableObject, Identifiable {
     }
 
     /// Waits briefly for the connection loop to come online (notification tap).
-    func waitUntilOnline(timeout: Duration = .seconds(15)) async -> Bool {
+    func waitUntilOnline(timeout: Duration = .seconds(5)) async -> Bool {
         if status == .online { return true }
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
@@ -200,11 +202,14 @@ final class HostClient: ObservableObject, Identifiable {
         if let problem = ManagedPolicy.load().relayProblem(pairing.relayURL) {
             throw PolicyError.refused(problem)
         }
+        // Make the Noise session before Face ID, so a missing protocol core
+        // fails without a Face ID prompt.
+        let noise = try engine.makeSession(roomId: pairing.roomId, daemonFingerprint: pairing.daemonFingerprint)
         let key = try await unlock.key(blob: pairing.keyBlob, reason: "Connect to \(name)")
         let channel = SecureChannel(
             socketURL: pairing.socketURL,
             roomId: pairing.roomId,
-            session: try engine.makeSession(roomId: pairing.roomId, daemonFingerprint: pairing.daemonFingerprint)
+            session: noise
         )
         let hash = try await withTaskCancellationHandler {
             try await channel.open(role: .device, signer: key, pairing: nil) { [weak self] in
@@ -337,6 +342,16 @@ final class HostClient: ObservableObject, Identifiable {
         hasLoadedNotices = true
     }
 
+    /// Test hook: sets connection status without opening a connection.
+    func setStatusForTesting(_ value: LinkStatus) {
+        setStatus(value)
+    }
+
+    /// Test hook: replaces the notice list and capabilities without a socket.
+    func setNoticesForTesting(_ items: [Notice], capabilities: [String]? = nil) {
+        setNotices(items, capabilities: capabilities)
+    }
+
     /// Removes notice text, session ids and project ids already loaded in
     /// memory when managed policy turns them off.
     func clearNoticeAccessIfPolicyDenies(
@@ -414,21 +429,27 @@ final class HostClient: ObservableObject, Identifiable {
 
     /// Removes the notice at once; restores it at its old index on error.
     func dismiss(_ notice: Notice) async throws {
-        try await removeOptimistically(notice) { .dismiss(notice: notice.id) }
+        try await removeOptimistically(notice) { [self] in
+            _ = try await call(.dismiss(notice: notice.id))
+        }
     }
 
     /// Removes the notice at once; restores it at its old index on error.
     func snooze(_ notice: Notice, minutes: Int = 15) async throws {
-        try await removeOptimistically(notice) { .snooze(notice: notice.id, minutes: minutes) }
+        try await removeOptimistically(notice) { [self] in
+            _ = try await call(.snooze(notice: notice.id, minutes: minutes))
+        }
     }
 
-    private func removeOptimistically(_ notice: Notice, request: () -> AppRequest) async throws {
+    /// Removes the notice at once; restores it at its old index on error.
+    /// The send closure lets tests drive success and failure without a socket.
+    func removeOptimistically(_ notice: Notice, send: () async throws -> Void) async throws {
         let originalIndex = notices.firstIndex { $0.id == notice.id }
         if originalIndex != nil {
             notices = NoticeList.removing(notice.id, from: notices)
         }
         do {
-            _ = try await call(request())
+            try await send()
         } catch {
             if let originalIndex {
                 notices = NoticeList.restoring(notice, at: originalIndex, to: notices)

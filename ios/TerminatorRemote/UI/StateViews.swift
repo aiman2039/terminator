@@ -128,18 +128,19 @@ struct InlineBanner: View {
                 Button(actionTitle, action: action)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(tone.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(minHeight: Theme.tapTarget)
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableButtonStyle())
             }
             if let dismiss {
                 Button(action: dismiss) {
                     Image(systemName: "xmark")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Theme.textSecondary)
-                        .frame(minWidth: 36, minHeight: Theme.tapTarget)
+                        .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
                 .accessibilityLabel("Dismiss message")
             }
         }

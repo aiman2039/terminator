@@ -38,14 +38,16 @@ struct PaneLoadTrackerTests {
         #expect(tracker.phase == .ready)
     }
 
-    @Test func failureAllowsRetryAndForceReopens() {
+    @Test func failureRequiresExplicitRetryAndForceReopens() {
         var tracker = PaneLoadTracker()
         let first = tracker.begin()
         let failed = tracker.fail(generation: first, message: "Face ID is needed.")
         #expect(failed)
         #expect(tracker.phase == .failed("Face ID is needed."))
-        #expect(tracker.needsLoad(hasModel: false))
-        #expect(tracker.needsLoad(hasModel: true), "a failed take-control can be tried again")
+        #expect(!tracker.needsLoad(hasModel: false), "a failed load waits for Try again")
+        #expect(!tracker.needsLoad(hasModel: true), "a returning pane never re-prompts Face ID")
+        #expect(tracker.needsLoad(hasModel: true, force: true))
+        #expect(tracker.needsLoad(hasModel: false, force: true))
         let second = tracker.begin()
         #expect(tracker.phase == .loading(.faceID))
         let secondSucceeded = tracker.succeed(generation: second)
@@ -55,6 +57,20 @@ struct PaneLoadTrackerTests {
         #expect(tracker.isStale(generation: second))
         let thirdSucceeded = tracker.succeed(generation: third)
         #expect(thirdSucceeded)
+    }
+
+    @Test func faceIDCancelDoesNotAutoReopenOnPaneReturn() {
+        var tracker = PaneLoadTracker()
+        let first = tracker.begin()
+        tracker.advance(to: .connecting, generation: first)
+        tracker.fail(generation: first, message: "Face ID is needed.")
+        // Switching away and back calls needsLoad with the existing model; it
+        // must stay failed until the user taps Take control or Try again.
+        #expect(!tracker.needsLoad(hasModel: true))
+        #expect(!tracker.needsLoad(hasModel: false))
+        tracker.advance(to: .faceID, generation: first)
+        #expect(tracker.phase == .failed("Face ID is needed."))
+        #expect(tracker.needsLoad(hasModel: true, force: true), "Take control asks for Face ID again")
     }
 
     @Test func resetInvalidatesAnOpenTask() {

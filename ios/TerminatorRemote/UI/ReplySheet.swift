@@ -52,23 +52,38 @@ struct ReplySheet: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text(AgentName.display(notice.agent))
-                    .font(.headline)
-                    .foregroundStyle(Theme.textPrimary)
-                StatusBadge(
-                    text: NoticeStateText.text(notice.state),
-                    icon: NoticeStateText.icon(notice.state),
-                    tone: notice.state.contains("waiting") ? .warning : .neutral
-                )
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    agentName
+                    stateBadge
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    agentName
+                    stateBadge
+                }
             }
             Text(notice.project.isEmpty ? "No project" : notice.project)
                 .font(.subheadline)
                 .foregroundStyle(Theme.textSecondary)
-                .lineLimit(1)
+                .lineLimit(2)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(AgentName.display(notice.agent)), \(notice.project)")
+    }
+
+    private var agentName: some View {
+        Text(AgentName.display(notice.agent))
+            .font(.headline)
+            .foregroundStyle(Theme.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var stateBadge: some View {
+        StatusBadge(
+            text: NoticeStateText.text(notice.state),
+            icon: NoticeStateText.icon(notice.state),
+            tone: notice.state.contains("waiting") ? .warning : .neutral
+        )
     }
 
     private var replyField: some View {
