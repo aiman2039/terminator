@@ -1,5 +1,44 @@
 # Validation evidence — 2026-09-08
 
+## iOS cache hardening and secret scoping — 2026-12-19
+
+- Added `s3-prefix` and `read-only` inputs to `.github/actions/kache` and
+  `.github/actions/kache-save`. Read-only mode writes `remote_readonly = true`
+  to the kache config, sets `KACHE_REMOTE_READONLY=1`, and never writes the
+  protected-push `BASH_ENV` identity or saves. R2/App Store Connect secrets
+  remain scoped to their kache/archive steps; the Release TestFlight job no
+  longer has job-level App Store Connect env, writes the `.p8` key only for the
+  archive step, removes it afterward, and saves kache only on trusted refs.
+- iOS CI kache is enabled only through dedicated `IOS_SCCACHE_*`/`IOS_R2_*`
+  secrets with prefix/namespace `ios-ci`; absent secrets skip kache and keep
+  the rust-cache fallback. Owner-authored PRs run read-only; only trusted
+  `master` push saves. External PR jobs stay guarded by the repository owner
+  check.
+- Local validation: Ruby YAML parse passed for changed workflow/action files;
+  `actionlint` passed for `ios.yml`; a lint copy of `release.yaml` without the
+  pre-existing `parallel` wrapper passed; `shellcheck`, `bash -n`, and
+  `git diff --check` passed. No hosted run was triggered.
+
+## iOS cache and kache additions — 2026-12-19
+
+- Added kache to the trusted Release `ios-testflight` job only, with manifest
+  namespace `ios-testflight` and the existing R2 secret inputs; the composite
+  action falls back to a plain build when the secrets are absent. The pull
+  request iOS workflow keeps no R2 secrets and never uses the kache write
+  policy override.
+- Added a hash-keyed RelayCore output cache (`RelayCore.xcframework` and
+  `RelayCoreGenerated`) that skips the Rust toolchain and Cargo work on an exact
+  hit, with saves only on `master`. Its key includes Xcode/SDK version, xtask
+  manifest/main/harness files, and the relay-proto sources. Extended the SwiftPM
+  cache with the SwiftPM metadata directory and included the Xcode version in
+  its key and restore prefix. The iOS job also skips automatic `pull_request`
+  runs unless the PR author is the repository owner; external PR checks need a
+  maintainer `workflow_dispatch` or trusted branch validation.
+- Local validation: `actionlint` passed for `ios.yml`; a lint copy of
+  `release.yaml` without the pre-existing `parallel` wrapper passed;
+  `shellcheck`, `bash -n`, `cargo fmt --all --check`, and `git diff --check`
+  passed. No hosted run was triggered.
+
 ## Workflow security hardening and owner override — 2026-12-18
 
 - Added `.github/CODEOWNERS`; pinned all third-party actions to full commits;

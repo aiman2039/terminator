@@ -85,6 +85,8 @@ struct PermissionPrompt: Decodable, Hashable {
 enum Capability {
     /// The computer answers Allow once / Deny with one key and never Enter.
     static let permissionReply = "permission-reply-v1"
+    /// The computer answers the lightweight `ping` heartbeat op.
+    static let relayPing = "relay-ping-v1"
 }
 
 /// Plain names for the permission screen.
@@ -108,6 +110,8 @@ enum AgentName {
 /// Phone → daemon application requests (allowlist; nothing else is ever sent).
 enum AppRequest: Equatable {
     case list
+    /// Lightweight heartbeat; the answer is `ok` with no list.
+    case ping
     case peek(notice: String)
     case reply(notice: String, state: String, text: String)
     case dismiss(notice: String)
@@ -124,6 +128,8 @@ enum AppRequest: Equatable {
         switch self {
         case .list:
             object["op"] = "list"
+        case .ping:
+            object["op"] = "ping"
         case let .peek(notice):
             object["op"] = "peek"
             object["notice"] = notice

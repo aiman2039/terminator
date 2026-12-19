@@ -115,14 +115,23 @@ Phone is the initiator. Each side authenticates by signing the handshake hash `h
 
 After that, application messages are JSON, one per transport message:
 
-Phone → daemon: `{"id":N,"op":"list"}`, `{"id":N,"op":"peek","notice":ID}`,
+Phone → daemon: `{"id":N,"op":"list"}`, `{"id":N,"op":"ping"}`,
+`{"id":N,"op":"peek","notice":ID}`,
 `{"id":N,"op":"reply","notice":ID,"state":STATE,"text":"…"}`,
 `{"id":N,"op":"dismiss","notice":ID}`, `{"id":N,"op":"snooze","notice":ID,"minutes":15}`,
 `{"id":N,"op":"apns","token":HEX}`,
 `{"id":N,"op":"allow","notice":ID,"event_seq":N}`, `{"id":N,"op":"deny","notice":ID,"event_seq":N}`.
 Daemon → phone: `{"id":N,"ok":true,…}` / `{"id":N,"ok":false,"error":"stale"|"…"}`, and
-unsolicited `{"op":"notices","items":[…],"capabilities":["permission-reply-v1"]}` when
-notices change. The `list` response carries the same `capabilities`.
+unsolicited `{"op":"notices","items":[…],"capabilities":["permission-reply-v1","relay-ping-v1"]}`
+when notices change. The `list` response carries the same `capabilities`.
+`ping` is the lightweight heartbeat: it answers `{"id":N,"ok":true}` with no
+items and is advertised as `relay-ping-v1`. The app sends it through the Noise
+session every 10 s with an 8 s timeout; an older daemon without the capability
+gets `list` instead, whose answer also refreshes the notices. One timeout is a
+miss and the next answer clears it; two misses in a row close the session so
+the connect loop reconnects. Only a real timeout ends the session as
+`RPCError.timeout`; relay and channel errors (`revoked`, `replaced`, `relay`)
+stay as they are.
 
 Notice item: `{"id":…,"agent":…,"project":…,"state":"waiting_permission","created_ms":N,
 "text":…?,"permission":{"tool":"Bash","summary":"cargo test","event_seq":N}?}`.
