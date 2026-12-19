@@ -8,12 +8,6 @@ fn shell(script: &str) -> Command {
     command.args(["-c", script]);
     command
 }
-#[cfg(not(unix))]
-fn shell(script: &str) -> Command {
-    let mut command = Command::new("cmd");
-    command.args(["/c", script]);
-    command
-}
 #[cfg(unix)]
 #[tokio::test]
 async fn stalled_children_inherited_pipes_and_overflow_are_reaped() {

@@ -70,7 +70,11 @@ if ! [[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
     exit 2
 fi
 
+APP_BUNDLE_ID="$(setting APP_BUNDLE_ID)"
+APP_EXTENSION_ID="$APP_BUNDLE_ID.notifications"
+
 AUTH=()
+MANUAL_SIGNING=0
 if [ -n "${ASC_KEY_FILE:-}${ASC_KEY_ID:-}${ASC_ISSUER_ID:-}" ]; then
     : "${ASC_KEY_FILE:?set ASC_KEY_FILE, ASC_KEY_ID and ASC_ISSUER_ID together}"
     : "${ASC_KEY_ID:?set ASC_KEY_FILE, ASC_KEY_ID and ASC_ISSUER_ID together}"
@@ -81,6 +85,14 @@ if [ -n "${ASC_KEY_FILE:-}${ASC_KEY_ID:-}${ASC_ISSUER_ID:-}" ]; then
         -authenticationKeyID "$ASC_KEY_ID"
         -authenticationKeyIssuerID "$ASC_ISSUER_ID"
     )
+    # An App Store Connect key cannot mint an Apple Distribution certificate,
+    # so CI signs manually with an imported distribution identity and explicit
+    # App Store profiles.
+    MANUAL_SIGNING=1
+    if ! security find-identity -v -p codesigning | grep -q '"Apple Distribution'; then
+        echo "No Apple Distribution signing identity in the keychain (set IOS_DISTRIBUTION_P12 and IOS_DISTRIBUTION_PASSWORD in CI)." >&2
+        exit 1
+    fi
 fi
 
 # Release RelayCore.xcframework and Swift bindings unless the workflow
@@ -108,27 +120,96 @@ mkdir -p "$DERIVED" "$SWIFT_PM" "$OUT"
 # keeps package plugin validation on for the release archive.
 scripts/ios-trust-plugins.sh
 
-echo "Archiving Terminator Remote ${VERSION} (build ${BUILD_NUMBER}), team ${TEAM_ID}..."
-(cd ios && xcodebuild archive \
-    -project TerminatorRemote.xcodeproj \
-    -scheme TerminatorRemote \
-    -configuration Release \
-    -destination 'generic/platform=iOS' \
-    -archivePath "$ARCHIVE" \
-    -derivedDataPath "$DERIVED" \
-    -clonedSourcePackagesDirPath "$SWIFT_PM" \
-    -allowProvisioningUpdates \
-    ARCHS=arm64 \
-    CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
-    COMPILER_INDEX_STORE_ENABLE=NO \
-    ${AUTH[@]+"${AUTH[@]}"})
-
 if [ "$UPLOAD" = 1 ]; then
     DESTINATION="upload"
 else
     DESTINATION="export"
 fi
-cat > "$OPTIONS" <<PLIST
+
+if [ "$MANUAL_SIGNING" = 1 ]; then
+    PROFILE_CERT_SERIAL="$(security find-certificate -c "Apple Distribution" -p \
+        | openssl x509 -noout -serial | sed 's/^serial=//')"
+    PROFILES_JSON="$OUT/profiles.json"
+    python3 scripts/ios-provision.py \
+        --bundle "$APP_BUNDLE_ID" \
+        --bundle "$APP_EXTENSION_ID" \
+        --key-file "$ASC_KEY_FILE" \
+        --key-id "$ASC_KEY_ID" \
+        --issuer-id "$ASC_ISSUER_ID" \
+        --cert-serial "$PROFILE_CERT_SERIAL" \
+        --profiles-dir "$HOME/Library/MobileDevice/Provisioning Profiles" \
+        > "$PROFILES_JSON"
+    APP_PROFILE_UUID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["uuid"])' \
+        "$PROFILES_JSON" "$APP_BUNDLE_ID")"
+    EXTENSION_PROFILE_UUID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["uuid"])' \
+        "$PROFILES_JSON" "$APP_EXTENSION_ID")"
+
+    echo "Archiving Terminator Remote ${VERSION} (build ${BUILD_NUMBER}), team ${TEAM_ID} (unsigned, manual export signing)..."
+    (cd ios && xcodebuild archive \
+        -project TerminatorRemote.xcodeproj \
+        -scheme TerminatorRemote \
+        -configuration Release \
+        -destination 'generic/platform=iOS' \
+        -archivePath "$ARCHIVE" \
+        -derivedDataPath "$DERIVED" \
+        -clonedSourcePackagesDirPath "$SWIFT_PM" \
+        ARCHS=arm64 \
+        CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+        COMPILER_INDEX_STORE_ENABLE=NO \
+        CODE_SIGNING_ALLOWED=NO \
+        CODE_SIGNING_REQUIRED=NO)
+
+    cat > "$OPTIONS" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>destination</key>
+	<string>$DESTINATION</string>
+	<key>manageAppVersionAndBuildNumber</key>
+	<false/>
+	<key>method</key>
+	<string>app-store-connect</string>
+	<key>provisioningProfiles</key>
+	<dict>
+		<key>$APP_BUNDLE_ID</key>
+		<string>$APP_PROFILE_UUID</string>
+		<key>$APP_EXTENSION_ID</key>
+		<string>$EXTENSION_PROFILE_UUID</string>
+	</dict>
+	<key>signingStyle</key>
+	<string>manual</string>
+	<key>teamID</key>
+	<string>$TEAM_ID</string>
+	<key>uploadSymbols</key>
+	<true/>
+</dict>
+</plist>
+PLIST
+
+    echo "Exporting ($DESTINATION)…"
+    (cd ios && xcodebuild -exportArchive \
+        -archivePath "$ARCHIVE" \
+        -exportOptionsPlist "$OPTIONS" \
+        -exportPath "$EXPORT" \
+        ${AUTH[@]+"${AUTH[@]}"})
+else
+    echo "Archiving Terminator Remote ${VERSION} (build ${BUILD_NUMBER}), team ${TEAM_ID}..."
+    (cd ios && xcodebuild archive \
+        -project TerminatorRemote.xcodeproj \
+        -scheme TerminatorRemote \
+        -configuration Release \
+        -destination 'generic/platform=iOS' \
+        -archivePath "$ARCHIVE" \
+        -derivedDataPath "$DERIVED" \
+        -clonedSourcePackagesDirPath "$SWIFT_PM" \
+        -allowProvisioningUpdates \
+        ARCHS=arm64 \
+        CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+        COMPILER_INDEX_STORE_ENABLE=NO \
+        ${AUTH[@]+"${AUTH[@]}"})
+
+    cat > "$OPTIONS" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -149,13 +230,14 @@ cat > "$OPTIONS" <<PLIST
 </plist>
 PLIST
 
-echo "Exporting ($DESTINATION)…"
-(cd ios && xcodebuild -exportArchive \
-    -archivePath "$ARCHIVE" \
-    -exportOptionsPlist "$OPTIONS" \
-    -exportPath "$EXPORT" \
-    -allowProvisioningUpdates \
-    ${AUTH[@]+"${AUTH[@]}"})
+    echo "Exporting ($DESTINATION)…"
+    (cd ios && xcodebuild -exportArchive \
+        -archivePath "$ARCHIVE" \
+        -exportOptionsPlist "$OPTIONS" \
+        -exportPath "$EXPORT" \
+        -allowProvisioningUpdates \
+        ${AUTH[@]+"${AUTH[@]}"})
+fi
 
 if [ "$UPLOAD" = 1 ]; then
     echo "Uploaded build $BUILD_NUMBER ($VERSION). It shows in App Store Connect → TestFlight after processing."

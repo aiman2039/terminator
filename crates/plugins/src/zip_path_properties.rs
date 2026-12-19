@@ -15,8 +15,11 @@ proptest! {
             prop_assert!(!name.contains(['\\', '\0', ':']));
             let mut depth = 0_usize;
             for component in rel.components() {
-                prop_assert!(matches!(component, Component::Normal(_)));
-                depth = depth.saturating_add(1);
+                match component {
+                    Component::Normal(_) => depth = depth.saturating_add(1),
+                    Component::CurDir => {}
+                    _ => return Err(TestCaseError::fail("unsafe component")),
+                }
             }
             prop_assert!(depth >= 1);
             prop_assert!(depth <= MAX_DEPTH.saturating_add(1));

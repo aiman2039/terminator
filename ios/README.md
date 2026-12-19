@@ -24,7 +24,7 @@ Face ID, the Secure Enclave and push need a real iPhone; the simulator cannot pa
 
 Or use the repository scripts: `scripts/build-ios.sh` builds for the simulator (unsigned, no account), and `scripts/release-ios.sh` archives and uploads to TestFlight (`--build N` sets the build number, `--export-only` writes the `.ipa`). The Release workflow's `ios-testflight` job does the upload for stable tags when `vars.IOS_TESTFLIGHT` is `true`; see `scripts/README.md`.
 
-TestFlight needs the App Store Connect app record, a Production APNs key in the relay (`APNS_SANDBOX = "0"`), `aps-environment: production`, and an Apple ID in Xcode or an App Store Connect API key in CI.
+TestFlight needs the App Store Connect app record, a Production APNs key in the relay (`APNS_SANDBOX = "0"`), `aps-environment: production`, and an Apple ID in Xcode or an App Store Connect API key plus an Apple Distribution `.p12` (`IOS_DISTRIBUTION_P12` and `IOS_DISTRIBUTION_PASSWORD`) in CI.
 
 ## Values to fill in
 

@@ -553,7 +553,10 @@ jobs:
     # Opt-in TestFlight upload for stable releases. Set vars.IOS_TESTFLIGHT to
     # true and these production-release environment secrets:
     # APP_STORE_CONNECT_KEY_P8 (the .p8 file content),
-    # APP_STORE_CONNECT_KEY_ID and APP_STORE_CONNECT_ISSUER_ID.
+    # APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID,
+    # IOS_DISTRIBUTION_P12 (base64 of an Apple Distribution .p12) and
+    # IOS_DISTRIBUTION_PASSWORD. Without the distribution certificate the
+    # upload is skipped with a warning.
     # The build number is the workflow run number.
     # Starts after security checks, in parallel with the long build checks;
     # public release publication still waits for every check.
@@ -650,7 +653,32 @@ jobs:
           printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
           chmod 600 "$RUNNER_TEMP/AuthKey.p8"
           echo "file=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_OUTPUT"
+      - name: Import distribution certificate
+        id: signing
+        env:
+          IOS_DISTRIBUTION_P12: ${{ secrets.IOS_DISTRIBUTION_P12 }}
+          IOS_DISTRIBUTION_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$IOS_DISTRIBUTION_P12" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::TestFlight upload skipped: set production-release secret IOS_DISTRIBUTION_P12 (base64 of the Apple Distribution .p12) and IOS_DISTRIBUTION_PASSWORD. An App Store Connect API key cannot create a distribution certificate."
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/terminator-signing.keychain-db"
+          password="$(openssl rand -base64 24)"
+          cert="$RUNNER_TEMP/terminator-distribution.p12"
+          printf '%s' "$IOS_DISTRIBUTION_P12" | base64 --decode > "$cert"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$cert" -P "$IOS_DISTRIBUTION_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          rm -f "$cert"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Archive and upload to TestFlight
+        if: steps.signing.outputs.ready == 'true'
         env:
           IOS_SWIFT_PM_CACHE: ${{ runner.temp }}/SwiftPM
           ASC_KEY_FILE: ${{ steps.asc_key.outputs.file }}
@@ -660,7 +688,9 @@ jobs:
         run: scripts/release-ios.sh --build "$TERMINATOR_BUILD_NUMBER"
       - name: Remove the App Store Connect key
         if: always()
-        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
+        run: |
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
+          security delete-keychain "$RUNNER_TEMP/terminator-signing.keychain-db" 2>/dev/null || true
       - name: Save RelayCore cache
         if: steps.relay_core_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5

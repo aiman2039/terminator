@@ -183,7 +183,9 @@ Move these secrets to `production-release`:
 - `HOMEBREW_TAP_TOKEN`
 - optional scanner secrets `SNYK_TOKEN`, `SOCKET_SECURITY_API_KEY`, `NVD_API_KEY`
 - optional TestFlight secrets `APP_STORE_CONNECT_KEY_P8`,
-  `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`
+  `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`,
+  `IOS_DISTRIBUTION_P12` (base64 of an Apple Distribution `.p12`) and
+  `IOS_DISTRIBUTION_PASSWORD`
 - optional relay secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`
 
 For each name, set the environment secret and then delete the repository copy:
