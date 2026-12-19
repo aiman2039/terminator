@@ -147,11 +147,11 @@ struct TerminalHost: UIViewRepresentable {
             self.model = model
             self.bar = bar
             self.viewport = viewport
-            scale = textScale
+            scale = model.reflow ? textScale : 1
             self.onScaleChange = onScaleChange
             terminal = ControlledTerminalView(
                 frame: .zero,
-                font: Self.font(textScale)
+                font: Self.font(model.reflow ? textScale : 1)
             )
             super.init()
             terminal.nativeBackgroundColor = TerminalHost.background
@@ -167,6 +167,7 @@ struct TerminalHost: UIViewRepresentable {
         }
 
         func setTextScale(_ value: Double) {
+            let value = model.reflow ? value : 1
             guard value != scale else { return }
             scale = value
             terminal.font = Self.font(value)
@@ -178,14 +179,15 @@ struct TerminalHost: UIViewRepresentable {
             switch gesture.state {
             case .began:
                 pinchStart = scale
-            case .ended, .cancelled:
+            case .ended:
                 guard let start = pinchStart else { return }
                 pinchStart = nil
                 let target = TerminalTextScale.snapped(start * Double(gesture.scale))
                 if target != scale {
-                    scale = target
                     onScaleChange(target)
                 }
+            case .cancelled:
+                pinchStart = nil
             default:
                 break
             }
@@ -231,7 +233,12 @@ struct TerminalHost: UIViewRepresentable {
             var lines: [String] = []
             for row in 0..<term.rows {
                 guard let line = term.getLine(row: row) else { break }
-                lines.append(line.translateToString(trimRight: true))
+                let text = line.translateToString(
+                    trimRight: true,
+                    skipNullCellsFollowingWide: true,
+                    characterProvider: { term.getCharacter(for: $0) }
+                )
+                lines.append(text.replacingOccurrences(of: "\u{0}", with: " "))
             }
             while let last = lines.last,
                   last.trimmingCharacters(in: .whitespaces).isEmpty {

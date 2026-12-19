@@ -42,7 +42,7 @@ struct TerminalScreen: View {
         }
         .onAppear { model.setVisible(true) }
         .onDisappear { model.setVisible(false) }
-        .sheet(isPresented: $showReadText) {
+        .sheet(isPresented: $showReadText, onDismiss: { readText = "" }) {
             TerminalTextSheet(text: readText)
         }
         .confirmationDialog(
@@ -116,8 +116,13 @@ struct TerminalScreen: View {
             Button { askPaste() } label: { Label("Paste", systemImage: "doc.on.clipboard") }
                 .disabled(!model.state.controls)
             Button {
-                readText = viewport.readText()
-                showReadText = true
+                let text = viewport.readText()
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    error = "No terminal text to read."
+                } else {
+                    readText = text
+                    showReadText = true
+                }
             } label: {
                 Label("Read as text", systemImage: "doc.text")
             }
@@ -189,6 +194,7 @@ struct TerminalScreen: View {
 private struct TerminalTextSheet: View {
     let text: String
     @Environment(\.dismiss) private var dismiss
+    @State private var copied = false
 
     var body: some View {
         NavigationStack {
@@ -207,9 +213,13 @@ private struct TerminalTextSheet: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        UIPasteboard.general.string = text
+                        UIPasteboard.general.setItems(
+                            [[UIPasteboard.typeAutomatic: text]],
+                            options: [UIPasteboard.OptionsKey.localOnly: true]
+                        )
+                        copied = true
                     } label: {
-                        Label("Copy all", systemImage: "doc.on.doc")
+                        Label(copied ? "Copied" : "Copy all", systemImage: copied ? "checkmark" : "doc.on.doc")
                     }
                 }
             }

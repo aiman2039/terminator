@@ -11,6 +11,7 @@ struct TerminalTextScaleTests {
         #expect(TerminalTextScale.presets.contains(0.5))
         #expect(TerminalTextScale.snapped(1.2) == 1.25)
         #expect(TerminalTextScale.snapped(0.8) == 0.75)
+        #expect(TerminalTextScale.snapped(0.52) == 0.5)
         TerminalTextScale.save(1.5, defaults: defaults)
         #expect(TerminalTextScale.load(defaults: defaults) == 1.5)
         #expect(TerminalTextScale.label(1.25) == "125%")
