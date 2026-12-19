@@ -9,13 +9,17 @@ struct ChatStore: Equatable {
     private(set) var agentState: String?
     private(set) var ended: String?
 
-    mutating func apply(_ new: [ChatTurn], first: UInt64, agentState: String?) {
+    mutating func apply(_ new: [ChatTurn], first: UInt64, agentState: String?, statePresent: Bool = false) {
         self.first = first
         for turn in new where turn.index >= first {
             turns[turn.index] = turn
         }
         turns = turns.filter { $0.key >= first }
-        if let agentState { self.agentState = agentState }
+        if let agentState {
+            self.agentState = agentState
+        } else if statePresent {
+            self.agentState = nil
+        }
     }
 
     mutating func end(_ reason: String) {

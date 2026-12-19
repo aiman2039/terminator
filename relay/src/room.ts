@@ -262,8 +262,18 @@ export class Room extends DurableObject<Env> {
     const peerId = b64urlEncode(peer);
     // One socket per daemon and per device: a new hello replaces the old socket.
     if (role !== "pairing") {
+      let replaced = false;
       for (const other of this.sockets(role, peerId)) {
-        if (other !== ws) this.kick(other, 4000, "replaced");
+        if (other !== ws) {
+          replaced = true;
+          this.kick(other, 4000, "replaced");
+        }
+      }
+      // A replaced device socket leaves the daemon's old Noise session stale.
+      // Tell the daemon it went offline before the new socket comes online.
+      if (replaced && role === "device") {
+        const daemon = this.daemonSocket();
+        if (daemon) this.trySend(daemon, peerStateFrame(peer, false));
       }
     }
     att.nonce = undefined;

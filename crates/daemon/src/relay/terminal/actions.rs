@@ -167,7 +167,9 @@ impl Hub {
                     t.tap = None;
                     t.pending.clear();
                     t.pending_since = None;
-                    Some((s.session.clone(), t.phone_sized))
+                    let sized = t.phone_sized;
+                    t.phone_sized = false;
+                    Some((s.session.clone(), sized))
                 }
                 Body::Chat(_) => None,
             },
@@ -175,7 +177,7 @@ impl Hub {
         };
         let (session, sized) = shown.ok_or(error_code::NOT_FOUND)?;
         if sized {
-            self.restore_desktop(env.shared, &session);
+            self.restore_desktop_if_unowned(env.shared, &session);
         }
         Ok(())
     }

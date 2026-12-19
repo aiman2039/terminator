@@ -122,6 +122,14 @@ describe("device hello", () => {
     expect(await p.binary()).toEqual(peerState(ZERO_PEER, false));
   });
 
+  it("a replacement device socket makes the daemon drop its old session", async () => {
+    const { daemon, device, d } = await roomWithDevice();
+    const { reply } = await hello("device", daemon.id, device);
+    expect(reply).toEqual({ t: "ok", peer_online: true });
+    expect(await d.binary()).toEqual(peerState(idBytes(device.id), false));
+    expect(await d.binary()).toEqual(peerState(idBytes(device.id), true));
+  });
+
   it("reports peer_online to the device", async () => {
     const daemon = await newKey();
     const device = await newKey();

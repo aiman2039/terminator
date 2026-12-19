@@ -140,6 +140,51 @@ fn phone_reflows_desktop_attached_pty_and_pause_restores_it() {
 }
 
 #[test]
+fn take_control_and_closing_old_view_keep_the_new_phone_size() {
+    let mut r = rig(Scope::Control, true);
+    let runtime = r.f.shared.runtime("s1").unwrap();
+    let (desktop, _rx) = std::sync::mpsc::sync_channel(4);
+    relock(&runtime).subscribers.push(desktop);
+    let first = control(&mut r);
+    assert!(
+        response(&r.ask(PhoneOp::TermResize {
+            stream: first,
+            rows: 40,
+            cols: 50,
+        }))
+        .ok
+    );
+    let (auth, open_ctr) = r.auth("term", "s1", Mode::Control);
+    let took = r.ask(PhoneOp::TermOpen {
+        session: "s1".into(),
+        mode: Mode::Control,
+        take: true,
+        auth,
+        open_ctr,
+    });
+    let second = response(&took).opened.clone().unwrap().stream;
+    assert_eq!(
+        relock(&runtime).parser.screen().size(),
+        (24, 80),
+        "take control clears the old phone size and restores desktop"
+    );
+    assert!(
+        response(&r.ask(PhoneOp::TermResize {
+            stream: second,
+            rows: 30,
+            cols: 60,
+        }))
+        .ok
+    );
+    assert!(response(&r.ask(PhoneOp::TermPause { stream: first })).ok);
+    assert_eq!(relock(&runtime).parser.screen().size(), (30, 60));
+    assert!(response(&r.ask(PhoneOp::TermClose { stream: first })).ok);
+    assert_eq!(relock(&runtime).parser.screen().size(), (30, 60));
+    assert!(response(&r.ask(PhoneOp::TermPause { stream: second })).ok);
+    assert_eq!(relock(&runtime).parser.screen().size(), (24, 80));
+}
+
+#[test]
 fn phone_resizes_only_background_session() {
     let mut r = rig(Scope::Control, true);
     let stream = control(&mut r);

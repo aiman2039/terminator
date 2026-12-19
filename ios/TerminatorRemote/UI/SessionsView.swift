@@ -309,9 +309,11 @@ private struct ProjectScreen: View {
     @ObservedObject var host: HostClient
     let project: ProjectInfo
     @State private var opened: OpenedScreen?
-    @State private var creating = false
     @State private var createError: String?
     @State private var loadError: String?
+
+    /// The button stays busy until `term_created` arrives or the request fails.
+    private var creating: Bool { host.createPending }
 
     private var info: HostsInfo? { host.hostsInfo }
     private var canControl: Bool { info?.canControl == true }
@@ -428,7 +430,6 @@ private struct ProjectScreen: View {
 
     private func create() {
         guard !creating else { return }
-        creating = true
         createError = nil
         Task {
             do {
@@ -436,7 +437,6 @@ private struct ProjectScreen: View {
             } catch {
                 createError = RemoteError.describe(error)
             }
-            creating = false
         }
     }
 

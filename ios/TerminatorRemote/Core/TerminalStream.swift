@@ -103,6 +103,14 @@ struct TerminalStream: Equatable {
         sizeOwner = owner
     }
 
+    /// Applies the fields of a successful `resume` answer.
+    mutating func applyResumed(_ opened: Opened) {
+        if let mode = opened.mode { self.mode = mode }
+        if let rows = opened.rows { self.rows = rows }
+        if let cols = opened.cols { self.cols = cols }
+        if let owner = opened.sizeOwner { sizeOwner = owner }
+    }
+
     mutating func end(_ reason: String) {
         ended = reason
     }

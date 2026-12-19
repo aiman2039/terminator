@@ -69,6 +69,17 @@ struct TerminalStreamTests {
         #expect(!stream.canResize)
     }
 
+    @Test func resumeAnswerAppliesModeAndSize() {
+        var stream = TerminalStream(opened: opened(mode: "view", owner: "desktop"))
+        stream.applyResumed(
+            Opened(stream: 7, resume: "r", mode: "control", rows: 40, cols: 100, sizeOwner: "phone", agent: nil)
+        )
+        #expect(stream.mode == "control")
+        #expect(stream.rows == 40 && stream.cols == 100)
+        #expect(stream.sizeOwner == "phone")
+        #expect(stream.canResize)
+    }
+
     @Test func keysAreCoalescedWithGrowingSeq() throws {
         var keys = KeyBuffer()
         keys.add(Data("l".utf8), now: start)

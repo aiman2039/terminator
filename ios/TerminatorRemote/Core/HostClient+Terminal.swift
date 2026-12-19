@@ -45,24 +45,46 @@ extension HostClient {
 
     /// A new local shell; the computer answers later with `term_created`.
     func createTerminal(project: String) async throws {
+        guard !createPending else { throw RPCError.refused("limit") }
         createdSession = nil
         createdError = nil
-        _ = try await termCall(.create(project: project))
+        createPending = true
+        createTimeout?.cancel()
+        createTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            guard !Task.isCancelled else { return }
+            self?.createTimedOut()
+        }
+        do {
+            _ = try await termCall(.create(project: project))
+        } catch {
+            createPending = false
+            createTimeout?.cancel()
+            createTimeout = nil
+            throw error
+        }
+    }
+
+    private func createTimedOut() {
+        guard createPending else { return }
+        createPending = false
+        createTimeout = nil
+        if createdError == nil { createdError = RemoteErrorText.text("timeout") }
     }
 
     func termCall(_ request: TermRequest) async throws -> TermMessage {
-        guard let rpc else { throw RPCError.closed }
-        return try await rpc.call(term: request)
+        guard let current = rpc else { throw RPCError.closed }
+        await awaitOutbound()
+        guard self.rpc === current else { throw RPCError.closed }
+        return try await current.call(term: request)
     }
 
     func post(_ request: TermRequest) {
-        guard let rpc else { return }
-        Task { await rpc.post(term: request) }
+        enqueueOutbound { rpc in await rpc.post(term: request) }
     }
 
     func send(binary: Data) {
-        guard let rpc else { return }
-        Task { try? await rpc.send(binary: binary) }
+        enqueueOutbound { rpc in try? await rpc.send(binary: binary) }
     }
 
     /// A fresh Face ID signature bound to this Noise session and a new counter.
@@ -93,28 +115,78 @@ extension HostClient {
             model.apply(event)
             if event.op == "chat_end" { chats[chat] = nil }
         case "term_created":
+            createPending = false
+            createTimeout?.cancel()
+            createTimeout = nil
             if let session = event.session {
                 createdSession = session
                 createdError = nil
+                Task { try? await loadHosts() }
             } else {
                 createdError = event.error ?? "The computer could not create a terminal."
             }
-            Task { try? await loadHosts() }
         default:
             break
         }
     }
 
     /// After a reconnect: `resume` every open stream (no Face ID).
-    func resumeStreams() async {
+    /// Only a `not_found` answer ends a stream; a transport failure keeps it
+    /// for the next connection.
+    func resumeStreams(rpc target: RPCChannel? = nil) async {
+        guard let target = target ?? rpc, self.rpc === target else { return }
         for (stream, model) in terminals {
+            guard self.rpc === target, !Task.isCancelled else { return }
+            guard terminals[stream] === model else { continue }
             let request = TermRequest.resume(stream: stream, resume: model.state.resume, lastOff: model.state.resumeOffset)
-            if (try? await termCall(request)) == nil { model.end("gone"); terminals[stream] = nil }
+            do {
+                let reply = try await target.call(term: request)
+                guard self.rpc === target else { return }
+                if let opened = reply.opened { model.resumed(opened) }
+            } catch let RPCError.refused(code) where code == "not_found" {
+                guard self.rpc === target, terminals[stream] === model else { return }
+                model.end("gone")
+                terminals[stream] = nil
+            } catch {
+                return
+            }
         }
         for (chat, model) in chats {
-            if (try? await termCall(.resume(stream: chat, resume: model.resume, lastOff: 0))) == nil {
+            guard self.rpc === target, !Task.isCancelled else { return }
+            guard chats[chat] === model else { continue }
+            do {
+                _ = try await target.call(term: .resume(stream: chat, resume: model.resume, lastOff: 0))
+                guard self.rpc === target else { return }
+            } catch let RPCError.refused(code) where code == "not_found" {
+                guard self.rpc === target, chats[chat] === model else { return }
                 model.end("gone")
                 chats[chat] = nil
+            } catch {
+                return
+            }
+        }
+    }
+
+    func closeStream(_ stream: UInt32) {
+        forgetStream(stream)
+        pendingCloses.insert(stream)
+        Task { [weak self] in await self?.flushPendingCloses() }
+    }
+
+    /// Sends queued stream closes in order; keeps a close for the next session
+    /// when the connection is not ready.
+    func flushPendingCloses(rpc target: RPCChannel? = nil) async {
+        guard let target = target ?? rpc, self.rpc === target else { return }
+        await awaitOutbound()
+        while let stream = pendingCloses.first {
+            guard self.rpc === target else { return }
+            do {
+                _ = try await target.call(term: .close(stream: stream))
+                pendingCloses.remove(stream)
+            } catch let RPCError.refused(code) where code == "not_found" {
+                pendingCloses.remove(stream)
+            } catch {
+                return
             }
         }
     }
@@ -124,6 +196,7 @@ extension HostClient {
         chats.values.forEach { $0.end(reason) }
         terminals = [:]
         chats = [:]
+        pendingCloses.removeAll()
     }
 
     func forgetStream(_ stream: UInt32) {

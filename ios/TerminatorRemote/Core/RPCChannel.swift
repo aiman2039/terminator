@@ -26,6 +26,14 @@ actor RPCChannel {
     private var pending: [Int: CheckedContinuation<(IncomingMessage, Data), Error>] = [:]
     private var closed = false
 
+    /// Frames leave in the order the actor accepted them.
+    private enum Outbound {
+        case request(id: Int, data: Data)
+        case binary(data: Data, continuation: CheckedContinuation<Void, Error>)
+    }
+    private var outbound: [Outbound] = []
+    private var draining = false
+
     init(_ channel: SecureChannel) {
         self.channel = channel
     }
@@ -53,13 +61,15 @@ actor RPCChannel {
         var object = request.object()
         object["id"] = id
         guard let body = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return }
-        try? await channel.send(body)
+        enqueue(.request(id: id, data: body))
     }
 
     /// Sends a binary plaintext (0x02 typed keys).
     func send(binary: Data) async throws {
         guard !closed else { throw RPCError.closed }
-        try await channel.send(binary)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            enqueue(.binary(data: binary, continuation: continuation))
+        }
     }
 
     private func exchange(_ body: (Int) throws -> Data) async throws -> (IncomingMessage, Data) {
@@ -69,7 +79,7 @@ actor RPCChannel {
         let data = try body(id)
         let reply: (IncomingMessage, Data) = try await withCheckedThrowingContinuation { continuation in
             pending[id] = continuation
-            Task { await self.transmit(data, id: id) }
+            enqueue(.request(id: id, data: data))
             Task {
                 try? await Task.sleep(for: Self.timeout)
                 self.expire(id)
@@ -77,6 +87,42 @@ actor RPCChannel {
         }
         if reply.0.ok == false { throw RPCError.refused(reply.0.error ?? "unknown") }
         return reply
+    }
+
+    private func enqueue(_ item: Outbound) {
+        guard !closed else {
+            if case let .binary(_, continuation) = item {
+                continuation.resume(throwing: RPCError.closed)
+            }
+            return
+        }
+        outbound.append(item)
+        if !draining {
+            draining = true
+            Task { await self.drainOutbound() }
+        }
+    }
+
+    private func drainOutbound() async {
+        while !closed, !outbound.isEmpty {
+            let item = outbound.removeFirst()
+            switch item {
+            case let .request(id, data):
+                do {
+                    try await channel.send(data)
+                } catch {
+                    finish(id, .failure(error))
+                }
+            case let .binary(data, continuation):
+                do {
+                    try await channel.send(data)
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+        draining = false
     }
 
     /// Reads until the channel fails.
@@ -121,15 +167,14 @@ actor RPCChannel {
         let waiting = pending
         pending.removeAll()
         waiting.values.forEach { $0.resume(throwing: RPCError.closed) }
-        channel.close()
-    }
-
-    private func transmit(_ body: Data, id: Int) async {
-        do {
-            try await channel.send(body)
-        } catch {
-            finish(id, .failure(error))
+        let queued = outbound
+        outbound.removeAll()
+        for item in queued {
+            if case let .binary(_, continuation) = item {
+                continuation.resume(throwing: RPCError.closed)
+            }
         }
+        channel.close()
     }
 
     private func finish(_ id: Int, _ result: Result<(IncomingMessage, Data), Error>) {

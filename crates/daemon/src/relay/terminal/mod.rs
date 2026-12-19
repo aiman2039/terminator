@@ -99,6 +99,27 @@ impl Hub {
         self.streams.contains_key(&stream)
     }
 
+    /// True while a visible controlling phone owns the size of `session`.
+    pub(crate) fn session_phone_sized(&self, session: &str) -> bool {
+        self.streams.values().any(|s| {
+            s.session == session
+                && s.peer.is_some()
+                && matches!(&s.body, Body::Term(t) if t.phone_sized && t.tap.is_some() && t.mode == Mode::Control)
+        })
+    }
+
+    /// Restores the saved desktop size only when no other visible controller
+    /// still owns the size of `session`.
+    pub(super) fn restore_desktop_if_unowned(
+        &mut self,
+        shared: &crate::server::Shared,
+        session: &str,
+    ) {
+        if !self.session_phone_sized(session) {
+            self.restore_desktop(shared, session);
+        }
+    }
+
     /// Plaintexts to encrypt for each peer, in order.
     pub(crate) fn take_out(&mut self) -> Vec<([u8; 16], Vec<u8>)> {
         std::mem::take(&mut self.out)
@@ -296,7 +317,7 @@ impl Hub {
         self.audit(env, &stream.device, (event, &stream.session, reason));
         self.drop_writer(&stream.session);
         if restore {
-            self.restore_desktop(env.shared, &stream.session);
+            self.restore_desktop_if_unowned(env.shared, &stream.session);
         }
     }
 
@@ -322,13 +343,16 @@ impl Hub {
             if stream.peer == Some(peer) {
                 stream.peer = None;
                 stream.parked_ms = Some(now_ms);
-                if matches!(&stream.body, Body::Term(t) if t.phone_sized) {
+                if let Body::Term(t) = &mut stream.body
+                    && t.phone_sized
+                {
+                    t.phone_sized = false;
                     restore.push(stream.session.clone());
                 }
             }
         }
         for session in restore {
-            self.restore_desktop(shared, &session);
+            self.restore_desktop_if_unowned(shared, &session);
         }
     }
 
