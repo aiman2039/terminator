@@ -5,6 +5,7 @@
 //! signature bound to the Noise session and a growing counter. Output
 //! comes from a bounded tap that never blocks the PTY reader. The hub runs
 //! on the relay worker thread only; IPC only queues work for it.
+// sarah-allow-file(large_file): phone terminal stream dispatch and checks stay together
 mod actions;
 mod control;
 mod create;

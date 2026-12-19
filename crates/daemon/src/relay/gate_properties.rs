@@ -185,6 +185,7 @@ struct Model {
 }
 
 impl Model {
+    // sarah-allow(large_function): model transition dispatches every abstract gate operation
     fn apply(&mut self, op: &Op) {
         match op {
             Op::Open {

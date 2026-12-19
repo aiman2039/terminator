@@ -967,6 +967,7 @@ fn active_generation_refuses_a_forged_permission_answer_for_an_old_owner() {
 }
 
 #[test]
+// sarah-allow(deep_function): one scenario covers every old-target refusal path
 fn an_old_target_that_cannot_prove_v2_never_receives_allow() {
     let mut f = fixture();
     f.stop.store(true, Ordering::Release);

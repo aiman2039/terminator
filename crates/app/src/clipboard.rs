@@ -28,11 +28,6 @@ pub(crate) fn copy_secret(text: &str) -> Option<SecretClipboard> {
     write_secret_to(&pasteboard, text).map(|change_count| SecretClipboard { change_count })
 }
 
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn copy_secret(_text: &str) -> Option<SecretClipboard> {
-    None
-}
-
 /// Clears the macOS pasteboard only while its change count still matches
 /// the secret write. Returns true when it cleared.
 #[cfg(target_os = "macos")]

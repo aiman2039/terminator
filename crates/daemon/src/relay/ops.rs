@@ -152,6 +152,7 @@ fn cap_response(kind: Option<super::limits::NoticeOp>, mut response: Response) -
     response
 }
 
+// sarah-allow(large_function): flat dispatch over every phone operation answer
 fn answer_uncapped(
     host: &dyn Host,
     (id, op): (u64, PhoneOp),

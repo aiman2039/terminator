@@ -1,3 +1,4 @@
+// sarah-allow-file(large_file): core session model and helpers are one serialized shape
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::PathBuf};
 

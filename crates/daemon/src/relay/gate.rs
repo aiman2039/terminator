@@ -92,6 +92,7 @@ impl Gate {
     }
 
     /// Records one applied hook event. A reminder changes nothing.
+    // sarah-allow(large_function, deep_function): one hook event updates open prompts and request history
     pub(crate) fn on_hook(&mut self, mark: &HookMark<'_>) {
         let signal = mark.signal.map(sanitize_signal);
         if signal.as_ref() == Some(&PromptSignal::Reminder) {

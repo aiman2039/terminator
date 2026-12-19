@@ -1,5 +1,6 @@
 //! Allow and deny from the iPhone (`permission-reply-v1`): one fixed key,
 //! only while the hook-reported prompt is provably the one the phone shows.
+// sarah-allow-file(large_file): scenario tests for the permission gate share one fake relay
 use super::fake::FakeRelay;
 use super::{Fixture, blocking_writer, ctx, fixture, paired_phone, wait_response};
 use crate::relay::gate::{Closed, Gate, HookMark, key_for};

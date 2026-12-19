@@ -281,6 +281,7 @@ pub fn usage_event(
     })
 }
 
+// sarah-allow(large_function): one normalizer covers every agent hook kind
 pub fn normalize(input: NormalizeInput<'_>) -> Result<Option<HookEvent>> {
     let NormalizeInput {
         kind,

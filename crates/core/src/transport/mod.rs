@@ -7,6 +7,7 @@
 //! a socket. Every frame still carries the auth token, and the port file lives
 //! in the mode-0700 equivalent runtime directory, so a loopback listener does
 //! not widen access beyond local processes that already share the data dir.
+// sarah-allow-file(large_file): Unix and Windows IPC transports share one interface
 
 use std::{
     io::{Read, Write},

@@ -1,5 +1,6 @@
 //! Opening, resuming and unpausing streams. Every open checks a fresh
 //! device signature over the Noise session hash and a growing counter.
+// sarah-allow-file(large_file): stream opening and resume checks stay in one flow
 use std::sync::Arc;
 use terminator_core::SessionKind;
 use terminator_core::remote_relay::Scope;
@@ -344,6 +345,7 @@ impl Hub {
     }
 
     /// Re-attaches a parked stream of the same device after a reconnect.
+    // sarah-allow(large_function): resume verifies signature, ownership and stream state before attaching
     pub(super) fn resume(
         &mut self,
         env: &Env<'_>,

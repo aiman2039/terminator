@@ -1,6 +1,7 @@
 //! Best-effort hook notifications; a bounded worker never holds daemon locks.
 //! The worker also owns the access token: it reads and writes the OS
 //! credential store, never an IPC request.
+// sarah-allow-file(large_file): ntfy worker, HTTP server and tests share one token store contract
 use crate::ntfy_token::{Keychain, TokenStore};
 use std::{
     collections::HashMap,

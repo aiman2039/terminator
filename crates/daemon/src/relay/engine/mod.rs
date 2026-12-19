@@ -4,6 +4,7 @@
 //! prove its listed key; any other peer is a pairing session and must prove
 //! the QR secret while a pairing slot is open. A pairing session gets no
 //! operations: only an explicit Approve adds its device.
+// sarah-allow-file(large_file): relay engine keeps handshake, routing and frame dispatch together
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -469,6 +470,7 @@ impl Engine {
 
     /// Handles one request from an established paired session. Returns false
     /// when the device is no longer in the store and its session must drop.
+    // sarah-allow(large_function): flat dispatch over paired session request kinds
     fn on_request(
         &mut self,
         msg: Msg<'_>,

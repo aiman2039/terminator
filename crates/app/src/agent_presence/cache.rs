@@ -1,3 +1,4 @@
+// sarah-allow-file(large_file): presence cache state and transitions share one struct
 use super::counts::{AttentionCounts, notice_pending};
 use super::owner::OwnerSupport;
 use super::presentation::AgentPresentation;
@@ -196,6 +197,7 @@ impl PresentationCache {
 
     /// Reuses the session's presentation when its inputs are unchanged,
     /// otherwise builds and stores a new one.
+    // sarah-allow(large_function): one refresh validates inputs, builds presentation and updates entries
     fn refresh_session(&mut self, input: SessionRefresh<'_>) {
         let SessionRefresh {
             state,

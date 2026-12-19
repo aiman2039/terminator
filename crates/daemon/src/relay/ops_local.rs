@@ -134,6 +134,7 @@ impl Host for LocalHost {
         }
     }
 
+    // sarah-allow(large_function): verifies the answer, reserves the writer and returns one permission reply
     fn permission(
         &self,
         answer: &Answer<'_>,

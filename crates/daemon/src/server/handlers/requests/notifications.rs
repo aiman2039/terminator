@@ -1,3 +1,4 @@
+// sarah-allow-file(large_file): hook batch apply and quota notices are one request handler
 use anyhow::{Context, Result};
 use std::{collections::HashSet, time::Duration};
 use terminator_core::*;
@@ -215,6 +216,7 @@ impl Shared {
 
     /// Applies all events first, then updates turns, the phone gate, and
     /// publishes alerts or pushes only for notices still pending at the end.
+    // sarah-allow(large_function, deep_function): applies one ordered hook batch under one lock
     fn apply_hook_batch(&self, events: Vec<(HookEvent, bool)>, strict_last: bool) -> Result<bool> {
         if events.is_empty() {
             return Ok(false);

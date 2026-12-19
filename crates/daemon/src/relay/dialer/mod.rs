@@ -184,7 +184,7 @@ impl Dialer {
     }
 
     /// Connects to `host:port` through the selected dialer. No fallback.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(super) fn connect(&self, host: &str, port: u16) -> Result<Io> {
         self.connect_checked(host, port, true)
     }

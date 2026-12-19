@@ -1,5 +1,6 @@
 //! The per-session writer thread: queued writes, cancellation checks and
 //! the permission reservation rollback.
+// sarah-allow-file(large_file): writer thread, queue and permission rollback share one lock
 use std::io::Write;
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, Weak};

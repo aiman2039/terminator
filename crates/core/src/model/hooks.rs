@@ -1,4 +1,5 @@
 //! Agent hook events: validation, deduplication, agent records, and notifications.
+// sarah-allow-file(large_file): hook validation and state transitions share one model impl
 use super::*;
 use crate::remote_relay::PromptSignal;
 
@@ -24,6 +25,7 @@ impl State {
         self.push_terminal_notice(session, title, "")
     }
 
+    // sarah-allow(large_function): one hook event validates, deduplicates and updates all state in order
     pub fn apply_hook(&mut self, mut e: HookEvent) -> Result<Option<String>, StateError> {
         if e.parent_invocation_id.is_some() && e.subagent_id.is_some() {
             e.agent_invocation_id = e.effective_invocation_id();

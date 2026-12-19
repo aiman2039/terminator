@@ -286,6 +286,7 @@ impl Service {
 
     /// Answers a GUI or CLI request. It only queues work for the worker and
     /// never waits on the socket.
+    // sarah-allow(large_function): flat dispatch over every relay control request
     pub(crate) fn control(&self, control: Control, options: &Options) -> Result<Reply> {
         let mut pairing_url = None;
         match control {

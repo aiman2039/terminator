@@ -6,6 +6,7 @@
 //! allow or deny of one permission prompt (`permission-reply-v2`: one fixed
 //! key, bound to the notice, the hook event, the room and the Noise session
 //! hash `h` by a fresh device signature). No attach, spawn, shutdown or Enter.
+// sarah-allow-file(large_file): allowlisted wire messages and validation share one protocol type set
 
 use crate::chat::ChatTurn;
 use crate::control::validate_apns_token;

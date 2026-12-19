@@ -57,6 +57,7 @@ impl RelayPairing {
         due
     }
 
+    #[cfg(target_os = "macos")]
     fn track_secret_clipboard(&mut self, lease: crate::clipboard::SecretClipboard, expires: u64) {
         if let Some((old, _)) = self.secret_clipboard.replace((lease, expires)) {
             let _ = crate::clipboard::clear_secret_if_unchanged(old);
