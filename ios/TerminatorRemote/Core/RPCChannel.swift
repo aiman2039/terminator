@@ -49,6 +49,8 @@ actor RPCChannel {
     private var draining = false
     private var sendExpired = false
     private var sendToken = 0
+    /// The session ended because a request timed out, not a channel failure.
+    private var timedOut = false
 
     init(_ channel: SecureChannel) {
         self.channel = channel
@@ -61,8 +63,14 @@ actor RPCChannel {
     }
 
     /// Sends one request and waits for its response; `ok:false` throws `refused`.
-    func call(_ request: AppRequest, timeout: Duration = RPCChannel.timeout) async throws -> IncomingMessage {
-        try await exchange(timeout: timeout) { try request.json(id: $0) }.message
+    /// `closeOnTimeout` is false for heartbeats, so one late answer does not
+    /// end a healthy session.
+    func call(
+        _ request: AppRequest,
+        timeout: Duration = RPCChannel.timeout,
+        closeOnTimeout: Bool = true
+    ) async throws -> IncomingMessage {
+        try await exchange(timeout: timeout, closeOnTimeout: closeOnTimeout) { try request.json(id: $0) }.message
     }
 
     /// A terminal or chat request; returns its terminal fields.
@@ -106,6 +114,7 @@ actor RPCChannel {
     private func exchange(
         id reservedId: Int? = nil,
         timeout: Duration = RPCChannel.timeout,
+        closeOnTimeout: Bool = true,
         _ body: (Int) throws -> Data
     ) async throws -> (id: Int, message: IncomingMessage, raw: Data) {
         guard !closed else { throw RPCError.closed }
@@ -116,7 +125,7 @@ actor RPCChannel {
             enqueue(.request(id: id, data: data))
             Task {
                 try? await Task.sleep(for: timeout)
-                self.expire(id)
+                self.expire(id, closeOnTimeout: closeOnTimeout)
             }
         }
         if reply.0.ok == false { throw RPCError.refused(reply.0.error ?? "unknown") }
@@ -184,6 +193,7 @@ actor RPCChannel {
     private func expireSend(_ token: Int) {
         guard token == sendToken else { return }
         sendExpired = true
+        timedOut = true
         shutdown()
     }
 
@@ -208,9 +218,19 @@ actor RPCChannel {
                 }
             }
         } catch {
+            let failure = Self.terminalError(error, timedOut: timedOut)
             shutdown()
-            throw error
+            throw failure
         }
+    }
+
+    /// A relay or channel error (`revoked`, `replaced`, `relay`, …) always
+    /// stays as it is. Only a session closed by a timed-out request becomes
+    /// `RPCError.timeout`, so the mapping does not depend on task timing.
+    nonisolated static func terminalError(_ error: Error, timedOut: Bool) -> Error {
+        guard timedOut else { return error }
+        if error is ChannelError { return error }
+        return RPCError.timeout
     }
 
     private func route(_ plain: Data, _ handlers: RPCHandlers) async throws {
@@ -222,6 +242,13 @@ actor RPCChannel {
         } else if let op = message.op, TermMessage.eventOps.contains(op), let event = try? TermMessage.decode(plain) {
             await handlers.event(event)
         }
+    }
+
+    /// Closes the session after a heartbeat timeout. `run` sees `timedOut`
+    /// before the socket closes, so a real timeout maps deterministically.
+    func shutdownAfterTimeout() {
+        timedOut = true
+        shutdown()
     }
 
     func shutdown() {
@@ -244,10 +271,12 @@ actor RPCChannel {
     }
 
     /// A request that did not answer in time means the session is dead:
-    /// close it so the connect loop opens a new Noise session.
-    private func expire(_ id: Int) {
+    /// close it so the connect loop opens a new Noise session. Heartbeats
+    /// pass `closeOnTimeout: false` and count misses themselves.
+    private func expire(_ id: Int, closeOnTimeout: Bool) {
         guard let waiting = pending.removeValue(forKey: id) else { return }
+        if closeOnTimeout { timedOut = true }
         waiting.resume(throwing: RPCError.timeout)
-        shutdown()
+        if closeOnTimeout { shutdown() }
     }
 }

@@ -5,7 +5,9 @@
 //! key (`permission-reply-v1`, see `gate`), never Enter.
 use std::sync::Arc;
 use terminator_core::{AgentState, Dismissal, State, now};
-use terminator_relay_proto::app::{NoticeItem, PERMISSION_REPLY, PhoneOp, Response, error_code};
+use terminator_relay_proto::app::{
+    NoticeItem, PERMISSION_REPLY, PhoneOp, RELAY_PING, Response, error_code,
+};
 
 use super::gate::{self, Closed};
 use crate::remote_reply::api::{self, Refusal};
@@ -61,7 +63,7 @@ pub(super) trait Host {
 /// The capabilities the phone sees with the notices; terminal access
 /// only while the computer switch is on.
 pub(super) fn capabilities(terminal: bool) -> Vec<String> {
-    let mut out = vec![PERMISSION_REPLY.to_owned()];
+    let mut out = vec![PERMISSION_REPLY.to_owned(), RELAY_PING.to_owned()];
     if terminal {
         out.push(terminator_relay_proto::term::CAPABILITY.to_owned());
         out.push(terminator_relay_proto::term::REFLOW_CAPABILITY.to_owned());
@@ -85,6 +87,7 @@ pub(super) fn answer(
             response.capabilities = Some(capabilities(terminal));
             return response;
         }
+        PhoneOp::Ping => return Response::ok(id),
         PhoneOp::Peek { notice } => match host.peek(&notice) {
             Ok(screen) => {
                 let mut response = Response::ok(id);
