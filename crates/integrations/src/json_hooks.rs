@@ -14,8 +14,10 @@ const DEFAULT_EVENTS: [&str; 9] = [
     "SessionEnd",
 ];
 
-/// Claude Code also reports a failed tool call, which ends its prompt.
-const CLAUDE_EVENTS: [&str; 10] = [
+/// Claude Code also reports a failed tool call, which ends its prompt, and
+/// subagent start/stop. Without `SubagentStop` a child seen only through its
+/// tool events (`agent_id`) never ends and holds its root's completion.
+const CLAUDE_EVENTS: [&str; 12] = [
     "SessionStart",
     "UserPromptSubmit",
     "PreToolUse",
@@ -25,6 +27,8 @@ const CLAUDE_EVENTS: [&str; 10] = [
     "Notification",
     "Stop",
     "StopFailure",
+    "SubagentStart",
+    "SubagentStop",
     "SessionEnd",
 ];
 

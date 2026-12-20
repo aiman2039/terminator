@@ -278,6 +278,7 @@ pub fn usage_event(
         turn_id: None,
         question_resolved: false,
         notification_only: false,
+        subagent_start: false,
     })
 }
 
@@ -390,5 +391,6 @@ pub fn normalize(input: NormalizeInput<'_>) -> Result<Option<HookEvent>> {
         turn_id,
         question_resolved,
         notification_only: matches!(name, "Notification" | "notification"),
+        subagent_start: name == "SubagentStart",
     }))
 }

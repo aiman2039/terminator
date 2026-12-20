@@ -7,7 +7,7 @@ final class TerminalViewport: ObservableObject {
     fileprivate var fitWidthAction: (() -> Void)?
     fileprivate var readableAction: (() -> Void)?
     fileprivate var selectedTextAction: (() -> String?)?
-    fileprivate var readTextAction: (() -> String)?
+    fileprivate var readTextAction: (() -> ReaderContent)?
     fileprivate var dismissKeyboardAction: (() -> Void)?
     fileprivate var toggleKeyboardAction: (() -> Void)?
     fileprivate var scrollUpAction: (() -> Void)?
@@ -16,8 +16,8 @@ final class TerminalViewport: ObservableObject {
     func fitWidth() { fitWidthAction?() }
     func readable() { readableAction?() }
     func selectedText() -> String? { selectedTextAction?() }
-    /// Full terminal text, including scrollback, without ANSI cells.
-    func readText() -> String { readTextAction?() ?? "" }
+    /// Full terminal text, including scrollback, with its cell styles.
+    func readText() -> ReaderContent { readTextAction?() ?? .empty }
     func dismissKeyboard() { dismissKeyboardAction?() }
     func toggleKeyboard() { toggleKeyboardAction?() }
     /// Scrolls terminal history by one page without sending any key.
@@ -62,7 +62,7 @@ struct TerminalHost: UIViewRepresentable {
     let onScaleChange: (Double) -> Void
     /// The text size a pinch would pick, while it runs; nil when it ends.
     let onPinchPreview: (Double?) -> Void
-    let onReaderText: (String) -> Void
+    let onReaderText: (ReaderContent) -> Void
     /// A tapped link: the target, and the visible text of an OSC 8 link
     /// (nil for a link found in the visible text itself).
     let openLink: (String, String?) -> Void
@@ -143,7 +143,7 @@ struct TerminalHost: UIViewRepresentable {
             coordinator?.selectedText()
         }
         coordinator.viewport.readTextAction = { [weak coordinator = context.coordinator] in
-            coordinator?.fullText() ?? ""
+            coordinator?.readerContent() ?? .empty
         }
         coordinator.viewport.dismissKeyboardAction = { [weak coordinator = context.coordinator] in
             coordinator?.dismissKeyboard()
@@ -226,7 +226,7 @@ struct TerminalHost: UIViewRepresentable {
         private let onScaleChange: (Double) -> Void
         private let onPinchPreview: (Double?) -> Void
         private var lastBell = Date.distantPast
-        private let onReaderText: (String) -> Void
+        private let onReaderText: (ReaderContent) -> Void
         private let openLink: (String, String?) -> Void
         private var pinchStart: Double?
         private var lastFit: (rows: Int, cols: Int)?
@@ -247,7 +247,7 @@ struct TerminalHost: UIViewRepresentable {
             readerActive: Bool,
             onScaleChange: @escaping (Double) -> Void,
             onPinchPreview: @escaping (Double?) -> Void,
-            onReaderText: @escaping (String) -> Void,
+            onReaderText: @escaping (ReaderContent) -> Void,
             openLink: @escaping (String, String?) -> Void
         ) {
             self.model = model
@@ -507,38 +507,6 @@ struct TerminalHost: UIViewRepresentable {
             }
         }
 
-        /// Full terminal text, including scrollback, without ANSI cells.
-        func fullText() -> String {
-            let term = terminal.getTerminal()
-            func text(_ line: BufferLine) -> String {
-                line.translateToString(
-                    trimRight: false,
-                    skipNullCellsFollowingWide: true,
-                    characterProvider: { term.getCharacter(for: $0) }
-                )
-            }
-            var lines: [TerminalReaderLine] = []
-            if term.isCurrentBufferAlternate {
-                for row in 0..<term.rows {
-                    guard let line = term.getLine(row: row) else { break }
-                    lines.append(TerminalReaderLine(text(line), wrapped: line.isWrapped))
-                }
-            } else {
-                var row = term.buffer.totalLinesTrimmed
-                while let line = term.getScrollInvariantLine(row: row) {
-                    lines.append(TerminalReaderLine(text(line), wrapped: line.isWrapped))
-                    row += 1
-                }
-                if lines.isEmpty {
-                    for r in 0..<term.rows {
-                        guard let line = term.getLine(row: r) else { break }
-                        lines.append(TerminalReaderLine(text(line), wrapped: line.isWrapped))
-                    }
-                }
-            }
-            return TerminalReaderText.clean(lines)
-        }
-
         func setReaderActive(_ active: Bool) {
             guard active != readerActive else { return }
             readerActive = active
@@ -561,7 +529,7 @@ struct TerminalHost: UIViewRepresentable {
                 self.readerScheduled = false
                 guard self.readerActive, self.readerDirty else { return }
                 self.readerDirty = false
-                self.onReaderText(self.fullText())
+                self.onReaderText(self.readerContent())
                 if self.readerDirty { self.scheduleReaderRefresh() }
             }
         }

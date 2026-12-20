@@ -1,6 +1,6 @@
 import Foundation
 
-/// Plain reader text for an agent chat: full history even when the terminal
+/// Markdown reader text for an agent chat: full history even when the terminal
 /// app uses the alternate screen, without the chat bubble layout.
 enum ChatReaderText {
     static func text(_ turns: [ChatTurn]) -> String {
@@ -8,7 +8,7 @@ enum ChatReaderText {
         for turn in turns {
             switch turn.role {
             case "user":
-                if let text = cleaned(turn.text) { blocks.append("You\n\(text)") }
+                if let text = cleaned(turn.text) { blocks.append("**You**\n\(text)") }
             case "assistant":
                 if let text = cleaned(turn.text) { blocks.append(text) }
             case "tool":

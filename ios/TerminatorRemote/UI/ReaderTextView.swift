@@ -6,11 +6,16 @@ import UIKit
 /// the newest line only while the user has not scrolled away from it.
 struct ReaderTextView: UIViewRepresentable {
     let text: String
+    /// Style runs of terminal text (colors, bold, OSC 8 links).
+    var runs: [ReaderRun] = []
     let markdown: Bool
     let project: String?
     let room: String?
     @Binding var style: ReaderStyle
     let controller: ReaderController
+    /// An OSC 8 link: its target and visible text. A target that differs
+    /// from the text asks first, like a tap in the terminal.
+    var openTerminalLink: ((String, String) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -58,10 +63,11 @@ struct ReaderTextView: UIViewRepresentable {
         coordinator.project = project
         coordinator.room = room
         coordinator.openURL = context.environment.openURL
+        coordinator.openTerminalLink = openTerminalLink
         coordinator.onStyleChange = { new in
             if style != new { style = new }
         }
-        coordinator.apply(text: text, style: style)
+        coordinator.apply(text: text, runs: markdown ? [] : runs, style: style)
     }
 
     @MainActor
@@ -72,9 +78,11 @@ struct ReaderTextView: UIViewRepresentable {
         var project: String?
         var room: String?
         var openURL: OpenURLAction?
+        var openTerminalLink: ((String, String) -> Void)?
         var onStyleChange: ((ReaderStyle) -> Void)?
 
         private var shownText = ""
+        private var shownRuns: [ReaderRun] = []
         private var shownStyle: ReaderStyle?
         private var pinchStart: Double?
         private var liveSize: Double?
@@ -83,7 +91,7 @@ struct ReaderTextView: UIViewRepresentable {
 
         // MARK: Content
 
-        func apply(text: String, style: ReaderStyle) {
+        func apply(text: String, runs: [ReaderRun], style: ReaderStyle) {
             guard let view else { return }
             let style = style.clamped()
             if shownStyle != style {
@@ -91,15 +99,17 @@ struct ReaderTextView: UIViewRepresentable {
                 shownStyle = style
                 liveSize = nil
                 applyChrome(style, to: view)
-                view.textStorage.setAttributedString(attributed(text, style: style))
+                view.textStorage.setAttributedString(attributed(text, runs: runs, style: style))
                 shownText = text
+                shownRuns = runs
                 updateWidth(view, style: style)
                 restore(view, anchor: anchor)
                 return
             }
-            guard text != shownText else { return }
-            let removedHead = update(old: shownText, new: text, style: style, in: view)
+            guard text != shownText || runs != shownRuns else { return }
+            let removedHead = update(old: shownText, new: text, runs: runs, style: style, in: view)
             shownText = text
+            shownRuns = runs
             updateWidth(view, style: style)
             if view.following {
                 scheduleBottom(view)
@@ -115,17 +125,23 @@ struct ReaderTextView: UIViewRepresentable {
         /// Brings the shown text up to `new` with the smallest edit: drop a
         /// head that scrollback trimmed, then replace the text after the last
         /// line both share. Returns how many characters left the head.
-        private func update(old: String, new: String, style: ReaderStyle, in view: ReaderUITextView) -> Int {
+        private func update(
+            old: String,
+            new: String,
+            runs: [ReaderRun],
+            style: ReaderStyle,
+            in view: ReaderUITextView
+        ) -> Int {
             let storage = view.textStorage
             if markdown {
                 // Rendered text differs from the source, so diff what is shown.
-                replaceTail(storage: storage, with: attributed(new, style: style))
+                replaceTail(storage: storage, with: attributed(new, runs: [], style: style))
                 return 0
             }
             var oldUnits = Array(old.utf16)
             let newUnits = Array(new.utf16)
             guard storage.length == oldUnits.count else {
-                storage.setAttributedString(attributed(new, style: style))
+                storage.setAttributedString(attributed(new, runs: runs, style: style))
                 return 0
             }
             var removed = 0
@@ -134,16 +150,24 @@ struct ReaderTextView: UIViewRepresentable {
                 oldUnits.removeFirst(head)
                 removed = head
             }
-            let common = sharedLines(oldUnits, newUnits)
+            var common = sharedLines(oldUnits, newUnits)
+            // A style that changed on unchanged text (a moved highlight)
+            // rebuilds from the start of its line too.
+            if let restyled = ReaderRuns.firstChange(old: shownRuns, removedHead: removed, new: runs),
+               restyled < common {
+                common = restyled
+                while common > 0 && newUnits[common - 1] != 0x0A { common -= 1 }
+            }
             guard common > 0 else {
-                storage.setAttributedString(attributed(new, style: style))
+                storage.setAttributedString(attributed(new, runs: runs, style: style))
                 return removed
             }
             let tail = String(utf16CodeUnits: Array(newUnits[common...]), count: newUnits.count - common)
+            let tailRuns = ReaderRuns.slice(runs, from: common, to: newUnits.count)
             storage.beginEditing()
             storage.replaceCharacters(
                 in: NSRange(location: common, length: oldUnits.count - common),
-                with: attributed(tail, style: style)
+                with: attributed(tail, runs: tailRuns, style: style)
             )
             storage.endEditing()
             return removed
@@ -199,25 +223,11 @@ struct ReaderTextView: UIViewRepresentable {
             return nil
         }
 
-        private func attributed(_ text: String, style: ReaderStyle) -> NSAttributedString {
-            let base = font(style)
-            let colors = ReaderColors.of(style.palette)
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.lineSpacing = CGFloat(style.lineSpacing)
-            paragraph.lineBreakMode = style.wrap ? .byWordWrapping : .byClipping
-            let linked = LinkText.attributed(text, project: project, room: room, markdown: markdown)
-            let out = NSMutableAttributedString()
-            for run in linked.runs {
-                let piece = String(linked.characters[run.range])
-                var attributes: [NSAttributedString.Key: Any] = [
-                    .font: runFont(base, intent: run.inlinePresentationIntent, style: style),
-                    .foregroundColor: colors.text,
-                    .paragraphStyle: paragraph,
-                ]
-                if let link = run.link { attributes[.link] = link }
-                out.append(NSAttributedString(string: piece, attributes: attributes))
-            }
-            return out
+        /// Markdown renders the whole text (it is short); terminal text
+        /// renders only what it is given, with its style runs.
+        private func attributed(_ text: String, runs: [ReaderRun], style: ReaderStyle) -> NSAttributedString {
+            let renderer = ReaderRenderer(style: style, fontSize: liveSize ?? style.fontSize, project: project, room: room)
+            return markdown ? renderer.markdown(text) : renderer.terminal(text, runs: runs)
         }
 
         private func font(_ style: ReaderStyle) -> UIFont {
@@ -226,20 +236,6 @@ struct ReaderTextView: UIViewRepresentable {
             case .mono: return .monospacedSystemFont(ofSize: size, weight: .regular)
             case .system: return .systemFont(ofSize: size)
             }
-        }
-
-        private func runFont(_ base: UIFont, intent: InlinePresentationIntent?, style: ReaderStyle) -> UIFont {
-            guard let intent else { return base }
-            if intent.contains(.code), style.face == .system {
-                return .monospacedSystemFont(ofSize: base.pointSize * 0.92, weight: .regular)
-            }
-            var traits: UIFontDescriptor.SymbolicTraits = []
-            if intent.contains(.stronglyEmphasized) { traits.insert(.traitBold) }
-            if intent.contains(.emphasized) { traits.insert(.traitItalic) }
-            guard !traits.isEmpty,
-                  let descriptor = base.fontDescriptor.withSymbolicTraits(base.fontDescriptor.symbolicTraits.union(traits))
-            else { return base }
-            return UIFont(descriptor: descriptor, size: base.pointSize)
         }
 
         private func applyChrome(_ style: ReaderStyle, to view: ReaderUITextView) {
@@ -405,8 +401,9 @@ struct ReaderTextView: UIViewRepresentable {
                 let size = ReaderStyle.clampSize(start * Double(gesture.scale))
                 guard size != (liveSize ?? style.fontSize) else { return }
                 let anchor = view.following ? nil : topCharacter(view)
+                let oldSize = liveSize ?? style.fontSize
                 liveSize = size
-                restyle(view, style: style)
+                restyle(view, from: oldSize, style: style)
                 restore(view, anchor: anchor)
             case .ended:
                 pinchStart = nil
@@ -425,88 +422,20 @@ struct ReaderTextView: UIViewRepresentable {
             }
         }
 
-        /// Applies the live pinch size to the whole text without rebuilding links.
-        private func restyle(_ view: ReaderUITextView, style: ReaderStyle) {
+        /// Applies the live pinch size to the whole text without rebuilding
+        /// links or colors: every font scales by the same ratio, so headings,
+        /// code and bold keep their look.
+        private func restyle(_ view: ReaderUITextView, from oldSize: Double, style: ReaderStyle) {
             let storage = view.textStorage
             let base = font(style)
+            let ratio = base.pointSize / CGFloat(max(oldSize, 1))
             storage.beginEditing()
             storage.enumerateAttribute(.font, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
                 let old = value as? UIFont ?? base
-                let traits = old.fontDescriptor.symbolicTraits
-                var next = base
-                if traits.contains(.traitMonoSpace), style.face == .system {
-                    next = .monospacedSystemFont(ofSize: base.pointSize * 0.92, weight: .regular)
-                } else if !traits.subtracting(.traitMonoSpace).isEmpty,
-                          let descriptor = base.fontDescriptor.withSymbolicTraits(
-                              base.fontDescriptor.symbolicTraits.union(traits.subtracting(.traitMonoSpace))
-                          ) {
-                    next = UIFont(descriptor: descriptor, size: base.pointSize)
-                }
-                storage.addAttribute(.font, value: next, range: range)
+                storage.addAttribute(.font, value: old.withSize(old.pointSize * ratio), range: range)
             }
             storage.endEditing()
             updateWidth(view, style: style)
-        }
-
-        // MARK: Menus
-
-        /// The edit menu keeps only actions that stay on this iPhone.
-        func textView(
-            _ textView: UITextView,
-            editMenuForTextIn range: NSRange,
-            suggestedActions: [UIMenuElement]
-        ) -> UIMenu? {
-            UIMenu(children: Self.localOnly(suggestedActions))
-        }
-
-        private static let offDeviceMenus: Set<UIMenu.Identifier> = [.share, .lookup, .learn]
-
-        static func localOnly(_ elements: [UIMenuElement]) -> [UIMenuElement] {
-            elements.compactMap { (element: UIMenuElement) -> UIMenuElement? in
-                if let menu = element as? UIMenu {
-                    guard !offDeviceMenus.contains(menu.identifier) else { return nil }
-                    let children = localOnly(menu.children)
-                    return children.isEmpty ? nil : menu.replacingChildren(children)
-                }
-                if let command = element as? UICommand,
-                   ReaderUITextView.offDeviceActions.contains(NSStringFromSelector(command.action)) {
-                    return nil
-                }
-                return element
-            }
-        }
-
-        // MARK: Links
-
-        func textView(
-            _ textView: UITextView,
-            primaryActionFor textItem: UITextItem,
-            defaultAction: UIAction
-        ) -> UIAction? {
-            guard case let .link(url) = textItem.content else { return defaultAction }
-            return UIAction { [weak self] _ in self?.openURL?(url) }
-        }
-
-        /// Link menus never offer the system Open in Safari: every link goes
-        /// through the app's link rules.
-        func textView(
-            _ textView: UITextView,
-            menuConfigurationFor textItem: UITextItem,
-            defaultMenu: UIMenu
-        ) -> UITextItem.MenuConfiguration? {
-            guard case let .link(url) = textItem.content else {
-                return UITextItem.MenuConfiguration(menu: defaultMenu)
-            }
-            let open = UIAction(title: "Open", image: UIImage(systemName: "arrow.up.right.square")) { [weak self] _ in
-                self?.openURL?(url)
-            }
-            let copy = UIAction(title: "Copy Link", image: UIImage(systemName: "doc.on.doc")) { _ in
-                UIPasteboard.general.setItems(
-                    [[UIPasteboard.typeAutomatic: url.absoluteString]],
-                    options: [UIPasteboard.OptionsKey.localOnly: true]
-                )
-            }
-            return UITextItem.MenuConfiguration(menu: UIMenu(children: [open, copy]))
         }
     }
 }

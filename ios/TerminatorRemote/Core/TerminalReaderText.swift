@@ -1,15 +1,18 @@
 import Foundation
 
 /// One physical terminal row, with the soft-wrap flag SwiftTerm keeps on a
-/// continuation row. The reader joins wrapped rows back into logical lines,
-/// then trims padding and blank runs for readable native text.
+/// continuation row and the style runs of its cells (UTF-16, row-local).
+/// The reader joins wrapped rows back into logical lines, then trims padding
+/// and blank runs for readable native text.
 struct TerminalReaderLine: Equatable {
     let text: String
     let wrapped: Bool
+    let runs: [ReaderRun]
 
-    init(_ text: String, wrapped: Bool = false) {
+    init(_ text: String, wrapped: Bool = false, runs: [ReaderRun] = []) {
         self.text = text
         self.wrapped = wrapped
+        self.runs = runs
     }
 }
 
@@ -17,29 +20,54 @@ enum TerminalReaderText {
     /// Cleans rows into readable text: soft-wrapped rows join the line above,
     /// trailing padding is removed, and a run of blank rows becomes one line.
     static func clean(_ raw: [TerminalReaderLine]) -> String {
-        var logical: [String] = []
+        build(raw).text
+    }
+
+    /// `clean`, keeping each cell style on the text it belongs to.
+    static func build(_ raw: [TerminalReaderLine]) -> ReaderContent {
+        var logical: [(text: String, runs: [ReaderRun])] = []
         for row in raw {
             let text = row.text.replacingOccurrences(of: "\u{0}", with: " ")
             if row.wrapped, !logical.isEmpty {
-                logical[logical.count - 1] += text
+                let shift = logical[logical.count - 1].text.utf16.count
+                logical[logical.count - 1].text += text
+                logical[logical.count - 1].runs += row.runs.map { run in
+                    var moved = run
+                    moved.location += shift
+                    return moved
+                }
             } else {
-                logical.append(text)
+                logical.append((text, row.runs))
             }
         }
-        var out: [String] = []
+        var out: [(text: String, runs: [ReaderRun])] = []
         var blank = false
-        for rawLine in logical {
-            let line = trimTrailing(rawLine)
-            if line.trimmingCharacters(in: .whitespaces).isEmpty {
-                if !out.isEmpty && !blank { out.append("") }
+        for line in logical {
+            let trimmed = trimTrailing(line.text)
+            if trimmed.trimmingCharacters(in: .whitespaces).isEmpty {
+                if !out.isEmpty && !blank { out.append(("", [])) }
                 blank = true
             } else {
                 blank = false
-                out.append(line)
+                out.append((trimmed, ReaderRuns.slice(line.runs, from: 0, to: trimmed.utf16.count)))
             }
         }
-        while out.last == "" { out.removeLast() }
-        return out.joined(separator: "\n")
+        while out.last?.text == "" { out.removeLast() }
+        var text = ""
+        var runs: [ReaderRun] = []
+        var offset = 0
+        for (index, line) in out.enumerated() {
+            if index > 0 {
+                text += "\n"
+                offset += 1
+            }
+            text += line.text
+            for run in line.runs {
+                runs.append(ReaderRun(location: run.location + offset, length: run.length, style: run.style))
+            }
+            offset += line.text.utf16.count
+        }
+        return ReaderContent(text: text, runs: runs)
     }
 
     /// Lines shown in the reader for a copy label or accessibility value.

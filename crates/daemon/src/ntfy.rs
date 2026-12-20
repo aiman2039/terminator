@@ -420,6 +420,7 @@ mod tests {
             turn_id: None,
             question_resolved: false,
             notification_only: false,
+            subagent_start: false,
         }
     }
     #[test]

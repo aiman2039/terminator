@@ -108,12 +108,23 @@ struct TerminalStream: Equatable {
         sizeOwner = owner
     }
 
-    /// Applies the fields of a successful `resume` answer.
+    /// Applies the fields of a successful `resume` answer. A phone that left
+    /// gave the size back to the desktop, so the answer may carry no size
+    /// (0 × 0): keep the shown grid until `term_size` brings the real one.
     mutating func applyResumed(_ opened: Opened) {
         if let mode = opened.mode { self.mode = mode }
-        if let rows = opened.rows { self.rows = rows }
-        if let cols = opened.cols { self.cols = cols }
-        if let owner = opened.sizeOwner { sizeOwner = owner }
+        if let rows = opened.rows, let cols = opened.cols, rows > 0, cols > 0 {
+            self.rows = rows
+            self.cols = cols
+            if let owner = opened.sizeOwner { sizeOwner = owner }
+        }
+    }
+
+    /// After a reconnect a phone-sized stream must claim its size again and
+    /// get a fresh snapshot: while it was away the computer restored the
+    /// desktop size, and the replayed output was drawn for that size.
+    func reclaimsSizeAfterResume(reflow: Bool, hasPhoneSize: Bool) -> Bool {
+        reflow && hasPhoneSize && controls && !paused
     }
 
     mutating func end(_ reason: String) {

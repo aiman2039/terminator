@@ -42,6 +42,9 @@ impl State {
             return Ok(None);
         }
         let existing_state = existing.and_then(|i| self.agents.get(i)).map(|a| a.state);
+        if self.late_child_event(&e, existing_state) {
+            return Ok(None);
+        }
         if matches!(e.prompt, Some(PromptSignal::Open { .. }))
             && matches!(
                 existing_state,
@@ -120,24 +123,18 @@ impl State {
         }
         let open_request = matches!(e.prompt, Some(PromptSignal::Open { .. }));
         let child_completion = e.parent_invocation_id.is_some() && e.state == AgentState::Completed;
-        let quiet_completion = e.parent_invocation_id.is_none()
-            && e.state == AgentState::Completed
-            && self.agents.iter().any(|a| {
-                a.session_id == e.terminal_session_id
-                    && a.parent_invocation_id.as_deref() == Some(e.agent_invocation_id.as_str())
-                    && matches!(
-                        a.state,
-                        AgentState::Running
-                            | AgentState::WaitingInput
-                            | AgentState::WaitingPermission
-                    )
-            });
+        // A root Completed stays quiet while a child still works; a stale
+        // child whose stop was lost does not count (`STALE_CHILD_SECS`).
+        let at = now();
+        let quiet_completion =
+            e.state == AgentState::Completed && self.root_has_active_child(&e, at);
         self.record_hook_event(&e);
         let repeated_state = existing_state == Some(e.state)
             && e.request_id.is_none()
             && !open_request
             && !e.idle_reminder;
         self.upsert_hook_agent(&e, existing);
+        self.end_lost_children(&e, at);
         if existing.is_none() {
             self.cap_agents();
         }

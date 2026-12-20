@@ -66,6 +66,7 @@ impl<'a> Agent<'a> {
             turn_id: None,
             question_resolved: false,
             notification_only: false,
+            subagent_start: false,
         };
         self.f.shared.handle(Request::Hook(event)).unwrap();
     }
@@ -663,6 +664,7 @@ fn permission_write_waits_for_the_pty_lock_before_the_session_lock() {
             turn_id: None,
             question_resolved: false,
             notification_only: false,
+            subagent_start: false,
         };
         let _ = tx.send(shared.handle(Request::Hook(event)).is_ok());
     });
@@ -718,6 +720,7 @@ fn a_same_session_hook_waits_for_the_permission_key_write() {
             turn_id: None,
             question_resolved: false,
             notification_only: false,
+            subagent_start: false,
         };
         let _ = tx.send(shared.handle(Request::Hook(event)).is_ok());
     });
@@ -799,6 +802,7 @@ fn a_blocked_permission_write_does_not_stall_unrelated_hooks_or_stops() {
             turn_id: None,
             question_resolved: false,
             notification_only: false,
+            subagent_start: false,
         };
         let _ = tx.send(shared.handle(Request::Hook(event)).is_ok());
     });
@@ -881,6 +885,7 @@ fn spooled(kind: &str, n: u64, state: AgentState, prompt: Option<PromptSignal>) 
         turn_id: None,
         question_resolved: false,
         notification_only: false,
+        subagent_start: false,
     }
 }
 
@@ -1029,6 +1034,7 @@ fn raw_hook(
         turn_id: None,
         question_resolved: false,
         notification_only: false,
+        subagent_start: false,
     }
 }
 

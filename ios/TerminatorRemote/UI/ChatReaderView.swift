@@ -12,7 +12,7 @@ struct ChatReaderView: View {
 
     var body: some View {
         TerminalReaderView(
-            text: ChatReaderText.text(model.store.visible(showThinking: false)),
+            content: ReaderContent(text: ChatReaderText.text(model.store.visible(showThinking: false))),
             project: project,
             room: room,
             ended: model.store.ended,

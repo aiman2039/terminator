@@ -165,6 +165,7 @@ pub(crate) fn event(n: u64, state: AgentState) -> HookEvent {
         turn_id: None,
         question_resolved: false,
         notification_only: false,
+        subagent_start: false,
     }
 }
 

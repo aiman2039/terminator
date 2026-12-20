@@ -84,6 +84,26 @@ struct TerminalStreamTests {
         #expect(stream.canResize)
     }
 
+    @Test func resumeWithoutASizeKeepsTheShownGrid() {
+        var stream = TerminalStream(opened: opened(mode: "control", owner: "phone"))
+        stream.applyResumed(
+            Opened(stream: 7, resume: "r", mode: "control", rows: 0, cols: 0, sizeOwner: nil, agent: nil)
+        )
+        #expect(stream.rows == 24 && stream.cols == 80)
+        #expect(stream.mode == "control")
+    }
+
+    @Test func reflowStreamReclaimsItsSizeAfterResume() {
+        var stream = TerminalStream(opened: opened(mode: "control", owner: "phone"))
+        #expect(stream.reclaimsSizeAfterResume(reflow: true, hasPhoneSize: true))
+        #expect(!stream.reclaimsSizeAfterResume(reflow: false, hasPhoneSize: true))
+        #expect(!stream.reclaimsSizeAfterResume(reflow: true, hasPhoneSize: false))
+        stream.pause()
+        #expect(!stream.reclaimsSizeAfterResume(reflow: true, hasPhoneSize: true))
+        let view = TerminalStream(opened: opened(mode: "view"))
+        #expect(!view.reclaimsSizeAfterResume(reflow: true, hasPhoneSize: true))
+    }
+
     @Test func keysAreCoalescedWithGrowingSeq() throws {
         var keys = KeyBuffer()
         keys.add(Data("l".utf8), now: start)

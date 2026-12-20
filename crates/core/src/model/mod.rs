@@ -138,6 +138,10 @@ pub struct HookEvent {
     /// True for a provider Notification event (passive alert, not a request).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub notification_only: bool,
+    /// True for a provider `SubagentStart`: the only child event that may
+    /// reopen a child that already ended. A late tool event never does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub subagent_start: bool,
 }
 
 impl HookEvent {
@@ -325,6 +329,7 @@ mod error;
 mod history;
 mod hooks;
 mod settings;
+mod subagents;
 pub use error::{SettingsError, StateError};
 pub use settings::{NTFY_SERVER_CAPABILITY, NtfyOptions};
 pub const METADATA_SETTINGS_CAPABILITY: &str = "metadata-settings-v1";
