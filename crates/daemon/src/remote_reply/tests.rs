@@ -333,8 +333,17 @@ fn a_permission_notice_never_takes_a_text_reply() {
 }
 
 #[test]
-fn snooze_and_peek_work_only_on_listed_notices() {
+fn peek_is_refused_without_the_notice_text_switch() {
     let f = fixture(false);
+    let token = f.paired();
+    let (status, body) = f.get("/api/notices/n1/screen", Some(&token));
+    assert_eq!(status, 403);
+    assert!(!body.contains("screen of the agent"), "{body}");
+}
+
+#[test]
+fn snooze_and_peek_work_only_on_listed_notices() {
+    let f = fixture(true);
     let token = f.paired();
     let (status, body) = f.get("/api/notices/n1/screen", Some(&token));
     assert_eq!(status, 200);
@@ -551,7 +560,7 @@ fn no_token_or_code_reaches_logs_or_debug_output() {
 
 #[test]
 fn loopback_notice_operations_have_budgets_and_audit_only_counts() {
-    let f = fixture(false);
+    let f = fixture(true);
     let token = f.paired();
     let (status, body) = f.get("/api/notices/n1/screen", Some(&token));
     assert_eq!(status, 200, "{body}");
@@ -570,7 +579,7 @@ fn loopback_notice_operations_have_budgets_and_audit_only_counts() {
 
 #[test]
 fn loopback_peek_refuses_an_encoded_response_over_the_cap() {
-    let f = fixture(false);
+    let f = fixture(true);
     let token = f.paired();
     let runtime = f.shared.runtime("s1").unwrap();
     {
@@ -598,7 +607,7 @@ fn loopback_peek_refuses_an_encoded_response_over_the_cap() {
 
 #[test]
 fn loopback_peek_audits_the_actual_encoded_response_bytes() {
-    let f = fixture(false);
+    let f = fixture(true);
     let token = f.paired();
     let runtime = f.shared.runtime("s1").unwrap();
     {

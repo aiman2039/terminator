@@ -3,9 +3,12 @@ const DEVELOPMENT_UPDATES: &str =
 const MISSING_UPDATES: &str =
     "The update component is missing. Reinstall Terminator from its release download.";
 const FAILED_UPDATES: &str = "The update component could not be initialized.";
+/// Off by default: install a downloaded update and relaunch without asking.
+const AUTOMATIC_INSTALL_KEY: &str = "TerminatorAutomaticUpdateInstall";
 /// Sparkle's `SUNoUpdateError`: the check worked and found no newer version.
 const SU_NO_UPDATE_ERROR: isize = 1001;
 
+use block2::{Block, RcBlock};
 use eframe::egui;
 use objc2::{
     ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
@@ -24,6 +27,8 @@ struct UpdateIvars {
     schedule: RefCell<super::schedule::UpdateSchedule>,
     controller: RefCell<Option<Retained<AnyObject>>>,
     unavailable: RefCell<Option<String>>,
+    /// Sparkle's immediate-install handler, run on the next frame.
+    install_now: RefCell<Option<RcBlock<dyn Fn()>>>,
 }
 
 define_class!(
@@ -60,6 +65,21 @@ define_class!(
         #[unsafe(method(validateMenuItem:))]
         fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
             item.action() != Some(sel!(checkForUpdates:)) || self.can_check()
+        }
+        /// Sparkle calls this after a silent download. Returning true and
+        /// running the handler installs now and relaunches; false keeps
+        /// Sparkle's install-on-quit.
+        #[unsafe(method(updater:willInstallUpdateOnQuit:immediateInstallationBlock:))]
+        fn install_on_quit(&self, _: &AnyObject, _: &AnyObject, install: &Block<dyn Fn()>) -> Bool {
+            if !automatic_install() {
+                return Bool::NO;
+            }
+            // Run it outside Sparkle's callback, from `poll`.
+            *self.ivars().install_now.borrow_mut() = Some(install.copy());
+            if let Some(ctx) = CONTEXT.get() {
+                ctx.request_repaint();
+            }
+            Bool::YES
         }
         #[unsafe(method(updaterShouldPromptForPermissionToCheckForUpdates:))]
         fn permission_prompt(&self, _: &AnyObject) -> bool {
@@ -176,6 +196,13 @@ impl Updater {
         let (Some(controller), Some(delegate)) = (&self.controller, &self.delegate) else {
             return;
         };
+        let install = delegate.ivars().install_now.borrow_mut().take();
+        if let Some(install) = install {
+            // Sparkle quits through `terminate:`, so the normal checkpoint
+            // runs; sessions stay in the daemon across the relaunch.
+            install.call(());
+            return;
+        }
         let enabled = NSUserDefaults::standardUserDefaults()
             .boolForKey(ns_string!("TerminatorAutomaticUpdateChecks"));
         // SAFETY: `controller` is our SPUStandardUpdaterController and `updater` is its
@@ -222,6 +249,8 @@ impl Updater {
                 let downloads: Bool = msg_send![updater, automaticallyDownloadsUpdates];
                 let mut checks = defaults.boolForKey(key);
                 let mut downloads = downloads.as_bool();
+                let install_key = NSString::from_str(AUTOMATIC_INSTALL_KEY);
+                let mut install = defaults.boolForKey(&install_key);
                 if ui
                     .checkbox(&mut checks, "Check for updates every minute")
                     .changed()
@@ -232,10 +261,24 @@ impl Updater {
                     }
                 }
                 if ui
-                    .checkbox(&mut downloads, "Download updates in the background")
+                    .add_enabled(
+                        !install,
+                        egui::Checkbox::new(&mut downloads, "Download updates in the background"),
+                    )
                     .changed()
                 {
                     let _: () = msg_send![updater, setAutomaticallyDownloadsUpdates: downloads];
+                }
+                if ui
+                    .checkbox(&mut install, "Install updates and relaunch automatically")
+                    .on_hover_text("No prompt: a downloaded update installs and Terminator restarts. Running sessions continue.")
+                    .changed()
+                {
+                    defaults.setBool_forKey(install, &install_key);
+                    // Sparkle offers immediate install only for silent downloads.
+                    if install {
+                        let _: () = msg_send![updater, setAutomaticallyDownloadsUpdates: true];
+                    }
                 }
             }
             ui.label("You can restart to install, or install when you quit. Running sessions stay in the background.");
@@ -276,6 +319,7 @@ fn new_delegate(mtm: MainThreadMarker) -> Retained<UpdateDelegate> {
                 schedule: RefCell::new(super::schedule::UpdateSchedule::default()),
                 controller: RefCell::new(None),
                 unavailable: RefCell::new(None),
+                install_now: RefCell::new(None),
             })),
             init
         ]
@@ -351,12 +395,19 @@ fn load_sparkle(
             let sparkle = defaults.objectForKey(old).map(|_| defaults.boolForKey(old));
             defaults.setBool_forKey(super::default_automatic_checks(sparkle), key);
         }
+        if automatic_install() {
+            let _: () = msg_send![updater, setAutomaticallyDownloadsUpdates: true];
+        }
         // Preserve the old choice above before disabling Sparkle's own timer.
         let _: () = msg_send![updater, setAutomaticallyChecksForUpdates: false];
         let _: () = msg_send![&*controller, startUpdater];
         keep_sparkle_status_button_in_layout();
         Ok((controller, framework))
     }
+}
+
+fn automatic_install() -> bool {
+    NSUserDefaults::standardUserDefaults().boolForKey(&NSString::from_str(AUTOMATIC_INSTALL_KEY))
 }
 
 fn install_menu(mtm: MainThreadMarker, target: &UpdateDelegate) -> bool {

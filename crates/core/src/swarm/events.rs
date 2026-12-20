@@ -166,6 +166,14 @@ pub fn cancel(dir: &Path) -> Result<(), SwarmError> {
     Ok(())
 }
 
+/// Withdraws a cancellation so a stopped board can run again.
+pub fn clear_cancel(dir: &Path) -> Result<(), SwarmError> {
+    match std::fs::remove_file(dir.join(CANCEL_FILE)) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.into()),
+        _ => Ok(()),
+    }
+}
+
 /// True when cancellation was requested for `dir`.
 #[must_use]
 pub fn is_cancelled(dir: &Path) -> bool {

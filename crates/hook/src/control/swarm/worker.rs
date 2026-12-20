@@ -49,6 +49,13 @@ impl ActiveWorker {
         matches!(self.kind, WorkerKind::Session { .. })
     }
 
+    pub(super) fn session_id(&self) -> Option<&str> {
+        match &self.kind {
+            WorkerKind::Session { session_id, .. } => Some(session_id),
+            WorkerKind::Job { .. } => None,
+        }
+    }
+
     /// Returns `None` while running, `Some(Ok(note))` when done, `Some(Err(reason))` on failure.
     pub(super) fn poll(
         &mut self,
@@ -149,14 +156,27 @@ fn read_short_output(path: &Path) -> Option<String> {
 }
 
 /// Starts the Lead agent in a new interactive Terminator terminal.
-pub(super) fn launch_lead(ctx: &LaunchCtx<'_>, command: &str) -> Result<String> {
+pub(super) fn launch_lead(ctx: &LaunchCtx<'_>, command: &str, resuming: bool) -> Result<String> {
     let ctl = Ctl::connect(ctx.paths)?;
     let session = ctl.create_session(NewSession {
         project: ctx.project,
         cwd: None,
         file: None,
     })?;
-    let prompt = prompts::lead_prompt(&ctx.config.id, &ctx.config.goal, ctx.config.auto_worktree);
+    let prompt = prompts::lead_prompt(
+        &hook_program(),
+        &ctx.config.id,
+        &ctx.config.goal,
+        ctx.config.auto_worktree,
+    );
+    let prompt = if resuming {
+        format!(
+            "{prompt}\n\nThis board is resuming after a stop. Tasks may already exist: run `swarm status` first, \
+             continue from the current state, and do not recreate existing tasks."
+        )
+    } else {
+        prompt
+    };
     let prompt_file = write_prompt_file(ctx.dir, "lead", &prompt)?;
     let line = format!(
         "TERMINATOR_SWARM_BOARD={} TERMINATOR_SWARM_ACTOR=lead {}",
@@ -185,10 +205,16 @@ pub(super) fn launch_worker(ctx: &LaunchCtx<'_>, task: &Task, actor: &str) -> Re
     } else {
         &ctx.config.worker_command
     };
+    let assignment = prompts::PromptTask {
+        board_id: &ctx.config.id,
+        task_key: &task.key,
+        actor,
+        brief: &task.brief,
+    };
     let prompt = if task.role == "reviewer" {
-        prompts::reviewer_prompt(&ctx.config.id, &task.key, actor, &task.brief)
+        prompts::reviewer_prompt(&hook_program(), &assignment)
     } else {
-        prompts::worker_prompt(&ctx.config.id, &task.key, actor, &task.brief)
+        prompts::worker_prompt(&hook_program(), &assignment)
     };
     let prompt_file = write_prompt_file(ctx.dir, &format!("{}-{actor}", task.key), &prompt)?;
     let wt_path = ctx
@@ -305,6 +331,15 @@ fn spawn_headless_job(
         last_renew: Instant::now(),
         kind: WorkerKind::Job { child, out_path },
     })
+}
+
+/// This runner's own `terminator-hook`, shell-quoted. Agent terminals do not
+/// have it on `PATH`, so prompts name it by absolute path.
+fn hook_program() -> String {
+    std::env::current_exe().map_or_else(
+        |_| "terminator-hook".to_owned(),
+        |exe| quote(&exe.to_string_lossy()),
+    )
 }
 
 fn write_prompt_file(dir: &Path, stem: &str, text: &str) -> Result<std::path::PathBuf> {

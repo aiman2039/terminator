@@ -1,19 +1,12 @@
 //! Swarm Board workspace tab: header controls, owner decisions banner,
 //! quick-add bar, 5-column task board, and thread inspector.
+use super::columns::paint_columns;
 use super::{SWARM_TAB_TITLE, SwarmAct, inspector, new_form};
 use crate::*;
 use std::collections::HashMap;
 use terminator_core::swarm::{
-    BoardSnapshot, CHANNEL_DECISIONS, CHANNEL_WORK, RunnerStatus, Task, TaskState,
+    BoardSnapshot, CHANNEL_DECISIONS, MAX_WORKERS, RunnerStatus, Task, TaskState,
 };
-
-const COLUMNS: [(TaskState, &str); 5] = [
-    (TaskState::Ready, "Ready"),
-    (TaskState::Claimed, "Claimed"),
-    (TaskState::Blocked, "Blocked"),
-    (TaskState::Done, "Done"),
-    (TaskState::Failed, "Failed"),
-];
 
 impl App {
     /// Renders the Agent Swarm Board workspace tab (`DocumentKind::Swarm`).
@@ -35,8 +28,30 @@ impl App {
             }
             self.paint_swarm_body(ui, &mut act);
         });
+        self.swarm_remove_dialog(ui.ctx(), &mut act);
         if let Some(act) = act {
             self.apply_swarm_act(act);
+        }
+    }
+
+    /// Removing deletes the board's tasks and threads, and its Trash button
+    /// takes Stop's place once the runner ends, so a second click must not
+    /// delete it.
+    fn swarm_remove_dialog(&mut self, ctx: &egui::Context, act: &mut Option<SwarmAct>) {
+        let Some(id) = self.swarm.confirm_remove.clone() else {
+            return;
+        };
+        let window = self.popups.window(ctx, "Remove swarm board?");
+        let dialog = appearance::Confirm::new(
+            "Remove this swarm board?",
+            "Its tasks, threads, and history are deleted. Terminals and worktrees stay.",
+        )
+        .cancel(appearance::ConfirmButton::new("Keep"))
+        .destructive(appearance::ConfirmButton::new("Remove board"));
+        match appearance::confirm(ctx, window, dialog, |_| {}) {
+            Some(appearance::ConfirmAnswer::Destructive) => *act = Some(SwarmAct::Remove(id)),
+            Some(_) => *act = Some(SwarmAct::KeepBoard),
+            None => {}
         }
     }
 
@@ -76,23 +91,25 @@ impl App {
                     });
             }
             if let Some(board) = &current {
-                paint_status_badge(ui, board.status);
+                paint_status_badge(ui, &self.theme, board.status);
                 if board.config.auto_worktree {
                     ui.weak("· Auto worktree");
                 }
+                if board.status == RunnerStatus::RunnerGone {
+                    ui.weak(format!(
+                        "· Runner exited; see swarm-logs/{}.log",
+                        board.config.id
+                    ));
+                }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if appearance::sidebar_action(ui, "Plus", "New Swarm…").clicked() {
-                    *act = Some(SwarmAct::OpenNewForm);
-                }
+                paint_more_menu(ui, current.as_ref(), act);
                 if appearance::sidebar_action(ui, "RefreshCw", "Refresh board").clicked() {
                     *act = Some(SwarmAct::Refresh);
                 }
-                if appearance::sidebar_action(ui, "Copy", "Show agent skill command").clicked() {
-                    *act = Some(SwarmAct::CopySkill);
-                }
                 if let Some(board) = &current {
-                    paint_board_controls(ui, board, act);
+                    ui.add_space(8.0);
+                    paint_board_controls(ui, board, self.swarm.action.is_some(), act);
                 }
             });
         });
@@ -118,15 +135,21 @@ impl App {
             {
                 *act = Some(SwarmAct::FocusSession(lead_sid.clone()));
             }
+            // The lead plans tasks; adding one by hand is the exception.
+            if !self.swarm.quick_task.open && ui.small_button("Add task…").clicked() {
+                self.swarm.quick_task.open = true;
+            }
         });
         ui.add_space(6.0);
+        self.paint_swarm_activity(ui, &board, act);
 
         // Escalated owner decisions banner.
         paint_decisions_banner(ui, &board, &mut self.swarm.decision_drafts, act);
 
-        // Quick-add task row.
-        paint_quick_add(ui, &board, &mut self.swarm.quick_task, act);
-        ui.add_space(8.0);
+        if self.swarm.quick_task.open {
+            paint_quick_add(ui, &board, &mut self.swarm.quick_task, act);
+            ui.add_space(8.0);
+        }
 
         // Main board columns + optional right-side thread inspector.
         let selected_task = self.swarm.selected_task.clone();
@@ -172,47 +195,121 @@ impl App {
     }
 }
 
-fn paint_board_controls(ui: &mut egui::Ui, board: &BoardSnapshot, act: &mut Option<SwarmAct>) {
-    if board.status == RunnerStatus::Running {
-        if appearance::sidebar_action(ui, "Square", "Stop swarm runner").clicked() {
-            *act = Some(SwarmAct::Stop(board.dir.clone()));
+/// New swarm, the skill command, and removal. Remove lives here, away from
+/// Stop and Resume, so it is never one click from the main controls.
+fn paint_more_menu(ui: &mut egui::Ui, board: Option<&BoardSnapshot>, act: &mut Option<SwarmAct>) {
+    appearance::icon_menu_button(ui, "EllipsisVertical", |ui| {
+        let item = |ui: &mut egui::Ui, label, icon| {
+            appearance::menu_item(appearance::MenuItemInput {
+                ui,
+                label,
+                icon,
+                shortcut: "",
+            })
+            .clicked()
+        };
+        if item(ui, "New swarm…", "Plus") {
+            *act = Some(SwarmAct::OpenNewForm);
+            ui.close();
         }
-        let limit = board.config.max_workers;
-        if appearance::sidebar_action(ui, "Plus", "Increase worker limit").clicked() && limit < 16 {
-            *act = Some(SwarmAct::SetLimit(
-                board.dir.clone(),
-                limit.saturating_add(1),
-            ));
+        if item(ui, "Show agent skill command", "Copy") {
+            *act = Some(SwarmAct::CopySkill);
+            ui.close();
         }
-        let claimed = board
-            .tasks
-            .iter()
-            .filter(|t| t.state == TaskState::Claimed)
-            .count();
-        ui.label(format!("Workers {claimed}/{limit}"));
-        if appearance::sidebar_action(ui, "Minus", "Decrease worker limit").clicked() && limit > 1 {
-            *act = Some(SwarmAct::SetLimit(
-                board.dir.clone(),
-                limit.saturating_sub(1),
-            ));
+        if let Some(board) = board
+            && board.status != RunnerStatus::Running
+        {
+            ui.separator();
+            if item(ui, "Remove board…", "Trash") {
+                *act = Some(SwarmAct::AskRemove(board.config.id.clone()));
+                ui.close();
+            }
         }
-    } else if appearance::sidebar_action(ui, "Trash", "Remove stopped swarm board").clicked() {
-        *act = Some(SwarmAct::Remove(board.config.id.clone()));
-    }
+    });
 }
 
-fn paint_status_badge(ui: &mut egui::Ui, status: RunnerStatus) {
-    let color = match status {
-        RunnerStatus::Running => ui.visuals().selection.bg_fill,
-        RunnerStatus::Stopped => ui.visuals().weak_text_color(),
-        RunnerStatus::RunnerGone => ui.visuals().warn_fg_color,
+/// Right-to-left: Stop or Resume, then the worker stepper.
+fn paint_board_controls(
+    ui: &mut egui::Ui,
+    board: &BoardSnapshot,
+    busy: bool,
+    act: &mut Option<SwarmAct>,
+) {
+    if board.status != RunnerStatus::Running {
+        let label = if board.status == RunnerStatus::RunnerGone {
+            "Restart"
+        } else {
+            "Resume"
+        };
+        if ui
+            .add_enabled(!busy, egui::Button::new(label))
+            .on_hover_text(
+                "Run this board again: claimed tasks return to the queue and the lead restarts.",
+            )
+            .clicked()
+        {
+            *act = Some(SwarmAct::Resume(board.config.id.clone()));
+        }
+        return;
+    }
+    if ui
+        .add_enabled(!busy, egui::Button::new("Stop"))
+        .on_hover_text("Stop the lead and workers. Resume picks up where it left off.")
+        .clicked()
+    {
+        *act = Some(SwarmAct::Stop(board.dir.clone()));
+    }
+    ui.add_space(8.0);
+    let limit = board.config.max_workers;
+    let claimed = board
+        .tasks
+        .iter()
+        .filter(|t| t.state == TaskState::Claimed)
+        .count();
+    // Right-to-left, so the stepper reads "Workers 1 active · − 3 +".
+    if ui
+        .add_enabled(limit < MAX_WORKERS, egui::Button::new("+").small())
+        .on_hover_text("Allow one more worker")
+        .clicked()
+    {
+        *act = Some(SwarmAct::SetLimit(
+            board.dir.clone(),
+            limit.saturating_add(1),
+        ));
+    }
+    ui.label(egui::RichText::new(limit.to_string()).strong())
+        .on_hover_text("Most workers running at once");
+    if ui
+        .add_enabled(limit > 1, egui::Button::new("−").small())
+        .on_hover_text("Allow one fewer worker")
+        .clicked()
+    {
+        *act = Some(SwarmAct::SetLimit(
+            board.dir.clone(),
+            limit.saturating_sub(1),
+        ));
+    }
+    ui.weak(format!("Workers {claimed} active · max"));
+}
+
+fn paint_status_badge(ui: &mut egui::Ui, theme: &AppearanceConfig, status: RunnerStatus) {
+    let color = appearance::color(match status {
+        RunnerStatus::Running => &theme.status_running,
+        RunnerStatus::RunnerGone => &theme.status_waiting,
+        RunnerStatus::Stopped => &theme.secondary,
+    });
+    let label = match status {
+        RunnerStatus::Running => "● Running",
+        RunnerStatus::RunnerGone => "▲ Runner exited",
+        RunnerStatus::Stopped => "■ Stopped",
     };
     egui::Frame::new()
-        .fill(color.gamma_multiply(0.2))
+        .fill(color.gamma_multiply(0.18))
+        .stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.6)))
         .corner_radius(egui::CornerRadius::same(appearance::RADIUS_SMALL))
         .inner_margin(egui::Margin::symmetric(6, 2))
         .show(ui, |ui| {
-            ui.colored_label(color, status.label());
+            ui.colored_label(color, label);
         });
 }
 
@@ -295,119 +392,8 @@ fn paint_quick_add(
         if ui.button("Add task").clicked() {
             *act = Some(SwarmAct::AddTask(board.dir.clone()));
         }
+        if ui.button("Cancel").clicked() {
+            draft.open = false;
+        }
     });
-}
-
-fn paint_columns(
-    ui: &mut egui::Ui,
-    board: &BoardSnapshot,
-    selected: Option<&str>,
-    act: &mut Option<SwarmAct>,
-) {
-    let col_w = ((ui.available_width() - 32.0) / 5.0).max(150.0);
-    egui::ScrollArea::horizontal()
-        .id_salt("swarm-columns-scroll")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            ui.horizontal_top(|ui| {
-                for (state, title) in COLUMNS {
-                    let items: Vec<&Task> =
-                        board.tasks.iter().filter(|t| t.state == state).collect();
-                    paint_column(
-                        ui,
-                        &ColumnInput {
-                            width: col_w,
-                            title,
-                            items: &items,
-                            selected,
-                        },
-                        act,
-                    );
-                }
-            });
-        });
-}
-
-struct ColumnInput<'a> {
-    width: f32,
-    title: &'a str,
-    items: &'a [&'a Task],
-    selected: Option<&'a str>,
-}
-
-fn paint_column(ui: &mut egui::Ui, col: &ColumnInput<'_>, act: &mut Option<SwarmAct>) {
-    let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
-    egui::Frame::new()
-        .fill(ui.visuals().faint_bg_color)
-        .stroke(stroke)
-        .corner_radius(egui::CornerRadius::same(appearance::RADIUS_MEDIUM))
-        .inner_margin(8)
-        .show(ui, |ui| {
-            ui.set_width(col.width);
-            ui.set_min_height((ui.available_height() - 12.0).max(200.0));
-            ui.horizontal(|ui| {
-                ui.strong(col.title);
-                ui.weak(format!("({})", col.items.len()));
-            });
-            ui.separator();
-            egui::ScrollArea::vertical()
-                .id_salt(("swarm-col", col.title))
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    if col.items.is_empty() {
-                        ui.weak("Empty");
-                        return;
-                    }
-                    for task in col.items {
-                        paint_task_card(ui, task, col.selected == Some(task.key.as_str()), act);
-                        ui.add_space(6.0);
-                    }
-                });
-        });
-}
-
-fn paint_task_card(ui: &mut egui::Ui, task: &Task, is_selected: bool, act: &mut Option<SwarmAct>) {
-    let stroke = if is_selected {
-        egui::Stroke::new(1.5, ui.visuals().selection.bg_fill)
-    } else {
-        ui.visuals().widgets.noninteractive.bg_stroke
-    };
-    let resp = egui::Frame::new()
-        .fill(ui.visuals().extreme_bg_color)
-        .stroke(stroke)
-        .corner_radius(egui::CornerRadius::same(appearance::RADIUS_SMALL))
-        .inner_margin(8)
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.strong(&task.key);
-                ui.weak(format!("[{}]", task.role));
-                if task.channel != CHANNEL_WORK {
-                    ui.colored_label(ui.visuals().warn_fg_color, &task.channel);
-                }
-            });
-            let preview: String = task.brief.chars().take(90).collect();
-            ui.small(preview);
-            if !task.needs.is_empty() {
-                ui.weak(format!("needs: {}", task.needs.join(", ")));
-            }
-            if let Some(actor) = &task.claimed_by {
-                let lease = task
-                    .lease_until
-                    .map(|u| u.saturating_sub(terminator_core::now()))
-                    .map_or_else(String::new, |s| format!(" · {s}s lease"));
-                ui.weak(format!("{actor}{lease}"));
-            }
-            if let Some(reason) = &task.block_reason {
-                let short: String = reason.chars().take(60).collect();
-                ui.colored_label(ui.visuals().warn_fg_color, short);
-            }
-            if task.worktree_name.is_some() {
-                ui.weak("worktree");
-            }
-        })
-        .response
-        .interact(egui::Sense::click());
-    if resp.clicked() {
-        *act = Some(SwarmAct::SelectTask(Some(task.key.clone())));
-    }
 }

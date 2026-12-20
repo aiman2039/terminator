@@ -161,6 +161,45 @@ fn expired_lease_returns_task_to_queue() {
 }
 
 #[test]
+fn stopped_runner_releases_live_claims() {
+    let Ok(temp) = tempfile::tempdir() else {
+        return;
+    };
+    let Ok(dir) = db::create_board(temp.path(), &sample_config("swarm-release")) else {
+        return;
+    };
+    let Ok(mut conn) = db::open_db(&dir) else {
+        return;
+    };
+    assert!(tasks::create_task(&mut conn, &task_input("t1", "worker", &[])).is_ok());
+    assert!(tasks::create_task(&mut conn, &task_input("t2", "worker", &[])).is_ok());
+    let req = ClaimRequest {
+        channel: CHANNEL_WORK.to_owned(),
+        role: None,
+        actor: "worker-1".to_owned(),
+        lease_secs: 600,
+        worktree_name: None,
+    };
+    assert!(tasks::claim_next(&mut conn, &req).ok().flatten().is_some());
+
+    // The lease is still valid, so expiry leaves it alone.
+    assert!(
+        tasks::expire_leases(&mut conn)
+            .ok()
+            .is_some_and(|v| v.is_empty())
+    );
+    let released = tasks::release_claims(&mut conn).ok().unwrap_or_default();
+    assert_eq!(released, vec!["t1".to_owned()]);
+    let task = tasks::get_task(&conn, "t1").ok();
+    assert_eq!(task.as_ref().map(|t| t.state), Some(TaskState::Ready));
+    assert_eq!(task.as_ref().and_then(|t| t.claimed_by.as_deref()), None);
+    assert_eq!(
+        tasks::get_task(&conn, "t2").ok().map(|t| t.state),
+        Some(TaskState::Ready)
+    );
+}
+
+#[test]
 fn block_unblock_escalate_and_cursor_events_work() {
     let Ok(temp) = tempfile::tempdir() else {
         return;

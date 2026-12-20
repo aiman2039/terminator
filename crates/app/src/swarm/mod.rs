@@ -4,10 +4,14 @@
 //! All SQLite reads and writes happen off the GUI thread. The GUI never starts
 //! an agent directly; Start Swarm launches `terminator-hook swarm start` as a
 //! detached background process (same safety model as Flows).
+mod activity;
 mod board_view;
+mod columns;
 mod inspector;
 mod launch;
 mod new_form;
+mod submit;
+use submit::{merge_refresh, read_board};
 
 use crate::*;
 use std::collections::{BTreeMap, HashMap};
@@ -56,6 +60,7 @@ impl Default for NewSwarmDraft {
 /// Quick-add task draft inside an open board.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct QuickTaskDraft {
+    pub(crate) open: bool,
     pub(crate) key: String,
     pub(crate) role: String,
     pub(crate) brief: String,
@@ -72,11 +77,26 @@ pub(crate) struct SwarmState {
     pub(crate) quick_task: QuickTaskDraft,
     pub(crate) reply_draft: String,
     pub(crate) decision_drafts: HashMap<String, String>,
+    /// The board whose removal waits for confirmation.
+    pub(crate) confirm_remove: Option<String>,
     pub(crate) starting: Option<Receiver<Result<String, String>>>,
     pub(crate) action: Option<Receiver<Result<Option<String>, String>>>,
-    refreshing: Option<Receiver<Vec<BoardSnapshot>>>,
+    refreshing: Option<Receiver<Vec<Refreshed>>>,
     last_poll: Option<Instant>,
     dirty: bool,
+}
+
+/// One board from a background refresh.
+enum Refreshed {
+    /// Its events moved on: everything was re-read.
+    Changed(Box<BoardSnapshot>),
+    /// No new events since the last read: tasks and threads are as they
+    /// were. Config and runner status are cheap and can change without an
+    /// event, so they are always fresh.
+    Same {
+        config: Box<terminator_core::swarm::BoardConfig>,
+        status: terminator_core::swarm::RunnerStatus,
+    },
 }
 
 /// Explicit user actions triggered from the Swarm Board UI.
@@ -89,6 +109,9 @@ pub(super) enum SwarmAct {
     SelectTask(Option<String>),
     SetLimit(PathBuf, u32),
     Stop(PathBuf),
+    Resume(String),
+    AskRemove(String),
+    KeepBoard,
     Remove(String),
     AddTask(PathBuf),
     PostComment(PathBuf, String),
@@ -135,7 +158,8 @@ impl App {
         if let Some(rx) = &self.swarm.refreshing {
             match rx.try_recv() {
                 Ok(boards) => {
-                    self.swarm.boards = boards;
+                    self.swarm.boards =
+                        merge_refresh(std::mem::take(&mut self.swarm.boards), boards);
                     self.swarm.refreshing = None;
                     self.swarm.last_poll = Some(Instant::now());
                     self.ensure_selected_board();
@@ -170,7 +194,7 @@ impl App {
                 self.swarm.selected_board = Some(board_id.clone());
                 self.swarm.new_form.open = false;
                 self.swarm.dirty = true;
-                self.info = Some(format!("Swarm {board_id} started."));
+                self.info = Some(format!("Swarm {board_id} is running."));
             }
             Ok(Err(err)) => {
                 self.swarm.starting = None;
@@ -221,19 +245,24 @@ impl App {
     fn spawn_swarm_refresh(&mut self) {
         let data = self.paths.data.clone();
         let project = self.selected.clone();
+        let known: HashMap<String, i64> = self
+            .swarm
+            .boards
+            .iter()
+            .map(|b| (b.config.id.clone(), b.cursor))
+            .collect();
         let (tx, rx) = channel();
         self.swarm.refreshing = Some(rx);
         std::thread::spawn(move || {
             let summaries = db::list_boards(&data, project.as_deref());
-            let mut snapshots = Vec::with_capacity(summaries.len());
-            for item in summaries {
-                if let Ok(dir) = db::board_dir(&data, &item.id)
-                    && let Ok(snap) = events::snapshot(&dir)
-                {
-                    snapshots.push(snap);
-                }
-            }
-            let _ = tx.send(snapshots);
+            let boards = summaries
+                .iter()
+                .filter_map(|item| {
+                    let dir = db::board_dir(&data, &item.id).ok()?;
+                    read_board(&dir, known.get(&item.id).copied())
+                })
+                .collect();
+            let _ = tx.send(boards);
         });
     }
 
@@ -271,7 +300,11 @@ impl App {
                     Ok(Some("Stopping swarm runner…".to_owned()))
                 });
             }
+            SwarmAct::Resume(id) => self.resume_swarm(id),
+            SwarmAct::AskRemove(id) => self.swarm.confirm_remove = Some(id),
+            SwarmAct::KeepBoard => self.swarm.confirm_remove = None,
             SwarmAct::Remove(id) => {
+                self.swarm.confirm_remove = None;
                 let data = self.paths.data.clone();
                 self.run_swarm_job(move || {
                     db::remove_board(&data, &id).map_err(|e| e.to_string())?;
@@ -356,114 +389,46 @@ impl App {
             root: project.path,
             board_id: board_id.clone(),
         };
+        self.spawn_swarm_runner(launch_cfg, launch::Ready::BoardCreated);
+    }
+
+    fn resume_swarm(&mut self, board_id: String) {
+        let Some(root) = self
+            .swarm
+            .boards
+            .iter()
+            .find(|b| b.config.id == board_id)
+            .map(|b| b.config.project_path.clone())
+        else {
+            return;
+        };
+        let Ok(exe) = std::env::current_exe() else {
+            self.error.set("Could not find the terminator-hook helper.");
+            return;
+        };
+        let launch_cfg = launch::SwarmLaunch {
+            program: terminator_core::sibling_exe(&exe, "terminator-hook"),
+            args: launch::resume_args(&self.paths.data, &self.paths.runtime, &board_id),
+            root,
+            board_id,
+        };
+        self.spawn_swarm_runner(launch_cfg, launch::Ready::RunnerLocked);
+    }
+
+    /// Starts a detached runner; `poll_swarm_start` reports the result.
+    fn spawn_swarm_runner(&mut self, launch_cfg: launch::SwarmLaunch, ready: launch::Ready) {
         let data = self.paths.data.clone();
         let (tx, rx) = channel();
         self.swarm.starting = Some(rx);
         std::thread::spawn(move || {
-            let res = launch::start(&launch_cfg, &data).map(|mut child| {
+            let board_id = launch_cfg.board_id.clone();
+            let res = launch::start(&launch_cfg, &data, ready).map(|mut child| {
                 std::thread::spawn(move || {
                     let _ = child.wait();
                 });
                 board_id
             });
             let _ = tx.send(res);
-        });
-    }
-
-    fn submit_quick_task(&mut self, dir: PathBuf) {
-        let draft = &mut self.swarm.quick_task;
-        let key = draft.key.trim().to_owned();
-        let brief = draft.brief.trim().to_owned();
-        let role = if draft.role.trim().is_empty() {
-            "worker".to_owned()
-        } else {
-            draft.role.trim().to_owned()
-        };
-        let needs: Vec<String> = draft
-            .needs
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect();
-        if key.is_empty() || brief.is_empty() {
-            self.error.set("Task key and brief are required.");
-            return;
-        }
-        draft.key.clear();
-        draft.brief.clear();
-        draft.needs.clear();
-        let input = CreateTask {
-            key: key.clone(),
-            channel: CHANNEL_WORK.to_owned(),
-            role,
-            brief,
-            labels: BTreeMap::new(),
-            needs,
-            created_by: "owner".to_owned(),
-        };
-        self.run_swarm_job(move || {
-            let mut conn = db::open_db(&dir).map_err(|e| e.to_string())?;
-            tasks::create_task(&mut conn, &input).map_err(|e| e.to_string())?;
-            Ok(Some(format!("Created task {key}.")))
-        });
-    }
-
-    fn submit_comment(&mut self, dir: PathBuf, key: String, unblock: bool) {
-        let text = self.swarm.reply_draft.trim().to_owned();
-        if text.is_empty() && !unblock {
-            return;
-        }
-        self.swarm.reply_draft.clear();
-        self.run_swarm_job(move || {
-            let mut conn = db::open_db(&dir).map_err(|e| e.to_string())?;
-            if unblock {
-                let answer = (!text.is_empty()).then_some(text.as_str());
-                transitions::unblock_or_reopen(
-                    &mut conn,
-                    &UnblockInput {
-                        task_key: &key,
-                        actor: "owner",
-                        answer,
-                        mark_done: false,
-                    },
-                )
-                .map_err(|e| e.to_string())?;
-                Ok(Some(format!("Unblocked task {key}.")))
-            } else {
-                transitions::post_message(&mut conn, &key, "owner", &text)
-                    .map_err(|e| e.to_string())?;
-                Ok(None)
-            }
-        });
-    }
-
-    fn submit_decision(&mut self, dir: PathBuf, key: String) {
-        let answer = self
-            .swarm
-            .decision_drafts
-            .remove(&key)
-            .unwrap_or_default()
-            .trim()
-            .to_owned();
-        if answer.is_empty() {
-            self.error
-                .set("Enter an answer before approving the decision.");
-            return;
-        }
-        self.run_swarm_job(move || {
-            let mut conn = db::open_db(&dir).map_err(|e| e.to_string())?;
-            transitions::unblock_or_reopen(
-                &mut conn,
-                &UnblockInput {
-                    task_key: &key,
-                    actor: "owner",
-                    answer: Some(&answer),
-                    mark_done: true,
-                },
-            )
-            .map_err(|e| e.to_string())?;
-            Ok(Some(format!("Answered decision {key}.")))
         });
     }
 }

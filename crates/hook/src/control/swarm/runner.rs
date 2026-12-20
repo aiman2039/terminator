@@ -45,6 +45,8 @@ pub(super) struct SwarmRunner {
     interrupted: Arc<AtomicBool>,
     workers: BTreeMap<String, ActiveWorker>,
     notified_decisions: BTreeSet<String>,
+    notified_failures: BTreeSet<String>,
+    notified_finished: bool,
     next_worker_num: u64,
 }
 
@@ -63,6 +65,8 @@ impl SwarmRunner {
             interrupted,
             workers: BTreeMap::new(),
             notified_decisions: BTreeSet::new(),
+            notified_failures: BTreeSet::new(),
+            notified_finished: false,
             next_worker_num: 1,
         }
     }
@@ -78,8 +82,14 @@ impl SwarmRunner {
 
     pub(super) fn run(mut self) -> Result<()> {
         let _lock = events::hold_runner(&self.dir)?;
-        if let Some(lead_cmd) = self.config.lead_command.clone() {
-            match worker::launch_lead(&self.launch_ctx(), &lead_cmd) {
+        // A resumed board's claims belong to workers of the earlier runner.
+        self.release_claims();
+        self.seed_notified();
+        let resuming = self.config.lead_session.is_some();
+        if let Some(lead_cmd) = self.config.lead_command.clone()
+            && !self.lead_alive()
+        {
+            match worker::launch_lead(&self.launch_ctx(), &lead_cmd, resuming) {
                 Ok(session_id) => {
                     if let Ok(conn) = db::open_db(&self.dir) {
                         let _ = db::set_lead_session(&conn, &session_id);
@@ -94,6 +104,7 @@ impl SwarmRunner {
 
         let looped = self.run_loop();
         self.stop_background_jobs();
+        self.release_claims();
         if let Ok(conn) = db::open_db(&self.dir) {
             let _ = db::set_ended(&conn, true);
             let _ = events::record_event(
@@ -110,6 +121,59 @@ impl SwarmRunner {
         looped
     }
 
+    fn lead_alive(&self) -> bool {
+        let Some(sid) = self.config.lead_session.as_deref() else {
+            return false;
+        };
+        Ctl::snapshot(&self.paths).is_ok_and(|state| {
+            state
+                .sessions
+                .iter()
+                .any(|s| s.id == sid && s.lifecycle.live())
+        })
+    }
+
+    /// Failures and decisions from before a resume were already announced,
+    /// and earlier workers' names are taken.
+    fn seed_notified(&mut self) {
+        let Ok(conn) = db::open_db(&self.dir) else {
+            return;
+        };
+        let Ok(all) = tasks::list_tasks(&conn, &TaskFilter::default()) else {
+            return;
+        };
+        // Keep worker names unique across runs: continue after the highest.
+        let highest = all
+            .iter()
+            .filter_map(|t| {
+                t.claimed_by
+                    .as_deref()?
+                    .strip_prefix("worker-")?
+                    .parse::<u64>()
+                    .ok()
+            })
+            .max()
+            .unwrap_or(0);
+        self.next_worker_num = self.next_worker_num.max(highest.saturating_add(1));
+        for task in all {
+            match task.state {
+                TaskState::Failed => {
+                    self.notified_failures.insert(task.key);
+                }
+                TaskState::Blocked if task.channel == CHANNEL_DECISIONS => {
+                    self.notified_decisions.insert(task.key);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn release_claims(&self) {
+        if let Ok(mut conn) = db::open_db(&self.dir) {
+            let _ = tasks::release_claims(&mut conn);
+        }
+    }
+
     fn cancelled(&self) -> bool {
         self.interrupted.load(Ordering::Relaxed) || events::is_cancelled(&self.dir)
     }
@@ -121,6 +185,7 @@ impl SwarmRunner {
             self.poll_workers();
             self.fill_worker_pool();
             self.notify_new_decisions();
+            self.notify_progress();
             std::thread::sleep(POLL);
         }
         Ok(())
@@ -293,10 +358,69 @@ impl SwarmRunner {
         }
     }
 
+    /// Ends every agent this runner started: background jobs, worker
+    /// terminals, and the lead. Their worktrees and terminal output stay.
+    /// Tells the owner, through the lead's terminal, when a task fails and
+    /// when every task has ended. Each is sent once per runner.
+    fn notify_progress(&mut self) {
+        let Ok(conn) = db::open_db(&self.dir) else {
+            return;
+        };
+        let Ok(all) = tasks::list_tasks(&conn, &TaskFilter::default()) else {
+            return;
+        };
+        let mut notes = Vec::new();
+        for task in all.iter().filter(|t| t.state == TaskState::Failed) {
+            if self.notified_failures.insert(task.key.clone()) {
+                notes.push((
+                    format!("Swarm task failed: {}", task.key),
+                    task.result_note.clone().unwrap_or_default(),
+                ));
+            }
+        }
+        let ended = |t: &&terminator_core::swarm::Task| {
+            matches!(t.state, TaskState::Done | TaskState::Failed)
+        };
+        let finished = !all.is_empty() && all.iter().all(|t| ended(&t));
+        if finished && !self.notified_finished {
+            let failed = all.iter().filter(|t| t.state == TaskState::Failed).count();
+            notes.push((
+                format!("Swarm {} finished", self.config.name),
+                format!("{} tasks ended, {failed} failed.", all.len()),
+            ));
+        }
+        // New work after a finish earns a new notice.
+        self.notified_finished = finished;
+        let Some(lead_sid) = self.config.lead_session.clone() else {
+            return;
+        };
+        for (title, body) in notes {
+            let _ = rpc(
+                &self.paths,
+                Request::TerminalNotify {
+                    session: lead_sid.clone(),
+                    title,
+                    body,
+                },
+            );
+        }
+    }
+
     fn stop_background_jobs(&mut self) {
+        let mut sessions: Vec<String> = self
+            .workers
+            .values()
+            .filter_map(ActiveWorker::session_id)
+            .map(str::to_owned)
+            .collect();
+        sessions.extend(self.config.lead_session.clone());
         for active in self.workers.values_mut() {
             active.stop_job_if_any();
         }
         self.workers.clear();
+        for session in sessions {
+            // An agent the user already closed answers "Session ended".
+            let _ = rpc(&self.paths, Request::Stop { session });
+        }
     }
 }

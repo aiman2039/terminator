@@ -170,6 +170,7 @@ Hook installation is an explicit Settings action that preserves unrelated config
 ## Updates
 - We should have "check for updates" button in the menu
 - Periodically check for updates once per minute
+- Optional auto-install mode (off by default) installs and relaunches without a prompt.
 
 ## AI 
 - Always be brief and concise, if the user need more info they will ask for you to elaborate more

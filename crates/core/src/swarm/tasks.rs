@@ -189,14 +189,35 @@ pub fn expire_leases(conn: &mut Connection) -> Result<Vec<String>, SwarmError> {
     Ok(expired)
 }
 
+/// Returns every claimed task to the queue. A runner calls this when it stops
+/// or resumes: claims from its earlier workers have no agent behind them.
+pub fn release_claims(conn: &mut Connection) -> Result<Vec<String>, SwarmError> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let released = return_claims_tx(&tx, None, "Swarm runner stopped")?;
+    tx.commit()?;
+    Ok(released)
+}
+
 fn expire_leases_tx(tx: &Transaction<'_>, now: u64) -> Result<Vec<String>, SwarmError> {
+    return_claims_tx(tx, Some(now), "Lease expired")
+}
+
+/// Returns claimed tasks to `ready`: those whose lease ended by `cutoff`,
+/// or all of them without one.
+fn return_claims_tx(
+    tx: &Transaction<'_>,
+    cutoff: Option<u64>,
+    why: &str,
+) -> Result<Vec<String>, SwarmError> {
+    let now = crate::now();
     let now_i = i64::try_from(now).unwrap_or(i64::MAX);
+    let cutoff_i = cutoff.map_or(i64::MAX, |c| i64::try_from(c).unwrap_or(i64::MAX));
     let mut stmt = tx.prepare(
         "SELECT key, channel, claimed_by FROM tasks
-         WHERE state = 'claimed' AND lease_until IS NOT NULL AND lease_until <= ?1",
+         WHERE state = 'claimed' AND (?2 OR (lease_until IS NOT NULL AND lease_until <= ?1))",
     )?;
     let rows: Vec<(String, String, Option<String>)> = stmt
-        .query_map(params![now_i], |row| {
+        .query_map(params![cutoff_i, cutoff.is_none()], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -212,7 +233,7 @@ fn expire_leases_tx(tx: &Transaction<'_>, now: u64) -> Result<Vec<String>, Swarm
             params![now_i, key],
         )?;
         let who = prev_actor.as_deref().unwrap_or("worker");
-        let note = format!("Lease expired for {who}; task returned to queue");
+        let note = format!("{why} for {who}; task returned to queue");
         tx.execute(
             "INSERT INTO messages (task_key, channel, author, body, created_at)
              VALUES (?1, ?2, 'system', ?3, ?4)",

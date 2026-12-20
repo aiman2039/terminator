@@ -72,8 +72,30 @@ pub(crate) fn runner_args(spec: &LaunchSpec<'_>) -> Vec<String> {
     args
 }
 
-/// Spawns `launch` in a detached session and waits until `board.sqlite` appears.
-pub(crate) fn start(launch: &SwarmLaunch, data: &Path) -> Result<Child, String> {
+/// Argv for `terminator-hook swarm resume`.
+pub(crate) fn resume_args(data: &Path, runtime: &Path, board_id: &str) -> Vec<String> {
+    vec![
+        "swarm".to_owned(),
+        "resume".to_owned(),
+        "--data-dir".to_owned(),
+        data.to_string_lossy().into_owned(),
+        "--runtime-dir".to_owned(),
+        runtime.to_string_lossy().into_owned(),
+        board_id.to_owned(),
+    ]
+}
+
+/// How the launcher knows the runner is up.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Ready {
+    /// A new board: its database exists.
+    BoardCreated,
+    /// A resumed board: the runner holds its lock.
+    RunnerLocked,
+}
+
+/// Spawns `launch` in a detached session and waits until the runner is up.
+pub(crate) fn start(launch: &SwarmLaunch, data: &Path, ready: Ready) -> Result<Child, String> {
     let logs = data.join(LOGS);
     std::fs::create_dir_all(&logs).map_err(|err| err.to_string())?;
     let log = logs.join(format!("{}.log", launch.board_id));
@@ -90,9 +112,14 @@ pub(crate) fn start(launch: &SwarmLaunch, data: &Path) -> Result<Child, String> 
         .env_remove("TERMINATOR_SESSION_TOKEN");
     terminator_sys::detach_session(&mut command);
     let mut child = command.spawn().map_err(|err| err.to_string())?;
-    let db_path = data.join(SWARM_DIR).join(&launch.board_id).join(DB_FILE);
-    if wait_for_start(&mut child, &db_path, START_WAIT)? {
-        let _ = std::fs::remove_file(&log);
+    let dir = data.join(SWARM_DIR).join(&launch.board_id);
+    let is_up = move || match ready {
+        Ready::BoardCreated => dir.join(DB_FILE).is_file(),
+        Ready::RunnerLocked => terminator_core::swarm::events::runner_alive(&dir),
+    };
+    // The log stays: the runner keeps writing to it, and it is the only
+    // record of why a runner stopped after startup.
+    if wait_for_start(&mut child, &is_up, START_WAIT)? {
         return Ok(child);
     }
     let text = std::fs::read_to_string(&log).unwrap_or_default();
@@ -103,19 +130,23 @@ pub(crate) fn start(launch: &SwarmLaunch, data: &Path) -> Result<Child, String> 
     ))
 }
 
-fn wait_for_start(child: &mut Child, db_path: &Path, limit: Duration) -> Result<bool, String> {
+fn wait_for_start(
+    child: &mut Child,
+    is_up: &dyn Fn() -> bool,
+    limit: Duration,
+) -> Result<bool, String> {
     let begin = Instant::now();
     loop {
-        if db_path.is_file() {
+        if is_up() {
             return Ok(true);
         }
         match child.try_wait() {
-            Ok(Some(_)) => return Ok(db_path.is_file()),
+            Ok(Some(_)) => return Ok(is_up()),
             Ok(None) if begin.elapsed() < limit => {
                 std::thread::sleep(POLL.min(limit.saturating_sub(begin.elapsed())));
             }
             result => {
-                if db_path.is_file() {
+                if is_up() {
                     return Ok(true);
                 }
                 let _ = child.kill();

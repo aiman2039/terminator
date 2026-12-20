@@ -40,7 +40,7 @@ Pairing needs three independent facts:
 2. The phone proves the QR secret in the Noise session and shows a 6-digit code derived from the handshake hash.
 3. The desktop user types that code and clicks Approve.
 
-A relay in the middle cannot pass the QR secret check or the daemon signature check. The phone pins the daemon public key at pairing and blocks forever if the key changes (possible attack). Revoke removes a device at once and the relay closes its socket. Pairing slots expire after 10 minutes and are single use.
+A relay in the middle cannot pass the QR secret check or the daemon signature check. The phone pins the daemon public key at pairing. The room id is derived from that key and the core checks both, so the real daemon can never present a different key for a room: a different key can only come from the relay running its own handshake. The phone then stops that connection with a "possible attack" warning, but does not persist a block or delete push secrets on this relay-only evidence (like close 4001 / `unknown_device`); blocks saved by older versions are still honoured until Forget pairing. Revoke removes a device at once and the relay closes its socket. Pairing slots expire after 10 minutes and are single use.
 
 ## Noise session and permissions
 
@@ -51,6 +51,7 @@ Allow and Deny (`permission-reply-v1`) are narrow:
 - only a hook `PermissionRequest` opens a request; terminal text never opens one;
 - the daemon sends one fixed key per agent (allow once or deny), never Enter and never an "always allow" key;
 - the request must be the newest event, no local input came after it, and no earlier phone answer exists;
+- no subagent of the same session has an open prompt, whose dialog could be the one on screen;
 - a stale request types nothing.
 
 ## Terminal input
@@ -61,13 +62,15 @@ Terminal access is off by default and needs two opt-ins: the computer switch and
 - Full control adds typed keys, paste, new terminals, resize and chat send.
 - Paste never adds Enter and needs confirmation for more than one line.
 - Chat Send types without Enter; only Send and submit presses Enter, bound to the agent state the phone saw.
+- Agent Swarm writes (decide, post, unblock, stop) need Full control and a fresh device-key signature (made with the foreground Face ID approval) bound to the Noise session, the operation, its target, a hash of the answer or comment text and a growing counter.
+- Devices below Full control can fill only 6 of the 8 daemon stream slots and one device only half of the review queue, so another paired phone cannot lock Full control out.
 - The relay never reads terminal output or typed keys. It only forwards end-to-end encrypted data frames.
 
 A compromised iPhone with Full control can type into terminals of its paired computer. Revoke in Settings or Stop ends its streams at once. Scope changes end streams above the new scope. Managed policy can set `terminal_control_minutes` to make Full control expire to View.
 
 ## Push messages
 
-Push payloads are encrypted with a per-device ChaCha20-Poly1305 key. The key is sent inside the encrypted pairing session and kept in the app keychain group. The notification service extension decrypts the payload and rejects a replayed `seq`. The APNs body contains only a generic alert and the room id; notice text is in the encrypted payload and is sent only with the opt-in.
+Push payloads are encrypted with a per-device ChaCha20-Poly1305 key. The key is sent inside the encrypted pairing session and kept in the app keychain group. The notification service extension decrypts the payload and rejects a replayed `seq`. The APNs body contains only a generic alert and the room id; notice text is in the encrypted payload and is sent only with the opt-in. The relay composes the APNs alert, so the extension never shows it: it builds the displayed content locally from the decrypted payload, or on any failure or timeout a fixed "Terminator" / "New notice" alert whose userInfo keeps only a paired room id (no notice id, so a tap opens the Inbox).
 
 ## Managed policy
 
