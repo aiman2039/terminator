@@ -21,6 +21,7 @@ use terminator_relay_proto::session::{DaemonHandshake, Expect, MAX_PLAINTEXT, Tr
 mod notices;
 mod pairing;
 mod remote;
+mod swarm_push;
 
 use super::ops::{self, Host};
 use super::store::Identity;
@@ -116,7 +117,11 @@ pub(super) struct Engine {
     notices_at: u64,
     pushed_notices: VecDeque<String>,
     /// Pushes waiting for control-frame budget, one latest notice per device.
-    pending_pushes: VecDeque<(String, NoticeItem)>,
+    pending_pushes: VecDeque<notices::QueuedPush>,
+    /// Swarm boards already pushed about (`swarm_push`).
+    swarm_watch: swarm_push::Watch,
+    /// Signed swarm write counters per Noise session.
+    swarm_ctrs: crate::relay::swarm::Counters,
     /// Deferred notice operations waiting for their final response.
     deferred_notices: HashMap<([u8; 16], u64), DeferredNotice>,
     /// Times of control frames sent while ready (for the relay budget).
@@ -140,6 +145,8 @@ impl Engine {
             notices_at: 0,
             pushed_notices: VecDeque::new(),
             pending_pushes: VecDeque::new(),
+            swarm_watch: swarm_push::Watch::default(),
+            swarm_ctrs: crate::relay::swarm::Counters::default(),
             deferred_notices: HashMap::new(),
             control_times: VecDeque::new(),
             outbox: Vec::new(),
@@ -280,7 +287,7 @@ impl Engine {
         self.relay_pairing_versioned = false;
         self.pending_pairing = None;
         self.outbox.clear();
-        self.pending_pushes.clear();
+        self.keep_swarm_pushes();
         for (_, pending) in std::mem::take(&mut self.deferred_notices) {
             if let Some(lease) = pending.lease {
                 relock(&service.notice_limits).finish(lease, 0);
@@ -657,7 +664,9 @@ impl Engine {
             self.notices_at = ctx.now_ms;
             self.check_notices(ctx);
         }
+        self.check_swarm(ctx);
         self.drain_pushes(ctx);
+        self.persist_swarm(&ctx.service.data);
         let review_switches = {
             let options = relock(&ctx.host.shared().state)
                 .settings

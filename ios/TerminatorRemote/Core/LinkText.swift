@@ -6,12 +6,18 @@ enum LinkText {
     private static let pattern =
         #"(?:https?|terminator|[A-Za-z][A-Za-z0-9+.-]*):\/\/[^\s<>"']+|(?:mailto|tel):[^\s<>"']+|(?:[A-Za-z0-9_.@+-]+\/)*[A-Za-z0-9_.@+-]+\.[A-Za-z0-9_-]+:\d+(?::\d+)?"#
 
-    static func attributed(_ text: String, project: String?, room: String?) -> AttributedString {
+    /// `markdown: false` keeps the text exactly as typed (terminal output),
+    /// only adding links.
+    static func attributed(
+        _ text: String,
+        project: String?,
+        room: String?,
+        markdown: Bool = true
+    ) -> AttributedString {
         // Never keep a hidden Markdown target such as `[trusted](https://evil)`.
         // Rewrite inline Markdown links to show the full target URL+scheme as
         // visible text, then link only visible URL tokens below.
-        let source = showingMarkdownTargets(text)
-        var result = SafeMarkdown.render(source)
+        var result = markdown ? SafeMarkdown.render(showingMarkdownTargets(text)) : AttributedString(text)
         let plain = String(result.characters)
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return result }
         let ns = plain as NSString

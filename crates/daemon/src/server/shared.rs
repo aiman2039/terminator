@@ -104,6 +104,9 @@ pub(crate) struct Shared {
     /// Newest agent turn per terminal session, from hook events only.
     /// Memory only: a restarted daemon knows no turns.
     pub(crate) turns: Mutex<HashMap<String, terminator_core::local_history::TurnMark>>,
+    /// Agent turns completed since local midnight (phone `done_today`).
+    /// Memory only.
+    pub(crate) done_today: Mutex<crate::relay::DoneToday>,
     /// Phone page pairing and listener status (`remote-reply-v1`).
     pub(crate) remote_reply: crate::remote_reply::Service,
     /// iPhone app relay identity, devices and status (`remote-relay-v1`).

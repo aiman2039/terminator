@@ -41,6 +41,7 @@ use terminator_relay_proto::pairing::{PairingSecret, PairingUrl};
 
 use crate::server::{Shared, relock};
 use store::{Identity, Store};
+pub(crate) use terminal::activity::DoneToday;
 pub(crate) use terminal::tap::Tap;
 
 /// A slot closes a little before the relay's 10-minute bound.

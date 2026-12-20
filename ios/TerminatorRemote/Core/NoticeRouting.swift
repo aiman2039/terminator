@@ -22,6 +22,44 @@ struct NoticeTap: Equatable {
     }
 }
 
+/// A swarm board, or one task of it, opened from a notification tap.
+struct SwarmRoute: Identifiable, Hashable {
+    let hostId: String
+    let board: String
+    let task: String?
+
+    var id: String { hostId + "/" + board + "/" + (task ?? "") }
+}
+
+/// A notification tap that opens a swarm board or task, or a terminal
+/// session, instead of a notice. Routes by ids only (`r`, `kind`, `board`,
+/// `task`, `session`); the alert title and body are never read.
+enum PushTapRoute: Equatable {
+    case swarm(SwarmRoute)
+    case session(hostId: String, sessionId: String)
+
+    init?(userInfo: [AnyHashable: Any]) {
+        func field(_ key: String) -> String? {
+            guard let value = (userInfo[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !value.isEmpty
+            else { return nil }
+            return value
+        }
+        guard let host = field("r") else { return nil }
+        if let board = field("board") {
+            self = .swarm(SwarmRoute(hostId: host, board: board, task: field("task")))
+            return
+        }
+        // A finished turn opens its session; a session that needs you keeps
+        // the notice route (permission or peek screen).
+        if field("kind") == PushKind.turnFinished, let session = field("session") {
+            self = .session(hostId: host, sessionId: session)
+            return
+        }
+        return nil
+    }
+}
+
 /// What a notification tap or an inbox row opens. The screen only; Face ID
 /// still gates each permission answer and each terminal or chat open.
 enum NoticeOpen: Equatable {

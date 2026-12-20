@@ -143,14 +143,21 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// `{"device":ID,"apns_token":HEX,"payload":B64,"seq":N}`.
+/// `{"device":ID,"apns_token":HEX,"payload":B64,"seq":N,"collapse":B64?}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PushRequest {
     pub device: String,
     pub apns_token: String,
     pub payload: String,
     pub seq: u64,
+    /// The `apns-collapse-id` ([`crate::push::collapse_id`]). Old relays
+    /// ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collapse: Option<String>,
 }
+
+/// APNs allows a collapse id of at most 64 bytes.
+pub const MAX_COLLAPSE_ID: usize = 64;
 
 impl PushRequest {
     pub fn validate(&self) -> Result<()> {
@@ -163,6 +170,16 @@ impl PushRequest {
             return Err(Error::Invalid("push seq starts at 1".into()));
         }
         keys::unb64(&self.payload)?;
+        if let Some(collapse) = &self.collapse {
+            let ok = !collapse.is_empty()
+                && collapse.len() <= MAX_COLLAPSE_ID
+                && collapse
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+            if !ok {
+                return Err(Error::Invalid("bad collapse id".into()));
+            }
+        }
         Ok(())
     }
 }

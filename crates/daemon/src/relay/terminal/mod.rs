@@ -7,6 +7,7 @@
 //! on the relay worker thread only; IPC only queues work for it.
 // sarah-allow-file(large_file): phone terminal stream dispatch and checks stay together
 mod actions;
+pub(crate) mod activity;
 mod control;
 mod create;
 mod flow;
@@ -40,6 +41,9 @@ use stream::{Body, Stream};
 /// Most streams and chats per device, and per daemon.
 const PER_DEVICE: usize = 4;
 const PER_DAEMON: usize = 8;
+/// Daemon slots only a Full control device may take, so View devices
+/// cannot lock a Full control phone out.
+const CONTROL_RESERVE: usize = 2;
 /// Opens per device per minute.
 const OPENS_PER_MINUTE: usize = 10;
 /// A disconnected stream waits this long for `resume`.
@@ -64,6 +68,8 @@ pub(crate) struct Env<'a> {
     pub service: &'a Service,
     /// The computer switch (`Options::terminal`).
     pub enabled: bool,
+    /// Notice text allowed for this call (switch and policy).
+    pub include_text: bool,
     pub room: &'a str,
     pub now_ms: u64,
     pub deadline_ms: u64,
@@ -247,7 +253,10 @@ impl Hub {
         };
         if let Err(code) = allowed(env, caller.device, need) {
             if let PhoneOp::Resume { stream, .. } = &op
-                && self.streams.contains_key(stream)
+                && self
+                    .streams
+                    .get(stream)
+                    .is_some_and(|s| s.device == caller.device)
             {
                 let reason = if code == term_code::FORBIDDEN {
                     end_reason::SCOPE
@@ -396,7 +405,7 @@ impl Hub {
             .map(|s| (s.session.clone(), s.name.clone()))
             .collect();
         let scope = relock(&env.service.store).scope(device);
-        host::hosts_info(env.shared, scope.wire(), &controllers)
+        host::hosts_info(env.shared, (scope, env.include_text), &controllers)
     }
 
     /// The stream exists and belongs to this phone session.

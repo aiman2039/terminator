@@ -191,6 +191,7 @@ mod tests {
                 bytes: 200_000,
                 base64: None,
                 media_type: None,
+                rev: None,
             },
         };
         let response = self::response(2, payload);

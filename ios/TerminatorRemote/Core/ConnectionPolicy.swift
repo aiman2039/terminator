@@ -1,11 +1,15 @@
 import Foundation
 
 /// Why a pairing stopped for good. Only Forget pairing leaves this state.
+///
+/// No current code path saves a block: both cases come only from pairings
+/// saved by older versions. Those versions also deleted the push secrets, so a
+/// stored block is still honoured (Forget, then pair again restores alerts).
 enum PairingBlock: String, Codable, Equatable {
-    /// The computer's key does not match the pinned key: this can be an attack.
+    /// Saved by older versions when the handshake presented another computer
+    /// key. Only the relay can cause that (see `ConnectDecision.after`).
     case daemonKeyChanged
-    /// Saved by older versions for relay close 4001 or `unknown_device`;
-    /// kept only to decode old pairings. New relay refusals are recoverable.
+    /// Saved by older versions for relay close 4001 or `unknown_device`.
     case revoked
 
     var title: String {
@@ -33,13 +37,16 @@ enum ConnectDecision: Equatable {
     case stop(String)
     /// Face ID was cancelled; wait for the user.
     case locked
-    /// Stop for good and save the block with the pairing.
-    case block(PairingBlock)
 
     static func after(_ error: Error) -> ConnectDecision {
         switch error {
         case RelayEngineError.wrongDaemon:
-            return .block(.daemonKeyChanged)
+            // The room id is SHA-256(daemon key)[..16] and the core checks
+            // both fingerprint and room, so the real computer can never show
+            // another key for this room. Only the relay (running its own
+            // Noise_NN handshake) can: relay-only evidence, like 4001 below.
+            // Stop and warn, but never persist a block or delete push secrets.
+            return .stop(RemoteError.describe(error))
         case ChannelError.revoked, ChannelError.relay("unknown_device"):
             // The relay is not the daemon: an unsigned 4001/unknown_device
             // can be forged. Stop this attempt and offer recovery on the

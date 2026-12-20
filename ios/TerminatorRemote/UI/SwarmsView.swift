@@ -13,6 +13,15 @@ struct SwarmsView: View {
                     } else {
                         SwarmBoardListView(host: host).id(host.id)
                     }
+                } else {
+                    EmptyStateView(
+                        icon: "desktopcomputer",
+                        title: "No computer",
+                        message: "Pair a computer to follow its swarms here."
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.groupedBackground)
+                    .navigationTitle("Swarms")
                 }
             }
         }
@@ -21,63 +30,114 @@ struct SwarmsView: View {
 
 private struct SwarmBoardListView: View {
     @ObservedObject var host: HostClient
-    @EnvironmentObject private var hosts: HostsModel
     @State private var boards: [SwarmBoardSummary] = []
+    @State private var loaded = false
     @State private var loading = false
     @State private var error: String?
 
+    private var isOnline: Bool { host.status == .online }
+
+    private var isConnecting: Bool {
+        host.status == .connecting || host.status == .idle
+    }
+
     var body: some View {
-        List {
-            StatusRow(status: host.status, name: host.name, reconnect: { host.connect() })
-                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-            if !host.swarmAccess {
-                Section {
-                    Label(
-                        "Enable iPhone terminal access on your computer (View or Full control scope) to inspect Swarm boards.",
-                        systemImage: "lock.shield"
-                    )
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                }
-            } else {
-                if let error {
-                    Section {
-                        Text(error).foregroundStyle(.red).font(.footnote)
+        content
+            .navigationTitle("Swarms")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { Task { await refresh() } } label: {
+                        Image(systemName: "arrow.clockwise")
                     }
+                    .accessibilityLabel("Refresh swarms")
+                    .disabled(!isOnline || !host.swarmAccess || loading)
                 }
-                if boards.isEmpty && !loading {
-                    Section {
-                        Text("No Agent Swarm boards on \(host.name). Start a swarm on desktop to track it here.")
-                            .foregroundStyle(.secondary)
-                    }
+            }
+            .task(id: "\(host.id)-\(isOnline)-\(host.swarmAccess)") {
+                if isOnline && host.swarmAccess {
+                    await refresh()
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if !loaded && !isOnline {
+            VStack(spacing: 0) {
+                ConnectionBanner(status: host.status, name: host.name, reconnect: { host.connect() })
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+                if isConnecting {
+                    LoadingStateView(title: "Connecting…")
                 } else {
-                    Section("Boards") {
-                        ForEach(boards) { board in
-                            NavigationLink {
-                                SwarmBoardScreen(host: host, boardId: board.id, title: board.name)
-                            } label: {
-                                SwarmBoardRow(board: board)
-                            }
+                    EmptyStateView(
+                        icon: "wifi.slash",
+                        title: "\(host.name) is not connected",
+                        message: "Swarms show here when the computer is online."
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .background(Theme.groupedBackground)
+        } else if !loaded && !host.hasLoadedNotices {
+            LoadingStateView(title: "Loading swarms…")
+        } else if !host.swarmAccess {
+            EmptyStateView(
+                icon: "lock.shield",
+                title: "Swarms are off for this iPhone",
+                message: "On the computer, give this iPhone View or Full control access to see swarms."
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.groupedBackground)
+        } else if !loaded, let error {
+            ErrorStateView(
+                title: "Couldn't load swarms",
+                message: error,
+                retry: { Task { await refresh() } }
+            )
+        } else if !loaded {
+            LoadingStateView(title: "Loading swarms…")
+        } else {
+            boardList
+        }
+    }
+
+    private var boardList: some View {
+        List {
+            ConnectionBanner(status: host.status, name: host.name, reconnect: { host.connect() })
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                .listRowBackground(Color.clear)
+            if let error {
+                InlineBanner(
+                    text: error,
+                    icon: "exclamationmark.triangle.fill",
+                    tone: .danger,
+                    actionTitle: "Retry",
+                    action: { Task { await refresh() } }
+                )
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                .listRowBackground(Color.clear)
+            }
+            if boards.isEmpty {
+                EmptyStateView(
+                    icon: "square.grid.3x3",
+                    title: "No swarms",
+                    message: "Start a swarm on \(host.name) to follow it here."
+                )
+                .listRowBackground(Color.clear)
+            } else {
+                Section("Swarms") {
+                    ForEach(boards) { board in
+                        NavigationLink {
+                            SwarmBoardScreen(host: host, boardId: board.id, title: board.name)
+                        } label: {
+                            SwarmBoardRow(board: board)
                         }
                     }
                 }
             }
         }
-        .navigationTitle("Swarms")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { Task { await refresh() } } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .disabled(!host.swarmAccess || loading)
-            }
-        }
         .refreshable { await refresh() }
-        .task(id: "\(host.id)-\(host.status == .online)-\(host.swarmAccess)") {
-            if host.status == .online && host.swarmAccess {
-                await refresh()
-            }
-        }
     }
 
     private func refresh() async {
@@ -87,8 +147,10 @@ private struct SwarmBoardListView: View {
         do {
             boards = try await host.loadSwarmBoards()
             error = nil
+            loaded = true
         } catch {
             self.error = error.localizedDescription
+            Announce.say("Couldn't load swarms.")
         }
     }
 }
@@ -96,27 +158,35 @@ private struct SwarmBoardListView: View {
 private struct SwarmBoardRow: View {
     let board: SwarmBoardSummary
 
+    private var waitingBlocked: Int { max(0, board.blocked - board.decisionsWaiting) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(board.name).font(.headline)
+                Text(board.name)
+                    .font(.headline)
+                    .foregroundStyle(Theme.textPrimary)
                 Spacer()
                 StatusBadge(
-                    text: board.isRunning ? "Running" : "Stopped",
+                    text: SwarmStateText.board(board.status),
+                    icon: board.isRunning ? "play.circle.fill" : "stop.circle",
                     tone: board.isRunning ? .success : .neutral
                 )
             }
             if board.decisionsWaiting > 0 {
                 Label(
-                    "\(board.decisionsWaiting) owner decision\(board.decisionsWaiting == 1 ? "" : "s") waiting",
+                    board.decisionsWaiting == 1
+                        ? "1 decision needs your answer"
+                        : "\(board.decisionsWaiting) decisions need your answer",
                     systemImage: "exclamationmark.bubble.fill"
                 )
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.orange)
+                .foregroundStyle(Theme.warning)
             }
-            Text("Ready \(board.ready) · Claimed \(board.claimed) · Blocked \(board.blocked) · Done \(board.done) · Failed \(board.failed)")
+            Text("Working \(board.claimed) · Ready \(board.ready) · Blocked \(waitingBlocked) · Failed \(board.failed)")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.textSecondary)
+            SwarmProgressBar(done: board.done, total: board.taskCount)
         }
         .padding(.vertical, 4)
     }
@@ -124,114 +194,230 @@ private struct SwarmBoardRow: View {
 
 private enum SwarmFilter: String, CaseIterable, Identifiable {
     case decisions = "Decisions"
-    case active = "Active"
     case blocked = "Blocked"
+    case working = "Working"
+    case ready = "Ready"
     case done = "Done"
     case failed = "Failed"
+
     var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .decisions: return "exclamationmark.bubble"
+        case .blocked: return SwarmStateText.icon("blocked")
+        case .working: return SwarmStateText.icon("claimed")
+        case .ready: return SwarmStateText.icon("ready")
+        case .done: return SwarmStateText.icon("done")
+        case .failed: return SwarmStateText.icon("failed")
+        }
+    }
+
+    var tone: Tone {
+        switch self {
+        case .decisions: return .warning
+        case .blocked: return .warning
+        case .working: return .info
+        case .ready: return .neutral
+        case .done: return .success
+        case .failed: return .danger
+        }
+    }
+
+    var emptyText: String {
+        switch self {
+        case .decisions: return "No decisions need your answer."
+        case .blocked: return "No blocked tasks."
+        case .working: return "No tasks are being worked on."
+        case .ready: return "No tasks are waiting to start."
+        case .done: return "No finished tasks yet."
+        case .failed: return "No failed tasks."
+        }
+    }
+
+    func matches(_ task: SwarmTask) -> Bool {
+        let waitingDecision = task.isDecision && task.state == "blocked"
+        switch self {
+        case .decisions: return waitingDecision
+        case .blocked: return task.state == "blocked" && !waitingDecision
+        case .working: return task.state == "claimed"
+        case .ready: return task.state == "ready"
+        case .done: return task.state == "done"
+        case .failed: return task.state == "failed"
+        }
+    }
 }
 
-private struct SwarmBoardScreen: View {
+struct SwarmBoardScreen: View {
     @ObservedObject var host: HostClient
     let boardId: String
     let title: String
 
     @State private var detail: SwarmBoardDetail?
-    @State private var filter: SwarmFilter = .active
+    @State private var filter: SwarmFilter = .working
+    @State private var didAutoSelect = false
     @State private var confirmStop = false
     @State private var error: String?
+    /// False once this computer refused `swarm_changes` (older daemon).
+    @State private var changesSupported = true
+    @State private var visible = false
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var tasks: [SwarmTask] { detail?.tasks ?? [] }
+    private static let pollInterval: Duration = .seconds(4)
 
     private var filteredTasks: [SwarmTask] {
-        guard let tasks = detail?.tasks else { return [] }
-        switch filter {
-        case .decisions:
-            return tasks.filter { $0.isDecision && $0.state == "blocked" }
-        case .active:
-            return tasks.filter { $0.state == "claimed" || $0.state == "ready" }
-        case .blocked:
-            return tasks.filter { $0.state == "blocked" }
-        case .done:
-            return tasks.filter { $0.state == "done" }
-        case .failed:
-            return tasks.filter { $0.state == "failed" }
-        }
+        tasks.filter { filter.matches($0) }
+    }
+
+    private func count(_ filter: SwarmFilter) -> Int {
+        tasks.filter { filter.matches($0) }.count
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Picker("Filter", selection: $filter) {
-                ForEach(SwarmFilter.allCases) { Text($0.rawValue).tag($0) }
+        content
+            .background(Theme.groupedBackground)
+            .navigationTitle(detail?.name ?? title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { Task { await load() } } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .accessibilityLabel("Refresh swarm")
+                    if detail?.isRunning == true && detail?.canControl == true {
+                        Menu {
+                            Button(role: .destructive) { confirmStop = true } label: {
+                                Label("Stop swarm…", systemImage: "stop.circle")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .accessibilityLabel("More actions")
+                    }
+                }
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .confirmationDialog("Stop this swarm?", isPresented: $confirmStop, titleVisibility: .visible) {
+                Button("Stop swarm", role: .destructive) {
+                    Task { await stopSwarm() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("No new workers will start. Open terminals stay open.")
+            }
+            .onAppear { visible = true }
+            .onDisappear { visible = false }
+            .task {
+                await load()
+                await poll()
+            }
+    }
 
-            List {
-                if let detail {
-                    Section {
-                        Text(detail.goal).font(.subheadline)
-                        HStack {
-                            StatusBadge(
-                                text: detail.isRunning ? "Running" : detail.status,
-                                tone: detail.isRunning ? .success : .neutral
-                            )
-                            Text("Pool max \(detail.maxWorkers)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            if detail.autoWorktree {
-                                Text("· Worktrees")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+    @ViewBuilder
+    private var content: some View {
+        if let detail {
+            VStack(spacing: 0) {
+                filterChips
+                List {
+                    Section { boardHeader(detail) }
+                    if let error {
+                        InlineBanner(
+                            text: error,
+                            icon: "exclamationmark.triangle.fill",
+                            tone: .danger,
+                            actionTitle: "Retry",
+                            action: { Task { await load() } }
+                        )
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                        .listRowBackground(Color.clear)
+                    }
+                    Section("\(filter.rawValue) (\(filteredTasks.count))") {
+                        if filteredTasks.isEmpty {
+                            Text(filter.emptyText).foregroundStyle(Theme.textSecondary)
+                        } else {
+                            ForEach(filteredTasks) { task in
+                                NavigationLink {
+                                    SwarmTaskThreadScreen(
+                                        host: host,
+                                        boardId: boardId,
+                                        taskKey: task.key,
+                                        canControl: detail.canControl
+                                    )
+                                } label: {
+                                    SwarmTaskRow(task: task)
+                                }
                             }
                         }
                     }
                 }
-                if let error {
-                    Section { Text(error).foregroundStyle(.red).font(.footnote) }
-                }
-                Section("\(filter.rawValue) (\(filteredTasks.count))") {
-                    if filteredTasks.isEmpty {
-                        Text("No tasks in \(filter.rawValue).").foregroundStyle(.secondary)
-                    } else {
-                        ForEach(filteredTasks) { task in
-                            NavigationLink {
-                                SwarmTaskThreadScreen(
-                                    host: host,
-                                    boardId: boardId,
-                                    taskKey: task.key,
-                                    canControl: detail?.canControl ?? false
-                                )
-                            } label: {
-                                SwarmTaskRow(task: task)
-                            }
-                        }
+                .refreshable { await load() }
+            }
+        } else if let error {
+            ErrorStateView(
+                title: "Couldn't load this swarm",
+                message: error,
+                retry: { Task { await load() } }
+            )
+        } else {
+            LoadingStateView(title: "Loading swarm…")
+        }
+    }
+
+    private var filterChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(SwarmFilter.allCases) { item in
+                    SwarmFilterChip(
+                        title: item.rawValue,
+                        icon: item.icon,
+                        count: count(item),
+                        selected: filter == item,
+                        tone: item.tone
+                    ) {
+                        filter = item
                     }
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
         }
-        .navigationTitle(detail?.name ?? title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if detail?.isRunning == true && detail?.canControl == true {
-                    Button(role: .destructive) { confirmStop = true } label: {
-                        Image(systemName: "stop.circle")
-                    }
-                }
-                Button { Task { await load() } } label: {
-                    Image(systemName: "arrow.clockwise")
+    }
+
+    @ViewBuilder
+    private func boardHeader(_ detail: SwarmBoardDetail) -> some View {
+        let working = detail.tasks.filter { $0.state == "claimed" }.count
+        let done = detail.tasks.filter { $0.state == "done" }.count
+        VStack(alignment: .leading, spacing: 10) {
+            let goal = detail.goal.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !goal.isEmpty {
+                Text(goal)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textPrimary)
+            }
+            HStack(spacing: 8) {
+                StatusBadge(
+                    text: SwarmStateText.board(detail.status),
+                    icon: detail.isRunning ? "play.circle.fill" : "stop.circle",
+                    tone: detail.isRunning ? .success : .neutral
+                )
+                Text("Workers \(working)/\(detail.maxWorkers)")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .accessibilityLabel("\(working) of \(detail.maxWorkers) workers busy")
+                if detail.autoWorktree {
+                    Text("· Own worktrees")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
                 }
             }
-        }
-        .confirmationDialog("Stop this swarm pool?", isPresented: $confirmStop, titleVisibility: .visible) {
-            Button("Stop Swarm", role: .destructive) {
-                Task { await stopSwarm() }
+            SwarmProgressBar(done: done, total: detail.tasks.count)
+            if let revision = detail.revision, revision > 0 {
+                Text("Updated \(Date(timeIntervalSince1970: TimeInterval(revision)), style: .relative) ago")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.textSecondary)
             }
-        } message: {
-            Text("No new workers will start. Open terminals stay untouched.")
         }
-        .refreshable { await load() }
-        .task { await load() }
+        .padding(.vertical, 4)
     }
 
     private func load() async {
@@ -239,20 +425,65 @@ private struct SwarmBoardScreen: View {
             let loaded = try await host.loadSwarmBoard(boardId)
             detail = loaded
             error = nil
-            if loaded.tasks.contains(where: { $0.isDecision && $0.state == "blocked" }) {
-                filter = .decisions
+            if !didAutoSelect {
+                didAutoSelect = true
+                if loaded.tasks.contains(where: { SwarmFilter.decisions.matches($0) }) {
+                    filter = .decisions
+                } else if !loaded.tasks.contains(where: { SwarmFilter.working.matches($0) }),
+                          let first = SwarmFilter.allCases.first(where: { f in
+                              loaded.tasks.contains(where: { f.matches($0) })
+                          }) {
+                    filter = first
+                }
             }
         } catch {
             self.error = error.localizedDescription
+            Announce.say("Couldn't load this swarm.")
+        }
+    }
+
+    /// Polls `swarm_changes` every few seconds while this board is on screen
+    /// and the app is active; an older computer gets full snapshots instead.
+    private func poll() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: Self.pollInterval)
+            guard !Task.isCancelled else { return }
+            guard visible, scenePhase == .active, host.status == .online else { continue }
+            await refreshChanges()
+        }
+    }
+
+    private func refreshChanges() async {
+        guard changesSupported, let current = detail, let revision = current.revision else {
+            await load()
+            return
+        }
+        do {
+            // Revisions are whole seconds: overlap one so same-second updates are not missed.
+            let since = revision > 0 ? revision - 1 : 0
+            let changes = try await host.loadSwarmChanges(board: boardId, since: since)
+            if changes.truncated {
+                await load()
+            } else if let latest = detail {
+                detail = latest.merged(with: changes)
+                error = nil
+            }
+        } catch let caught where SwarmChangesSupport.isUnsupported(caught) {
+            changesSupported = false
+            await load()
+        } catch {
+            // A missed poll keeps the last board; the next poll or a pull retries.
         }
     }
 
     private func stopSwarm() async {
         do {
             try await host.stopSwarmBoard(boardId)
+            Announce.say("Swarm stopped.")
             await load()
         } catch {
             self.error = error.localizedDescription
+            Announce.say("Couldn't stop the swarm.")
         }
     }
 }
@@ -263,25 +494,48 @@ private struct SwarmTaskRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(task.key).font(.headline)
-                StatusBadge(text: task.role, tone: task.isDecision ? .warning : .info)
+                Text(task.key)
+                    .font(.headline)
+                    .foregroundStyle(Theme.textPrimary)
+                StatusBadge(
+                    text: task.role,
+                    icon: task.isDecision ? "exclamationmark.bubble.fill" : "person.fill",
+                    tone: task.isDecision ? .warning : .info
+                )
                 Spacer()
-                Text(task.state).font(.caption).foregroundStyle(.secondary)
+                StatusBadge(
+                    text: SwarmStateText.task(task.state),
+                    icon: SwarmStateText.icon(task.state),
+                    tone: SwarmStateText.tone(task.state)
+                )
             }
             Text(task.brief)
                 .font(.subheadline)
                 .lineLimit(2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.textSecondary)
             if let actor = task.claimedBy {
-                Text("Claimed by \(actor)")
+                Text("Worked on by \(actor)")
                     .font(.caption)
-                    .foregroundStyle(.blue)
+                    .foregroundStyle(Theme.info)
             }
             if let reason = task.blockReason {
                 Text(reason)
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Theme.warning)
                     .lineLimit(2)
+            }
+            if let activity = task.activity, activity != task.blockReason {
+                Label(activity, systemImage: "text.bubble")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                    .accessibilityLabel("Latest: \(activity)")
+            }
+            if task.isWaitingDecision, task.recommendation != nil || !task.options.isEmpty {
+                Text(task.recommendation.map { "Recommended: \($0)" } ?? "\(task.options.count) options")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.warning)
+                    .lineLimit(1)
             }
         }
         .padding(.vertical, 3)
@@ -298,77 +552,176 @@ private struct SwarmTaskThreadScreen: View {
     @State private var draft = ""
     @State private var busy = false
     @State private var error: String?
+    @State private var retry: SwarmTaskAction = .refresh
+    @State private var confirmUnblock = false
     @State private var openedSession: OpenedScreen?
 
-    var body: some View {
-        VStack(spacing: 0) {
-            List {
-                if let task = thread?.task {
-                    Section("Task") {
-                        HStack {
-                            StatusBadge(text: task.state, tone: stateTone(task.state))
-                            StatusBadge(text: task.role, tone: .info)
-                            if let wt = task.worktreeName {
-                                Text(wt).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        Text(task.brief).font(.body)
-                        if !task.needs.isEmpty {
-                            Text("Needs: \(task.needs.joined(separator: ", "))")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        if let note = task.resultNote {
-                            Text("Result: \(note)").font(.caption).foregroundStyle(.secondary)
-                        }
-                        if let sid = task.sessionId,
-                           let session = host.hostsInfo?.sessions.first(where: { $0.id == sid }) {
-                            Button {
-                                openedSession = OpenedScreen(session: session, control: canControl && !session.viewOnly)
-                            } label: {
-                                Label("Open Live Terminal", systemImage: "terminal")
-                            }
-                        }
-                    }
-                }
-                if let error {
-                    Section { Text(error).foregroundStyle(.red).font(.footnote) }
-                }
-                Section("Thread (\(thread?.messages.count ?? 0))") {
-                    ForEach(thread?.messages ?? []) { msg in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(msg.author).font(.caption.weight(.semibold))
-                                Spacer()
-                                Text(msg.date, style: .relative)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Text(msg.body).font(.subheadline)
-                        }
-                        .padding(.vertical, 2)
-                    }
-                }
-            }
+    private var trimmedDraft: String {
+        draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
-            if canControl, let task = thread?.task {
-                composerBar(for: task)
+    private func isWaitingDecision(_ task: SwarmTask) -> Bool {
+        task.isWaitingDecision
+    }
+
+    var body: some View {
+        content
+            .background(Theme.groupedBackground)
+            .navigationTitle(taskKey)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { Task { await refresh() } } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .accessibilityLabel("Refresh task")
+                }
             }
+            .confirmationDialog("Unblock \(taskKey)?", isPresented: $confirmUnblock, titleVisibility: .visible) {
+                Button("Unblock") { Task { await sendUnblock() } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(
+                    trimmedDraft.isEmpty
+                        ? "The task goes back to Ready with no note."
+                        : "The task goes back to Ready with your note."
+                )
+            }
+            .fullScreenCover(item: $openedSession) { opened in
+                SessionScreen(host: host, opened: opened)
+            }
+            .task { await refresh() }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let thread {
+            let task = thread.task
+            VStack(spacing: 0) {
+                List {
+                    if isWaitingDecision(task) {
+                        SwarmDecisionCallout(
+                            task: task,
+                            canControl: canControl,
+                            busy: busy,
+                            draft: $draft,
+                            send: { answer in Task { await sendDecision(answer) } }
+                        )
+                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                        .listRowBackground(Color.clear)
+                    }
+                    if let error {
+                        errorBanner(error)
+                    }
+                    taskSection(task)
+                    Section("Messages (\(thread.messages.count))") {
+                        if thread.messages.isEmpty {
+                            Text("No messages yet.").foregroundStyle(Theme.textSecondary)
+                        }
+                        ForEach(thread.messages) { msg in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(msg.author)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Theme.textPrimary)
+                                    Spacer()
+                                    Text(msg.date, style: .relative)
+                                        .font(.caption2)
+                                        .foregroundStyle(Theme.textSecondary)
+                                }
+                                Text(msg.body)
+                                    .font(.subheadline)
+                                    .foregroundStyle(Theme.textPrimary)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+                .refreshable { await refresh() }
+
+                if !canControl {
+                    InlineBanner(
+                        text: "View only. Turn on Full control for this iPhone on the computer to reply.",
+                        icon: "eye",
+                        tone: .neutral
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Theme.surface)
+                } else if !isWaitingDecision(task) {
+                    composerBar(for: task)
+                }
+            }
+        } else if let error {
+            ErrorStateView(
+                title: "Couldn't load this task",
+                message: error,
+                retry: { Task { await refresh() } }
+            )
+        } else {
+            LoadingStateView(title: "Loading task…")
         }
-        .navigationTitle(taskKey)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { Task { await refresh() } } label: {
-                    Image(systemName: "arrow.clockwise")
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        InlineBanner(
+            text: message,
+            icon: "exclamationmark.triangle.fill",
+            tone: .danger,
+            actionTitle: "Retry",
+            action: { Task { await run(retry) } }
+        )
+        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+        .listRowBackground(Color.clear)
+    }
+
+    @ViewBuilder
+    private func taskSection(_ task: SwarmTask) -> some View {
+        Section("Task") {
+            HStack {
+                StatusBadge(
+                    text: SwarmStateText.task(task.state),
+                    icon: SwarmStateText.icon(task.state),
+                    tone: SwarmStateText.tone(task.state)
+                )
+                StatusBadge(text: task.role, icon: "person.fill", tone: .info)
+                if let wt = task.worktreeName {
+                    Text(wt).font(.caption).foregroundStyle(Theme.textSecondary)
+                }
+            }
+            Text(task.brief)
+                .font(.body)
+                .foregroundStyle(Theme.textPrimary)
+            if !isWaitingDecision(task), let reason = task.blockReason {
+                Label(reason, systemImage: "pause.circle")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.warning)
+            }
+            if !task.needs.isEmpty {
+                Text("Waits for: \(task.needs.joined(separator: ", "))")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            if let actor = task.claimedBy {
+                Text("Worked on by \(actor)")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            if let note = task.resultNote {
+                Text("Result: \(note)")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            if let sid = task.sessionId,
+               let session = host.hostsInfo?.sessions.first(where: { $0.id == sid }) {
+                Button {
+                    openedSession = OpenedScreen(session: session, control: canControl && !session.viewOnly)
+                } label: {
+                    Label("Open live terminal", systemImage: "terminal")
+                        .frame(minHeight: Theme.tapTarget)
                 }
             }
         }
-        .fullScreenCover(item: $openedSession) { opened in
-            SessionScreen(host: host, opened: opened)
-        }
-        .refreshable { await refresh() }
-        .task { await refresh() }
     }
 
     @ViewBuilder
@@ -377,45 +730,48 @@ private struct SwarmTaskThreadScreen: View {
             Divider()
             HStack(alignment: .bottom, spacing: 8) {
                 TextField(
-                    task.isDecision && task.state == "blocked"
-                        ? "Enter owner decision…"
-                        : "Reply or unblock as owner…",
+                    task.state == "blocked"
+                        ? "Reply, or add an optional note to unblock…"
+                        : "Reply to this task…",
                     text: $draft,
                     axis: .vertical
                 )
                 .lineLimit(1...4)
                 .textFieldStyle(.roundedBorder)
 
-                if task.isDecision && task.state == "blocked" {
-                    Button("Approve") { Task { await sendDecision() } }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.orange)
-                        .disabled(busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                } else {
-                    if task.state == "blocked" {
-                        Button("Unblock") { Task { await sendUnblock() } }
-                            .buttonStyle(.bordered)
-                            .disabled(busy)
-                    }
-                    Button("Post") { Task { await sendPost() } }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if task.state == "blocked" {
+                    Button("Unblock") { confirmUnblock = true }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .disabled(busy)
                 }
+                Button {
+                    Task { await run(.post) }
+                } label: {
+                    Image(systemName: "paperplane.fill")
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .accessibilityLabel("Send reply")
+                .disabled(busy || trimmedDraft.isEmpty)
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
         }
-        .background(Color(uiColor: .systemBackground))
+        .background(Theme.surface)
     }
 
-    private func stateTone(_ state: String) -> Tone {
-        switch state {
-        case "done": return .success
-        case "failed": return .danger
-        case "blocked": return .warning
-        case "claimed": return .info
-        default: return .neutral
+    private func run(_ action: SwarmTaskAction) async {
+        switch action {
+        case .refresh: await refresh()
+        case let .decide(answer): await sendDecision(answer)
+        case .unblock: await sendUnblock()
+        case .post: await sendPost()
         }
+    }
+
+    private func fail(_ action: SwarmTaskAction, _ error: Error, _ spoken: String) {
+        retry = action
+        self.error = error.localizedDescription
+        Announce.say(spoken)
     }
 
     private func refresh() async {
@@ -423,26 +779,28 @@ private struct SwarmTaskThreadScreen: View {
             thread = try await host.loadSwarmThread(board: boardId, task: taskKey)
             error = nil
         } catch {
-            self.error = error.localizedDescription
+            fail(.refresh, error, "Couldn't load this task.")
         }
     }
 
-    private func sendDecision() async {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func sendDecision(_ answer: String) async {
+        let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         busy = true
         defer { busy = false }
         do {
             try await host.decideSwarmTask(board: boardId, task: taskKey, answer: text)
             draft = ""
+            error = nil
+            Announce.say("Answer sent.")
             await refresh()
         } catch {
-            self.error = error.localizedDescription
+            fail(.decide(text), error, "Couldn't send your answer.")
         }
     }
 
     private func sendUnblock() async {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = trimmedDraft
         busy = true
         defer { busy = false }
         do {
@@ -452,23 +810,71 @@ private struct SwarmTaskThreadScreen: View {
                 answer: text.isEmpty ? nil : text
             )
             draft = ""
+            error = nil
+            Announce.say("Task unblocked.")
             await refresh()
         } catch {
-            self.error = error.localizedDescription
+            fail(.unblock, error, "Couldn't unblock the task.")
         }
     }
 
     private func sendPost() async {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = trimmedDraft
         guard !text.isEmpty else { return }
         busy = true
         defer { busy = false }
         do {
             try await host.postSwarmComment(board: boardId, task: taskKey, text: text)
             draft = ""
+            error = nil
+            Announce.say("Reply sent.")
             await refresh()
         } catch {
-            self.error = error.localizedDescription
+            fail(.post, error, "Couldn't send your reply.")
+        }
+    }
+}
+
+/// The last task action, kept so Retry repeats what failed.
+private enum SwarmTaskAction {
+    case refresh
+    case decide(String)
+    case unblock
+    case post
+}
+
+/// A swarm board, or one of its tasks, opened from a notification tap by id.
+/// The task screen learns Full control from the board snapshot; the daemon
+/// still checks scope for every write.
+struct SwarmRouteScreen: View {
+    @ObservedObject var host: HostClient
+    let route: SwarmRoute
+    @Environment(\.dismiss) private var dismiss
+    @State private var canControl: Bool?
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let task = route.task {
+                    if let canControl {
+                        SwarmTaskThreadScreen(host: host, boardId: route.board, taskKey: task, canControl: canControl)
+                    } else {
+                        LoadingStateView(title: "Loading swarm…")
+                    }
+                } else {
+                    SwarmBoardScreen(host: host, boardId: route.board, title: "Swarm")
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .task(id: route) {
+            guard route.task != nil else { return }
+            let detail = try? await host.loadSwarmBoard(route.board)
+            canControl = detail?.canControl ?? false
         }
     }
 }

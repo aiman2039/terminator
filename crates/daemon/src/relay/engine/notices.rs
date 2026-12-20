@@ -3,15 +3,33 @@
 //!
 //! Push control frames share the relay's 60-frames-per-10-s control budget
 //! with device-list and pairing frames. They stop at 45, queue at most one
-//! newest notice per device, and merge older pending pushes.
+//! newest notice (and one newest push per swarm board) per device, and merge
+//! older pending pushes.
 use terminator_relay_proto::app::{DaemonEvent, DaemonMessage, NoticeItem};
 use terminator_relay_proto::control::{self, PushRequest, push_frame};
 use terminator_relay_proto::keys::unb64_array;
-use terminator_relay_proto::push::{self, PushAlert, PushTarget};
+use terminator_relay_proto::push::{self, PushAlert, PushTarget, kind};
 use zeroize::Zeroizing;
 
+use super::swarm_push::SwarmPush;
 use super::{Ctx, Engine, Peer};
 use crate::server::relock;
+
+/// What one queued push is about.
+#[derive(Clone, Debug)]
+pub(super) enum Pending {
+    Notice(NoticeItem),
+    Swarm(SwarmPush),
+}
+
+/// One push waiting for control budget. A newer push of the same device and
+/// `group` (`notice` or `board:<id>`) replaces it.
+#[derive(Clone, Debug)]
+pub(super) struct QueuedPush {
+    device: String,
+    group: String,
+    push: Pending,
+}
 
 enum PushOutcome {
     Sent,
@@ -73,18 +91,70 @@ impl Engine {
     }
 
     /// Queues `item` for every device with an APNs token. A newer notice
-    /// replaces the older pending push of that device.
+    /// replaces the older pending notice push of that device.
     pub(super) fn push(&mut self, item: &NoticeItem, ctx: &Ctx<'_>) {
         let devices: Vec<String> = relock(&ctx.service.store)
             .devices()
             .filter(|d| d.apns_token.is_some())
             .map(|d| d.id.clone())
             .collect();
+        self.queue(devices, "notice", &Pending::Notice(item.clone()));
+    }
+
+    /// Queues `push` for `devices`, replacing their pending push of `group`
+    /// (pending swarm questions of a board merge instead).
+    pub(super) fn queue(&mut self, devices: Vec<String>, group: &str, push: &Pending) {
         for device in devices {
-            self.pending_pushes
-                .retain(|(pending, _)| *pending != device);
-            self.pending_pushes.push_back((device, item.clone()));
+            let mut push = push.clone();
+            let older = self
+                .pending_pushes
+                .iter()
+                .position(|queued| queued.device == device && queued.group == group)
+                .and_then(|index| self.pending_pushes.remove(index));
+            if let (
+                Some(QueuedPush {
+                    push: Pending::Swarm(older),
+                    ..
+                }),
+                Pending::Swarm(newer),
+            ) = (older, &push)
+            {
+                push = Pending::Swarm(older.merged(newer));
+            }
+            self.pending_pushes.push_back(QueuedPush {
+                device,
+                group: group.to_owned(),
+                push,
+            });
         }
+    }
+
+    /// Swarm pushes not sent yet.
+    pub(super) fn pending_swarm(&self) -> impl Iterator<Item = &SwarmPush> {
+        self.pending_pushes
+            .iter()
+            .filter_map(|queued| match &queued.push {
+                Pending::Swarm(swarm) => Some(swarm),
+                Pending::Notice(_) => None,
+            })
+    }
+
+    /// The socket closed: notice pushes go, swarm pushes wait for the next
+    /// connection (their tasks are not recorded as pushed yet).
+    pub(super) fn keep_swarm_pushes(&mut self) {
+        self.pending_pushes
+            .retain(|queued| matches!(queued.push, Pending::Swarm(_)));
+    }
+
+    /// Permission prompts the phone can answer now: the app's badge count.
+    fn badge(&self) -> u32 {
+        let count = self.notices.as_ref().map_or(0, |items| {
+            items
+                .iter()
+                .filter(|item| item.state == "waiting_permission" && item.permission.is_some())
+                .count()
+        });
+        u32::try_from(count).unwrap_or(u32::MAX)
     }
 
     /// Sends queued pushes while the push share of the control budget
@@ -94,10 +164,18 @@ impl Engine {
             return;
         }
         while self.can_send_push() {
-            let Some((device, item)) = self.pending_pushes.front().cloned() else {
+            let Some(queued) = self.pending_pushes.front().cloned() else {
                 return;
             };
-            match self.push_one(&device, &item, ctx) {
+            let alert = match &queued.push {
+                Pending::Notice(item) => notice_alert(item, ctx.include_text),
+                Pending::Swarm(swarm) => swarm.alert(ctx.include_text),
+            };
+            let alert = PushAlert {
+                badge: Some(self.badge()),
+                ..alert
+            };
+            match self.push_one(&queued.device, &alert, ctx) {
                 PushOutcome::Sent | PushOutcome::Gone => {
                     self.pending_pushes.pop_front();
                 }
@@ -106,17 +184,8 @@ impl Engine {
         }
     }
 
-    /// One encrypted push per device with an APNs token.
-    fn push_one(&mut self, device: &str, item: &NoticeItem, ctx: &Ctx<'_>) -> PushOutcome {
-        let alert = PushAlert {
-            title: push_title(item),
-            body: if ctx.include_text {
-                item.text.clone()
-            } else {
-                None
-            },
-            notice: item.id.clone(),
-        };
+    /// One encrypted push to one device with an APNs token.
+    fn push_one(&mut self, device: &str, alert: &PushAlert, ctx: &Ctx<'_>) -> PushOutcome {
         let (key, apns_token) = {
             let store = relock(&ctx.service.store);
             let Some(found) = store.find(device) else {
@@ -139,14 +208,30 @@ impl Engine {
             room_id: self.room(),
             device_id: device,
         };
-        let Ok(payload) = push::seal(target, seq, &alert) else {
+        // A body too large to seal is left out rather than losing the push.
+        let payload = match push::seal(target, seq, alert) {
+            Err(terminator_relay_proto::Error::TooLarge) if alert.body.is_some() => {
+                let bare = PushAlert {
+                    body: None,
+                    ..alert.clone()
+                };
+                push::seal(target, seq, &bare)
+            }
+            sealed => sealed,
+        };
+        let Ok(payload) = payload else {
             return PushOutcome::Gone;
         };
+        let collapse = alert
+            .thread
+            .as_deref()
+            .and_then(|thread| push::collapse_id(&key, thread).ok());
         let request = PushRequest {
             device: device.to_owned(),
             apns_token,
             payload,
             seq,
+            collapse,
         };
         let frame = push_frame(&self.identity.signer, self.room(), &request);
         if self.send_control(frame, false) {
@@ -154,6 +239,33 @@ impl Engine {
         } else {
             PushOutcome::NoBudget
         }
+    }
+}
+
+/// The alert of a notice push: `body` only with the notice-text opt-in. The
+/// thread is the terminal session, else the agent in its project.
+pub(super) fn notice_alert(item: &NoticeItem, include_text: bool) -> PushAlert {
+    let kind = match item.state.as_str() {
+        "waiting_input" | "waiting_permission" => Some(kind::NEEDS_YOU),
+        "completed" | "failed" => Some(kind::TURN_FINISHED),
+        _ => None,
+    };
+    let thread = item.session.as_ref().map_or_else(
+        || format!("agent:{}/{}", item.project, item.agent),
+        |session| format!("session:{session}"),
+    );
+    PushAlert {
+        title: push_title(item),
+        body: if include_text {
+            item.text.clone()
+        } else {
+            None
+        },
+        notice: Some(item.id.clone()),
+        kind: kind.map(str::to_owned),
+        thread: Some(thread),
+        session: item.session.clone(),
+        ..PushAlert::default()
     }
 }
 

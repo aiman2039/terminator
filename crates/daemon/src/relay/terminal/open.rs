@@ -12,9 +12,9 @@ use terminator_relay_proto::term::{Mode, OpenAuth, Opened, end_reason, error_cod
 use super::stream::{Body, Chat, Stream, Term};
 use super::tap::Tap;
 use super::{
-    Caller, Env, Hub, MINUTE_MS, OPENS_PER_MINUTE, PARK_MS, PER_DAEMON, PER_DEVICE,
-    RESUMES_PER_MINUTE, RESUMES_PER_STREAM, RESYNC_COOLDOWN_MS, RESYNCS_PER_MINUTE, allowed, host,
-    under_window,
+    CONTROL_RESERVE, Caller, Env, Hub, MINUTE_MS, OPENS_PER_MINUTE, PARK_MS, PER_DAEMON,
+    PER_DEVICE, RESUMES_PER_MINUTE, RESUMES_PER_STREAM, RESYNC_COOLDOWN_MS, RESYNCS_PER_MINUTE,
+    allowed, host, under_window,
 };
 use crate::server::relock;
 
@@ -121,7 +121,13 @@ impl Hub {
             .values()
             .filter(|s| s.device == caller.device)
             .count();
-        if opens.len() >= OPENS_PER_MINUTE || mine >= PER_DEVICE || self.streams.len() >= PER_DAEMON
+        let control = relock(&env.service.store).scope(caller.device) >= Scope::Control;
+        let daemon_cap = if control {
+            PER_DAEMON
+        } else {
+            PER_DAEMON.saturating_sub(CONTROL_RESERVE)
+        };
+        if opens.len() >= OPENS_PER_MINUTE || mine >= PER_DEVICE || self.streams.len() >= daemon_cap
         {
             return Err(term_code::LIMIT);
         }
@@ -462,7 +468,13 @@ impl Hub {
         caller: Caller<'_>,
         (id, stream): (u64, u32),
     ) -> Result<(), Response> {
-        if !self.streams.contains_key(&stream) {
+        // Only the owning device's resume may end a stream; another
+        // device's request falls through to the NOT_FOUND below.
+        if !self
+            .streams
+            .get(&stream)
+            .is_some_and(|s| s.device == caller.device)
+        {
             return Ok(());
         }
         let need = match self.streams.get(&stream) {

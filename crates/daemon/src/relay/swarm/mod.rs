@@ -1,32 +1,39 @@
 //! Phone relay Swarm operations (`remote-swarm-v1`).
 //!
-//! Reads require the computer terminal-access switch + device scope `View` or
+//! Reads (`swarm_list`, `swarm_snapshot`, `swarm_changes`, `swarm_read`)
+//! require the computer terminal-access switch + device scope `View` or
 //! `Control`. Writes (`swarm_decide`, `swarm_post`, `swarm_unblock`,
-//! `swarm_stop`) require `Control` scope. Every operation is audited in
-//! `relay-audit.log` without logging message or answer text.
+//! `swarm_stop`) require `Control` scope and a fresh device signature
+//! (`auth`). Every operation is audited in `relay-audit.log` without logging
+//! message or answer text.
 use std::path::Path;
 use std::sync::Arc;
 use terminator_core::remote_relay::Scope;
 use terminator_core::swarm::{
-    CHANNEL_DECISIONS, Task, TaskFilter, TaskMessage, TaskState, UnblockInput, db, events, tasks,
-    transitions,
+    CHANNEL_DECISIONS, TaskFilter, TaskState, UnblockInput, db, events, tasks, transitions,
 };
 use terminator_relay_proto::app::{PhoneOp, Response, error_code};
 use terminator_relay_proto::swarm::{
-    MAX_MESSAGES, MAX_TASKS, SwarmBoardDetail, SwarmBoardSummary, SwarmMessage, SwarmTask,
-    SwarmThread,
+    MAX_MESSAGES, MAX_TASKS, SwarmBoardDetail, SwarmBoardSummary, SwarmChanges, SwarmMessage,
+    SwarmTask, SwarmThread,
 };
+use wire::{fit_messages, fit_tasks, revision, to_wire_message, to_wire_task, truncate};
 
 use super::audit;
+
+mod auth;
+mod wire;
 use crate::server::{Shared, relock};
+pub(crate) use auth::{Counters, WriteCaller};
 
 /// Returns `Some(response)` if `op` is a Swarm operation, else `None`.
 pub(super) fn handle(
     shared: &Arc<Shared>,
-    device: &str,
+    (caller, counters): (WriteCaller<'_>, &mut Counters),
     terminal_on: bool,
     (id, op): (u64, &PhoneOp),
 ) -> Option<Response> {
+    let device = caller.device;
     if !is_swarm_op(op) {
         return None;
     }
@@ -40,6 +47,10 @@ pub(super) fn handle(
         record_audit(shared, device, ("swarm_refused", "", scope.wire()));
         return Some(Response::error(id, error_code::UNSUPPORTED));
     }
+    if auth::check(shared, caller, op, counters).is_err() {
+        record_audit(shared, device, ("swarm_refused", "", error_code::AUTH));
+        return Some(Response::error(id, error_code::AUTH));
+    }
     let data = swarm_data_dir(shared);
     Some(dispatch(shared, data, (device, scope), (id, op)))
 }
@@ -49,6 +60,7 @@ const fn is_swarm_op(op: &PhoneOp) -> bool {
         op,
         PhoneOp::SwarmList
             | PhoneOp::SwarmSnapshot { .. }
+            | PhoneOp::SwarmChanges { .. }
             | PhoneOp::SwarmRead { .. }
             | PhoneOp::SwarmDecide { .. }
             | PhoneOp::SwarmPost { .. }
@@ -87,18 +99,22 @@ fn dispatch(
     match op {
         PhoneOp::SwarmList => list_boards(data, id),
         PhoneOp::SwarmSnapshot { board } => board_snapshot(data, board, scope, id),
+        PhoneOp::SwarmChanges { board, since } => board_changes(data, board, *since, id),
         PhoneOp::SwarmRead { board, task } => read_thread(data, (board, task), id),
         PhoneOp::SwarmDecide {
             board,
             task,
             answer,
+            ..
         } => {
             let res = decide_task(data, (board, task), answer, id);
             let detail = format!("task={task} bytes={} ok={}", answer.len(), res.ok);
             record_audit(shared, device, ("swarm_decide", board, &detail));
             res
         }
-        PhoneOp::SwarmPost { board, task, text } => {
+        PhoneOp::SwarmPost {
+            board, task, text, ..
+        } => {
             let res = post_comment(data, (board, task), text, id);
             let detail = format!("task={task} bytes={} ok={}", text.len(), res.ok);
             record_audit(shared, device, ("swarm_post", board, &detail));
@@ -108,6 +124,7 @@ fn dispatch(
             board,
             task,
             answer,
+            ..
         } => {
             let res = unblock_task(data, (board, task), answer.as_deref(), id);
             let bytes = answer.as_ref().map_or(0, String::len);
@@ -115,7 +132,7 @@ fn dispatch(
             record_audit(shared, device, ("swarm_unblock", board, &detail));
             res
         }
-        PhoneOp::SwarmStop { board } => {
+        PhoneOp::SwarmStop { board, .. } => {
             let res = stop_board(data, board, id);
             let detail = format!("ok={}", res.ok);
             record_audit(shared, device, ("swarm_stop", board, &detail));
@@ -157,6 +174,12 @@ fn list_boards(data: &Path, id: u64) -> Response {
             failed: item.failed,
             decisions_waiting,
             created_at: item.created_at,
+            total: item
+                .ready
+                .saturating_add(item.claimed)
+                .saturating_add(item.blocked)
+                .saturating_add(item.done)
+                .saturating_add(item.failed),
         });
     }
     let mut resp = Response::ok(id);
@@ -171,11 +194,16 @@ fn board_snapshot(data: &Path, board: &str, scope: Scope, id: u64) -> Response {
     let Ok(snap) = events::snapshot(&dir) else {
         return Response::error(id, error_code::NOT_FOUND);
     };
+    let revision = revision(&snap.tasks);
+    let messages = snap.messages;
     let tasks: Vec<SwarmTask> = snap
         .tasks
         .into_iter()
         .take(MAX_TASKS)
-        .map(to_wire_task)
+        .map(|task| {
+            let thread = messages.get(&task.key).map(Vec::as_slice);
+            to_wire_task(task, thread)
+        })
         .collect();
     let detail = SwarmBoardDetail {
         id: snap.config.id,
@@ -188,9 +216,64 @@ fn board_snapshot(data: &Path, board: &str, scope: Scope, id: u64) -> Response {
         lead_session: snap.config.lead_session,
         scope: scope.wire().to_owned(),
         tasks,
+        revision,
+        truncated: false,
     };
     let mut resp = Response::ok(id);
     resp.swarm_board = Some(Box::new(detail));
+    if fit_tasks(&mut resp)
+        && let Some(board) = resp.swarm_board.as_deref_mut()
+    {
+        board.truncated = true;
+    }
+    resp
+}
+
+/// Tasks with `updated_at > since` (newest kept when more than `MAX_TASKS`).
+fn board_changes(data: &Path, board: &str, since: u64, id: u64) -> Response {
+    let Ok(dir) = db::board_dir(data, board) else {
+        return Response::error(id, error_code::INVALID);
+    };
+    if !dir.join(terminator_core::swarm::DB_FILE).is_file() {
+        return Response::error(id, error_code::NOT_FOUND);
+    }
+    let Ok(conn) = db::open_db(&dir) else {
+        return Response::error(id, error_code::NOT_FOUND);
+    };
+    let (Ok(config), Ok(all)) = (
+        db::read_config(&conn),
+        tasks::list_tasks(&conn, &TaskFilter::default()),
+    ) else {
+        return Response::error(id, error_code::NOT_FOUND);
+    };
+    let revision = revision(&all);
+    let total = all.len();
+    let mut changed: Vec<_> = all.into_iter().filter(|t| t.updated_at > since).collect();
+    let truncated = changed.len() > MAX_TASKS;
+    // Newest first, so a reply cut to fit one frame keeps the newest.
+    changed.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
+    changed.truncate(MAX_TASKS);
+    let tasks = changed
+        .into_iter()
+        .map(|task| {
+            let thread = transitions::read_thread(&conn, &task.key).ok();
+            to_wire_task(task, thread.as_deref())
+        })
+        .collect();
+    let mut resp = Response::ok(id);
+    resp.swarm_changes = Some(Box::new(SwarmChanges {
+        board: config.id,
+        status: events::runner_status(&dir, config.ended).label().to_owned(),
+        revision,
+        total,
+        tasks,
+        truncated,
+    }));
+    if fit_tasks(&mut resp)
+        && let Some(changes) = resp.swarm_changes.as_deref_mut()
+    {
+        changes.truncated = true;
+    }
     resp
 }
 
@@ -207,6 +290,7 @@ fn read_thread(data: &Path, (board, task_key): (&str, &str), id: u64) -> Respons
     let Ok(all_msgs) = transitions::read_thread(&conn, task_key) else {
         return Response::error(id, error_code::NOT_FOUND);
     };
+    let wire_task = to_wire_task(task, Some(&all_msgs));
     let skip = all_msgs.len().saturating_sub(MAX_MESSAGES);
     let messages: Vec<SwarmMessage> = all_msgs
         .into_iter()
@@ -215,9 +299,10 @@ fn read_thread(data: &Path, (board, task_key): (&str, &str), id: u64) -> Respons
         .collect();
     let mut resp = Response::ok(id);
     resp.swarm_thread = Some(Box::new(SwarmThread {
-        task: to_wire_task(task),
+        task: wire_task,
         messages,
     }));
+    fit_messages(&mut resp);
     resp
 }
 
@@ -306,131 +391,5 @@ fn stop_board(data: &Path, board: &str, id: u64) -> Response {
     }
 }
 
-fn to_wire_task(task: Task) -> SwarmTask {
-    SwarmTask {
-        key: task.key,
-        channel: task.channel,
-        role: task.role,
-        brief: truncate(&task.brief, 1024),
-        state: task.state.as_str().to_owned(),
-        needs: task.needs,
-        claimed_by: task.claimed_by,
-        lease_until: task.lease_until,
-        block_kind: task.block_kind.map(|k| k.as_str().to_owned()),
-        block_reason: task.block_reason.map(|r| truncate(&r, 512)),
-        result_note: task.result_note.map(|n| truncate(&n, 512)),
-        worktree_name: task.worktree_name,
-        session_id: task.session_id,
-        created_by: task.created_by,
-        updated_at: task.updated_at,
-    }
-}
-
-fn to_wire_message(msg: TaskMessage) -> SwarmMessage {
-    SwarmMessage {
-        id: msg.id,
-        author: msg.author,
-        body: truncate(&msg.body, 2048),
-        created_at: msg.created_at,
-    }
-}
-
-fn truncate(text: &str, max_chars: usize) -> String {
-    let mut out: String = text.chars().take(max_chars).collect();
-    if text.chars().count() > max_chars {
-        out.push('…');
-    }
-    out
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use terminator_core::swarm::{
-        BlockInput, BlockKind, BoardConfig, CHANNEL_WORK, CreateTask, DEFAULT_LEASE_SECS,
-        EscalateInput,
-    };
-
-    fn seed_board(root: &Path) -> Option<std::path::PathBuf> {
-        let cfg = BoardConfig {
-            id: "swarm-ios".into(),
-            name: "Mobile Swarm".into(),
-            goal: "Test phone relay".into(),
-            project_id: "p1".into(),
-            project_path: root.to_path_buf(),
-            lead_command: None,
-            worker_command: "claude".into(),
-            reviewer_command: None,
-            max_workers: 2,
-            lease_secs: DEFAULT_LEASE_SECS,
-            auto_worktree: true,
-            lead_session: None,
-            created_at: terminator_core::now(),
-            ended: false,
-        };
-        let dir = db::create_board(root, &cfg).ok()?;
-        let mut conn = db::open_db(&dir).ok()?;
-        let _ = tasks::create_task(
-            &mut conn,
-            &CreateTask {
-                key: "t1".into(),
-                channel: CHANNEL_WORK.into(),
-                role: "worker".into(),
-                brief: "Implement feature".into(),
-                labels: Default::default(),
-                needs: vec![],
-                created_by: "lead".into(),
-            },
-        );
-        let _ = transitions::block_task(
-            &mut conn,
-            &BlockInput {
-                task_key: "t1",
-                actor: "worker-1",
-                reason: "Need API spec",
-                kind: BlockKind::NeedsInput,
-            },
-        );
-        let _ = transitions::escalate_decision(
-            &mut conn,
-            &EscalateInput {
-                key: "ship-now",
-                actor: "lead",
-                question: "Deploy today?",
-                recommendation: Some("Yes"),
-            },
-        );
-        Some(dir)
-    }
-
-    #[test]
-    fn wire_conversion_and_truncation_respect_bounds() {
-        let short = truncate(&"a".repeat(2000), 100);
-        assert_eq!(short.chars().count(), 101);
-        assert!(short.ends_with('…'));
-
-        let Ok(temp) = tempfile::tempdir() else {
-            return;
-        };
-        let Some(dir) = seed_board(temp.path()) else {
-            return;
-        };
-
-        let listed = list_boards(temp.path(), 1);
-        assert!(listed.ok);
-        let boards = listed.swarm_boards.unwrap_or_default();
-        assert_eq!(boards.len(), 1);
-        assert_eq!(boards.first().map(|b| b.decisions_waiting), Some(1));
-
-        let first = decide_task(temp.path(), ("swarm-ios", "ship-now"), "Ship it", 2);
-        assert!(first.ok);
-        let second = decide_task(temp.path(), ("swarm-ios", "ship-now"), "Wait", 3);
-        assert!(!second.ok);
-        assert_eq!(second.error.as_deref(), Some(error_code::STALE));
-
-        assert!(unblock_task(temp.path(), ("swarm-ios", "t1"), Some("Use v2"), 4).ok);
-        assert!(post_comment(temp.path(), ("swarm-ios", "t1"), "Looks good", 5).ok);
-        assert!(stop_board(temp.path(), "swarm-ios", 6).ok);
-        assert!(events::is_cancelled(&dir));
-    }
-}
+mod tests;

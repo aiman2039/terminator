@@ -21,6 +21,7 @@ pub fn settle_task(conn: &mut Connection, input: &SettleInput<'_>) -> Result<Tas
             input.task_key
         )));
     }
+    check_claim_owner(&task, &actor)?;
     let target = if input.done {
         TaskState::Done
     } else {
@@ -60,6 +61,24 @@ pub fn settle_task(conn: &mut Connection, input: &SettleInput<'_>) -> Result<Tas
         .ok_or_else(|| SwarmError::TaskNotFound(input.task_key.to_owned()))?;
     tx.commit()?;
     Ok(updated)
+}
+
+/// Only the claim holder, the lead, or the owner may settle a claimed task,
+/// so a stale worker cannot settle work another worker now holds.
+fn check_claim_owner(task: &Task, actor: &str) -> Result<(), SwarmError> {
+    match task.claimed_by.as_deref() {
+        Some(holder)
+            if task.state == TaskState::Claimed
+                && holder != actor
+                && !matches!(actor, "lead" | "owner") =>
+        {
+            Err(SwarmError::InvalidTransition(format!(
+                "Task \"{}\" is claimed by {holder}, not {actor}",
+                task.key
+            )))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Blocks a task, releases its worker claim, and posts the question/reason.

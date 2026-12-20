@@ -3,15 +3,17 @@ import UIKit
 
 /// A live terminal. View mode is read only (pan, pinch, fit width). Full
 /// control adds the keyboard, the key bar, Paste and Resize to phone.
-/// Reader is a clean native text view of the screen and its scrollback.
+/// Reader shows the screen and its scrollback as native text; the terminal
+/// stays mounted underneath so it keeps its state.
 struct TerminalScreen: View {
     @ObservedObject var model: TerminalModel
     @ObservedObject var host: HostClient
     let session: SessionInfo
     let canTakeControl: Bool
     let takeControl: () -> Void
-    let chat: ChatModel?
-    @Binding var reader: Bool
+    let reader: Bool
+    @Binding var readerStyle: ReaderStyle
+    let readerController: ReaderController
     @EnvironmentObject private var links: LinkCoordinator
     @StateObject private var bar = KeyBarState()
     @StateObject private var viewport = TerminalViewport()
@@ -21,15 +23,14 @@ struct TerminalScreen: View {
     @State private var textScale = TerminalTextScale.load()
     @State private var readerText = ""
     @State private var keyboardVisible = false
+    @State private var pinchPreview: Double?
 
     var body: some View {
         VStack(spacing: 0) {
             banner
-            PermissionBanner(host: host, sessionId: session.id)
-            if !model.state.controls {
+            if !model.state.controls && !reader {
                 accessBanner
             }
-            viewPicker
             ZStack {
                 TerminalHost(
                     model: model,
@@ -39,6 +40,7 @@ struct TerminalScreen: View {
                     textScale: textScale,
                     readerActive: reader,
                     onScaleChange: setTextScale,
+                    onPinchPreview: { pinchPreview = $0 },
                     onReaderText: { readerText = $0 },
                     openLink: handleLink
                 )
@@ -47,18 +49,26 @@ struct TerminalScreen: View {
                 .allowsHitTesting(!reader)
                 .accessibilityHidden(reader)
                 if reader {
-                    if let chat {
-                        ChatReaderView(model: chat, project: model.session.project, room: host.id)
-                            .environment(\.openURL, links.openURLAction(project: model.session.project, room: host.id))
-                    } else {
-                        TerminalReaderView(
-                            text: readerText,
-                            project: model.session.project,
-                            room: host.id,
-                            ended: model.state.ended
-                        )
-                        .environment(\.openURL, links.openURLAction(project: model.session.project, room: host.id))
-                    }
+                    TerminalReaderView(
+                        text: readerText,
+                        project: model.session.project,
+                        room: host.id,
+                        ended: model.state.ended,
+                        style: $readerStyle,
+                        controller: readerController
+                    )
+                    .environment(\.openURL, links.openURLAction(project: model.session.project, room: host.id))
+                }
+            }
+            .overlay {
+                if let pinchPreview, !reader {
+                    Text(TerminalTextScale.label(pinchPreview))
+                        .font(.title2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Theme.terminalForeground)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(Theme.terminalSurface.opacity(0.92), in: Capsule())
+                        .accessibilityHidden(true)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
@@ -75,22 +85,19 @@ struct TerminalScreen: View {
                 KeyBar(bar: bar) { key in send(key) }
             }
         }
-        .background(reader ? Theme.groupedBackground : Theme.terminalBackground)
+        .background(reader ? ReaderColors.of(readerStyle.palette).swiftUIBackground : Theme.terminalBackground)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if model.state.controls && !reader {
-                    Button {
-                        viewport.toggleKeyboard()
-                    } label: {
-                        Image(systemName: keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard")
-                            .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
-                    }
-                    .accessibilityLabel(keyboardVisible ? "Hide keyboard" : "Show keyboard")
-                }
-                actionsMenu
+                if !reader { terminalToolbar }
             }
         }
-        .onAppear { model.setVisible(true) }
+        .onAppear {
+            model.setVisible(true)
+            if reader {
+                let text = viewport.readText()
+                if !text.isEmpty { readerText = text }
+            }
+        }
         .onDisappear { model.setVisible(false) }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboardVisible = true
@@ -196,29 +203,22 @@ struct TerminalScreen: View {
             .accessibilityHint("Asks for Face ID. The other iPhone becomes view only.")
     }
 
-    private var viewPicker: some View {
-        Picker("Terminal view", selection: $reader) {
-            Text("Terminal").tag(false)
-            Text("Reader").tag(true)
+    @ViewBuilder private var terminalToolbar: some View {
+        if model.state.controls {
+            Button {
+                viewport.toggleKeyboard()
+            } label: {
+                Image(systemName: keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard")
+                    .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
+            }
+            .accessibilityLabel(keyboardVisible ? "Hide keyboard" : "Show keyboard")
         }
-        .pickerStyle(.segmented)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(reader ? Theme.groupedBackground : Theme.terminalSurface)
-        .accessibilityLabel("Terminal view")
-        .accessibilityHint("Terminal shows the live terminal. Reader shows the same text wrapped for reading.")
+        actionsMenu
     }
 
     private var actionsMenu: some View {
         Menu {
-            if reader {
-                Button { copyReaderText() } label: { Label("Copy all text", systemImage: "doc.on.doc") }
-                Text("Select text in the reader to copy part of it.")
-            } else {
-                Button { reader = true } label: {
-                    Label("Reader view", systemImage: "doc.plaintext")
-                }
-                Divider()
+            Group {
                 Button { askPaste() } label: { Label("Paste", systemImage: "doc.on.clipboard") }
                     .disabled(!model.state.controls)
                 Button {
@@ -264,37 +264,18 @@ struct TerminalScreen: View {
         .accessibilityLabel("Terminal actions")
     }
 
-    private func copyReaderText() {
-        let text = displayedReaderText
-        guard !text.isEmpty else {
-            links.showToast("No terminal text to copy.")
-            return
-        }
-        UIPasteboard.general.setItems(
-            [[UIPasteboard.typeAutomatic: text]],
-            options: [UIPasteboard.OptionsKey.localOnly: true]
-        )
-        Announce.say("Terminal text copied.")
-    }
-
-    private var displayedReaderText: String {
-        if let chat {
-            return ChatReaderText.text(chat.store.visible(showThinking: false))
-        }
-        return readerText.isEmpty ? viewport.readText() : readerText
-    }
-
     private func setTextScale(_ value: Double) {
         textScale = value
         TerminalTextScale.save(value)
         Announce.say("Text size \(TerminalTextScale.label(value)).")
     }
 
-    /// Links and `path:line` from the terminal never reach the PTY.
-    private func handleLink(_ text: String) {
+    /// Links and `path:line` from the terminal never reach the PTY. `shown`
+    /// is the visible text of an OSC 8 link; a different target asks first.
+    private func handleLink(_ text: String, shown: String? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.lowercased().hasPrefix("terminator-mark:") { return }
-        if !links.openText(trimmed, project: model.session.project, room: host.id) {
+        if !links.openTerminalLink(trimmed, shown: shown, project: model.session.project, room: host.id) {
             links.showToast("Not a link or path:line.")
         }
     }
@@ -303,11 +284,14 @@ struct TerminalScreen: View {
         if key == .control {
             bar.ctrlLatched.toggle()
             Announce.say(bar.ctrlLatched
-                ? "Control on. The next typed key is sent with Control."
+                ? "Control on. The next key is sent with Control."
                 : "Control off.")
-        } else if let bytes = key.bytes(applicationCursor: bar.applicationCursor) {
-            model.type(bytes)
+            return
         }
+        let control = bar.ctrlLatched && key.usesControl
+        guard let bytes = key.bytes(applicationCursor: bar.applicationCursor, control: control) else { return }
+        if control { bar.ctrlLatched = false }
+        model.type(bytes)
     }
 
     private func askPaste() {
@@ -379,29 +363,50 @@ final class KeyBarState: ObservableObject {
     var applicationCursor = false
 }
 
-/// Esc, Tab, Ctrl, arrows, Ctrl-C and a few symbols, above the keyboard.
+/// Agent and shell keys above the keyboard: Esc, Shift-Tab, Ctrl (latched
+/// for the next key, typed or from this bar), Ctrl-C, arrows, history keys,
+/// symbols and paging. A light tap confirms each press.
 struct KeyBar: View {
     @ObservedObject var bar: KeyBarState
     let press: (BarKey) -> Void
+    @State private var presses = 0
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(BarKey.allCases) { key in
-                    Button(key.rawValue) { press(key) }
-                        .buttonStyle(.bordered)
-                        .tint(key == .control && bar.ctrlLatched ? Theme.accent : Theme.textSecondary)
-                        .font(.themeMono(.callout))
-                        .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
-                        .accessibilityLabel(key.accessibilityLabel)
-                        .accessibilityValue(key == .control ? (bar.ctrlLatched ? "On" : "Off") : "")
-                        .accessibilityHint(key.accessibilityHint)
-                        .accessibilityAddTraits(key == .control && bar.ctrlLatched ? .isSelected : [])
+                    let latched = key == .control && bar.ctrlLatched
+                    Button {
+                        presses += 1
+                        press(key)
+                    } label: {
+                        Text(key.rawValue)
+                            .font(.themeMono(.callout, weight: .medium))
+                            .foregroundStyle(latched ? Color.white : Theme.terminalForeground)
+                            .padding(.horizontal, 10)
+                            .frame(minWidth: Theme.tapTarget, minHeight: 38)
+                            .background(
+                                latched ? Theme.accent : Color.white.opacity(key == .shiftTab || key == .interrupt ? 0.16 : 0.10),
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressableButtonStyle())
+                    .frame(minHeight: Theme.tapTarget)
+                    .accessibilityLabel(key.accessibilityLabel)
+                    .accessibilityValue(key == .control ? (bar.ctrlLatched ? "On" : "Off") : "")
+                    .accessibilityHint(key.accessibilityHint)
+                    .accessibilityAddTraits(latched ? .isSelected : [])
                 }
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .padding(.vertical, 2)
         }
         .background(Theme.terminalSurface)
+        .sensoryFeedback(.impact(weight: .light), trigger: presses)
     }
 }

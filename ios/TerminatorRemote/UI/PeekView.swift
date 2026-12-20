@@ -10,6 +10,9 @@ struct PeekView: View {
     @State private var loading = false
     @State private var replying = false
     @State private var acting = false
+    @State private var confirmDismiss = false
+    /// The Snooze or Dismiss that failed, so Try again repeats it.
+    @State private var failedAction: (() async throws -> Void)?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -21,8 +24,11 @@ struct PeekView: View {
                     icon: "exclamationmark.triangle.fill",
                     tone: .danger,
                     actionTitle: "Try again",
-                    action: { Task { await load() } },
-                    dismiss: { self.error = nil }
+                    action: retry,
+                    dismiss: {
+                        self.error = nil
+                        failedAction = nil
+                    }
                 )
                 .padding(.horizontal, Theme.Spacing.medium)
                 .padding(.top, Theme.Spacing.small)
@@ -35,6 +41,14 @@ struct PeekView: View {
         .task { await load() }
         .refreshable { await load() }
         .safeAreaInset(edge: .bottom) { bottomBar }
+        .confirmationDialog("Dismiss this notice?", isPresented: $confirmDismiss, titleVisibility: .visible) {
+            Button("Dismiss", role: .destructive) {
+                act { try await client.dismiss(notice) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("It leaves the list on this iPhone and the computer.")
+        }
         .sheet(isPresented: $replying) {
             ReplySheet(notice: notice, onSent: { dismiss() })
                 .environmentObject(client)
@@ -109,7 +123,7 @@ struct PeekView: View {
                 }
                 ScrollView([.vertical, .horizontal]) {
                     Text(screen)
-                        .font(.themeMono(.caption))
+                        .font(.themeMono(.footnote))
                         .foregroundStyle(Theme.textPrimary)
                         .textSelection(.enabled)
                         .fixedSize()
@@ -180,9 +194,9 @@ struct PeekView: View {
             }
             Divider()
             Button(role: .destructive) {
-                act { try await client.dismiss(notice) }
+                confirmDismiss = true
             } label: {
-                Label("Dismiss", systemImage: "trash")
+                Label("Dismiss…", systemImage: "trash")
             }
         } label: {
             Label("More", systemImage: "ellipsis.circle")
@@ -212,9 +226,19 @@ struct PeekView: View {
         do {
             screen = try await client.peek(notice)
             error = nil
+            failedAction = nil
         } catch {
+            failedAction = nil
             self.error = RemoteError.describe(error)
             Announce.say(self.error ?? "")
+        }
+    }
+
+    private func retry() {
+        if let failedAction {
+            act(failedAction)
+        } else {
+            Task { await load() }
         }
     }
 
@@ -224,9 +248,11 @@ struct PeekView: View {
         Task {
             do {
                 try await work()
+                failedAction = nil
                 acting = false
                 dismiss()
             } catch {
+                failedAction = work
                 self.error = RemoteError.describe(error)
                 Announce.say(self.error ?? "")
                 acting = false

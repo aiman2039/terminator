@@ -231,10 +231,15 @@ async fn list(State(ctx): State<Ctx>, headers: HeaderMap) -> Response {
 
 /// A read-only screen snapshot (`screen-v1`) of a listed notice's session.
 async fn peek(State(ctx): State<Ctx>, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    let (shared, _, device) = match authorized(&ctx, &headers) {
+    let (shared, options, device) = match authorized(&ctx, &headers) {
         Ok(found) => found,
         Err(status) => return status.into_response(),
     };
+    // The screen carries at least the notice text: the notice-text switch
+    // (and `disable_notice_text` policy) gates it too.
+    if !options.include_text {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let op = crate::relay::limits::NoticeOp::Peek;
     let lease = match reserve(&shared, &device, op, &id, 0) {
         Ok(lease) => lease,

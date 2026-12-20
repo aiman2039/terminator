@@ -70,10 +70,9 @@ final class HostClient: ObservableObject, Identifiable {
     nonisolated let id: String
     private let engine: RelayEngine
     private let store: HostStore
-    private let unlock = DeviceUnlock()
-    /// One Face ID approval for project review reads, shared by file opens
-    /// until the app leaves the foreground or the approval idles out.
-    let reviewUnlock = DeviceUnlock()
+    /// The app's one Face ID approval: connects, terminal and chat opens,
+    /// review reads and swarm writes reuse it until the app is backgrounded.
+    var unlock: DeviceUnlock { DeviceUnlock.app }
     private var runTask: Task<Void, Never>?
     private var runGeneration = 0
     private(set) var rpc: RPCChannel?
@@ -156,7 +155,6 @@ final class HostClient: ObservableObject, Identifiable {
     /// Invalidates the Face ID approval without dropping the live session.
     func lockUnlock() {
         unlock.lock()
-        reviewUnlock.lock()
     }
 
     /// Called when the app leaves the foreground.
@@ -169,12 +167,11 @@ final class HostClient: ObservableObject, Identifiable {
         sendChain = nil
         Task { await current?.shutdown() }
         unlock.lock()
-        reviewUnlock.lock()
         status = .idle
     }
 
     private func runLoop() async {
-        let decision = await ConnectLoop.run(
+        _ = await ConnectLoop.run(
             attempt: { online in
                 guard pairing.blocked == nil else { throw CancellationError() }
                 status = .connecting
@@ -187,26 +184,10 @@ final class HostClient: ObservableObject, Identifiable {
                     // An older relay allows 60 data frames per 10 s: too few for a terminal.
                     if text == RemoteError.rateLimitedText, !terminals.isEmpty { relayOutdated = true }
                 case .locked: status = .locked
-                case .block: status = .idle
                 }
             },
             sleep: { try await Task.sleep(for: .seconds($0)) }
         )
-        if case let .block(reason) = decision { block(reason) }
-    }
-
-    /// Stops for good: the pairing keeps the block until Forget pairing.
-    private func block(_ reason: PairingBlock) {
-        pairing.blocked = reason
-        try? store.block(pairing)
-        notices = []
-        createPending = false
-        createRequest = nil
-        createTimeout?.cancel()
-        createTimeout = nil
-        endStreams("revoked")
-        unlock.lock()
-        reviewUnlock.lock()
     }
 
     private func session(_ pairing: Pairing, online: () -> Void) async throws {

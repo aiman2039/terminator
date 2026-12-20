@@ -79,6 +79,7 @@ pub(crate) fn handle(shared: &Arc<Shared>, call: GatewayCall) -> anyhow::Result<
         shared,
         service,
         enabled: terminal,
+        include_text,
         room: &room,
         now_ms,
         deadline_ms,

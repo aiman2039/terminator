@@ -22,9 +22,15 @@ struct ReviewFileScreen: View {
     @ObservedObject var host: HostClient
     let project: ProjectInfo
     let path: String
+    /// Full commit hash to read the file at; nil reads the current file.
+    let rev: String?
+    /// Short hash for the title.
+    let revShort: String?
     @EnvironmentObject private var links: LinkCoordinator
     @EnvironmentObject private var hosts: HostsModel
     @State private var mode: ReviewFileMode
+    /// The computer could not read the file at `rev`; the current file shows.
+    @State private var fellBack = false
     @State private var highlightLine: Int?
     @State private var preview: ReviewPreview?
     @State private var history: [ReviewHistoryEntry] = []
@@ -39,10 +45,15 @@ struct ReviewFileScreen: View {
     @AppStorage("reviewFileTextSize") private var fontSize = 13.0
     @State private var pinchStart: Double?
 
-    init(host: HostClient, project: ProjectInfo, path: String, line: Int?, initialMode: ReviewFileMode) {
+    init(
+        host: HostClient, project: ProjectInfo, path: String, line: Int?, initialMode: ReviewFileMode,
+        rev: String? = nil, revShort: String? = nil
+    ) {
         self.host = host
         self.project = project
         self.path = path
+        self.rev = rev
+        self.revShort = revShort
         _mode = State(initialValue: initialMode)
         _highlightLine = State(initialValue: line)
     }
@@ -91,7 +102,7 @@ struct ReviewFileScreen: View {
     @ViewBuilder private var reviewBody: some View {
         VStack(spacing: 0) {
             Picker("View", selection: $mode) {
-                ForEach(ReviewFileMode.allCases) { value in
+                ForEach(availableModes) { value in
                     Text(value.rawValue).tag(value)
                 }
             }
@@ -107,6 +118,7 @@ struct ReviewFileScreen: View {
         loadToken &+= 1
         loading = false
         preview = nil
+        fellBack = false
         history = []
         historyTruncated = false
         blame = []
@@ -117,7 +129,14 @@ struct ReviewFileScreen: View {
     }
 
     private var displayName: String {
-        path.split(separator: "/").last.map(String.init) ?? path
+        let name = path.split(separator: "/").last.map(String.init) ?? path
+        guard let rev, !fellBack else { return name }
+        return "\(name) @ \(ReviewRev.short(rev, known: revShort))"
+    }
+
+    /// At a commit, Blame would describe the current file, so it is hidden.
+    private var availableModes: [ReviewFileMode] {
+        rev == nil ? ReviewFileMode.allCases : [.file, .history]
     }
 
     private var toolbarMenu: some View {
@@ -169,6 +188,16 @@ struct ReviewFileScreen: View {
         } else if let preview {
             ScrollView([.vertical]) {
                 VStack(alignment: .leading, spacing: 0) {
+                    if fellBack {
+                        Label(
+                            "This computer can't open a file at a commit. Showing the current version.",
+                            systemImage: "exclamationmark.triangle"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 8)
+                    }
                     if preview.binary {
                         binaryPreview(preview)
                     } else {
@@ -342,7 +371,10 @@ struct ReviewFileScreen: View {
     }
 
     private func askAgent(_ line: ReviewLineSelection) {
-        let prompt = ReviewPrompt.line(path: path, line: line.line, text: line.text)
+        var prompt = ReviewPrompt.line(path: path, line: line.line, text: line.text)
+        if let rev, !fellBack {
+            prompt = "In commit \(ReviewRev.short(rev, known: revShort)):\n" + prompt
+        }
         if hosts.askAgent(host: host, projectID: project.id, prompt: prompt) {
             links.showToast("Prompt added to the agent composer.")
         } else {
@@ -377,9 +409,16 @@ struct ReviewFileScreen: View {
         do {
             switch requestedMode {
             case .file:
-                let result = try await host.reviewPreview(project: project.id, path: path)
-                guard !Task.isCancelled, host.canReview, token == loadToken, mode == requestedMode else { return }
-                preview = result
+                if let rev {
+                    let result = try await host.reviewPreview(project: project.id, path: path, rev: rev)
+                    guard !Task.isCancelled, host.canReview, token == loadToken, mode == requestedMode else { return }
+                    preview = result.preview
+                    fellBack = !result.atCommit
+                } else {
+                    let result = try await host.reviewPreview(project: project.id, path: path)
+                    guard !Task.isCancelled, host.canReview, token == loadToken, mode == requestedMode else { return }
+                    preview = result
+                }
             case .history:
                 let result = try await host.reviewHistory(project: project.id, path: path)
                 guard !Task.isCancelled, host.canReview, token == loadToken, mode == requestedMode else { return }
@@ -405,6 +444,8 @@ private struct CommitFileTarget: Identifiable, Hashable {
     let path: String
     let line: Int?
     let mode: ReviewFileMode
+    /// Full commit hash to open the file at.
+    let rev: String?
 }
 
 /// One commit: message, known chips, changed files and unified diff.
@@ -470,7 +511,9 @@ struct ReviewCommitScreen: View {
                     project: project,
                     path: target.path,
                     line: nil,
-                    initialMode: .file
+                    initialMode: .file,
+                    rev: target.rev,
+                    revShort: commit?.short
                 )
             } else {
                 ReviewAccessCard(host: host).padding()
@@ -560,13 +603,24 @@ struct ReviewCommitScreen: View {
                 .tracking(0.6)
             ForEach(files) { file in
                 Button {
-                    openedFile = CommitFileTarget(path: file.path, line: nil, mode: .file)
+                    openedFile = CommitFileTarget(path: file.path, line: nil, mode: .file, rev: commitRev)
                 } label: {
                     ReviewChangeRow(change: file)
                 }
                 .buttonStyle(.plain)
+                .accessibilityHint("Opens the file as it was in this commit.")
             }
+            Text("Tapping a file opens it as it was in this commit.")
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
         }
+    }
+
+    /// The full hash the daemon resolved; older answers fall back to the
+    /// requested hash when it is already full.
+    private var commitRev: String? {
+        if let full = commit?.hash, ReviewRev.isFullHash(full) { return full }
+        return ReviewRev.isFullHash(hash) ? hash : nil
     }
 
     private func load() async {

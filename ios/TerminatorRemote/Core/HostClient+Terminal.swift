@@ -157,7 +157,9 @@ extension HostClient {
         }
         let controls = control && !session.viewOnly && canControl
         let mode = controls ? "control" : "view"
-        let (auth, ctr) = try await signOpen(kind: "term", session: session.id, mode: mode, stage: stage)
+        let (auth, ctr) = try await signOpen(
+            kind: "term", session: session.id, mode: mode, stage: stage
+        )
         let reply = try await termCall(.termOpen(session: session.id, mode: mode, take: take, auth: auth, openCtr: ctr))
         guard let opened = reply.opened else { throw RPCError.refused("invalid") }
         let model = TerminalModel(
@@ -181,7 +183,9 @@ extension HostClient {
         guard ManagedPolicy.load().allowsTerminal else {
             throw PolicyError.refused("Terminal access is disabled by your organization.")
         }
-        let (auth, ctr) = try await signOpen(kind: "chat", session: session.id, mode: "view", stage: stage)
+        let (auth, ctr) = try await signOpen(
+            kind: "chat", session: session.id, mode: "view", stage: stage
+        )
         let reply = try await termCall(.chatOpen(session: session.id, auth: auth, openCtr: ctr))
         guard let opened = reply.opened else { throw RPCError.refused("invalid") }
         let model = ChatModel(host: self, session: session, opened: opened)
@@ -284,7 +288,8 @@ extension HostClient {
         enqueueOutbound { rpc in try? await rpc.send(binary: binary) }
     }
 
-    /// A fresh Face ID signature bound to this Noise session and a new counter.
+    /// A fresh signature bound to this Noise session and a new counter, made
+    /// with the app's Face ID approval (asked only when there is none).
     func signOpen(
         kind: String,
         session: String,
@@ -294,7 +299,7 @@ extension HostClient {
     ) async throws -> (String, UInt64) {
         stage?(.faceID)
         let prompt = reason ?? "Open a terminal on \(name)"
-        let key = try await DeviceKey.freshKey(blob: pairing.keyBlob, reason: prompt)
+        let key = try await unlock.key(blob: pairing.keyBlob, reason: prompt)
         guard rpc != nil, let hash = handshakeHash else { throw RPCError.closed }
         stage?(.connecting)
         let ctr = openCounter.next()

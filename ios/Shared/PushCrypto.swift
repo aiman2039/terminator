@@ -1,12 +1,31 @@
 import CryptoKit
 import Foundation
 
-/// Decrypted push alert: `{"title":…,"body":…,"notice":ID}`. The daemon leaves out
-/// `body` unless notice text is opted in (`crates/relay-proto/src/push`).
+/// Decrypted push alert: `{"title":…,"body":…,"notice":ID,"kind":…,"thread":…,
+/// "board":…,"task":…,"session":…,"badge":N}`. The daemon leaves out `body` unless
+/// notice text is opted in (`crates/relay-proto/src/push`). Everything but `title`
+/// is optional; older daemons send only `title`, `body` and `notice`.
 struct PushAlert: Codable, Equatable {
     let title: String
     let body: String?
     let notice: String?
+    /// `needs_you`, `worker_blocked`, `turn_finished` or `swarm_finished`.
+    var kind: String? = nil
+    /// Grouping key for the notification thread (session or board/task ids).
+    var thread: String? = nil
+    var board: String? = nil
+    var task: String? = nil
+    var session: String? = nil
+    /// Permission prompts answerable on that computer now (app icon badge).
+    var badge: Int? = nil
+}
+
+/// The `PushAlert.kind` values.
+enum PushKind {
+    static let needsYou = "needs_you"
+    static let workerBlocked = "worker_blocked"
+    static let turnFinished = "turn_finished"
+    static let swarmFinished = "swarm_finished"
 }
 
 /// ChaCha20-Poly1305 push payloads.
@@ -76,5 +95,54 @@ struct ReplayWindow: Codable, Equatable {
             seen.removeAll { $0 <= floor }
         }
         return true
+    }
+}
+
+/// What a decrypted alert adds to the notification besides title and body:
+/// the thread, the badge and the routing ids. Ids only, never alert text.
+enum PushPresentation {
+    /// Longest id kept for routing; longer values are dropped.
+    static let maxIdLength = 256
+
+    /// `r` plus the notice, kind, board, task and session ids that are present.
+    static func userInfo(_ alert: PushAlert, room: String) -> [AnyHashable: Any] {
+        var info: [AnyHashable: Any] = ["r": room]
+        let fields: [(String, String?)] = [
+            ("notice", alert.notice),
+            ("kind", alert.kind),
+            ("board", alert.board),
+            ("task", alert.task),
+            ("session", alert.session),
+        ]
+        for (key, value) in fields {
+            if let value = clean(value) { info[key] = value }
+        }
+        return info
+    }
+
+    /// Groups notifications per computer and thread; empty means the default group.
+    static func threadIdentifier(_ alert: PushAlert, room: String) -> String {
+        guard let thread = clean(alert.thread) else { return "" }
+        return room + "/" + thread
+    }
+
+    static func badge(_ alert: PushAlert) -> NSNumber? {
+        guard let badge = alert.badge, badge >= 0 else { return nil }
+        return NSNumber(value: badge)
+    }
+
+    /// The body shown without notice text: a fixed local string per kind.
+    static func genericBody(kind: String?) -> String {
+        switch kind {
+        case PushKind.workerBlocked: return "A swarm task needs you"
+        case PushKind.swarmFinished: return "Swarm finished"
+        case PushKind.turnFinished: return "Turn finished"
+        default: return PushFallback.body
+        }
+    }
+
+    private static func clean(_ value: String?) -> String? {
+        guard let value, !value.isEmpty, value.count <= maxIdLength else { return nil }
+        return value
     }
 }

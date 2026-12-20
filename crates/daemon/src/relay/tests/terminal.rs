@@ -31,6 +31,8 @@ pub(super) struct Rig {
     pub phone: Phone,
     pub device: String,
     pub terminal: bool,
+    /// Notice text allowed (`Ctx::include_text`); off by default.
+    pub include_text: bool,
     next_id: u64,
     pub ctr: u64,
 }
@@ -58,6 +60,7 @@ pub(super) fn rig(scope: Scope, terminal: bool) -> Rig {
         phone,
         device,
         terminal,
+        include_text: false,
         next_id: 0,
         ctr: 0,
     };
@@ -66,11 +69,16 @@ pub(super) fn rig(scope: Scope, terminal: bool) -> Rig {
 }
 
 /// A context `offset_ms` after now.
-fn ctx_of<'a>(f: &'a Fixture, host: &'a SharedHost, terminal: bool, offset_ms: u64) -> Ctx<'a> {
+fn ctx_of<'a>(
+    f: &'a Fixture,
+    host: &'a SharedHost,
+    (terminal, include_text): (bool, bool),
+    offset_ms: u64,
+) -> Ctx<'a> {
     Ctx {
         service: &f.shared.remote_relay,
         host,
-        include_text: false,
+        include_text,
         terminal,
         now_ms: crate::relay::now_ms().saturating_add(offset_ms),
     }
@@ -99,7 +107,12 @@ impl Rig {
     pub(super) fn send_plain_at(&mut self, plain: &[u8], offset_ms: u64) {
         let sealed = self.phone.transport.encrypt(plain).unwrap();
         self.relay.phone_sends(self.phone.conn, sealed);
-        let ctx = ctx_of(&self.f, &self.host, self.terminal, offset_ms);
+        let ctx = ctx_of(
+            &self.f,
+            &self.host,
+            (self.terminal, self.include_text),
+            offset_ms,
+        );
         self.relay.pump(&mut self.engine, &ctx);
     }
 
@@ -119,7 +132,12 @@ impl Rig {
     }
 
     pub(super) fn tick(&mut self, offset_ms: u64) -> Vec<Msg> {
-        let ctx = ctx_of(&self.f, &self.host, self.terminal, offset_ms);
+        let ctx = ctx_of(
+            &self.f,
+            &self.host,
+            (self.terminal, self.include_text),
+            offset_ms,
+        );
         self.engine.tick(&ctx);
         self.relay.pump(&mut self.engine, &ctx);
         self.take()
@@ -164,7 +182,7 @@ impl Rig {
         let peer = self.relay.conns[self.phone.conn].peer;
         self.relay.conns[self.phone.conn].open = false;
         let conn = self.relay.connect_device(&self.key).unwrap();
-        let ctx = ctx_of(&self.f, &self.host, self.terminal, 0);
+        let ctx = ctx_of(&self.f, &self.host, (self.terminal, self.include_text), 0);
         let online = DataFrame {
             kind: FrameKind::PeerState,
             peer,
@@ -192,7 +210,7 @@ impl Rig {
             peer: self.relay.conns[self.phone.conn].peer,
             body: vec![0],
         };
-        let ctx = ctx_of(&self.f, &self.host, self.terminal, 0);
+        let ctx = ctx_of(&self.f, &self.host, (self.terminal, self.include_text), 0);
         self.engine.on_binary(&offline.encode().unwrap(), &ctx);
         self.relay.conns[self.phone.conn].open = false;
         self.take();
@@ -205,7 +223,7 @@ impl Rig {
             peer: self.relay.conns[self.phone.conn].peer,
             body: vec![0],
         };
-        let ctx = ctx_of(&self.f, &self.host, self.terminal, 0);
+        let ctx = ctx_of(&self.f, &self.host, (self.terminal, self.include_text), 0);
         self.engine.on_binary(&offline.encode().unwrap(), &ctx);
         self.relay.conns[self.phone.conn].open = false;
         let conn = self.relay.connect_device(&self.key).unwrap();
@@ -818,7 +836,7 @@ fn resume_of_a_control_stream_needs_control_scope() {
         peer: r.relay.conns[r.phone.conn].peer,
         body: vec![0],
     };
-    let ctx = ctx_of(&r.f, &r.host, r.terminal, 0);
+    let ctx = ctx_of(&r.f, &r.host, (r.terminal, r.include_text), 0);
     r.engine.on_binary(&offline.encode().unwrap(), &ctx);
     r.phone = handshake(&mut r.relay, (&mut r.engine, &ctx), (conn, &r.key), None).unwrap();
     r.ctr = 0;
@@ -829,6 +847,79 @@ fn resume_of_a_control_stream_needs_control_scope() {
         last_off: 0,
     });
     assert_eq!(error(&back), Some(term_code::FORBIDDEN));
+}
+
+#[test]
+fn another_device_cannot_end_a_stream_by_resuming_it() {
+    let mut r = rig(Scope::Control, true);
+    // Pairing reconnects the daemon, so pair the other phone first.
+    let key = LocalSigner::generate();
+    let mut other = paired_phone(&r.f, &r.host, (&mut r.engine, &mut r.relay), &key);
+    let other_id = keys::device_id(&key.public_key_bytes()).unwrap();
+    r.reconnect();
+    let open = response(&r.open(Mode::Control)).opened.clone().unwrap();
+    for (id, scope) in [(90, Scope::Notices), (91, Scope::View)] {
+        relock(&r.f.shared.remote_relay.store)
+            .set_scope(&other_id, scope)
+            .unwrap();
+        let request = PhoneRequest {
+            id,
+            op: PhoneOp::Resume {
+                stream: open.stream,
+                resume: "guess".into(),
+                last_off: 0,
+            },
+        };
+        let sealed = other.transport.encrypt(&request.encode().unwrap()).unwrap();
+        r.relay.phone_sends(other.conn, sealed);
+        let ctx = ctx_of(&r.f, &r.host, (r.terminal, r.include_text), 0);
+        r.relay.pump(&mut r.engine, &ctx);
+        assert!(
+            !r.relay.phone_takes(other.conn).is_empty(),
+            "the {scope:?} device got an answer"
+        );
+        assert!(
+            relock(&r.f.shared.remote_relay.hub).has_stream(open.stream),
+            "a {scope:?} device must not end another device's stream"
+        );
+    }
+}
+
+#[test]
+fn view_devices_leave_daemon_slots_for_full_control() {
+    let mut r = rig(Scope::View, true);
+    // Pairing reconnects the daemon, so pair the second phone first.
+    let key = LocalSigner::generate();
+    let phone = paired_phone(&r.f, &r.host, (&mut r.engine, &mut r.relay), &key);
+    let second = keys::device_id(&key.public_key_bytes()).unwrap();
+    relock(&r.f.shared.remote_relay.store)
+        .set_scope(&second, Scope::View)
+        .unwrap();
+    r.reconnect();
+    for _ in 0..4 {
+        assert!(response(&r.open(Mode::View)).ok);
+    }
+    // Switch the rig to the second phone.
+    r.key = key;
+    r.phone = phone;
+    r.device.clone_from(&second);
+    r.ctr = 0;
+    r.take();
+    for _ in 0..2 {
+        assert!(response(&r.open(Mode::View)).ok);
+    }
+    assert_eq!(
+        error(&r.open(Mode::View)),
+        Some(term_code::LIMIT),
+        "View devices stop at the slots left for Full control"
+    );
+    relock(&r.f.shared.remote_relay.store)
+        .set_scope(&second, Scope::Control)
+        .unwrap();
+    assert!(
+        response(&r.open(Mode::View)).ok,
+        "a Full control device may use the reserved slots"
+    );
 }
 
 #[test]
@@ -892,7 +983,7 @@ fn an_online_peer_state_clears_a_stale_noise_session() {
         body: vec![1],
     };
     {
-        let ctx = ctx_of(&r.f, &r.host, r.terminal, 0);
+        let ctx = ctx_of(&r.f, &r.host, (r.terminal, r.include_text), 0);
         r.engine.on_binary(&online.encode().unwrap(), &ctx);
     }
     r.tick(0);
@@ -903,7 +994,7 @@ fn an_online_peer_state_clears_a_stale_noise_session() {
     );
     r.relay.conns[r.phone.conn].open = false;
     let conn = r.relay.connect_device(&r.key).unwrap();
-    let ctx = ctx_of(&r.f, &r.host, r.terminal, 0);
+    let ctx = ctx_of(&r.f, &r.host, (r.terminal, r.include_text), 0);
     r.phone = handshake(&mut r.relay, (&mut r.engine, &ctx), (conn, &r.key), None).unwrap();
     assert!(
         !r.phone.messages(&mut r.relay).is_empty(),

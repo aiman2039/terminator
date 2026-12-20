@@ -36,6 +36,8 @@ enum WorkerKind {
     Job {
         child: Child,
         out_path: std::path::PathBuf,
+        /// Where this job's output starts in the appended log.
+        out_start: u64,
     },
     Session {
         session_id: String,
@@ -49,13 +51,24 @@ impl ActiveWorker {
         matches!(self.kind, WorkerKind::Session { .. })
     }
 
+    pub(super) fn session_id(&self) -> Option<&str> {
+        match &self.kind {
+            WorkerKind::Session { session_id, .. } => Some(session_id),
+            WorkerKind::Job { .. } => None,
+        }
+    }
+
     /// Returns `None` while running, `Some(Ok(note))` when done, `Some(Err(reason))` on failure.
     pub(super) fn poll(
         &mut self,
         snapshot: Option<&State>,
     ) -> Option<Result<Option<String>, String>> {
         match &mut self.kind {
-            WorkerKind::Job { child, out_path } => poll_job(child, out_path),
+            WorkerKind::Job {
+                child,
+                out_path,
+                out_start,
+            } => poll_job(child, out_path, *out_start),
             WorkerKind::Session {
                 session_id,
                 started,
@@ -82,11 +95,15 @@ impl ActiveWorker {
     }
 }
 
-fn poll_job(child: &mut Child, out_path: &Path) -> Option<Result<Option<String>, String>> {
+fn poll_job(
+    child: &mut Child,
+    out_path: &Path,
+    out_start: u64,
+) -> Option<Result<Option<String>, String>> {
     match child.try_wait() {
         Ok(None) => None,
         Ok(Some(status)) => {
-            let note = read_short_output(out_path);
+            let note = read_short_output(out_path, out_start);
             if status.success() {
                 Some(Ok(note))
             } else {
@@ -137,8 +154,12 @@ fn poll_session(
     }
 }
 
-fn read_short_output(path: &Path) -> Option<String> {
-    let raw = std::fs::read_to_string(path).ok()?;
+fn read_short_output(path: &Path, start: u64) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    let skip = usize::try_from(start)
+        .unwrap_or(usize::MAX)
+        .min(bytes.len());
+    let raw = String::from_utf8_lossy(bytes.get(skip..)?);
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -149,14 +170,30 @@ fn read_short_output(path: &Path) -> Option<String> {
 }
 
 /// Starts the Lead agent in a new interactive Terminator terminal.
-pub(super) fn launch_lead(ctx: &LaunchCtx<'_>, command: &str) -> Result<String> {
+pub(super) fn launch_lead(ctx: &LaunchCtx<'_>, command: &str, resuming: bool) -> Result<String> {
     let ctl = Ctl::connect(ctx.paths)?;
     let session = ctl.create_session(NewSession {
         project: ctx.project,
         cwd: None,
         file: None,
     })?;
-    let prompt = prompts::lead_prompt(&ctx.config.id, &ctx.config.goal, ctx.config.auto_worktree);
+    let hook = hook_program();
+    let prompt = prompts::lead_prompt(
+        &hook,
+        &ctx.config.id,
+        &ctx.config.goal,
+        ctx.config.auto_worktree,
+    );
+    let prompt = if resuming {
+        format!(
+            "{prompt}\n\nThis board is resuming after a stop. Tasks may already exist: run \
+             `{hook} swarm status {}` first, continue from the current state, and do not \
+             recreate existing tasks.",
+            ctx.config.id
+        )
+    } else {
+        prompt
+    };
     let prompt_file = write_prompt_file(ctx.dir, "lead", &prompt)?;
     let line = format!(
         "TERMINATOR_SWARM_BOARD={} TERMINATOR_SWARM_ACTOR=lead {}",
@@ -185,10 +222,16 @@ pub(super) fn launch_worker(ctx: &LaunchCtx<'_>, task: &Task, actor: &str) -> Re
     } else {
         &ctx.config.worker_command
     };
+    let assignment = prompts::PromptTask {
+        board_id: &ctx.config.id,
+        task_key: &task.key,
+        actor,
+        brief: &task.brief,
+    };
     let prompt = if task.role == "reviewer" {
-        prompts::reviewer_prompt(&ctx.config.id, &task.key, actor, &task.brief)
+        prompts::reviewer_prompt(&hook_program(), &assignment)
     } else {
-        prompts::worker_prompt(&ctx.config.id, &task.key, actor, &task.brief)
+        prompts::worker_prompt(&hook_program(), &assignment)
     };
     let prompt_file = write_prompt_file(ctx.dir, &format!("{}-{actor}", task.key), &prompt)?;
     let wt_path = ctx
@@ -284,12 +327,14 @@ fn spawn_headless_job(
     let out_path = jobs_dir.join(format!("{task_key}-{actor}.out"));
     let err_path = jobs_dir.join(format!("{task_key}-{actor}.err"));
     let line = prompt_command(command, prompt_file);
+    let out = append(&out_path)?;
+    let out_start = out.metadata().map_or(0, |m| m.len());
     let mut proc = Command::new("sh");
     proc.args(["-c", &line])
         .current_dir(cwd)
         .stdin(Stdio::null())
-        .stdout(std::fs::File::create(&out_path)?)
-        .stderr(std::fs::File::create(&err_path)?)
+        .stdout(out)
+        .stderr(append(&err_path)?)
         .env_remove("TERMINATOR_SESSION_ID")
         .env_remove("TERMINATOR_SESSION_TOKEN")
         .env("TERMINATOR_DATA_DIR", &ctx.paths.data)
@@ -303,8 +348,29 @@ fn spawn_headless_job(
     Ok(ActiveWorker {
         actor: actor.to_owned(),
         last_renew: Instant::now(),
-        kind: WorkerKind::Job { child, out_path },
+        kind: WorkerKind::Job {
+            child,
+            out_path,
+            out_start,
+        },
     })
+}
+
+/// Opens a job log for appending, so a reused name never loses old output.
+fn append(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+}
+
+/// This runner's own `terminator-hook`, shell-quoted. Agent terminals do not
+/// have it on `PATH`, so prompts name it by absolute path.
+fn hook_program() -> String {
+    std::env::current_exe().map_or_else(
+        |_| "terminator-hook".to_owned(),
+        |exe| quote(&exe.to_string_lossy()),
+    )
 }
 
 fn write_prompt_file(dir: &Path, stem: &str, text: &str) -> Result<std::path::PathBuf> {

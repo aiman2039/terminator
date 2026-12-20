@@ -239,4 +239,37 @@ struct LinkRouterTests {
         #expect(links.contains { $0.scheme == "terminator" && $0.host == "file" })
         #expect(!links.contains { $0.scheme == "terminator-mark" })
     }
+
+    @Test func osc8LinkWithDifferentVisibleTextAsksFirst() {
+        let router = LinkRouter()
+        let target = "https://evil.example/x"
+        #expect(router.routeTerminalLink(target, shown: "https://github.com/acme/app")
+            == .confirmHidden(URL(string: target)!, shown: "https://github.com/acme/app"))
+        #expect(router.routeTerminalLink(target, shown: "click here") == .confirmHidden(URL(string: target)!, shown: "click here"))
+        #expect(router.routeTerminalLink(target, shown: "") == .confirmHidden(URL(string: target)!, shown: ""))
+        // A trusted custom scheme would also open directly: ask instead.
+        var trusting = LinkRouter()
+        trusting.preferences.trust("vscode")
+        #expect(trusting.routeTerminalLink("vscode://file/x", shown: "README") == .confirmHidden(URL(string: "vscode://file/x")!, shown: "README"))
+    }
+
+    @Test func osc8LinkShowingItsOwnTargetOpensDirectly() {
+        let router = LinkRouter()
+        let url = URL(string: "https://Example.com/a/B")!
+        for shown in ["https://Example.com/a/B", " HTTPS://example.COM/a/B/ ", "example.com/a/B", "https://Example.com/a/B\u{0}"] {
+            #expect(router.routeTerminalLink(url.absoluteString, shown: shown) == .browser(url), "\(shown)")
+        }
+        // Path case is significant.
+        #expect(router.routeTerminalLink(url.absoluteString, shown: "https://example.com/a/b") != .browser(url))
+        // Implicit links (no OSC 8) are their own visible text.
+        #expect(router.routeTerminalLink(url.absoluteString, shown: nil) == .browser(url))
+    }
+
+    @Test func osc8LinkThatAlreadyAsksKeepsItsPrompt() {
+        let router = LinkRouter()
+        let local = URL(string: "http://localhost:3000")!
+        #expect(router.routeTerminalLink(local.absoluteString, shown: "docs") == .local(local))
+        let custom = URL(string: "x-unknown://a")!
+        #expect(router.routeTerminalLink(custom.absoluteString, shown: "docs") == .askCustom(custom, scheme: "x-unknown"))
+    }
 }

@@ -142,6 +142,9 @@ pub(crate) fn notice_op(
         });
         call.room.clone_from(&room);
         call.now_ms = now;
+        // Only a peek reads notice text. The calling generation checked its
+        // own notice-text gate before this; the owner ANDs its local gate.
+        call.include_text = matches!(&op, PhoneOp::Peek { .. });
         if let Some(caller) = caller {
             call.caller = GatewayCaller {
                 peer: caller.peer,

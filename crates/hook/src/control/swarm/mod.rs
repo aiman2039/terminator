@@ -1,11 +1,12 @@
 //! `terminator-hook swarm`: local Agent Swarm board CLI and worker pool runner.
 //!
-//! User-only commands (`start`, `stop`, `limit`, `decide`, `reopen`, `remove`)
-//! are never exposed through `terminator-hook mcp`. Agent-callable board
+//! User-only commands (`start`, `stop`, `resume`, `limit`, `decide`, `reopen`,
+//! `remove`) are never exposed through `terminator-hook mcp`. Agent-callable board
 //! commands (`status`, `tasks`, `create`, `read`, `post`, `claim`, `renew`,
 //! `complete`, `fail`, `block`, `unblock`, `escalate`, `events`, `wait`) are
 //! shared between CLI and MCP through [`execute_args`].
 mod actions;
+mod recover;
 mod runner;
 mod worker;
 
@@ -41,8 +42,11 @@ struct Cli {
 enum Command {
     /// Start a new swarm board and run its worker pool loop.
     Start(StartArgs),
-    /// Stop a running swarm pool (starts no new workers; leaves terminals open).
+    /// Stop a running swarm: ends the lead and worker agents and starts no new workers.
     Stop { board: String },
+    /// Run a stopped swarm again: claimed tasks return to the queue and a
+    /// new lead starts unless the old one is still running.
+    Resume { board: String },
     /// Change the live maximum worker count (1..=16) for a swarm.
     Limit {
         board: String,
@@ -280,13 +284,27 @@ pub fn run(args: &[String]) -> Result<()> {
     match cli.command {
         Command::Skill { role } => {
             let text = match role.as_deref() {
-                Some("lead") => prompts::lead_prompt("<BOARD_ID>", "<GOAL>", true),
-                Some("worker") => {
-                    prompts::worker_prompt("<BOARD_ID>", "<TASK_KEY>", "worker-1", "<BRIEF>")
+                Some("lead") => {
+                    prompts::lead_prompt("terminator-hook", "<BOARD_ID>", "<GOAL>", true)
                 }
-                Some("reviewer") => {
-                    prompts::reviewer_prompt("<BOARD_ID>", "<TASK_KEY>", "reviewer-1", "<BRIEF>")
-                }
+                Some("worker") => prompts::worker_prompt(
+                    "terminator-hook",
+                    &prompts::PromptTask {
+                        board_id: "<BOARD_ID>",
+                        task_key: "<TASK_KEY>",
+                        actor: "worker-1",
+                        brief: "<BRIEF>",
+                    },
+                ),
+                Some("reviewer") => prompts::reviewer_prompt(
+                    "terminator-hook",
+                    &prompts::PromptTask {
+                        board_id: "<BOARD_ID>",
+                        task_key: "<TASK_KEY>",
+                        actor: "reviewer-1",
+                        brief: "<BRIEF>",
+                    },
+                ),
                 _ => SKILL.to_owned(),
             };
             Output::text(&text);
@@ -295,6 +313,10 @@ pub fn run(args: &[String]) -> Result<()> {
         Command::Start(start) => {
             let paths = workspace(cli.data_dir, cli.runtime_dir)?;
             start_swarm(paths, start)
+        }
+        Command::Resume { board } => {
+            let paths = workspace(cli.data_dir, cli.runtime_dir)?;
+            resume_swarm(paths, &board)
         }
         _ => {
             Output::line(serde_json::to_string_pretty(&execute(cli)?)?);
@@ -376,9 +398,30 @@ fn start_swarm(paths: Paths, args: StartArgs) -> Result<()> {
         ended: false,
     };
     let dir = db::create_board(&paths.data, &config)?;
+    let lock = events::hold_runner(&dir)?;
     let interrupted = runner::interrupt_flag()?;
     Output::line_or_drop(format_args!("Swarm {id}: started"));
-    runner::SwarmRunner::new(paths, project, config, (dir, interrupted)).run()
+    runner::SwarmRunner::new(paths, project, config, (dir, interrupted)).run(lock)
+}
+
+fn resume_swarm(paths: Paths, board: &str) -> Result<()> {
+    let dir = db::board_dir(&paths.data, board)?;
+    let conn = db::open_db(&dir)?;
+    let mut config = db::read_config(&conn)?;
+    let project = project_of(&paths, &config.project_id)?;
+    if ui_preferences::trust_answer(&paths.data, &project.path) == Some(false) {
+        bail!("This project is not trusted; swarms stay off");
+    }
+    // Hold the lock before touching the board, so a failed resume leaves
+    // it as it was. `hold_runner` rides out brief status probes.
+    let lock = events::hold_runner(&dir)
+        .map_err(|_| anyhow::anyhow!("Swarm {board} is already running"))?;
+    events::clear_cancel(&dir)?;
+    db::set_ended(&conn, false)?;
+    config.ended = false;
+    let interrupted = runner::interrupt_flag()?;
+    Output::line_or_drop(format_args!("Swarm {board}: resumed"));
+    runner::SwarmRunner::new(paths, project, config, (dir, interrupted)).run(lock)
 }
 
 fn execute(cli: Cli) -> Result<Value> {
@@ -423,6 +466,8 @@ fn execute(cli: Cli) -> Result<Value> {
         Command::Escalate(args) => actions::escalate(&paths, args),
         Command::Events(args) => actions::read_events(&paths, args),
         Command::Wait(args) => actions::wait(&paths, args),
-        Command::Start(_) | Command::Skill { .. } => bail!("Handled directly"),
+        Command::Start(_) | Command::Resume { .. } | Command::Skill { .. } => {
+            bail!("Handled directly")
+        }
     }
 }

@@ -10,17 +10,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = notifications
+        // While active, the icon badge is the answerable-prompt count of all
+        // computers; a push sets it for one computer while in the background.
+        // The scene's `.active` phase resets it (see TerminatorRemoteApp).
+        HostsModel.shared.applyBadge = { count in
+            guard UIApplication.shared.applicationState == .active else { return }
+            UNUserNotificationCenter.current().setBadgeCount(count)
+        }
         if PushRegistration.enabled { application.registerForRemoteNotifications() }
         return true
     }
 
     func applicationWillResignActive(_ application: UIApplication) {
         PrivacyCover.shared.show()
-        HostsModel.shared.lockAllUnlocks()
-    }
-
-    func applicationDidBecomeActive(_ application: UIApplication) {
-        PrivacyCover.shared.hide()
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {

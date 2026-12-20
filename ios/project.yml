@@ -35,6 +35,8 @@ targets:
     sources:
       - TerminatorRemote
       - Shared
+      # Live Activity attributes, shared with the widget extension.
+      - ProgressActivity
       # UniFFI Swift bindings from `cargo xtask ios-core`. The C header and module map
       # (`include/`) come with the xcframework, so they are not sources here.
       - path: RelayCoreGenerated
@@ -42,6 +44,7 @@ targets:
           - "include/**"
     dependencies:
       - target: NotificationService
+      - target: TerminatorRemoteWidgets
       - package: SwiftTerm
       # Static library built by `cargo xtask ios-core`; run it before building.
       - framework: RelayCore.xcframework
@@ -67,6 +70,8 @@ targets:
         NSFaceIDUsageDescription: Face ID protects the key that connects this iPhone to your computer.
         NSMicrophoneUsageDescription: Dictation uses the microphone to turn your speech into message text.
         NSSpeechRecognitionUsageDescription: On-device speech recognition turns your dictation into message text.
+        # Lock Screen progress counts (off by default, app-updated only).
+        NSSupportsLiveActivities: true
         ITSAppUsesNonExemptEncryption: false
         TRKeychainGroup: $(AppIdentifierPrefix)$(APP_BUNDLE_ID).shared
         UILaunchScreen: {}
@@ -107,6 +112,28 @@ targets:
       properties:
         keychain-access-groups:
           - $(AppIdentifierPrefix)$(APP_BUNDLE_ID).shared
+
+  # Lock Screen and Dynamic Island progress Live Activity. Counts only; the
+  # app starts and updates it locally (no ActivityKit push).
+  TerminatorRemoteWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - TerminatorRemoteWidgets
+      - ProgressActivity
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).widgets
+        PRODUCT_NAME: TerminatorRemoteWidgets
+        TARGETED_DEVICE_FAMILY: "1"
+    info:
+      path: TerminatorRemoteWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Terminator Remote Progress
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
 
   TerminatorRemoteTests:
     type: bundle.unit-test

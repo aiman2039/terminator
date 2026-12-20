@@ -300,14 +300,56 @@ describe("pairing", () => {
     b.c.close();
   });
 
-  it("closes after five wrong tokens", async () => {
-    const { daemon, token } = await openSlot();
-    for (let i = 0; i < 5; i++) {
+  it("keeps the slot open after many wrong tokens", async () => {
+    const { daemon, d, token } = await openSlot();
+    for (let i = 0; i < 8; i++) {
       const bad = await helloPairing(daemon.id, crypto.getRandomValues(new Uint8Array(32)));
       expect(bad.reply).toEqual({ t: "error", code: "bad_sig" });
     }
     const late = await helloPairing(daemon.id, token);
-    expect(late.reply).toEqual({ t: "error", code: "pairing_closed" });
+    expect(late.reply).toEqual({ t: "ok", peer_online: true });
+    late.c.close();
+    d.close();
+  });
+
+  it("limits wrong tokens per IP key, not per slot", async () => {
+    const { daemon, d, token } = await openSlot();
+    const ip = freshIp();
+    const attempt = async (t: Uint8Array, from: string) => {
+      const { c } = await connect(daemon.id, from);
+      c.send(JSON.stringify({ t: "hello", role: "pairing", token: b64urlEncode(t) }));
+      const reply = await c.json();
+      c.close();
+      return reply;
+    };
+    for (let i = 0; i < 10; i++) {
+      expect(await attempt(crypto.getRandomValues(new Uint8Array(32)), ip)).toEqual({
+        t: "error",
+        code: "bad_sig",
+      });
+    }
+    expect(await attempt(crypto.getRandomValues(new Uint8Array(32)), ip)).toEqual({
+      t: "error",
+      code: "rate_limited",
+    });
+    // Another IP key still pairs with the right token.
+    expect(await attempt(token, freshIp())).toEqual({ t: "ok", peer_online: true });
+    d.close();
+  });
+
+  it("accepts a stored slot from an older relay with a tries count", async () => {
+    const { daemon, d, token } = await openSlot();
+    const stub = env.ROOM.get(env.ROOM.idFromName(daemon.id));
+    await runInDurableObject(stub, async (_, s) => {
+      const slot = (await s.storage.get<Record<string, unknown>>("pairing"))!;
+      await s.storage.put("pairing", { ...slot, tries: 4 });
+    });
+    const bad = await helloPairing(daemon.id, crypto.getRandomValues(new Uint8Array(32)));
+    expect(bad.reply).toEqual({ t: "error", code: "bad_sig" });
+    const ok = await helloPairing(daemon.id, token);
+    expect(ok.reply).toEqual({ t: "ok", peer_online: true });
+    ok.c.close();
+    d.close();
   });
 
   it("closes at expiry", async () => {
@@ -525,10 +567,9 @@ describe("limits per IP", () => {
 
   it("counts concurrent socket attempts without losing any", async () => {
     const ip = freshIp();
-    const key = await newKey();
-    const results = await Promise.all(
-      Array.from({ length: 25 }, () => open(key.id, ip)),
-    );
+    // Different rooms: one room holds only 4 pending sockets per IP key.
+    const rooms = await Promise.all(Array.from({ length: 25 }, () => newKey()));
+    const results = await Promise.all(rooms.map((k) => open(k.id, ip)));
     const allowed = results.filter((r) => r.status === 101);
     expect(allowed).toHaveLength(20);
     for (const r of allowed) {
@@ -701,14 +742,13 @@ describe("hardening", () => {
     expect((await helloPairing(daemon.id, token)).reply.code).toBe("pairing_closed");
   });
 
-  it("sweeps unauthenticated sockets at the hello deadline and caps them per room", async () => {
+  it("sweeps unauthenticated sockets at the hello deadline", async () => {
     const room = (await newKey()).id;
     const pending: Client[] = [];
     for (let i = 0; i < 32; i++) {
       const { c } = await connect(room);
       pending.push(c);
     }
-    expect((await open(room)).status).toBe(429);
     const stub = env.ROOM.get(env.ROOM.idFromName(room));
     await runInDurableObject(stub, (_, s) => {
       for (const ws of s.getWebSockets()) {
@@ -720,6 +760,45 @@ describe("hardening", () => {
     expect(await pending[0].json()).toEqual({ t: "error", code: "bad_frame" });
     expect((await pending[0].closed).code).toBe(1008);
     for (const c of pending.slice(1)) c.close();
+  });
+
+  it("caps unauthenticated sockets per IP key in a room", async () => {
+    const room = (await newKey()).id;
+    const ip = freshIp();
+    const mine: Client[] = [];
+    for (let i = 0; i < 4; i++) mine.push((await connect(room, ip)).c);
+    expect((await open(room, ip)).status).toBe(429);
+    // Other IP keys still get in.
+    const { c: other } = await connect(room);
+    other.close();
+    for (const c of mine) c.close();
+  });
+
+  it("a full room closes its oldest pending socket instead of refusing", async () => {
+    const daemon = await newKey();
+    const room = daemon.id;
+    const pending: Client[] = [];
+    for (let i = 0; i < 32; i++) {
+      pending.push((await connect(room)).c);
+      await sleep(2); // distinct opened_at
+    }
+    // The real daemon still connects; the oldest outsider socket is closed.
+    const { c: d, reply } = await hello("daemon", room, daemon);
+    expect(reply).toEqual({ t: "ok", peer_online: false, pairing_version: true });
+    expect(await pending[0].json()).toEqual({ t: "error", code: "bad_frame" });
+    expect((await pending[0].closed).code).toBe(1008);
+    expect(await pending[1].quiet(100)).toBe(true);
+    // The evicted socket is ended: it no longer counts as pending.
+    const stub = env.ROOM.get(env.ROOM.idFromName(room));
+    const live = await runInDurableObject(stub, (_, s) =>
+      s.getWebSockets().filter((ws) => {
+        const att = ws.deserializeAttachment() as { role?: string; ended?: boolean };
+        return !att.role && !att.ended;
+      }).length,
+    );
+    expect(live).toBe(31);
+    for (const c of pending.slice(1)) c.close();
+    d.close();
   });
 
   it("migrates legacy stored attachment ip keys instead of failing hello", async () => {

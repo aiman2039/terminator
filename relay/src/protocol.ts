@@ -24,17 +24,27 @@ export function budgetFor(role: string | undefined): Budget {
   return role === "daemon" ? DAEMON_BUDGET : DEVICE_BUDGET;
 }
 export const ROOMS_PER_IP_PER_DAY = 10;
-export const PAIRING_TRIES = 5;
+/** Wrong pairing tokens one IP key may send per minute; then `rate_limited`. */
+export const PAIRING_FAILS_PER_IP_PER_MIN = 10;
 export const PAIRING_MAX_MS = 10 * 60_000;
 /** Allowed clock skew between daemon and relay on `expires_ms`. */
 export const PAIRING_SKEW_MS = 60_000;
 export const ROOM_TTL_MS = 30 * 86_400_000;
 export const MAX_PUSH_PAYLOAD = 3 * 1024;
+/** Optional push `collapse`: base64url, 1..64 bytes (the APNs collapse-id limit). */
+export const COLLAPSE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+/** APNs requests one room may send per hour. */
+export const PUSHES_PER_ROOM_PER_HOUR = 600;
+/** APNs requests one IP key (the daemon's) may send per UTC day, over all its rooms. */
+export const PUSHES_PER_IP_PER_DAY = 5000;
 export const MAX_DEVICES = 64;
 /** Unauthenticated sockets must send a valid hello within this time. */
 export const HELLO_DEADLINE_MS = 30_000;
-/** Most unauthenticated sockets one room accepts at the same time. */
+/** Most unauthenticated sockets one room keeps at the same time; a new one
+ * past this closes the oldest. */
 export const MAX_UNAUTH_SOCKETS = 32;
+/** Most unauthenticated sockets one IP key may hold in one room. */
+export const MAX_UNAUTH_PER_IP = 4;
 /** Pairing sockets stay open this long after a close frame so an older
  * daemon's encrypted `paired` frame can arrive first. */
 export const PAIRING_CLOSE_GRACE_MS = 1500;

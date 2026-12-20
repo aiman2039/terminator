@@ -24,6 +24,9 @@ mod cancel;
 pub(crate) const REVIEWS_PER_MINUTE: usize = 60;
 /// Queued and running review jobs per daemon.
 pub(crate) const MAX_PENDING: usize = 8;
+/// Queued and running review jobs per device, so one phone cannot take
+/// every daemon slot.
+pub(crate) const MAX_PENDING_PER_DEVICE: usize = 4;
 const WINDOW_MS: u64 = 60_000;
 const THREADS: usize = 2;
 /// A cancel for a target job that has not arrived yet stays for this long.
@@ -206,7 +209,7 @@ impl Worker {
             return Err(term_code::LIMIT);
         }
         let mut queue = relock(&self.inner.queue);
-        if queue.pending >= MAX_PENDING {
+        if queue.pending >= MAX_PENDING || self.device_full(&job.device) {
             drop(queue);
             super::record_refusal(&shared, &job.device, term_code::LIMIT);
             return Err(term_code::LIMIT);
@@ -241,7 +244,7 @@ impl Worker {
         let (tx, rx) = mpsc::sync_channel(1);
         {
             let mut queue = relock(&self.inner.queue);
-            if queue.pending >= MAX_PENDING {
+            if queue.pending >= MAX_PENDING || self.device_full(&job.device) {
                 drop(queue);
                 Self::audit_refusal(&job, term_code::LIMIT);
                 return Response::error(id, term_code::LIMIT);
@@ -282,6 +285,16 @@ impl Worker {
         }
         entry.push_back(now_ms);
         Ok(())
+    }
+
+    /// True when `device` already has its share of queued and running jobs.
+    /// Lock order: called under `queue`, takes `running`.
+    fn device_full(&self, device: &str) -> bool {
+        relock(&self.inner.running)
+            .values()
+            .filter(|r| r.device == device)
+            .count()
+            >= MAX_PENDING_PER_DEVICE
     }
 
     /// True while a job runs or a finished response waits to be sent.
@@ -421,6 +434,7 @@ pub(crate) fn execute_for(shared: &Arc<Shared>, job: &Job) -> Response {
             shared,
             service: &shared.remote_relay,
             enabled: terminal,
+            include_text,
             room: &job.room,
             now_ms: job.now_ms,
             deadline_ms: job.deadline_ms,

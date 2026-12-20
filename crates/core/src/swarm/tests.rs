@@ -161,6 +161,100 @@ fn expired_lease_returns_task_to_queue() {
 }
 
 #[test]
+fn stopped_runner_releases_live_claims() {
+    let Ok(temp) = tempfile::tempdir() else {
+        return;
+    };
+    let Ok(dir) = db::create_board(temp.path(), &sample_config("swarm-release")) else {
+        return;
+    };
+    let Ok(mut conn) = db::open_db(&dir) else {
+        return;
+    };
+    assert!(tasks::create_task(&mut conn, &task_input("t1", "worker", &[])).is_ok());
+    assert!(tasks::create_task(&mut conn, &task_input("t2", "worker", &[])).is_ok());
+    let req = ClaimRequest {
+        channel: CHANNEL_WORK.to_owned(),
+        role: None,
+        actor: "worker-1".to_owned(),
+        lease_secs: 600,
+        worktree_name: None,
+    };
+    assert!(tasks::claim_next(&mut conn, &req).ok().flatten().is_some());
+
+    // The lease is still valid, so expiry leaves it alone.
+    assert!(
+        tasks::expire_leases(&mut conn)
+            .ok()
+            .is_some_and(|v| v.is_empty())
+    );
+    // An agent outside the runner pool holds t2; only named claims go back.
+    let other = ClaimRequest {
+        actor: "helper".to_owned(),
+        ..req
+    };
+    assert!(
+        tasks::claim_next(&mut conn, &other)
+            .ok()
+            .flatten()
+            .is_some()
+    );
+    let keys = ["t1".to_owned(), "t3".to_owned()];
+    let released = tasks::release_claims(&mut conn, &keys)
+        .ok()
+        .unwrap_or_default();
+    assert_eq!(released, vec!["t1".to_owned()]);
+    let task = tasks::get_task(&conn, "t1").ok();
+    assert_eq!(task.as_ref().map(|t| t.state), Some(TaskState::Ready));
+    assert_eq!(task.as_ref().and_then(|t| t.claimed_by.as_deref()), None);
+    assert_eq!(
+        tasks::get_task(&conn, "t2").ok().map(|t| t.state),
+        Some(TaskState::Claimed)
+    );
+}
+
+#[test]
+fn only_the_claim_holder_lead_or_owner_settles_a_claimed_task() {
+    let Ok(temp) = tempfile::tempdir() else {
+        return;
+    };
+    let Ok(dir) = db::create_board(temp.path(), &sample_config("swarm-settle")) else {
+        return;
+    };
+    let Ok(mut conn) = db::open_db(&dir) else {
+        return;
+    };
+    for key in ["a", "b"] {
+        assert!(tasks::create_task(&mut conn, &task_input(key, "worker", &[])).is_ok());
+        let req = ClaimRequest {
+            channel: CHANNEL_WORK.to_owned(),
+            role: None,
+            actor: "worker-2".to_owned(),
+            lease_secs: 600,
+            worktree_name: None,
+        };
+        assert!(tasks::claim_next(&mut conn, &req).ok().flatten().is_some());
+    }
+    let settle = |conn: &mut rusqlite::Connection, key: &str, actor: &str| {
+        transitions::settle_task(
+            conn,
+            &SettleInput {
+                task_key: key,
+                done: true,
+                actor,
+                note: None,
+            },
+        )
+    };
+    // A stale worker from an earlier runner cannot settle the new claim.
+    let stale = settle(&mut conn, "a", "worker-1").err();
+    assert!(matches!(stale, Some(SwarmError::InvalidTransition(_))));
+    assert!(tasks::renew_lease(&mut conn, "a", "worker-1", 60).is_err());
+    assert!(settle(&mut conn, "a", "worker-2").is_ok());
+    assert!(settle(&mut conn, "b", "owner").is_ok());
+}
+
+#[test]
 fn block_unblock_escalate_and_cursor_events_work() {
     let Ok(temp) = tempfile::tempdir() else {
         return;

@@ -1,9 +1,13 @@
+mod activity;
 mod chat;
 mod control;
 mod fake;
 mod gateway;
 mod permission;
+mod pushes;
 mod review;
+mod review_rev;
+mod swarm;
 mod terminal;
 mod writer;
 
@@ -234,6 +238,50 @@ fn identity_refuses_a_symlink_and_tightens_a_permissive_key_file() {
     assert_eq!(mode & 0o777, 0o600);
 }
 
+#[test]
+fn a_stale_generation_never_rolls_back_push_seq_or_a_revoke() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut active = Store::load(dir.path());
+    let phone = LocalSigner::generate();
+    let other = LocalSigner::generate();
+    let id = active
+        .add(
+            DeviceEntry::new(&phone.public_key_bytes(), "iPhone").unwrap(),
+            5,
+            &[7; 32],
+        )
+        .unwrap();
+    let other_id = active
+        .add(
+            DeviceEntry::new(&other.public_key_bytes(), "Other").unwrap(),
+            6,
+            &[8; 32],
+        )
+        .unwrap();
+    // A second generation loads the same file, then the first moves on.
+    let mut stale = Store::load(dir.path());
+    assert_eq!(active.next_seq(&id).unwrap(), 1);
+    assert_eq!(active.next_seq(&id).unwrap(), 2);
+    assert_eq!(
+        stale.next_seq(&id).unwrap(),
+        3,
+        "a push nonce is never reused"
+    );
+    // A revoke in one generation survives a later write in the other.
+    assert!(stale.revoke(&other_id).unwrap());
+    assert_eq!(active.next_seq(&id).unwrap(), 4);
+    active.bump_version().unwrap();
+    assert!(active.find(&other_id).is_none(), "revoke is not undone");
+    assert!(Store::load(dir.path()).find(&other_id).is_none());
+    // A damaged file is never replaced with an empty list by a write.
+    std::fs::write(dir.path().join("relay-devices.json"), b"{damaged").unwrap();
+    assert!(active.next_seq(&id).is_err());
+    assert!(
+        active.find(&id).is_some(),
+        "memory keeps the last good copy"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn device_store_refuses_a_symlink_and_tightens_a_permissive_file() {
@@ -434,8 +482,14 @@ fn a_reply_is_typed_without_enter_and_a_stale_reply_types_nothing() {
     let unknown = PhoneOp::Peek {
         notice: "other".into(),
     };
-    let answer = ops::answer(&host, (2, unknown), (false, false), ("", "iPhone"));
+    let answer = ops::answer(&host, (2, unknown), (true, false), ("", "iPhone"));
     assert_eq!(answer.error.as_deref(), Some(error_code::NOT_FOUND));
+    // Without the notice-text switch a peek is refused before any lookup.
+    let listed = PhoneOp::Peek {
+        notice: "n1".into(),
+    };
+    let answer = ops::answer(&host, (2, listed), (false, false), ("", "iPhone"));
+    assert_eq!(answer.error.as_deref(), Some(error_code::UNSUPPORTED));
     let reply = PhoneOp::Reply {
         notice: "n1".into(),
         state: "waiting_input".into(),
@@ -808,7 +862,10 @@ fn a_paired_iphone_lists_replies_dismisses_gets_pushes_and_revoke_kicks_it() {
         device_id: &device,
     };
     let (seq, alert) = push::open(target, &pushed.payload).unwrap();
-    assert_eq!((seq, alert.notice.as_str(), alert.body), (1, "n2", None));
+    assert_eq!(
+        (seq, alert.notice.as_deref(), alert.body),
+        (1, Some("n2"), None)
+    );
 
     // A notice dismissed by desktop focus before the next poll still pushes.
     f.shared
@@ -835,8 +892,8 @@ fn a_paired_iphone_lists_replies_dismisses_gets_pushes_and_revoke_kicks_it() {
     };
     let (seq, alert) = push::open(target, &pushed.payload).unwrap();
     assert_eq!(
-        (seq, alert.notice.as_str(), alert.body),
-        (2, "dismissed-early", None)
+        (seq, alert.notice.as_deref(), alert.body),
+        (2, Some("dismissed-early"), None)
     );
 
     let answer = phone.ask(
@@ -1008,7 +1065,13 @@ fn notice_operations_have_budgets_and_audit_only_counts() {
     let key = LocalSigner::generate();
     let mut phone = paired_phone(&f, &host, (&mut engine, &mut relay), &key);
     phone.messages(&mut relay);
-    let c = ctx(&f, &host, 0);
+    // Peek needs notice text on: the computer setting and the context.
+    relock(&f.shared.state).settings.remote_relay = Options {
+        include_text: true,
+        ..options()
+    };
+    let mut c = ctx(&f, &host, 0);
+    c.include_text = true;
     let response = |msgs: Vec<DaemonMessage>| {
         msgs.into_iter().find_map(|m| match m {
             DaemonMessage::Response(r) => Some(r),

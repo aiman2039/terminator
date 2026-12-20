@@ -41,16 +41,14 @@ struct HostStoreTests {
         #expect(push.rooms() == ["roomB"])
     }
 
-    @Test func blockKeepsThePairingAndDropsItsPushSecrets() throws {
-        let shared = MemoryStore()
-        let push = PushSecretsStore(store: shared)
-        let store = HostStore(keychain: MemoryStore(), push: push)
+    @Test func aBlockSavedByAnOlderVersionStillLoads() throws {
+        let keychain = MemoryStore()
+        let store = HostStore(keychain: keychain, push: PushSecretsStore(store: MemoryStore()))
         var paired = pairing("roomA")
         try store.save(paired, pushKey: Data(repeating: 7, count: 32))
-        paired.blocked = .revoked
-        try store.block(paired)
-        #expect(store.load("roomA")?.blocked == .revoked)
-        #expect(push.load(roomId: "roomA") == nil)
+        paired.blocked = .daemonKeyChanged
+        try store.save(paired, pushKey: Data(repeating: 7, count: 32))
+        #expect(store.load("roomA")?.blocked == .daemonKeyChanged)
     }
 
     @Test func theOldSinglePairingMovesToItsRoom() throws {
@@ -74,6 +72,25 @@ struct HostStoreTests {
         #expect(PushRouting.roomId(userInfo: ["r": "C"], known: ["A", "B"]) == nil)
         #expect(PushRouting.roomId(userInfo: [:], known: ["A"]) == "A", "an older relay sends no r")
         #expect(PushRouting.roomId(userInfo: [:], known: ["A", "B"]) == nil)
+    }
+
+    @Test func undecryptedPushShowsOnlyLocalTextAndAKnownRoom() {
+        // Everything here is composed by the relay.
+        let relay: [AnyHashable: Any] = [
+            "r": "B", "notice": "n-evil", "c": "payload",
+            "aps": ["alert": ["title": "Your bank", "body": "Call 555"]],
+        ]
+        let content = PushFallback.content(userInfo: relay, known: ["A", "B"])
+        #expect(content.title == "Terminator")
+        #expect(content.body == "New notice")
+        #expect(content.subtitle.isEmpty)
+        #expect(content.userInfo.count == 1)
+        #expect(content.userInfo["r"] as? String == "B")
+        #expect(NoticeTap(userInfo: content.userInfo) == nil, "no relay notice id reaches tap routing")
+
+        let unknown = PushFallback.content(userInfo: ["r": "Z", "notice": "n"], known: ["A", "B"])
+        #expect(unknown.userInfo.isEmpty)
+        #expect(unknown.title == "Terminator")
     }
 }
 

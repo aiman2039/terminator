@@ -62,13 +62,24 @@ final class DeviceKey: DeviceSigner {
     }
 }
 
-/// Holds one Face ID approval for the time the app is in the foreground.
-/// Locks on deinit, explicit lock, scene inactive, and after the idle timeout.
+/// Holds one Face ID approval. Locks on deinit, explicit lock and, when set,
+/// after an idle timeout.
 @MainActor
 final class DeviceUnlock {
-    static let idleTimeout: Duration = .seconds(300)
+    /// The app's one approval: asked on the first connect or open after the
+    /// app comes to the foreground, kept until it goes to the background.
+    static let app = DeviceUnlock(idleTimeout: nil)
+
+    private let idleTimeout: Duration?
     private var context: LAContext?
+    private var pending: Task<LAContext, Error>?
     private var idleTask: Task<Void, Never>?
+    /// Bumped by every lock, so an approval that finishes after a lock is dropped.
+    private var epoch = 0
+
+    init(idleTimeout: Duration? = .seconds(300)) {
+        self.idleTimeout = idleTimeout
+    }
 
     deinit {
         idleTask?.cancel()
@@ -82,6 +93,8 @@ final class DeviceUnlock {
 
     /// Call when the app leaves the foreground or the approval idles out.
     func lock() {
+        epoch &+= 1
+        pending = nil
         idleTask?.cancel()
         idleTask = nil
         context?.invalidate()
@@ -93,12 +106,36 @@ final class DeviceUnlock {
             restartIdle()
             return context
         }
-        let fresh = LAContext()
+        let started = epoch
+        // Opens that overlap share one prompt; a lock during it fails them all.
+        if let pending {
+            let shared = try await pending.value
+            guard epoch == started else { throw DeviceKeyError.authentication }
+            return shared
+        }
+        let task = Task<LAContext, Error> {
+            let fresh = LAContext()
+            do {
+                try await fresh.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+            } catch {
+                throw DeviceKeyError.authentication
+            }
+            return fresh
+        }
+        pending = task
+        let fresh: LAContext
         do {
-            try await fresh.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+            fresh = try await task.value
         } catch {
+            if pending == task { pending = nil }
+            throw error
+        }
+        // A lock during the prompt wins: this approval is not kept.
+        guard epoch == started, pending == task else {
+            fresh.invalidate()
             throw DeviceKeyError.authentication
         }
+        pending = nil
         context = fresh
         restartIdle()
         return fresh
@@ -106,8 +143,9 @@ final class DeviceUnlock {
 
     private func restartIdle() {
         idleTask?.cancel()
+        guard let timeout = idleTimeout else { return }
         idleTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.idleTimeout)
+            try? await Task.sleep(for: timeout)
             guard !Task.isCancelled else { return }
             self?.lock()
         }

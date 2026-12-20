@@ -260,6 +260,14 @@ pub struct SessionInfo {
     /// The name of the phone that controls it now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub controller: Option<String>,
+    /// One display line: the agent's current step, else the last non-empty
+    /// terminal screen line. Only for View or Full control devices; absent
+    /// on older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
+    /// Unix seconds of the last output or agent state change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<u64>,
 }
 
 /// `hosts_info` result.
@@ -269,6 +277,10 @@ pub struct HostsInfo {
     pub sessions: Vec<SessionInfo>,
     /// This device's scope: `notices`, `view` or `control`.
     pub scope: String,
+    /// Agent turns completed since local midnight on the computer; absent
+    /// on older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done_today: Option<u32>,
 }
 
 /// Who sets the terminal size.

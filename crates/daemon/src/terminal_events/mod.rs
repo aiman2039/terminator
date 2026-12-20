@@ -53,6 +53,9 @@ pub struct Events {
     title: Title,
     kitty: kitty_keys::KittyKeys,
     program: program_status::ProgramSlot,
+    /// Unix seconds of the newest output chunk; 0 before any output.
+    /// Display only (phone session cards).
+    pub last_output: u64,
 }
 /// Last OSC 0/2 window title. Display only; never a notice or lifecycle
 /// source. Publication is throttled so spinner titles do not flood snapshots.

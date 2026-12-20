@@ -4,8 +4,9 @@
 `xcodebuild -exportArchive` with an unsigned archive (used by the CI manual
 signing path) signs with the provisioning profiles but drops the project's
 `CODE_SIGN_ENTITLEMENTS` (notably `aps-environment`). This merges the profile
-entitlements with the .entitlements files and re-signs the app and its
-notification extension inside the IPA.
+entitlements with the .entitlements files and re-signs the app and each
+app extension inside the IPA (`--extension NAME.appex=PATH`; an empty PATH
+keeps the profile entitlements only).
 """
 import argparse
 import pathlib
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from typing import Optional
 
 
 def profile_entitlements(path: pathlib.Path) -> dict:
@@ -45,12 +47,16 @@ def resolve(value, team_id: str, app_bundle: str):
 
 def merged_entitlements(
     profile_path: pathlib.Path,
-    template_path: pathlib.Path,
+    template_path: Optional[pathlib.Path],
     team_id: str,
     app_bundle: str,
 ) -> dict:
     profile = profile_entitlements(profile_path)
-    template = resolve(plistlib.loads(template_path.read_bytes()), team_id, app_bundle)
+    template = (
+        resolve(plistlib.loads(template_path.read_bytes()), team_id, app_bundle)
+        if template_path is not None
+        else {}
+    )
     merged = dict(profile)
     merged.update(template)
     if "aps-environment" in template:
@@ -84,7 +90,12 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--ipa", required=True, type=pathlib.Path)
     parser.add_argument("--app-entitlements", required=True, type=pathlib.Path)
-    parser.add_argument("--extension-entitlements", required=True, type=pathlib.Path)
+    parser.add_argument(
+        "--extension",
+        action="append",
+        required=True,
+        help="NAME.appex=ENTITLEMENTS; repeat for every app extension",
+    )
     parser.add_argument("--team-id", required=True)
     parser.add_argument("--app-bundle", required=True)
     parser.add_argument("--identity", required=True)
@@ -101,10 +112,15 @@ def main() -> int:
         if len(apps) != 1:
             raise SystemExit(f"expected one app in {args.ipa}, found {len(apps)}")
         app = apps[0]
-        extensions = list((app / "PlugIns").glob("*.appex"))
-        if len(extensions) != 1:
-            raise SystemExit(f"expected one app extension in {app}, found {len(extensions)}")
-        extension = extensions[0]
+        wanted = {}
+        for spec in args.extension:
+            name, _, path = spec.partition("=")
+            wanted[name] = pathlib.Path(path) if path else None
+        found = {path.name: path for path in (app / "PlugIns").glob("*.appex")}
+        if set(found) != set(wanted):
+            raise SystemExit(
+                f"app extensions in {app} are {sorted(found)}, expected {sorted(wanted)}"
+            )
 
         app_entitlements = merged_entitlements(
             app / "embedded.mobileprovision",
@@ -112,18 +128,23 @@ def main() -> int:
             args.team_id,
             args.app_bundle,
         )
-        ext_entitlements = merged_entitlements(
-            extension / "embedded.mobileprovision",
-            args.extension_entitlements,
-            args.team_id,
-            args.app_bundle,
-        )
         app_plist = work / "app-entitlements.plist"
-        ext_plist = work / "extension-entitlements.plist"
         app_plist.write_bytes(plistlib.dumps(app_entitlements))
-        ext_plist.write_bytes(plistlib.dumps(ext_entitlements))
 
-        sign(extension, ext_plist, args.identity)
+        for name, template in sorted(wanted.items()):
+            extension = found[name]
+            ext_plist = work / f"{extension.stem}-entitlements.plist"
+            ext_plist.write_bytes(
+                plistlib.dumps(
+                    merged_entitlements(
+                        extension / "embedded.mobileprovision",
+                        template,
+                        args.team_id,
+                        args.app_bundle,
+                    )
+                )
+            )
+            sign(extension, ext_plist, args.identity)
         sign(app, app_plist, args.identity)
 
         temp_ipa = work / "signed.ipa"

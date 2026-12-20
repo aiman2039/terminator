@@ -101,16 +101,16 @@ private struct DiffRowView: View {
 
     private var foreground: Color {
         switch row {
-        case .add: return .green
-        case .remove: return .red
-        default: return .primary
+        case .add: return Theme.diffAddedText
+        case .remove: return Theme.diffRemovedText
+        default: return Theme.textPrimary
         }
     }
 
     private var background: Color {
         switch row {
-        case .add: return Color.green.opacity(0.12)
-        case .remove: return Color.red.opacity(0.12)
+        case .add: return Theme.diffAddedBackground
+        case .remove: return Theme.diffRemovedBackground
         default: return .clear
         }
     }
@@ -254,21 +254,17 @@ struct ReviewDiffView: View {
                 HStack(spacing: 6) {
                     Text(scope.title)
                     if let diff {
-                        if diff.added > 0 { Text("+\(diff.added)").foregroundStyle(.green) }
-                        if diff.deleted > 0 { Text("−\(diff.deleted)").foregroundStyle(.red) }
+                        if diff.added > 0 { Text("+\(diff.added)").foregroundStyle(Theme.diffAddedText) }
+                        if diff.deleted > 0 { Text("−\(diff.deleted)").foregroundStyle(Theme.diffRemovedText) }
                     }
                 }
                 .font(.caption.monospaced())
                 .foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
-            Button {
+            IconButton(systemName: "arrow.clockwise", label: "Refresh diff") {
                 refreshToken &+= 1
-            } label: {
-                Image(systemName: "arrow.clockwise")
             }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Refresh diff")
         }
         .padding(11)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
@@ -277,12 +273,11 @@ struct ReviewDiffView: View {
     @ViewBuilder private var pager: some View {
         if files.count > 1, let current {
             HStack(spacing: 10) {
-                Button {
+                IconButton(systemName: "chevron.left", label: "Previous file") {
                     index = max(0, index - 1)
-                } label: {
-                    Image(systemName: "chevron.left").frame(width: 34, height: 34)
                 }
                 .disabled(index == 0)
+                .opacity(index == 0 ? 0.35 : 1)
                 VStack(spacing: 1) {
                     Text(current.path.split(separator: "/").last.map(String.init) ?? current.path)
                         .font(.caption.weight(.semibold))
@@ -292,12 +287,11 @@ struct ReviewDiffView: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
-                Button {
+                IconButton(systemName: "chevron.right", label: "Next file") {
                     index = min(files.count - 1, index + 1)
-                } label: {
-                    Image(systemName: "chevron.right").frame(width: 34, height: 34)
                 }
                 .disabled(index >= files.count - 1)
+                .opacity(index >= files.count - 1 ? 0.35 : 1)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)

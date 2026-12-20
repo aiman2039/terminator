@@ -45,6 +45,12 @@ Without the APNs secrets the relay still works; push frames get
 
 - Socket limit per IP (20 per minute) answers the upgrade with HTTP 429.
 - Rooms per IP (10 per day) answers the daemon hello with `rate_limited`.
+- A room holds at most 32 sockets without a hello, 4 per IP; a 5th from one IP gets
+  HTTP 429, and a 33rd in the room closes the oldest pending socket.
+- Wrong pairing tokens (10 per IP per minute, then `rate_limited`) never close the slot.
+- Pushes: 600 per room per hour and 5000 per daemon IP per UTC day, then
+  `push_failed` with `"status":429,"reason":"rate_limited"`. APNs failures report only
+  `status` 0, 400 or 500, never the APNs reason.
 - Data and control frames are limited per socket to 60 each per 10 s.
 - `IpLimiter` keeps only counters, and deletes them at the end of the UTC day.
 - A room is deleted 30 days after its last successful hello.

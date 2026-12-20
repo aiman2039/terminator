@@ -189,21 +189,52 @@ pub fn expire_leases(conn: &mut Connection) -> Result<Vec<String>, SwarmError> {
     Ok(expired)
 }
 
+/// Returns the named claimed tasks to the queue: claims a runner knows have
+/// no agent behind them.
+pub fn release_claims(conn: &mut Connection, keys: &[String]) -> Result<Vec<String>, SwarmError> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let released = return_claims_tx(&tx, Pick::Keys(keys), "Swarm runner stopped")?;
+    tx.commit()?;
+    Ok(released)
+}
+
 fn expire_leases_tx(tx: &Transaction<'_>, now: u64) -> Result<Vec<String>, SwarmError> {
+    return_claims_tx(tx, Pick::LeaseEndedBy(now), "Lease expired")
+}
+
+/// Which claimed tasks go back to `ready`.
+enum Pick<'a> {
+    LeaseEndedBy(u64),
+    Keys(&'a [String]),
+}
+
+fn return_claims_tx(
+    tx: &Transaction<'_>,
+    pick: Pick<'_>,
+    why: &str,
+) -> Result<Vec<String>, SwarmError> {
+    let now = crate::now();
     let now_i = i64::try_from(now).unwrap_or(i64::MAX);
     let mut stmt = tx.prepare(
-        "SELECT key, channel, claimed_by FROM tasks
-         WHERE state = 'claimed' AND lease_until IS NOT NULL AND lease_until <= ?1",
+        "SELECT key, channel, claimed_by, lease_until FROM tasks WHERE state = 'claimed'",
     )?;
-    let rows: Vec<(String, String, Option<String>)> = stmt
-        .query_map(params![now_i], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+    type Claim = (String, String, Option<String>, Option<i64>);
+    let rows: Vec<Claim> = stmt
+        .query_map([], |row| -> rusqlite::Result<Claim> {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?
-        .collect::<Result<Vec<_>, _>>()?;
+        .filter(|row| match (&pick, row) {
+            (_, Err(_)) => true,
+            (Pick::Keys(keys), Ok((key, ..))) => keys.contains(key),
+            (Pick::LeaseEndedBy(cutoff), Ok((.., until))) => {
+                until.is_some_and(|u| u <= i64::try_from(*cutoff).unwrap_or(i64::MAX))
+            }
+        })
+        .collect::<Result<_, _>>()?;
     drop(stmt);
 
     let mut expired = Vec::with_capacity(rows.len());
-    for (key, channel, prev_actor) in rows {
+    for (key, channel, prev_actor, _) in rows {
         tx.execute(
             "UPDATE tasks
              SET state = 'ready', claimed_by = NULL, lease_until = NULL,
@@ -212,7 +243,7 @@ fn expire_leases_tx(tx: &Transaction<'_>, now: u64) -> Result<Vec<String>, Swarm
             params![now_i, key],
         )?;
         let who = prev_actor.as_deref().unwrap_or("worker");
-        let note = format!("Lease expired for {who}; task returned to queue");
+        let note = format!("{why} for {who}; task returned to queue");
         tx.execute(
             "INSERT INTO messages (task_key, channel, author, body, created_at)
              VALUES (?1, ?2, 'system', ?3, ?4)",

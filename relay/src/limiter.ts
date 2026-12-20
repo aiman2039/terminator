@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env";
 
 export const MINUTE_MS = 60_000;
+export const HOUR_MS = 3_600_000;
 export const DAY_MS = 86_400_000;
 
 interface Bucket {
@@ -45,6 +46,15 @@ export class IpLimiter extends DurableObject<Env> {
         await this.ctx.storage.setAlarm((Math.floor(now / DAY_MS) + 1) * DAY_MS);
       }
       return true;
+    });
+  }
+
+  /** True when `bucket` is still below `limit` in this window; counts nothing. */
+  async under(bucket: string, limit: number, windowMs: number): Promise<boolean> {
+    return this.locked(async () => {
+      const w = Math.floor(Date.now() / windowMs);
+      const rec = await this.ctx.storage.get<Bucket>(bucket);
+      return !rec || rec.w !== w || rec.n < limit;
     });
   }
 

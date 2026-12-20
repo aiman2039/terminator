@@ -72,6 +72,7 @@ fi
 
 APP_BUNDLE_ID="$(setting APP_BUNDLE_ID)"
 APP_EXTENSION_ID="$APP_BUNDLE_ID.notifications"
+WIDGETS_EXTENSION_ID="$APP_BUNDLE_ID.widgets"
 
 AUTH=()
 MANUAL_SIGNING=0
@@ -135,6 +136,7 @@ if [ "$MANUAL_SIGNING" = 1 ]; then
     python3 scripts/ios-provision.py \
         --bundle "$APP_BUNDLE_ID" \
         --bundle "$APP_EXTENSION_ID" \
+        --bundle "$WIDGETS_EXTENSION_ID" \
         --key-file "$ASC_KEY_FILE" \
         --key-id "$ASC_KEY_ID" \
         --issuer-id "$ASC_ISSUER_ID" \
@@ -145,6 +147,8 @@ if [ "$MANUAL_SIGNING" = 1 ]; then
         "$PROFILES_JSON" "$APP_BUNDLE_ID")"
     EXTENSION_PROFILE_UUID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["uuid"])' \
         "$PROFILES_JSON" "$APP_EXTENSION_ID")"
+    WIDGETS_PROFILE_UUID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["uuid"])' \
+        "$PROFILES_JSON" "$WIDGETS_EXTENSION_ID")"
 
     echo "Archiving Terminator Remote ${VERSION} (build ${BUILD_NUMBER}), team ${TEAM_ID} (unsigned, manual export signing)..."
     (cd ios && xcodebuild archive \
@@ -178,6 +182,8 @@ if [ "$MANUAL_SIGNING" = 1 ]; then
 		<string>$APP_PROFILE_UUID</string>
 		<key>$APP_EXTENSION_ID</key>
 		<string>$EXTENSION_PROFILE_UUID</string>
+		<key>$WIDGETS_EXTENSION_ID</key>
+		<string>$WIDGETS_PROFILE_UUID</string>
 	</dict>
 	<key>signingStyle</key>
 	<string>manual</string>
@@ -201,7 +207,8 @@ PLIST
     python3 scripts/ios-sign-entitlements.py \
         --ipa "$EXPORT/TerminatorRemote.ipa" \
         --app-entitlements "ios/TerminatorRemote/TerminatorRemote.entitlements" \
-        --extension-entitlements "ios/NotificationService/NotificationService.entitlements" \
+        --extension "NotificationService.appex=ios/NotificationService/NotificationService.entitlements" \
+        --extension "TerminatorRemoteWidgets.appex=" \
         --team-id "$TEAM_ID" \
         --app-bundle "$APP_BUNDLE_ID" \
         --identity "$DIST_IDENTITY"

@@ -214,3 +214,29 @@ fn dropping_a_worker_detaches_without_joining() {
     assert!(worker.ensure_threads());
     drop(worker);
 }
+
+#[test]
+fn one_device_cannot_take_every_review_slot() {
+    let worker = Worker::new();
+    for id in 0..u64::try_from(MAX_PENDING_PER_DEVICE).unwrap() {
+        let held = job(100 + id, [11; 16], "busy");
+        relock(&worker.inner.running).insert(
+            JobKey::of(&held),
+            Running {
+                device: held.device.clone(),
+                flag: Arc::clone(&held.cancel),
+            },
+        );
+    }
+    let mut more = job(200, [11; 16], "busy");
+    more.cross_generation = true;
+    assert_eq!(
+        worker.execute_sync(more).error.as_deref(),
+        Some("limit"),
+        "the busy device is at its share"
+    );
+    assert!(
+        !worker.device_full("other"),
+        "another device still has room"
+    );
+}

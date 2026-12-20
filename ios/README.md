@@ -34,9 +34,10 @@ TestFlight needs the App Store Connect app record, a Production APNs key in the 
 | Team id | `project.yml` → `settings.base.DEVELOPMENT_TEAM` | `9ZX3LU246A` |
 | Push environment | `project.yml` → `aps-environment` (`development` or `production`) | `production` (TestFlight); use `development` with `APNS_SANDBOX = "1"` in `relay/wrangler.toml` for an Xcode device build |
 
-Derived from the bundle id (no edit needed, but register them in the Apple Developer portal):
+Derived from the bundle id (no edit needed; `scripts/ios-provision.py` registers missing ones without capabilities, so enable any capability they need in the Apple Developer portal):
 
-- Extension bundle id: `<bundle id>.notifications`
+- Extension bundle ids: `<bundle id>.notifications` (notification service) and
+  `<bundle id>.widgets` (Lock Screen progress Live Activity; no capabilities)
 - Keychain groups: `<team id>.<bundle id>` (app only) and `<team id>.<bundle id>.shared`
   (app and extension; holds the push key)
 - Capabilities on the app id: Push Notifications. Keychain Sharing is not a portal toggle;
@@ -73,8 +74,13 @@ key id, team id and topic (= bundle id) are Worker secrets of the relay.
   Ask agent pre-fills the composer and never sends.
 - `TerminatorRemote/UI/`, `TerminatorRemote/App/`: SwiftUI and UIKit. `TerminalHost.swift`
   wraps SwiftTerm (Swift package, see `project.yml`).
-- `NotificationService/`: decrypts the `c` field of a push; anything wrong shows the
-  generic "New notice".
+- `TerminatorRemote/UI/NowView.swift`, `Core/NowModel.swift`: the Now tab (Working,
+  Needs you, Done today; notices, waiting and working sessions, swarm boards). Sessions
+  and boards are polled every 20 s while the app is active.
+- `ProgressActivity/`, `TerminatorRemoteWidgets/`: the opt-in Lock Screen Live Activity
+  (counts only). The app starts, updates and ends it; there is no ActivityKit push.
+- `NotificationService/`: decrypts the `c` field of a push; anything wrong shows a local
+  generic "New notice" (`Shared/PushFallback.swift`), never the relay's alert text.
 - `Tests/`: Swift Testing unit tests for the UI-free logic.
 
 ## Deep links
@@ -107,11 +113,17 @@ and `Tests/` in a test target, then run `swift test` (with the Command Line Tool
 
 ## Security stops
 
-The app never retries these; only Forget pairing leaves the screen:
+Only the relay can show a different computer key for a room (the room id is derived
+from the pinned key), so these stop the connect loop until the next foreground or
+retry, but never save a block or delete push secrets:
 
 - The computer's key does not match the pinned key (`NoiseError.WrongDaemon`, or a saved
-  room id that is not the start of the fingerprint): "The computer's key changed".
-- The relay closes with 4001 or answers `unknown_device`: "This iPhone was removed".
+  room id that is not the start of the fingerprint): "Possible attack: the relay
+  presented a different computer key."
+- The relay closes with 4001 or answers `unknown_device`.
+
+A block saved by an older version ("The computer's key changed", "This iPhone was
+removed") still shows its screen; only Forget pairing leaves it.
 
 Close 4000 (a newer socket of this iPhone took over) stops the loop until the next
 foreground; it does not block the pairing.

@@ -8,6 +8,7 @@
 //!   while the worker pool runner lives.
 //! - `cancel` and `limit` control files mirror `terminator_core::flow`.
 pub mod db;
+pub mod decision;
 pub mod events;
 pub mod prompts;
 pub mod tasks;

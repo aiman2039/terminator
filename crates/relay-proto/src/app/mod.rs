@@ -11,7 +11,7 @@
 use crate::chat::ChatTurn;
 use crate::control::validate_apns_token;
 use crate::review::{Payload as ReviewPayload, Scope as ReviewScope};
-use crate::swarm::{SwarmBoardDetail, SwarmBoardSummary, SwarmThread};
+use crate::swarm::{SwarmBoardDetail, SwarmBoardSummary, SwarmChanges, SwarmThread};
 use crate::term::{HostsInfo, Mode, Opened};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -248,6 +248,11 @@ pub enum PhoneOp {
     ReviewPreview {
         project: String,
         path: String,
+        /// Full commit hash: read the file as it was at that commit. Empty
+        /// reads the working tree file. Older daemons ignore it and answer
+        /// without `preview.rev`.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        rev: String,
         #[serde(default)]
         auth: String,
         #[serde(default)]
@@ -287,6 +292,13 @@ pub enum PhoneOp {
     SwarmSnapshot {
         board: String,
     },
+    /// `remote-swarm-v1`: tasks changed after `since` plus the board revision
+    /// (View or Control scope). Older daemons answer `invalid`.
+    SwarmChanges {
+        board: String,
+        #[serde(default)]
+        since: u64,
+    },
     /// `remote-swarm-v1`: read one task and its thread (View or Control scope).
     SwarmRead {
         board: String,
@@ -297,12 +309,24 @@ pub enum PhoneOp {
         board: String,
         task: String,
         answer: String,
+        /// Fresh device signature (`remote-swarm-auth-v1`, see
+        /// `swarm::write_auth`); older phones send none and are refused.
+        #[serde(default)]
+        auth: String,
+        #[serde(default)]
+        open_ctr: u64,
     },
     /// `remote-swarm-v1`: owner posts a comment in a task thread (Control scope only).
     SwarmPost {
         board: String,
         task: String,
         text: String,
+        /// Fresh device signature (`remote-swarm-auth-v1`, see
+        /// `swarm::write_auth`); older phones send none and are refused.
+        #[serde(default)]
+        auth: String,
+        #[serde(default)]
+        open_ctr: u64,
     },
     /// `remote-swarm-v1`: owner unblocks a blocked task (Control scope only).
     SwarmUnblock {
@@ -310,10 +334,22 @@ pub enum PhoneOp {
         task: String,
         #[serde(default)]
         answer: Option<String>,
+        /// Fresh device signature (`remote-swarm-auth-v1`, see
+        /// `swarm::write_auth`); older phones send none and are refused.
+        #[serde(default)]
+        auth: String,
+        #[serde(default)]
+        open_ctr: u64,
     },
     /// `remote-swarm-v1`: stop a running swarm pool safely (Control scope only; never starts).
     SwarmStop {
         board: String,
+        /// Fresh device signature (`remote-swarm-auth-v1`, see
+        /// `swarm::write_auth`); older phones send none and are refused.
+        #[serde(default)]
+        auth: String,
+        #[serde(default)]
+        open_ctr: u64,
     },
 }
 
@@ -369,6 +405,7 @@ impl PhoneRequest {
             PhoneOp::Apns { token } => validate_apns_token(token)?,
             op @ (PhoneOp::SwarmList
             | PhoneOp::SwarmSnapshot { .. }
+            | PhoneOp::SwarmChanges { .. }
             | PhoneOp::SwarmRead { .. }
             | PhoneOp::SwarmDecide { .. }
             | PhoneOp::SwarmPost { .. }
@@ -474,6 +511,9 @@ pub struct Response {
     /// `swarm_read` result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swarm_thread: Option<Box<SwarmThread>>,
+    /// `swarm_changes` result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swarm_changes: Option<Box<SwarmChanges>>,
 }
 
 impl Response {
@@ -493,6 +533,7 @@ impl Response {
             swarm_boards: None,
             swarm_board: None,
             swarm_thread: None,
+            swarm_changes: None,
         }
     }
 

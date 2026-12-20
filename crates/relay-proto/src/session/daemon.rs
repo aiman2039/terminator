@@ -71,6 +71,12 @@ impl DaemonHandshake {
         let hash = self.transport.handshake_hash().to_vec();
         let public_key = bind.verify(&room_id, &hash)?;
         let device_id = keys::device_id(&public_key)?;
+        // Both roles sign the same `bind` context: a phone could echo the
+        // daemon's own bind from message 2. A device key is never the
+        // daemon key.
+        if device_id == room_id {
+            return Err(Error::WrongPeer);
+        }
         let name = match expect {
             Expect::Paired(list) => {
                 list.find_key(&public_key).ok_or(Error::WrongPeer)?;

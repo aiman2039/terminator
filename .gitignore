@@ -43,6 +43,7 @@ output/
 /ios/TerminatorRemote/TerminatorRemote.entitlements
 /ios/NotificationService/Info.plist
 /ios/NotificationService/NotificationService.entitlements
+/ios/TerminatorRemoteWidgets/Info.plist
 /ios/build/
 /ios/DerivedData/
 xcuserdata/

@@ -277,3 +277,94 @@ struct NotificationTapRoutingTests {
         #expect(!model.resolvingNotificationTap)
     }
 }
+
+struct PushTapRouteTests {
+    @Test func swarmPushRoutesByBoardAndTaskIdsOnly() {
+        let route = PushTapRoute(userInfo: [
+            "r": "roomA",
+            "kind": "worker_blocked",
+            "board": "b1",
+            "task": "deploy",
+            "title": "private title",
+            "body": "private question",
+        ])
+        #expect(route == .swarm(SwarmRoute(hostId: "roomA", board: "b1", task: "deploy")))
+        let board = PushTapRoute(userInfo: ["r": "roomA", "kind": "swarm_finished", "board": "b1"])
+        #expect(board == .swarm(SwarmRoute(hostId: "roomA", board: "b1", task: nil)))
+        #expect(PushTapRoute(userInfo: ["board": "b1"]) == nil, "no computer, no route")
+    }
+
+    @Test func finishedTurnOpensItsSessionAndNeedsYouKeepsTheNoticeRoute() {
+        let finished = PushTapRoute(userInfo: [
+            "r": "roomA", "kind": "turn_finished", "session": "s1", "notice": "n1",
+        ])
+        #expect(finished == .session(hostId: "roomA", sessionId: "s1"))
+        let needsYou = PushTapRoute(userInfo: [
+            "r": "roomA", "kind": "needs_you", "session": "s1", "notice": "n1",
+        ])
+        #expect(needsYou == nil)
+        #expect(NoticeTap(userInfo: ["r": "roomA", "kind": "needs_you", "notice": "n1"]) != nil)
+        // An old push (notice only) keeps the notice route.
+        #expect(PushTapRoute(userInfo: ["r": "roomA", "notice": "n1"]) == nil)
+    }
+}
+
+@MainActor
+struct PushTapHostsModelTests {
+    @Test func swarmTapSetsThePendingSwarmRouteWithoutTheNoticeFallback() async throws {
+        let model = try tapModel()
+        let host = try #require(model.host(tapRoom))
+        host.setStatusForTesting(.online)
+
+        await model.handleNotificationTap(
+            userInfo: ["r": tapRoom, "kind": "worker_blocked", "board": "b1", "task": "t1"],
+            timeout: .zero
+        )
+        #expect(model.pendingSwarmRoute == SwarmRoute(hostId: tapRoom, board: "b1", task: "t1"))
+        #expect(model.pendingRoute == nil)
+        #expect(model.inboxNotice == nil)
+        #expect(model.selected == tapRoom)
+    }
+
+    @Test func swarmTapForAnUnknownComputerOpensNothing() async throws {
+        let model = try tapModel()
+        await model.handleNotificationTap(
+            userInfo: ["r": "other", "board": "b1"],
+            timeout: .zero
+        )
+        #expect(model.pendingSwarmRoute == nil)
+        #expect(model.routeError != nil)
+    }
+
+    @Test func finishedTurnForAnOfflineComputerAsksToConnect() async throws {
+        let model = try tapModel()
+        let host = try #require(model.host(tapRoom))
+        host.setStatusForTesting(.offline("The computer went offline."))
+
+        await model.handleNotificationTap(
+            userInfo: ["r": tapRoom, "kind": PushKind.turnFinished, "session": "s1"],
+            timeout: .zero
+        )
+        #expect(model.inboxNotice == HostsModel.connectForSessionMessage)
+        #expect(model.routeError == nil)
+        #expect(model.presentedSession == nil)
+        #expect(model.pendingRoute == nil)
+        try? await Task.sleep(for: .milliseconds(20))
+        host.disconnect()
+    }
+
+    @Test func badgeFollowsTheAnswerableCount() throws {
+        let model = try tapModel()
+        var applied: [Int] = []
+        model.applyBadge = { applied.append($0) }
+        let host = try #require(model.host(tapRoom))
+        host.setNoticesForTesting(
+            [notice("p1", permission: prompt), notice("w1", state: "waiting_input")],
+            capabilities: [Capability.permissionReply]
+        )
+        #expect(model.answerableCount == 1)
+        #expect(applied == [1])
+        host.setNoticesForTesting([], capabilities: [Capability.permissionReply])
+        #expect(applied == [1, 0])
+    }
+}

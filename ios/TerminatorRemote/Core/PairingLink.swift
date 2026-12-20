@@ -46,6 +46,12 @@ struct PairingLink: Equatable, Hashable {
         daemonFingerprint = fp
     }
 
+    /// The pinned key fingerprint as shown to people: the first 16 bytes in
+    /// hex pairs. Pairing and Settings use this one format.
+    static func fingerprintText(_ fingerprint: Data) -> String {
+        fingerprint.prefix(16).map { String(format: "%02X", $0) }.joined(separator: ":")
+    }
+
     /// `room_id` is the first 16 bytes of `SHA-256(daemon_pub)`, which is the fingerprint.
     static func roomMatches(_ roomId: String, fingerprint: Data) -> Bool {
         fingerprint.count == 32 && Base64URL.encode(fingerprint.prefix(16)) == roomId
