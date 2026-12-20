@@ -48,7 +48,8 @@ struct TerminalScreen: View {
                 .accessibilityHidden(reader)
                 if reader {
                     if let chat {
-                        ChatView(model: chat, host: host, canSend: false, isReader: true)
+                        ChatReaderView(model: chat, project: model.session.project, room: host.id)
+                            .environment(\.openURL, links.openURLAction(project: model.session.project, room: host.id))
                     } else {
                         TerminalReaderView(
                             text: readerText,
@@ -264,7 +265,7 @@ struct TerminalScreen: View {
     }
 
     private func copyReaderText() {
-        let text = readerText.isEmpty ? viewport.readText() : readerText
+        let text = displayedReaderText
         guard !text.isEmpty else {
             links.showToast("No terminal text to copy.")
             return
@@ -274,6 +275,13 @@ struct TerminalScreen: View {
             options: [UIPasteboard.OptionsKey.localOnly: true]
         )
         Announce.say("Terminal text copied.")
+    }
+
+    private var displayedReaderText: String {
+        if let chat {
+            return ChatReaderText.text(chat.store.visible(showThinking: false))
+        }
+        return readerText.isEmpty ? viewport.readText() : readerText
     }
 
     private func setTextScale(_ value: Double) {

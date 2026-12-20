@@ -316,12 +316,14 @@ origin hosts, and accept only `https://` URLs on that remote host; remote URL cr
 are rejected for chips.
 
 `review_diff`, `review_tree`, `review_preview`, `review_history`, `review_blame` and
-`review_commit` also require a fresh Face ID signature (`auth`, `open_ctr`) like
+`review_commit` also require a device-key signature (`auth`, `open_ctr`) like
 `term_open` and `chat_open`: OpenAuth kind `"review"`, session = project id, mode
 `"view"`, bound to the Noise handshake hash and a growing session counter kept per
 `(peer, handshake hash)` so a reconnect starts again at 1 (the map holds at most 64
-sessions). The daemon advertises `remote-review-auth-v1`; a missing, wrong or replayed
-signature gets `auth`. Older clients without a signature are refused for these reads;
+sessions). The app asks Face ID once when a review session starts and reuses that
+unlocked key for later reads while the app is in the foreground. The daemon advertises
+`remote-review-auth-v1`; a missing, wrong or replayed signature gets `auth`. Older
+clients without a signature are refused for these reads;
 `review_summary`, `review_changes` and `review_search` keep the View scope check only.
 
 Review operations run on a small worker pool, not on the relay worker thread, and never

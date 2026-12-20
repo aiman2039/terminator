@@ -71,6 +71,9 @@ final class HostClient: ObservableObject, Identifiable {
     private let engine: RelayEngine
     private let store: HostStore
     private let unlock = DeviceUnlock()
+    /// One Face ID approval for project review reads, shared by file opens
+    /// until the app leaves the foreground or the approval idles out.
+    let reviewUnlock = DeviceUnlock()
     private var runTask: Task<Void, Never>?
     private var runGeneration = 0
     private(set) var rpc: RPCChannel?
@@ -153,6 +156,7 @@ final class HostClient: ObservableObject, Identifiable {
     /// Invalidates the Face ID approval without dropping the live session.
     func lockUnlock() {
         unlock.lock()
+        reviewUnlock.lock()
     }
 
     /// Called when the app leaves the foreground.
@@ -165,6 +169,7 @@ final class HostClient: ObservableObject, Identifiable {
         sendChain = nil
         Task { await current?.shutdown() }
         unlock.lock()
+        reviewUnlock.lock()
         status = .idle
     }
 
@@ -201,6 +206,7 @@ final class HostClient: ObservableObject, Identifiable {
         createTimeout = nil
         endStreams("revoked")
         unlock.lock()
+        reviewUnlock.lock()
     }
 
     private func session(_ pairing: Pairing, online: () -> Void) async throws {

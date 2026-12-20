@@ -106,15 +106,23 @@ extension HostClient {
         return commit
     }
 
-    /// A fresh Face ID signature bound to this Noise session and a project.
+    /// One Face ID approval per review session, then signatures over this
+    /// Noise session for each read with a growing counter. The approval locks
+    /// when the app leaves the foreground or after the idle timeout.
     private func reviewAuth(project: String) async throws -> (String, UInt64) {
         try ensureReviewAllowed()
-        return try await signOpen(
+        let key = try await reviewUnlock.key(blob: pairing.keyBlob, reason: "Review files on \(name)")
+        guard rpc != nil, let hash = handshakeHash else { throw RPCError.closed }
+        let ctr = openCounter.next()
+        let message = OpenAuthMessage.bytes(
+            roomId: pairing.roomId,
+            handshakeHash: hash,
             kind: "review",
             session: project,
             mode: "view",
-            reason: "Review files on \(name)"
+            openCtr: ctr
         )
+        return (Base64URL.encode(try key.sign(message)), ctr)
     }
 
     private func reviewCall(_ request: AppRequest) async throws -> ReviewPayload {

@@ -8,7 +8,6 @@ struct ChatView: View {
     @ObservedObject var model: ChatModel
     @ObservedObject var host: HostClient
     let canSend: Bool
-    var isReader = false
     @EnvironmentObject private var links: LinkCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -30,9 +29,7 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !isReader {
-                PermissionBanner(host: host, sessionId: model.session.id)
-            }
+            PermissionBanner(host: host, sessionId: model.session.id)
             chatScroll
             if canSend {
                 composer
@@ -42,7 +39,7 @@ struct ChatView: View {
                             dictation.stop()
                         }
                     }
-            } else if !isReader {
+            } else {
                 InlineBanner(
                     text: "View only. Full control lets you type messages.",
                     icon: "eye",
@@ -66,10 +63,8 @@ struct ChatView: View {
             draft = DictationText.merge(base: dictationBase, transcript: text)
         }
         .toolbar {
-            if !isReader {
-                ToolbarItem(placement: .topBarTrailing) {
-                    overflowMenu
-                }
+            ToolbarItem(placement: .topBarTrailing) {
+                overflowMenu
             }
         }
         .sheet(isPresented: $showReview) {
@@ -434,7 +429,13 @@ private struct TurnView: View, Equatable {
                 bubble(turn.text ?? "", color: Theme.bubbleUser)
             }
         case "assistant":
-            bubble(turn.text ?? "", color: Theme.bubbleAssistant)
+            copyWhole(
+                selectable(
+                    ChatProseView(text: turn.text ?? "", project: project, room: room)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                ),
+                turn.text ?? ""
+            )
         case "thinking":
             compactNote(
                 turn.text ?? "",
@@ -465,8 +466,9 @@ private struct TurnView: View, Equatable {
                 Text(LinkText.attributed(text, project: project, room: room))
                     .font(.body)
                     .foregroundStyle(Theme.textPrimary)
-                    .padding(10)
-                    .background(color, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(color, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
             ),
             text
         )
