@@ -33,8 +33,11 @@ struct HeartbeatTests {
 }
 
 struct ConnectDecisionTests {
-    @Test func keyChangeBlocksAndNeverRetries() {
-        #expect(ConnectDecision.after(RelayEngineError.wrongDaemon) == .block(.daemonKeyChanged))
+    @Test func keyChangeIsRelayOnlyEvidenceSoItStopsWithoutBlocking() {
+        // Only the relay can present another key for the room: warn and stop,
+        // never persist a block (which would also delete the push secrets).
+        #expect(ConnectDecision.after(RelayEngineError.wrongDaemon) == .stop(RemoteError.wrongDaemonText))
+        #expect(RemoteError.wrongDaemonText.hasPrefix("Possible attack: the relay presented a different computer key"))
     }
 
     @Test func relayOnlyRemovalIsRecoverableAndNeverBlocks() {
@@ -44,7 +47,6 @@ struct ConnectDecisionTests {
                 Issue.record("\(error) should stop this attempt and offer recovery, got \(decision)")
                 continue
             }
-            #expect(decision != .block(.revoked))
         }
     }
 
@@ -97,15 +99,15 @@ struct ConnectLoopTests {
 
     @Test func retriesOfflineThenStopsAtKeyChange() async {
         let (result, attempts, sleeps, reports) = await run([ChannelError.peerOffline, ChannelError.peerOffline, RelayEngineError.wrongDaemon, nil])
-        #expect(result == .block(.daemonKeyChanged))
+        #expect(result == .stop(RemoteError.wrongDaemonText))
         #expect(attempts == 3)
         #expect(sleeps.count == 2)
-        #expect(reports.last == .block(.daemonKeyChanged))
+        #expect(reports.last == .stop(RemoteError.wrongDaemonText))
     }
 
     @Test func keyChangeOnFirstTryNeverReconnects() async {
         let (result, attempts, sleeps, _) = await run([RelayEngineError.wrongDaemon, nil, nil])
-        #expect(result == .block(.daemonKeyChanged))
+        #expect(result == .stop(RemoteError.wrongDaemonText))
         #expect(attempts == 1)
         #expect(sleeps.isEmpty)
     }
@@ -116,7 +118,6 @@ struct ConnectLoopTests {
             Issue.record("expected stop, got \(String(describing: result))")
             return
         }
-        #expect(result != .block(.revoked))
         #expect(attempts == 2)
     }
 
@@ -128,6 +129,7 @@ struct ConnectLoopTests {
         #expect(sleeps[2] >= 1 && sleeps[2] <= 1.25)
     }
 
+    /// Pairings blocked by older versions still decode (and stay blocked).
     @Test func blockedPairingDecodesAndOldPairingHasNoBlock() throws {
         let pairing = Pairing(
             relayURL: URL(string: "wss://relay.example.com")!,

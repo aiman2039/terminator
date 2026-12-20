@@ -131,6 +131,53 @@ struct ReviewDecodingTests {
     }
 }
 
+struct ReviewRevTests {
+    private let full = String(repeating: "a", count: 40)
+
+    @Test func acceptsOnlyFullLowercaseHashes() {
+        #expect(ReviewRev.isFullHash(full))
+        #expect(ReviewRev.isFullHash(String(repeating: "0123456789abcdef", count: 4)))
+        for bad in ["", "abcdef0", "HEAD", String(repeating: "A", count: 40),
+                    String(repeating: "a", count: 41), "--" + String(repeating: "a", count: 38),
+                    String(repeating: "g", count: 40)] {
+            #expect(!ReviewRev.isFullHash(bad), "\(bad)")
+        }
+        #expect(ReviewRev.short(full, known: "aaaaaaa") == "aaaaaaa")
+        #expect(ReviewRev.short(full, known: nil) == "aaaaaaaa")
+    }
+
+    @Test func previewRequestCarriesRevOnlyWhenSet() throws {
+        let at = try #require(try JSONSerialization.jsonObject(with: try AppRequest.reviewPreview(
+            project: "p", path: "a.rs", rev: full, auth: "sig", openCtr: 3
+        ).json(id: 1)) as? [String: Any])
+        #expect(at["rev"] as? String == full)
+        #expect(at["auth"] as? String == "sig")
+        let current = try #require(try JSONSerialization.jsonObject(with: try AppRequest.reviewPreview(
+            project: "p", path: "a.rs"
+        ).json(id: 2)) as? [String: Any])
+        #expect(current["rev"] == nil)
+    }
+
+    @Test func detectsOlderComputersThatIgnoreOrRefuseRev() throws {
+        let json = #"{"id":6,"ok":true,"review":{"kind":"preview","preview":{"path":"a.rs","text":"x","binary":false,"truncated":false,"bytes":1,"rev":"\#(full)"}}}"#
+        let at = try IncomingMessage.decode(Data(json.utf8))
+        guard case let .preview(preview) = try #require(at.review) else {
+            Issue.record("not preview")
+            return
+        }
+        #expect(preview.rev == full)
+        #expect(ReviewRev.isAtCommit(preview, rev: full))
+        // An older daemon ignores `rev` and sends the current file without it.
+        let old = ReviewPreview(path: "a.rs", text: "x", binary: false, truncated: false, bytes: 1)
+        #expect(!ReviewRev.isAtCommit(old, rev: full))
+        #expect(ReviewRev.shouldFallBack(RPCError.refused("invalid")))
+        #expect(ReviewRev.shouldFallBack(RPCError.refusedMessage(code: "unsupported", message: "no")))
+        #expect(!ReviewRev.shouldFallBack(RPCError.refusedMessage(code: "failed", message: "File not found at that commit")))
+        #expect(!ReviewRev.shouldFallBack(RPCError.refused("auth")))
+        #expect(!ReviewRev.shouldFallBack(RPCError.timeout))
+    }
+}
+
 struct ReviewDiffParserTests {
     @Test func colorsLinesAndNumbersThem() {
         let rows = ReviewDiffParser.parse("@@ -1,2 +1,2 @@\n keep\n-old\n+new\n")

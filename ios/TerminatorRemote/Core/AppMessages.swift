@@ -141,7 +141,8 @@ enum AppRequest: Equatable {
     case reviewDiff(project: String, path: String, scope: ReviewScope, auth: String = "", openCtr: UInt64 = 0)
     case reviewTree(project: String, path: String, auth: String = "", openCtr: UInt64 = 0)
     case reviewSearch(project: String, query: String)
-    case reviewPreview(project: String, path: String, auth: String = "", openCtr: UInt64 = 0)
+    /// `rev`: full commit hash to read the file at; empty reads the current file.
+    case reviewPreview(project: String, path: String, rev: String = "", auth: String = "", openCtr: UInt64 = 0)
     case reviewHistory(project: String, path: String, auth: String = "", openCtr: UInt64 = 0)
     case reviewBlame(project: String, path: String, auth: String = "", openCtr: UInt64 = 0)
     case reviewCommit(project: String, hash: String, auth: String = "", openCtr: UInt64 = 0)
@@ -218,10 +219,11 @@ enum AppRequest: Equatable {
             object["op"] = "review_search"
             object["project"] = project
             object["query"] = query
-        case let .reviewPreview(project, path, auth, openCtr):
+        case let .reviewPreview(project, path, rev, auth, openCtr):
             object["op"] = "review_preview"
             object["project"] = project
             object["path"] = path
+            if !rev.isEmpty { object["rev"] = rev }
             object["auth"] = auth
             object["open_ctr"] = openCtr
         case let .reviewHistory(project, path, auth, openCtr):

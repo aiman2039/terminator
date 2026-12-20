@@ -51,6 +51,18 @@ struct Card<Content: View>: View {
 }
 
 /// Icon + words badge with a semantic tone.
+extension Tone {
+    init(_ tone: SessionTone) {
+        switch tone {
+        case .success: self = .success
+        case .warning: self = .warning
+        case .danger: self = .danger
+        case .info: self = .info
+        case .neutral: self = .neutral
+        }
+    }
+}
+
 struct StatusBadge: View {
     let text: String
     var icon: String = "circle.fill"
@@ -59,10 +71,10 @@ struct StatusBadge: View {
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: icon)
-                .font(.caption2.weight(.semibold))
+                .font(.caption.weight(.semibold))
                 .accessibilityHidden(true)
             Text(text)
-                .font(.caption2.weight(.semibold))
+                .font(.caption.weight(.semibold))
                 .lineLimit(3)
                 .multilineTextAlignment(.leading)
         }
@@ -212,58 +224,188 @@ extension View {
     }
 }
 
-/// A permission prompt banner shown in both the Chat and Terminal panes.
+/// A permission prompt in a session: the request, then Deny and Allow once
+/// right here, each behind its own Face ID. Details opens the full screen.
+/// The prompt is captured when it appears; a newer prompt replaces the card,
+/// and an answer is sent only while the captured prompt is still current.
 struct PermissionBanner: View {
     @ObservedObject var host: HostClient
     let sessionId: String
+    @State private var sending = false
+    @State private var outcome: PermissionOutcome?
+    @State private var answered: (id: String, seq: UInt64)?
+    @State private var haptic = 0
+    @State private var hapticOK = true
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// At accessibility text sizes the full request would push the terminal
+    /// off screen, so the summary is clipped there and Allow moves to Details.
+    private var inlineAllow: Bool { !typeSize.isAccessibilitySize }
 
     private var prompt: Notice? {
-        host.permissionPrompt(session: sessionId)
+        guard let notice = host.permissionPrompt(session: sessionId) else { return nil }
+        if let answered, answered.id == notice.id, answered.seq == notice.permission?.eventSeq {
+            return nil
+        }
+        return notice
+    }
+
+    private var promptKey: String {
+        guard let notice = host.permissionPrompt(session: sessionId) else { return "" }
+        return "\(notice.id)-\(notice.permission?.eventSeq ?? 0)"
     }
 
     var body: some View {
-        if let prompt {
-            NavigationLink {
-                PermissionView(notice: prompt).environmentObject(host)
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "hand.raised.fill")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(Theme.warning)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(AgentName.title(prompt))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.textPrimary)
-                            .lineLimit(2)
-                        Text("Needs your answer. Tap to review.")
-                            .font(.caption)
+        Group {
+            if let prompt {
+                card(prompt)
+            } else if case let .done(text) = outcome {
+                Label(text, systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.success)
+                    .frame(maxWidth: .infinity, minHeight: Theme.tapTarget)
+                    .background(Theme.successBackground)
+                    .task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        outcome = nil
+                    }
+            }
+        }
+        .sensoryFeedback(trigger: haptic) { _, _ in hapticOK ? .success : .warning }
+        .onChange(of: promptKey) { _, _ in
+            // A new prompt never shows the last one's error.
+            if case .done = outcome { return }
+            outcome = nil
+        }
+    }
+
+    private func card(_ prompt: Notice) -> some View {
+        let summary = prompt.permission?.summary ?? ""
+        let truncated = prompt.permission?.truncated ?? false
+        let tool = prompt.permission?.tool ?? ""
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "hand.raised.fill")
+                    .foregroundStyle(Theme.warning)
+                    .accessibilityHidden(true)
+                Text(AgentName.title(prompt))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(2)
+                Spacer(minLength: 4)
+                NavigationLink {
+                    PermissionView(notice: prompt).environmentObject(host)
+                } label: {
+                    Text("Details")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: Theme.tapTarget)
+                }
+                .accessibilityHint("Opens the full request.")
+            }
+            if !summary.isEmpty || !tool.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    if !tool.isEmpty {
+                        Text(tool)
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(Theme.textSecondary)
                     }
-                    Spacer(minLength: 6)
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Theme.textSecondary)
-                        .accessibilityHidden(true)
+                    if !summary.isEmpty {
+                        // Allow is offered here only next to the whole request:
+                        // never clip it, or the end of a command could hide.
+                        Text(summary)
+                            .font(.themeMono(.footnote))
+                            .foregroundStyle(Theme.textPrimary)
+                            .lineLimit(inlineAllow ? nil : 3)
+                            .fixedSize(horizontal: false, vertical: inlineAllow)
+                    }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .frame(minHeight: Theme.tapTarget)
-                .background(Theme.warningBackground)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(Theme.warning.opacity(0.25)).frame(height: 1)
-                }
-                .contentShape(Rectangle())
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.small))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(tool.isEmpty ? summary : "\(tool): \(summary)")
             }
-            .buttonStyle(PressableButtonStyle())
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(AgentName.title(prompt)). Needs your answer.")
-            .accessibilityHint("Opens the permission review screen.")
+            if truncated {
+                Text("Too long to show in full. Allow is off; Deny still works.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+            } else if !inlineAllow {
+                Text("Open Details to read the full request and allow it.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            if case let .failed(text) = outcome {
+                Text(text)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.danger)
+            } else if outcome == .closed {
+                Text(PermissionOutcome.closedText)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            HStack(spacing: 10) {
+                Button { send(.deny, prompt) } label: {
+                    Label("Deny", systemImage: "xmark").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(DestructiveButtonStyle(fullWidth: true))
+                .accessibilityHint("Presses Esc on the computer. Face ID is required.")
+                if inlineAllow {
+                    Button { send(.allowOnce, prompt) } label: {
+                        if sending {
+                            ProgressView().tint(.white).frame(maxWidth: .infinity)
+                        } else {
+                            Label("Allow once", systemImage: "faceid").frame(maxWidth: .infinity)
+                        }
+                    }
+                    .buttonStyle(PrimaryButtonStyle(fullWidth: true))
+                    .disabled(truncated)
+                    .accessibilityHint("Presses the allow-once key on the computer. Face ID is required.")
+                }
+            }
+            .disabled(sending)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(Theme.warningBackground)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Theme.warning.opacity(0.25)).frame(height: 1)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(AgentName.title(prompt)). Needs your answer.")
+    }
+
+    private func send(_ choice: PermissionChoice, _ target: Notice) {
+        guard !sending else { return }
+        guard let live = host.permissionPrompt(session: sessionId),
+              live.id == target.id, live.permission == target.permission
+        else {
+            outcome = .closed
+            Announce.say(PermissionOutcome.closedText)
+            return
+        }
+        sending = true
+        outcome = nil
+        Task {
+            do {
+                try await host.answer(target, choice)
+                answered = (target.id, target.permission?.eventSeq ?? 0)
+                outcome = .done(choice.doneText)
+                hapticOK = choice == .allowOnce
+                haptic += 1
+                Announce.say(choice.doneText)
+            } catch PermissionAuthError.cancelled {
+                // Face ID cancelled: nothing was sent, keep the card.
+            } catch {
+                outcome = PermissionOutcome.from(error: error)
+                hapticOK = false
+                haptic += 1
+                if case let .failed(text) = outcome { Announce.say(text) }
+            }
+            sending = false
         }
     }
 }
 
-/// A small label/value row inside cards.
 struct DetailRow: View {
     let label: String
     let value: String

@@ -142,15 +142,18 @@ struct ReviewPreview: Decodable, Equatable {
     let bytes: UInt64
     let base64: String?
     let mediaType: String?
+    /// Full commit hash the file was read at; nil for the current file and
+    /// from computers that cannot read a file at a commit.
+    let rev: String?
 
     private enum CodingKeys: String, CodingKey {
-        case path, text, binary, truncated, bytes, base64
+        case path, text, binary, truncated, bytes, base64, rev
         case mediaType = "media_type"
     }
 
     init(
         path: String, text: String, binary: Bool, truncated: Bool, bytes: UInt64,
-        base64: String? = nil, mediaType: String? = nil
+        base64: String? = nil, mediaType: String? = nil, rev: String? = nil
     ) {
         self.path = path
         self.text = text
@@ -159,6 +162,7 @@ struct ReviewPreview: Decodable, Equatable {
         self.bytes = bytes
         self.base64 = base64
         self.mediaType = mediaType
+        self.rev = rev
     }
 
     init(from decoder: Decoder) throws {
@@ -170,6 +174,45 @@ struct ReviewPreview: Decodable, Equatable {
         bytes = try c.decodeIfPresent(UInt64.self, forKey: .bytes) ?? 0
         base64 = try c.decodeIfPresent(String.self, forKey: .base64)
         mediaType = try c.decodeIfPresent(String.self, forKey: .mediaType)
+        rev = try c.decodeIfPresent(String.self, forKey: .rev)
+    }
+}
+
+/// A preview asked for at one commit. `atCommit` is false when the computer
+/// could not read the file at that commit and sent the current file instead.
+struct ReviewPreviewAt: Equatable {
+    let preview: ReviewPreview
+    let atCommit: Bool
+}
+
+/// Reading a review file at one commit (`review_preview.rev`).
+enum ReviewRev {
+    /// A full lowercase commit hash: 40 (SHA-1) or 64 (SHA-256) hex digits.
+    static func isFullHash(_ text: String) -> Bool {
+        (text.utf8.count == 40 || text.utf8.count == 64)
+            && text.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    /// True when a computer answered a preview with this file at `rev`.
+    static func isAtCommit(_ preview: ReviewPreview, rev: String) -> Bool {
+        preview.rev == rev
+    }
+
+    /// An older computer refuses a preview at a commit with one of these;
+    /// the app then shows the current file and says so.
+    static func shouldFallBack(_ error: Error) -> Bool {
+        switch error {
+        case let RPCError.refused(code), let RPCError.refusedMessage(code, _):
+            return code == "invalid" || code == "unsupported"
+        default:
+            return false
+        }
+    }
+
+    /// Short hash for titles: the commit's own short hash or 8 digits.
+    static func short(_ hash: String, known: String?) -> String {
+        if let known, !known.isEmpty { return known }
+        return String(hash.prefix(8))
     }
 }
 

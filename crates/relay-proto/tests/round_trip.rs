@@ -186,6 +186,27 @@ fn pairing_without_the_qr_secret_is_refused() {
 }
 
 #[test]
+fn a_device_bind_with_the_daemon_key_is_refused() {
+    // A pairing phone that echoes the daemon's own bind (same `bind`
+    // context for both roles) must not become a device.
+    let daemon = LocalSigner::generate();
+    let sides = Sides {
+        daemon: &daemon,
+        device: &daemon,
+        fingerprint: keys::fingerprint(&daemon.public_key_bytes()),
+    };
+    let secret = PairingSecret::generate();
+    let proof = PairingProof {
+        secret: &secret,
+        device_name: "x",
+    };
+    assert_eq!(
+        connect(&sides, Expect::Pairing(&secret), Some(proof)).err(),
+        Some(Error::WrongPeer)
+    );
+}
+
+#[test]
 fn unlisted_device_is_refused() {
     let daemon = LocalSigner::generate();
     let device = LocalSigner::generate();

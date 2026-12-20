@@ -7,6 +7,7 @@
 mod chips;
 mod fit;
 mod history;
+mod revision;
 mod run;
 mod sanitize;
 mod status;
@@ -265,7 +266,7 @@ fn run_op(
         PhoneOp::ReviewDiff { path, scope, .. } => status::diff(repo, *scope, path),
         PhoneOp::ReviewTree { path, .. } => tree::tree(repo, path),
         PhoneOp::ReviewSearch { query, .. } => tree::search(repo, query),
-        PhoneOp::ReviewPreview { path, .. } => tree::preview(repo, path),
+        PhoneOp::ReviewPreview { path, rev, .. } => tree::preview(repo, path, rev),
         PhoneOp::ReviewHistory { path, .. } => history::history(repo, path),
         PhoneOp::ReviewBlame { path, .. } => history::blame(repo, path),
         PhoneOp::ReviewCommit { hash, .. } => history::commit(repo, hash),

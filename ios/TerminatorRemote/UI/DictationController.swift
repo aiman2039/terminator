@@ -15,6 +15,8 @@ final class DictationController: NSObject, ObservableObject {
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var timeoutTask: Task<Void, Never>?
+    /// Bumped by start and stop; results of an older recognition are dropped.
+    private var generation = 0
 
     func start() async {
         guard !listening else { return }
@@ -64,10 +66,13 @@ final class DictationController: NSObject, ObservableObject {
         self.engine = engine
         self.request = request
         listening = true
+        generation &+= 1
+        let current = generation
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.generation == current else { return }
                 if let result {
+                    // The final text is published before listening ends.
                     self.transcript = result.bestTranscription.formattedString
                     if result.isFinal { self.stop() }
                 } else if error != nil, self.listening {
@@ -84,6 +89,7 @@ final class DictationController: NSObject, ObservableObject {
     }
 
     func stop() {
+        generation &+= 1
         timeoutTask?.cancel()
         timeoutTask = nil
         if let engine {
@@ -115,6 +121,38 @@ final class DictationController: NSObject, ObservableObject {
                 continuation.resume(returning: granted)
             }
         }
+    }
+}
+
+/// Which draft edits came from dictation: typing takes over from it, and
+/// results after a stop never refill the draft.
+struct DictationDraft {
+    private(set) var active = false
+    private var base = ""
+    private var lastSet: String?
+
+    mutating func begin(draft: String) {
+        active = true
+        base = draft
+        lastSet = draft
+    }
+
+    mutating func end() {
+        active = false
+        lastSet = nil
+    }
+
+    /// The draft for a new transcript, or nil once dictation no longer owns it.
+    mutating func apply(_ transcript: String) -> String? {
+        guard active else { return nil }
+        let merged = DictationText.merge(base: base, transcript: transcript)
+        lastSet = merged
+        return merged
+    }
+
+    /// True when the draft changed by the user's hand while dictating.
+    func isUserEdit(_ draft: String) -> Bool {
+        active && draft != lastSet
     }
 }
 

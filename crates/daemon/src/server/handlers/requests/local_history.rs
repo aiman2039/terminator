@@ -94,7 +94,12 @@ impl Shared {
                 turns.remove(&oldest);
             }
         }
+        let completed = state == AgentState::Completed && mark.ended_ms.is_some();
         turns.insert(session.to_owned(), mark);
+        drop(turns);
+        if completed {
+            relock(&self.done_today).record(terminator_core::now());
+        }
     }
 
     /// The session's newest turn and the files changed since it started.

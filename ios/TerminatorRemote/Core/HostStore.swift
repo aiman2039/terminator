@@ -62,12 +62,6 @@ struct HostStore {
         try push.save(PushSecrets(roomId: pairing.roomId, deviceId: pairing.deviceId, pushKey: pushKey))
     }
 
-    /// Saves the block; the push secrets are deleted so no alert is decrypted.
-    func block(_ pairing: Pairing) throws {
-        try write(pairing)
-        push.delete(roomId: pairing.roomId)
-    }
-
     func forget(_ roomId: String) {
         keychain.delete(Self.account(roomId))
         push.delete(roomId: roomId)

@@ -171,6 +171,11 @@ fn answer_uncapped(
             return response;
         }
         PhoneOp::Ping => return Response::ok(id),
+        // The screen carries at least the notice text, so the notice-text
+        // switch (and `disable_notice_text` policy) gates it too.
+        PhoneOp::Peek { .. } if !include_text => {
+            return Response::error(id, error_code::UNSUPPORTED);
+        }
         PhoneOp::Peek { notice } => match host.peek(&notice, caller) {
             Ok(screen) => {
                 let mut response = Response::ok(id);

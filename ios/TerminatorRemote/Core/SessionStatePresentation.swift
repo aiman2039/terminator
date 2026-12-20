@@ -47,3 +47,15 @@ enum SessionStatePresentation {
         }
     }
 }
+
+extension SessionInfo {
+    /// The same session with a newer agent state (from its open chat).
+    func withAgentState(_ state: String?) -> SessionInfo {
+        SessionInfo(
+            id: id, project: project, label: label, kind: kind, agent: agent,
+            agentState: state, live: live, rows: rows, cols: cols,
+            desktopAttached: desktopAttached, chat: chat, controller: controller,
+            activity: activity, updatedAt: updatedAt
+        )
+    }
+}

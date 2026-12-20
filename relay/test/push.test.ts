@@ -1,4 +1,4 @@
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   APNS_TIMEOUT_MS,
@@ -10,7 +10,9 @@ import {
   sendPush,
 } from "../src/apns";
 import { b64urlDecode, b64urlEncode } from "../src/b64";
-import { control, roomWithDevice, sync } from "./helpers";
+import { DAY_MS, HOUR_MS } from "../src/limiter";
+import { PUSHES_PER_IP_PER_DAY, PUSHES_PER_ROOM_PER_HOUR } from "../src/protocol";
+import { control, deviceList, freshIp, hello, newKey, roomWithDevice, sync } from "./helpers";
 
 const TOKEN = "a1".repeat(32);
 
@@ -131,18 +133,65 @@ describe("push control frame", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("reports an APNs failure to the daemon", async () => {
-    status = 410;
+  it("reports only a coarse APNs failure class to the daemon", async () => {
     const { daemon, device, d } = await roomWithDevice();
-    const req = { device: device.id, apns_token: TOKEN, payload: "AA", seq: 7 };
-    d.send(await control(daemon, "push", req));
+    const cases: [number, number][] = [
+      [410, 400],
+      [400, 400],
+      [403, 400],
+      [503, 500],
+    ];
+    let seq = 0;
+    for (const [apns, coarse] of cases) {
+      status = apns;
+      seq += 1;
+      d.send(await control(daemon, "push", { device: device.id, apns_token: TOKEN, payload: "AA", seq }));
+      // No APNs `reason`: it would tell which device tokens are valid.
+      expect(await d.json()).toEqual({ t: "error", code: "push_failed", seq, status: coarse });
+    }
+  });
+
+  it("limits pushes per room per hour", async () => {
+    const { daemon, device, d } = await roomWithDevice();
+    const stub = env.ROOM.get(env.ROOM.idFromName(daemon.id));
+    await runInDurableObject(stub, async (_, s) => {
+      const w = Math.floor(Date.now() / HOUR_MS);
+      await s.storage.put("push_window", { w, n: PUSHES_PER_ROOM_PER_HOUR - 1 });
+    });
+    d.send(await control(daemon, "push", { device: device.id, apns_token: TOKEN, payload: "AA", seq: 1 }));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    d.send(await control(daemon, "push", { device: device.id, apns_token: TOKEN, payload: "AA", seq: 2 }));
     expect(await d.json()).toEqual({
       t: "error",
       code: "push_failed",
-      seq: 7,
-      status: 410,
-      reason: "Unregistered",
+      seq: 2,
+      status: 429,
+      reason: "rate_limited",
     });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("limits pushes per IP key per day over all rooms", async () => {
+    const ip = freshIp();
+    const limiter = env.IP_LIMITER.get(env.IP_LIMITER.idFromName(`v4:${ip}`));
+    await runInDurableObject(limiter, async (_, s) => {
+      const w = Math.floor(Date.now() / DAY_MS);
+      await s.storage.put("push", { w, n: PUSHES_PER_IP_PER_DAY });
+    });
+    const k = await newKey();
+    const dev = await newKey();
+    const { c: d } = await hello("daemon", k.id, k, ip);
+    d.send(await control(k, "devices", deviceList(1, [dev])));
+    await sync(d);
+    d.send(await control(k, "push", { device: dev.id, apns_token: TOKEN, payload: "AA", seq: 1 }));
+    expect(await d.json()).toEqual({
+      t: "error",
+      code: "push_failed",
+      seq: 1,
+      status: 429,
+      reason: "rate_limited",
+    });
+    expect(calls).toHaveLength(0);
   });
 
   it("refuses unknown devices, big payloads and bad tokens", async () => {
@@ -154,6 +203,33 @@ describe("push control frame", () => {
     expect(await d.json()).toEqual({ t: "error", code: "bad_frame" });
     d.send(await control(daemon, "push", { device: device.id, apns_token: "zz", payload: "AA", seq: 3 }));
     expect(await d.json()).toEqual({ t: "error", code: "bad_frame" });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("sends a valid collapse id as apns-collapse-id and none without one", async () => {
+    const { daemon, device, d } = await roomWithDevice();
+    const collapse = b64urlEncode(new Uint8Array(16).fill(7));
+    d.send(await control(daemon, "push", { device: device.id, apns_token: TOKEN, payload: "AA", seq: 1, collapse }));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].headers.get("apns-collapse-id")).toBe(collapse);
+    // The relay never puts it in the APNs body.
+    expect(calls[0].body).not.toContain(collapse);
+    d.send(await control(daemon, "push", { device: device.id, apns_token: TOKEN, payload: "AA", seq: 2 }));
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1].headers.get("apns-collapse-id")).toBeNull();
+    const longest = "a".repeat(64);
+    d.send(await control(daemon, "push", { device: device.id, apns_token: TOKEN, payload: "AA", seq: 3, collapse: longest }));
+    await vi.waitFor(() => expect(calls).toHaveLength(3));
+    expect(calls[2].headers.get("apns-collapse-id")).toBe(longest);
+  });
+
+  it("refuses a bad collapse id", async () => {
+    const { daemon, device, d } = await roomWithDevice();
+    let seq = 1;
+    for (const collapse of ["", "a".repeat(65), "a b", "a+b/c=", "é", 7, null]) {
+      d.send(await control(daemon, "push", { device: device.id, apns_token: TOKEN, payload: "AA", seq: seq++, collapse }));
+      expect(await d.json()).toEqual({ t: "error", code: "bad_frame" });
+    }
     expect(calls).toHaveLength(0);
   });
 });

@@ -1,3 +1,4 @@
+import ActivityKit
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -13,6 +14,7 @@ struct SettingsView: View {
     @State private var forgetting: HostClient?
     @State private var pairing = false
     @AppStorage(TerminalClipboardPolicy.optInKey) private var terminalClipboard = false
+    @AppStorage(ProgressActivityController.enabledKey) private var progressActivity = false
 
     var body: some View {
         NavigationStack {
@@ -38,13 +40,13 @@ struct SettingsView: View {
                     .environmentObject(hosts)
             }
             .confirmationDialog(
-                "Forget this computer?",
+                "Forget \(forgetting?.name ?? "this computer")?",
                 isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
                 titleVisibility: .visible
             ) {
                 Button("Forget pairing", role: .destructive) { forget() }
             } message: {
-                Text("Also remove this iPhone on the computer.")
+                Text("You'll also need to remove this iPhone in Terminator on the computer.")
             }
             .task { await refreshPermission() }
             .onAppear { hosts.syncPolicy() }
@@ -139,6 +141,11 @@ struct SettingsView: View {
                 .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 8, trailing: 8))
                 .listRowBackground(Color.clear)
             }
+            Toggle("Show progress on Lock Screen", isOn: $progressActivity)
+                .frame(minHeight: Theme.tapTarget)
+            Text(progressActivityHint)
+                .font(.footnote)
+                .foregroundStyle(Theme.textSecondary)
         } header: {
             SectionHeader(title: "Notifications")
         } footer: {
@@ -210,6 +217,13 @@ struct SettingsView: View {
         } header: {
             SectionHeader(title: "Security")
         }
+    }
+
+    private var progressActivityHint: String {
+        if progressActivity && !ActivityAuthorizationInfo().areActivitiesEnabled {
+            return "Live Activities are off in iPhone Settings for Terminator Remote."
+        }
+        return "Shows counts only, never text, while an agent works: Working, Needs you and Swarm progress."
     }
 
     private var pairingDisabled: Bool {
@@ -314,11 +328,6 @@ struct SettingsView: View {
         default: return "Notices only"
         }
     }
-
-    /// First 8 bytes of the pinned key fingerprint, in hex groups.
-    static func fingerprint(_ data: Data) -> String {
-        data.prefix(8).map { String(format: "%02X", $0) }.joined(separator: ":")
-    }
 }
 
 /// One computer block: access scope, connection details disclosure and Forget.
@@ -364,7 +373,7 @@ private struct HostSettingsRow: View {
                 VStack(alignment: .leading, spacing: 8) {
                     DetailRow(label: "Relay", value: host.pairing.relayURL.host() ?? host.pairing.relayURL.absoluteString)
                     DetailRow(label: "Room", value: host.pairing.roomId)
-                    DetailRow(label: "Key", value: SettingsView.fingerprint(host.pairing.daemonFingerprint))
+                    DetailRow(label: "Fingerprint", value: PairingLink.fingerprintText(host.pairing.daemonFingerprint))
                     DetailRow(label: "This iPhone", value: host.pairing.deviceName)
                     DetailRow(label: "Paired", value: host.pairing.pairedAt.formatted(date: .abbreviated, time: .shortened))
                 }

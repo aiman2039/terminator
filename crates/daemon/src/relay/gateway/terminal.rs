@@ -206,6 +206,8 @@ fn all_hosts(
     let mut sessions: Vec<terminator_relay_proto::term::SessionInfo> = Vec::new();
     let mut first_error = None;
     let mut any = false;
+    let mut done_today: Option<u32> = None;
+    let mut local_done: Option<u32> = None;
     let scope = relock(&shared.remote_relay.store).scope(caller.device);
     for target in live_targets(shared) {
         let call = make_call(
@@ -233,7 +235,11 @@ fn all_hosts(
         any = true;
         if target.local {
             local_projects = Some(hosts.projects.clone());
+            local_done = hosts.done_today;
         }
+        // Generations share one hook stream; the local count wins, else
+        // the highest one.
+        done_today = done_today.max(hosts.done_today);
         for project in hosts.projects {
             if !projects.iter().any(|p| p.id == project.id) {
                 projects.push(project);
@@ -250,10 +256,16 @@ fn all_hosts(
         reply.response = first_error;
         return reply;
     }
+    if scope < terminator_core::remote_relay::Scope::View {
+        for session in &mut sessions {
+            session.activity = None;
+        }
+    }
     let info = HostsInfo {
         projects: local_projects.unwrap_or(projects),
         sessions,
         scope: scope.wire().to_owned(),
+        done_today: local_done.or(done_today),
     };
     reply.response = Some(crate::relay::terminal::host::hosts_response(id, info));
     reply

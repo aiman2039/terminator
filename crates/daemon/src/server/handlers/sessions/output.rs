@@ -182,6 +182,7 @@ impl Shared {
         let mut rt = relock(runtime);
         let parsed = rt.osc_limit.filter(data);
         terminal_events::process(&mut rt.parser, &parsed);
+        rt.parser.callbacks_mut().last_output = terminator_core::now();
         let _finished = rt.commands.process(&parsed, now_ms());
         let replies = std::mem::take(&mut rt.parser.callbacks_mut().replies);
         let notices = std::mem::take(&mut rt.parser.callbacks_mut().notices);

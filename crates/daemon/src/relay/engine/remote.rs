@@ -63,9 +63,17 @@ impl Engine {
             self.review_request(transport, ctx, ask);
             return None;
         }
-        if let Some(response) =
-            crate::relay::swarm::handle(ctx.host.shared(), device, ctx.terminal, (id, &op))
-        {
+        let swarm_caller = crate::relay::swarm::WriteCaller {
+            device,
+            h: &h,
+            room: &self.identity.room_id,
+        };
+        if let Some(response) = crate::relay::swarm::handle(
+            ctx.host.shared(),
+            (swarm_caller, &mut self.swarm_ctrs),
+            ctx.terminal,
+            (id, &op),
+        ) {
             let _ = self.send_message(peer, transport, &DaemonMessage::Response(response));
             return None;
         }

@@ -549,6 +549,7 @@ fn gate_take_rollback_restores_the_prompt() {
 
 #[test]
 fn gate_rollback_under_another_take_keeps_the_other_used() {
+    // Two sessions: two open prompts in one session answer neither.
     let mut gate = Gate::default();
     let k1 = open("k1");
     let k2 = open("k2");
@@ -562,7 +563,7 @@ fn gate_rollback_under_another_take_keeps_the_other_used() {
         fresh: true,
     });
     gate.on_hook(&HookMark {
-        session: "s",
+        session: "t",
         invocation: "two",
         state: AgentState::WaitingPermission,
         request_id: None,
@@ -571,20 +572,20 @@ fn gate_rollback_under_another_take_keeps_the_other_used() {
         fresh: true,
     });
     let p1 = gate.permission("n1", ("s", "one"), 0).unwrap();
-    let p2 = gate.permission("n2", ("s", "two"), 0).unwrap();
+    let p2 = gate.permission("n2", ("t", "two"), 0).unwrap();
     let t1 = gate
         .take("n1", ("s", "one"), (p1.event_seq, 0, true))
         .unwrap();
     let t2 = gate
-        .take("n2", ("s", "two"), (p2.event_seq, 0, true))
+        .take("n2", ("t", "two"), (p2.event_seq, 0, true))
         .unwrap();
     let t2_last = t2.last();
     gate.rollback("n1", ("s", "one"), t1);
     assert!(gate.permission("n1", ("s", "one"), 0).is_some());
-    assert!(gate.reserved(("s", "two"), t2_last));
-    gate.rollback("n2", ("s", "two"), t2);
-    assert!(!gate.reserved(("s", "two"), t2_last));
-    assert!(gate.permission("n2", ("s", "two"), 0).is_some());
+    assert!(gate.reserved(("t", "two"), t2_last));
+    gate.rollback("n2", ("t", "two"), t2);
+    assert!(!gate.reserved(("t", "two"), t2_last));
+    assert!(gate.permission("n2", ("t", "two"), 0).is_some());
 }
 
 #[test]
@@ -1613,5 +1614,41 @@ fn a_deferred_permission_write_failure_audits_final_stale_result() {
     assert!(
         detail.contains("bytes") && detail.contains("stale"),
         "{last}"
+    );
+}
+
+#[test]
+fn an_open_subagent_prompt_closes_the_root_prompt_to_the_phone() {
+    let mut gate = Gate::default();
+    let mark = |invocation, root, signal| HookMark {
+        session: "s",
+        invocation,
+        state: AgentState::WaitingPermission,
+        request_id: None,
+        root,
+        signal: Some(signal),
+        fresh: true,
+    };
+    let root = open("root");
+    gate.on_hook(&mark("root", true, &root));
+    let shown = gate.permission("n", ("s", "root"), 0).unwrap();
+    let child = open("child");
+    gate.on_hook(&mark("child", false, &child));
+    assert!(
+        gate.permission("n", ("s", "root"), 0).is_none(),
+        "the child's dialog may be in front of the root's"
+    );
+    assert_eq!(
+        gate.take("n", ("s", "root"), (shown.event_seq, 0, true))
+            .err(),
+        Some(Closed::Stale)
+    );
+    let close = PromptSignal::Close {
+        key: "child".into(),
+    };
+    gate.on_hook(&mark("child", false, &close));
+    assert!(
+        gate.permission("n", ("s", "root"), 0).is_some(),
+        "the root prompt answers again once the child's closes"
     );
 }

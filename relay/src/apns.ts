@@ -75,6 +75,8 @@ export async function providerToken(env: Env, nowMs = Date.now()): Promise<strin
 /**
  * The exact APNs request for one push. `payloadB64` goes into `c` unchanged.
  * `r` is the room id, so an app paired with more than one computer picks the key.
+ * `collapse` (already checked: base64url, at most 64 bytes) becomes `apns-collapse-id`,
+ * so a newer push of the same thread replaces the older one on the phone.
  */
 export function buildApnsRequest(
   env: Env,
@@ -82,21 +84,24 @@ export function buildApnsRequest(
   payloadB64: string,
   jwt: string,
   room: string,
+  collapse?: string,
 ): Request {
   const body = {
     aps: { alert: { title: "Terminator", body: "New notice" }, "mutable-content": 1 },
     c: payloadB64,
     r: room,
   };
+  const headers: Record<string, string> = {
+    authorization: `bearer ${jwt}`,
+    "apns-topic": env.APNS_TOPIC!,
+    "apns-push-type": "alert",
+    "apns-priority": "10",
+    "content-type": "application/json",
+  };
+  if (collapse !== undefined) headers["apns-collapse-id"] = collapse;
   return new Request(`https://${apnsHost(env)}/3/device/${apnsToken.toLowerCase()}`, {
     method: "POST",
-    headers: {
-      authorization: `bearer ${jwt}`,
-      "apns-topic": env.APNS_TOPIC!,
-      "apns-push-type": "alert",
-      "apns-priority": "10",
-      "content-type": "application/json",
-    },
+    headers,
     body: JSON.stringify(body),
   });
 }
@@ -112,9 +117,10 @@ export async function sendPush(
   payloadB64: string,
   room: string,
   timeoutMs = APNS_TIMEOUT_MS,
+  collapse?: string,
 ): Promise<PushResult> {
   const jwt = await providerToken(env);
-  const res = await fetch(buildApnsRequest(env, apnsToken, payloadB64, jwt, room), {
+  const res = await fetch(buildApnsRequest(env, apnsToken, payloadB64, jwt, room, collapse), {
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (res.status === 200) return { status: 200 };

@@ -11,6 +11,9 @@ struct PairView: View {
     @State private var pastedExpanded = false
     @State private var deviceName = "iPhone"
     @State private var linkError: String?
+    /// A scanned QR code that is not a pairing link. Shown above Scan,
+    /// because the paste section may be collapsed.
+    @State private var scanError: String?
     /// An external or pasted link waits here until the user checks the
     /// relay host, room and fingerprint and taps Pair explicitly.
     @State private var pendingLink: PairingLink?
@@ -57,7 +60,7 @@ struct PairView: View {
                         .foregroundStyle(Theme.textSecondary)
                     DetailRow(label: "Relay", value: link.relayURL.host() ?? link.relayURL.absoluteString)
                     DetailRow(label: "Room", value: link.roomId)
-                    DetailRow(label: "Fingerprint", value: Self.fingerprintText(link.daemonFingerprint))
+                    DetailRow(label: "Fingerprint", value: PairingLink.fingerprintText(link.daemonFingerprint))
                 }
             }
             Button {
@@ -77,10 +80,6 @@ struct PairView: View {
         }
     }
 
-    static func fingerprintText(_ data: Data) -> String {
-        data.prefix(16).map { String(format: "%02X", $0) }.joined(separator: ":")
-    }
-
     private var startSections: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.large) {
             Card {
@@ -95,11 +94,20 @@ struct PairView: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
+                if let scanError {
+                    InlineBanner(
+                        text: scanError,
+                        icon: "exclamationmark.triangle.fill",
+                        tone: .danger,
+                        dismiss: { self.scanError = nil }
+                    )
+                }
                 if QRScannerView.isAvailable {
                     Button {
+                        scanError = nil
                         scanning = true
                     } label: {
-                        Label("Scan QR code", systemImage: "qrcode.viewfinder")
+                        Label(scanError == nil ? "Scan QR code" : "Scan again", systemImage: "qrcode.viewfinder")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(PrimaryButtonStyle(fullWidth: true))
@@ -282,20 +290,31 @@ struct PairView: View {
         ScannerSheet(
             onScan: { text in
                 scanning = false
-                use(text)
+                use(text, scanned: true)
             },
             onCancel: { scanning = false }
         )
     }
 
-    private func use(_ text: String) {
+    private func use(_ text: String, scanned: Bool = false) {
         do {
             let link = try PairingLink(parsing: text)
             linkError = nil
+            scanError = nil
             pendingLink = link
         } catch {
-            linkError = "This is not a Terminator pairing link."
-            Announce.say(linkError ?? "")
+            if scanned {
+                let message = "That QR code is not a Terminator pairing link. Scan the code in Settings on the computer."
+                scanError = message
+                // Wait for the scanner sheet to close so VoiceOver reads it.
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 600_000_000)
+                    Announce.say(message)
+                }
+            } else {
+                linkError = "This is not a Terminator pairing link."
+                Announce.say(linkError ?? "")
+            }
         }
     }
 }

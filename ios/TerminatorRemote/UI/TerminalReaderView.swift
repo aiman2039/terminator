@@ -1,116 +1,190 @@
 import SwiftUI
 
-/// Native reading view of the terminal screen and its scrollback. The raw
-/// terminal stays mounted underneath and keeps building state; this view
-/// renders the same content as wrapped, selectable text in the app theme.
+/// Native reading view of the terminal screen and its scrollback (or of an
+/// agent chat). The raw terminal stays mounted underneath and keeps building
+/// state; this view shows the same content as selectable, searchable text in
+/// the reader style chosen on this iPhone.
 struct TerminalReaderView: View {
     let text: String
     let project: String
     let room: String
     let ended: String?
+    var markdown = false
+    @Binding var style: ReaderStyle
+    @ObservedObject var controller: ReaderController
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var atBottom = true
+
+    private var colors: ReaderColors { ReaderColors.of(style.palette) }
 
     var body: some View {
-        GeometryReader { outer in
-            ScrollViewReader { proxy in
-                ZStack(alignment: .bottomTrailing) {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 12) {
-                            if text.isEmpty {
-                                EmptyStateView(
-                                    icon: "doc.plaintext",
-                                    title: "Nothing to read yet",
-                                    message: "Terminal output appears here as readable text."
-                                )
-                            } else {
-                                Text(LinkText.attributed(text, project: project, room: room))
-                                    .font(.system(.body, design: .monospaced))
-                                    .lineSpacing(4)
-                                    .foregroundStyle(Theme.textPrimary)
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(Theme.Spacing.large)
-                                    .background(
-                                        Theme.surface,
-                                        in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                                            .strokeBorder(Theme.cardBorder, lineWidth: 1)
-                                    )
-                            }
-                            if let ended {
-                                InlineBanner(
-                                    text: TermErrorText.ended(ended),
-                                    icon: "flag.checkered",
-                                    tone: .neutral
-                                )
-                            }
-                            Color.clear
-                                .frame(height: 1)
-                                .id("reader-bottom")
-                                .background(
-                                    GeometryReader { marker in
-                                        Color.clear.preference(
-                                            key: ReaderBottomKey.self,
-                                            value: marker.frame(in: .named("reader-scroll")).maxY
-                                        )
-                                    }
-                                )
-                        }
-                        .padding(Theme.Spacing.medium)
-                    }
-                    .coordinateSpace(name: "reader-scroll")
-                    .onPreferenceChange(ReaderBottomKey.self) { maxY in
-                        atBottom = maxY <= outer.size.height + 48
-                    }
-                    .onAppear { scrollToBottom(proxy) }
-                    .onChange(of: text) { _, _ in
-                        if atBottom { scrollToBottom(proxy) }
-                    }
-                    if !atBottom && !text.isEmpty {
-                        Button {
-                            atBottom = true
-                            scrollToBottom(proxy, animated: !reduceMotion)
-                            Announce.say("At newest output.")
-                        } label: {
-                            Label("Jump to newest", systemImage: "arrow.down.circle.fill")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Color.white)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 10)
-                                .frame(minHeight: Theme.tapTarget)
-                                .background(Theme.accent, in: Capsule())
-                                .shadow(radius: 4, y: 2)
-                        }
-                        .buttonStyle(PressableButtonStyle())
-                        .padding(Theme.Spacing.medium)
-                        .accessibilityHint("Scrolls to the newest terminal output.")
-                    }
-                }
+        VStack(spacing: 0) {
+            if let ended {
+                InlineBanner(
+                    text: TermErrorText.ended(ended),
+                    icon: "flag.checkered",
+                    tone: .neutral
+                )
+                .padding(.horizontal, Theme.Spacing.medium)
+                .padding(.vertical, 6)
+            }
+            if text.isEmpty {
+                EmptyStateView(
+                    icon: "doc.plaintext",
+                    title: "Nothing to read yet",
+                    message: "Output appears here as text you can select and search."
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ReaderTextView(
+                    text: text,
+                    markdown: markdown,
+                    project: project,
+                    room: room,
+                    style: $style,
+                    controller: controller
+                )
+                .ignoresSafeArea(.container, edges: .bottom)
+                .overlay(alignment: .bottomTrailing) { jumpButtons }
             }
         }
-        .background(Theme.groupedBackground)
+        .background(colors.swiftUIBackground)
     }
 
-    private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool = false) {
-        DispatchQueue.main.async {
-            if animated && !reduceMotion {
-                withAnimation(.default) {
-                    proxy.scrollTo("reader-bottom", anchor: .bottom)
-                }
-            } else {
-                proxy.scrollTo("reader-bottom", anchor: .bottom)
+    @ViewBuilder private var jumpButtons: some View {
+        if !controller.atBottom {
+            Button {
+                controller.scrollToBottom(animated: !reduceMotion)
+                Announce.say("At newest output.")
+            } label: {
+                Label("Newest", systemImage: "arrow.down")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: Theme.tapTarget)
+                    .background(Theme.accent, in: Capsule())
+                    .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
             }
+            .buttonStyle(PressableButtonStyle())
+            .padding(Theme.Spacing.medium)
+            .accessibilityHint("Scrolls to the newest output.")
         }
     }
 }
 
-private struct ReaderBottomKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
+/// Text size, wrapping, font, theme and line spacing of the Reader. Changes
+/// show at once behind the sheet and are saved on this iPhone.
+struct ReaderStyleSheet: View {
+    @Binding var style: ReaderStyle
+    let kind: ReaderStyle.Kind
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(spacing: 12) {
+                        stepButton("textformat.size.smaller", label: "Smaller text", delta: -1)
+                        Slider(value: $style.fontSize, in: ReaderStyle.sizeRange, step: 1)
+                            .accessibilityLabel("Text size")
+                            .accessibilityValue("\(Int(style.fontSize)) points")
+                        stepButton("textformat.size.larger", label: "Larger text", delta: 1)
+                    }
+                } header: {
+                    Text("Text size · \(Int(style.fontSize)) pt")
+                } footer: {
+                    Text("You can also pinch the text.")
+                }
+
+                Section {
+                    Toggle("Wrap long lines", isOn: $style.wrap)
+                } footer: {
+                    Text(style.wrap
+                        ? "Long lines continue on the next row."
+                        : "Tables and boxes keep their shape. Scroll sideways for long lines.")
+                }
+
+                Section("Font") {
+                    Picker("Font", selection: $style.face) {
+                        ForEach(ReaderStyle.Face.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+
+                Section("Theme") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(ReaderStyle.Palette.allCases) { palette in
+                                paletteButton(palette)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+
+                Section {
+                    Slider(value: $style.lineSpacing, in: ReaderStyle.spacingRange, step: 1)
+                        .accessibilityLabel("Line spacing")
+                        .accessibilityValue("\(Int(style.lineSpacing)) points")
+                } header: {
+                    Text("Line spacing · \(Int(style.lineSpacing)) pt")
+                }
+
+                Section {
+                    Button("Reset to Default") {
+                        style = ReaderStyle.defaults(kind)
+                        Announce.say("Reader display reset.")
+                    }
+                    .disabled(style == ReaderStyle.defaults(kind))
+                }
+            }
+            .navigationTitle("Reader Display")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+    }
+
+    private func stepButton(_ icon: String, label: String, delta: Double) -> some View {
+        Button {
+            style.fontSize = ReaderStyle.clampSize(style.fontSize + delta)
+        } label: {
+            Image(systemName: icon)
+                .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(label)
+    }
+
+    private func paletteButton(_ palette: ReaderStyle.Palette) -> some View {
+        let colors = ReaderColors.of(palette)
+        let selected = style.palette == palette
+        return Button {
+            style.palette = palette
+        } label: {
+            VStack(spacing: 6) {
+                Text("Aa")
+                    .font(.system(.headline, design: style.face == .mono ? .monospaced : .default))
+                    .foregroundStyle(Color(uiColor: colors.text))
+                    .frame(width: 56, height: 44)
+                    .background(Color(uiColor: colors.background), in: RoundedRectangle(cornerRadius: Theme.Radius.small))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Radius.small)
+                            .strokeBorder(selected ? Theme.accent : Theme.cardBorder, lineWidth: selected ? 2.5 : 1)
+                    )
+                Text(palette.title)
+                    .font(.caption)
+                    .foregroundStyle(selected ? Theme.accent : Theme.textSecondary)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(palette.title) theme")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

@@ -60,8 +60,12 @@ struct TerminalHost: UIViewRepresentable {
     let textScale: Double
     let readerActive: Bool
     let onScaleChange: (Double) -> Void
+    /// The text size a pinch would pick, while it runs; nil when it ends.
+    let onPinchPreview: (Double?) -> Void
     let onReaderText: (String) -> Void
-    let openLink: (String) -> Void
+    /// A tapped link: the target, and the visible text of an OSC 8 link
+    /// (nil for a link found in the visible text itself).
+    let openLink: (String, String?) -> Void
 
     static let background = UIColor(red: 0.043, green: 0.063, blue: 0.09, alpha: 1)
 
@@ -74,6 +78,7 @@ struct TerminalHost: UIViewRepresentable {
             textScale: textScale,
             readerActive: readerActive,
             onScaleChange: onScaleChange,
+            onPinchPreview: onPinchPreview,
             onReaderText: onReaderText,
             openLink: openLink
         )
@@ -219,8 +224,10 @@ struct TerminalHost: UIViewRepresentable {
         private var lastBounds = CGSize.zero
         private var scale: Double
         private let onScaleChange: (Double) -> Void
+        private let onPinchPreview: (Double?) -> Void
+        private var lastBell = Date.distantPast
         private let onReaderText: (String) -> Void
-        private let openLink: (String) -> Void
+        private let openLink: (String, String?) -> Void
         private var pinchStart: Double?
         private var lastFit: (rows: Int, cols: Int)?
         /// True while SwiftTerm processes terminal output. Query replies it
@@ -239,8 +246,9 @@ struct TerminalHost: UIViewRepresentable {
             textScale: Double,
             readerActive: Bool,
             onScaleChange: @escaping (Double) -> Void,
+            onPinchPreview: @escaping (Double?) -> Void,
             onReaderText: @escaping (String) -> Void,
-            openLink: @escaping (String) -> Void
+            openLink: @escaping (String, String?) -> Void
         ) {
             self.model = model
             self.bar = bar
@@ -249,6 +257,7 @@ struct TerminalHost: UIViewRepresentable {
             self.readerActive = readerActive
             scale = model.reflow ? textScale : 1
             self.onScaleChange = onScaleChange
+            self.onPinchPreview = onPinchPreview
             self.onReaderText = onReaderText
             self.openLink = openLink
             terminal = ControlledTerminalView(
@@ -286,12 +295,52 @@ struct TerminalHost: UIViewRepresentable {
             let rows = max(1, terminal.getTerminal().rows)
             let col = min(cols - 1, max(0, Int(point.x * CGFloat(cols) / max(terminal.bounds.width, 1))))
             let row = min(rows - 1, max(0, Int(point.y * CGFloat(rows) / max(terminal.bounds.height, 1))))
-            if let link = terminal.getTerminal().link(
-                at: .screen(Position(col: col, row: row)),
-                mode: .explicitAndImplicit
-            ), !link.isEmpty {
-                openLink(link)
+            let position = Position(col: col, row: row)
+            if let explicit = terminal.getTerminal().link(at: .screen(position), mode: .explicitOnly), !explicit.isEmpty {
+                openLink(explicit, explicitText(atScreen: position) ?? "")
+            } else if let link = terminal.getTerminal().link(at: .screen(position), mode: .explicitAndImplicit), !link.isEmpty {
+                openLink(link, nil)
             }
+        }
+
+        /// The visible text of the OSC 8 link at a screen cell: the run of
+        /// cells on that row carrying the same hyperlink payload.
+        private func explicitText(atScreen position: Position) -> String? {
+            guard let line = terminal.getTerminal().getLine(row: position.row),
+                  position.col < line.count,
+                  let payload = line[position.col].getPayload() as? String
+            else { return nil }
+            var start = position.col
+            while start > 0, line[start - 1].getPayload() as? String == payload { start -= 1 }
+            var end = position.col + 1
+            while end < line.count, line[end].getPayload() as? String == payload { end += 1 }
+            return line.translateToString(startCol: start, endCol: end, skipNullCellsFollowingWide: true)
+        }
+
+        /// SwiftTerm's own tap does not say which cells were tapped. Scans the
+        /// screen for OSC 8 runs with this target: nil when there are none (an
+        /// implicit link, whose text is the target), else a run's visible
+        /// text, preferring one that does not match the target.
+        private func explicitText(forTarget target: String) -> String? {
+            let term = terminal.getTerminal()
+            var found: String?
+            for row in 0..<term.rows {
+                guard let line = term.getLine(row: row) else { continue }
+                var col = 0
+                while col < line.count {
+                    guard let payload = line[col].getPayload() as? String,
+                          let split = payload.firstIndex(of: ";"),
+                          payload[payload.index(after: split)...] == target
+                    else { col += 1; continue }
+                    var end = col + 1
+                    while end < line.count, line[end].getPayload() as? String == payload { end += 1 }
+                    let shown = line.translateToString(startCol: col, endCol: end, skipNullCellsFollowingWide: true)
+                    if !LinkRouter.terminalText(shown, matches: target) { return shown }
+                    found = shown
+                    col = end
+                }
+            }
+            return found
         }
 
         private static func font(_ scale: Double) -> UIFont {
@@ -314,14 +363,26 @@ struct TerminalHost: UIViewRepresentable {
             switch gesture.state {
             case .began:
                 pinchStart = scale
+            case .changed:
+                // Live preview: scale the drawn text and show the size the
+                // pinch would pick; the PTY resizes once, when it ends.
+                guard let start = pinchStart else { return }
+                let raw = start * Double(gesture.scale)
+                let ratio = CGFloat(min(max(raw, 0.6), 2.4) / max(scale, 0.01))
+                terminal.transform = CGAffineTransform(scaleX: ratio, y: ratio)
+                onPinchPreview(TerminalTextScale.snapped(raw))
             case .ended:
+                terminal.transform = .identity
+                onPinchPreview(nil)
                 guard let start = pinchStart else { return }
                 pinchStart = nil
                 let target = TerminalTextScale.snapped(start * Double(gesture.scale))
                 if target != scale {
                     onScaleChange(target)
                 }
-            case .cancelled:
+            case .cancelled, .failed:
+                terminal.transform = .identity
+                onPinchPreview(nil)
                 pinchStart = nil
             default:
                 break
@@ -606,9 +667,15 @@ struct TerminalHost: UIViewRepresentable {
         func scrolled(source: TerminalView, position: Double) {}
         func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
             if link.lowercased().hasPrefix("terminator-mark:") { return }
-            openLink(link)
+            openLink(link, explicitText(forTarget: link))
         }
-        func bell(source: TerminalView) {}
+        /// A bell taps the phone, at most once a second, only while the
+        /// terminal is on screen.
+        func bell(source: TerminalView) {
+            guard !readerActive, Date().timeIntervalSince(lastBell) > 1 else { return }
+            lastBell = Date()
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        }
         func clipboardCopy(source: TerminalView, content: Data) {
             guard let text = TerminalClipboardPolicy.text(
                 content: content,

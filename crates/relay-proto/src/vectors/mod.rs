@@ -142,7 +142,8 @@ pub fn generate() -> Result<String> {
     let alert = PushAlert {
         title: "Agent waiting".into(),
         body: None,
-        notice: "n-1".into(),
+        notice: Some("n-1".into()),
+        ..PushAlert::default()
     };
     let target = push::PushTarget {
         key: &PUSH_KEY,
@@ -155,6 +156,7 @@ pub fn generate() -> Result<String> {
         apns_token: "ab".repeat(32),
         payload: push_payload.clone(),
         seq: 7,
+        collapse: None,
     };
     let url = PairingUrl {
         relay: "https://relay.example.com".into(),

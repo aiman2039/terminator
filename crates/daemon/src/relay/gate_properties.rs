@@ -81,6 +81,7 @@ fn assert_permission_rules(gate: &Gate, last_input: u64) {
                 assert_eq!(shown.truncated, open.truncated);
                 assert!(last_input < open.seq);
                 assert!(!gate.used.iter().any(|used| used == &id));
+                assert!(!gate.other_open(session, invocation));
             }
         }
     }

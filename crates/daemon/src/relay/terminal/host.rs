@@ -2,11 +2,13 @@
 //! snapshots. Short locks only; a snapshot is copied under the runtime
 //! lock with the tap registration and rendered after it.
 use std::sync::{Arc, Mutex};
+use terminator_core::remote_relay::Scope;
 use terminator_core::{AgentState, Lifecycle, SessionKind, State};
 use terminator_relay_proto::app::Response;
 use terminator_relay_proto::session::MAX_PLAINTEXT;
 use terminator_relay_proto::term::{HostsInfo, ProjectInfo, SessionInfo, size_owner};
 
+use super::activity::{self, MAX_ACTIVITY};
 use super::tap::Tap;
 use crate::server::{Runtime, Shared, relock};
 
@@ -80,6 +82,11 @@ pub(crate) fn sanitize_hosts(info: &mut HostsInfo) {
             .controller
             .as_deref()
             .map(|name| clean_text(name, MAX_CONTROLLER));
+        session.activity = session
+            .activity
+            .as_deref()
+            .map(|line| clean_text(line, MAX_ACTIVITY))
+            .filter(|line| !line.is_empty());
     }
 }
 
@@ -216,12 +223,36 @@ pub(super) fn has_chat(state: &State, session: &str) -> bool {
         )
 }
 
-/// `hosts_info`: projects and live sessions. No VNC.
-pub(super) fn hosts_info(
+/// What one runtime lock reads for a session card.
+struct Live {
+    size: Size,
+    last_output: u64,
+}
+
+fn live_of(runtime: &Mutex<Runtime>) -> Live {
+    let rt = relock(runtime);
+    let (rows, cols) = rt.parser.screen().size();
+    Live {
+        size: Size {
+            rows,
+            cols,
+            desktop: !rt.subscribers.is_empty(),
+        },
+        last_output: rt.parser.callbacks().last_output,
+    }
+}
+
+/// `hosts_info`: projects and live sessions. No VNC. `activity` (the
+/// agent's notice summary or program status) needs View scope and notice
+/// text allowed (`include_text`, which `disable_notice_text` policy clears),
+/// the same gate as notice text and Peek. Never screen content: streaming
+/// the screen needs a signed `term_open`.
+pub(crate) fn hosts_info(
     shared: &Shared,
-    scope: &str,
+    (scope, include_text): (Scope, bool),
     controllers: &[(String, String)],
 ) -> HostsInfo {
+    let show_activity = include_text && scope >= Scope::View;
     let (mut projects, local_paths, mut sessions) = {
         let state = relock(&shared.state);
         let projects: Vec<ProjectInfo> = state
@@ -246,7 +277,7 @@ pub(super) fn hosts_info(
             .sessions
             .iter()
             .filter(|s| s.lifecycle == Lifecycle::Running && !s.review)
-            .map(|s| session_info(&state, s))
+            .map(|s| session_info(&state, s, show_activity))
             .collect();
         (projects, local_paths, sessions)
     };
@@ -256,9 +287,13 @@ pub(super) fn hosts_info(
     for info in &mut sessions {
         match live_runtime(shared, &info.id) {
             Some(runtime) => {
-                let size = size_of(&runtime);
+                let live = live_of(&runtime);
                 (info.rows, info.cols, info.desktop_attached) =
-                    (size.rows, size.cols, size.desktop);
+                    (live.size.rows, live.size.cols, live.size.desktop);
+                info.updated_at = info
+                    .updated_at
+                    .max(Some(live.last_output))
+                    .filter(|at| *at > 0);
             }
             None => info.live = false,
         }
@@ -267,17 +302,26 @@ pub(super) fn hosts_info(
             .find(|(session, _)| *session == info.id)
             .map(|(_, name)| name.clone());
     }
+    let done_today = relock(&shared.done_today).count(terminator_core::now());
     let mut info = HostsInfo {
         projects,
         sessions,
-        scope: scope.to_owned(),
+        scope: scope.wire().to_owned(),
+        done_today: Some(done_today),
     };
     sanitize_hosts(&mut info);
     info
 }
 
-fn session_info(state: &State, s: &terminator_core::Session) -> SessionInfo {
+fn session_info(state: &State, s: &terminator_core::Session, show_activity: bool) -> SessionInfo {
     let agent = live_agent(state, &s.id);
+    let activity = show_activity
+        .then(|| match agent {
+            Some(agent) => activity::agent_step(state, agent),
+            None => activity::program_step(state, &s.id),
+        })
+        .flatten();
+    let updated_at = root_agent(state, &s.id).map(|a| a.updated);
     let kind = match (&s.kind, agent) {
         (SessionKind::Editor, _) => "editor",
         (SessionKind::Shell, Some(_)) => "agent",
@@ -300,6 +344,8 @@ fn session_info(state: &State, s: &terminator_core::Session) -> SessionInfo {
         desktop_attached: false,
         chat: has_chat(state, &s.id),
         controller: None,
+        activity,
+        updated_at,
     }
 }
 
@@ -342,6 +388,8 @@ mod tests {
             desktop_attached: false,
             chat: false,
             controller: Some("bad\u{202E}name\n".into()),
+            activity: Some(format!("step\u{202E}\n{}", "a".repeat(400))),
+            updated_at: Some(1),
         }
     }
 
@@ -359,6 +407,7 @@ mod tests {
                 .map(|index| session(index, dirty.clone()))
                 .collect(),
             scope: "control\n".into(),
+            done_today: Some(2),
         };
         let response = hosts_response(7, info.clone());
         let hosts = response.hosts.unwrap();
@@ -372,6 +421,9 @@ mod tests {
         for session in &hosts.sessions {
             assert!(session.label.chars().count() <= MAX_SESSION_LABEL);
             assert!(!session.label.chars().any(removed_display_char));
+            let activity = session.activity.as_deref().unwrap();
+            assert!(activity.chars().count() <= MAX_ACTIVITY);
+            assert!(!activity.chars().any(removed_display_char));
             assert!(
                 session
                     .controller
@@ -398,6 +450,7 @@ mod tests {
                 .map(|index| session(index, long.clone()))
                 .collect(),
             scope: "control".into(),
+            done_today: None,
         };
         let response = hosts_response(99, info);
         let bytes = serde_json::to_vec(&response).unwrap();

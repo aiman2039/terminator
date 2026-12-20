@@ -1104,7 +1104,14 @@ private struct SessionCard: View {
         if let projectName, !projectName.isEmpty { parts.append(projectName) }
         if session.desktopAttached { parts.append("On desktop") }
         if let controller = session.controller { parts.append("Phone: \(controller)") }
+        if let ago = session.updatedAgo() { parts.append(ago) }
         return parts.joined(separator: " · ")
+    }
+
+    private var activityLine: String? {
+        guard let activity = session.activity?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !activity.isEmpty else { return nil }
+        return activity
     }
 
     var body: some View {
@@ -1156,6 +1163,16 @@ private struct SessionCard: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Theme.textPrimary)
                 .lineLimit(2)
+            if let activityLine {
+                Text(activityLine)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: Theme.Radius.badge, style: .continuous))
+            }
             Text(detailsText)
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
@@ -1183,6 +1200,10 @@ private struct SessionCard: View {
         }
         if session.desktopAttached { parts.append("Attached to desktop") }
         if let controller = session.controller { parts.append("Controlled by \(controller)") }
+        if let activityLine { parts.append(activityLine) }
+        if let ago = session.updatedAgo() {
+            parts.append(ago == "now" ? "Updated just now" : "Updated \(ago) ago")
+        }
         return parts.joined(separator: ", ")
     }
 }

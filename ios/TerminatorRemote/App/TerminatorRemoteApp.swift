@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct TerminatorRemoteApp: App {
@@ -38,11 +39,15 @@ struct TerminatorRemoteApp: App {
             switch phase {
             case .active:
                 PrivacyCover.shared.hide()
+                // Replace the count a push left while in the background,
+                // even when the answerable count did not change since.
+                UNUserNotificationCenter.current().setBadgeCount(client.answerableCount)
                 client.startPolicyObservation()
                 client.connectAll()
             case .inactive:
+                // Not locked here: the Face ID sheet and Control Center make
+                // the app inactive too. disconnectAll locks it in the background.
                 PrivacyCover.shared.show()
-                client.lockAllUnlocks()
             case .background:
                 PrivacyCover.shared.show()
                 client.stopPolicyObservation()

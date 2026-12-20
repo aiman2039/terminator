@@ -1,17 +1,23 @@
 import SwiftUI
+import UIKit
 
 struct RootView: View {
     enum Tab: Hashable {
-        case inbox
+        case now
         case projects
-        case swarms
     }
 
     @EnvironmentObject private var client: HostsModel
     @EnvironmentObject private var links: LinkCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var tab: Tab = .inbox
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var now = NowModel.shared
+    @AppStorage(ProgressActivityController.enabledKey) private var progressActivity = false
+    @State private var tab: Tab = .now
     @State private var linkSheet = false
+    /// The swarm push route on screen; `client.pendingSwarmRoute` is cleared
+    /// once it moves here.
+    @State private var swarmSheet: SwarmRoute?
 
     var body: some View {
         Group {
@@ -20,30 +26,38 @@ struct RootView: View {
                     .environmentObject(links)
             } else {
                 TabView(selection: tabBinding) {
-                    NoticesView()
-                        .tabItem { Label("Inbox", systemImage: "tray") }
-                        .tag(Tab.inbox)
-                        .badge(client.answerableCount)
+                    NowView()
+                        .environmentObject(now)
+                        .tabItem { Label("Now", systemImage: "dot.radiowaves.left.and.right") }
+                        .tag(Tab.now)
+                        .badge(now.counts.needsYou)
                     ProjectsView()
                         .tabItem { Label("Projects", systemImage: "folder") }
                         .tag(Tab.projects)
-                    SwarmsView()
-                        .tabItem { Label("Swarms", systemImage: "square.stack.3d.up") }
-                        .tag(Tab.swarms)
                 }
             }
         }
         .animation(Theme.animation(reduceMotion), value: client.hosts.isEmpty)
         .onAppear {
+            now.attach(client)
             links.onRoute = { [weak client] route in client?.route(route) }
-            routeToInboxIfNeeded()
+            routeToNowIfNeeded()
             if client.openedLink != nil, !client.hosts.isEmpty { linkSheet = true }
+            presentSwarmRoute(client.pendingSwarmRoute)
         }
-        .onChange(of: client.pendingRoute) { _, _ in routeToInboxIfNeeded() }
-        .onChange(of: client.inboxNotice) { _, _ in routeToInboxIfNeeded() }
-        .onChange(of: client.resolvingNotificationTap) { _, _ in routeToInboxIfNeeded() }
+        // Sessions and swarm boards are polled only while the app is active.
+        .task(id: scenePhase == .active) {
+            if scenePhase == .active { await now.poll() }
+        }
+        .onChange(of: now.counts) { _, _ in syncProgressActivity() }
+        .onChange(of: progressActivity) { _, _ in syncProgressActivity() }
+        .onChange(of: scenePhase) { _, _ in syncProgressActivity() }
+        .onChange(of: client.pendingRoute) { _, _ in routeToNowIfNeeded() }
+        .onChange(of: client.pendingSwarmRoute) { _, route in presentSwarmRoute(route) }
+        .onChange(of: client.inboxNotice) { _, _ in routeToNowIfNeeded() }
+        .onChange(of: client.resolvingNotificationTap) { _, _ in routeToNowIfNeeded() }
         .onChange(of: client.selectedTab) { _, selected in
-            let wanted: Tab = selected == .projects ? .projects : .inbox
+            let wanted: Tab = selected == .projects ? .projects : .now
             if tab != wanted { tab = wanted }
         }
         .onChange(of: client.openedLink) { _, link in
@@ -56,6 +70,14 @@ struct RootView: View {
         }
         .sheet(item: $links.prompt) { prompt in
             LinkPromptView(prompt: prompt).environmentObject(links)
+        }
+        // A swarm push tap opens its board or task by id.
+        .sheet(item: $swarmSheet) { route in
+            if let host = client.host(route.hostId) {
+                SwarmRouteScreen(host: host, route: route)
+                    .environmentObject(client)
+                    .environmentObject(links)
+            }
         }
         .overlay(alignment: .top) {
             if let toast = links.toast {
@@ -95,18 +117,42 @@ struct RootView: View {
             get: { tab },
             set: { new in
                 tab = new
-                if new != .swarms {
-                    client.selectedTab = new == .projects ? .projects : .inbox
-                }
+                client.selectedTab = new == .projects ? .projects : .now
             }
         )
     }
 
-    private func routeToInboxIfNeeded() {
-        if client.pendingRoute != nil || client.inboxNotice != nil || client.resolvingNotificationTap {
-            tab = .inbox
-            client.selectedTab = .inbox
+    /// A swarm push tap first closes whatever is presented (session, link,
+    /// error, Now sheets or deeper screens), then opens its board or task.
+    private func presentSwarmRoute(_ route: SwarmRoute?) {
+        guard let route else { return }
+        Task { @MainActor in
+            // UIKit dismisses nested presentations too; the state below is
+            // cleared after so nothing presents again on the next update.
+            await PresentationReset.dismissAll()
+            linkSheet = false
+            links.prompt = nil
+            client.presentedSession = nil
+            client.routeError = nil
+            // A newer tap replaced this one while dismissing.
+            guard client.pendingSwarmRoute == route else { return }
+            client.pendingSwarmRoute = nil
+            swarmSheet = route
         }
+    }
+
+    private func routeToNowIfNeeded() {
+        if client.pendingRoute != nil || client.inboxNotice != nil || client.resolvingNotificationTap {
+            tab = .now
+            client.selectedTab = .now
+        }
+    }
+
+    /// Live Activity counts follow Now while the app is active; the
+    /// background disconnect must not end or zero them.
+    private func syncProgressActivity() {
+        guard scenePhase == .active else { return }
+        ProgressActivityController.shared.sync(now.counts, enabled: progressActivity)
     }
 }
 
@@ -136,4 +182,37 @@ private struct RouteErrorView: View {
         }
         .padding(32)
     }
+}
+
+/// Dismisses every sheet and full-screen cover of the app window, including
+/// ones owned by nested views, and returns when the dismissal finished.
+@MainActor
+enum PresentationReset {
+    static func dismissAll() async {
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .filter { $0.windowLevel == .normal }
+        let root = (windows.first(where: \.isKeyWindow) ?? windows.first)?.rootViewController
+        guard let root, root.presentedViewController != nil else { return }
+        let state = DismissState()
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let finish: @MainActor () -> Void = {
+                guard !state.finished else { return }
+                state.finished = true
+                done.resume()
+            }
+            root.dismiss(animated: true) { finish() }
+            // A dismissal that overlaps another may never call back.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+                finish()
+            }
+        }
+    }
+}
+
+@MainActor
+private final class DismissState {
+    var finished = false
 }

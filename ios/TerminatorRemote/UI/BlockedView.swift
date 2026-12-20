@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Shown when the pairing with one computer stopped for good (key change or
-/// removal). The app does not connect to it again; Forget pairing is the only way out.
+/// Shown for a pairing that an older version blocked for good (key change or
+/// removal) and whose push secrets it deleted. The app does not connect to it
+/// again; Forget pairing is the only way out.
 struct BlockedView: View {
     @EnvironmentObject private var hosts: HostsModel
     let host: HostClient
@@ -45,7 +46,7 @@ struct BlockedView: View {
             .frame(maxWidth: .infinity)
         }
         .background(Theme.groupedBackground)
-        .confirmationDialog("Forget this computer?", isPresented: $confirmForget, titleVisibility: .visible) {
+        .confirmationDialog("Forget \(host.name)?", isPresented: $confirmForget, titleVisibility: .visible) {
             Button("Forget pairing", role: .destructive) {
                 let lastHostPush = hosts.hosts.count == 1 && PushRegistration.enabled
                 Task {
@@ -56,7 +57,7 @@ struct BlockedView: View {
                 }
             }
         } message: {
-            Text("Also remove this iPhone on the computer.")
+            Text("You'll also need to remove this iPhone in Terminator on the computer.")
         }
         .accessibilityElement(children: .contain)
     }

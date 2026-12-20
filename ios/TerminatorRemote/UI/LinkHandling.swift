@@ -1,11 +1,13 @@
 import SwiftUI
 import UIKit
 
-/// One link prompt: loopback/custom-scheme confirmation or an error.
+/// One link prompt: loopback/custom-scheme/hidden-target confirmation or an error.
 struct LinkPrompt: Identifiable {
     enum Kind {
         case local(URL)
         case custom(URL, scheme: String)
+        /// A terminal link whose visible text is not where it goes.
+        case hidden(URL, shown: String)
         case error(String)
     }
 
@@ -40,6 +42,16 @@ final class LinkCoordinator: ObservableObject {
         return true
     }
 
+    /// A tapped terminal link. `shown` is the visible text of an OSC 8 link
+    /// (nil for a link found in the text itself); a different target asks.
+    func openTerminalLink(_ target: String, shown: String?, project: String?, room: String?) -> Bool {
+        guard let decision = router.routeTerminalLink(target, shown: shown, project: project, room: room) else {
+            return false
+        }
+        apply(decision, project: project, room: room)
+        return true
+    }
+
     private func apply(_ decision: LinkDecision, project: String?, room: String?) {
         switch decision {
         case .ignore:
@@ -52,6 +64,8 @@ final class LinkCoordinator: ObservableObject {
             prompt = LinkPrompt(kind: .local(url))
         case let .askCustom(url, scheme):
             prompt = LinkPrompt(kind: .custom(url, scheme: scheme))
+        case let .confirmHidden(url, shown):
+            prompt = LinkPrompt(kind: .hidden(url, shown: shown))
         case let .route(route):
             onRoute?(route)
         case let .file(ref):
@@ -200,6 +214,37 @@ struct LinkPromptView: View {
             )
             .font(.caption)
             .foregroundStyle(.secondary)
+        case let .hidden(url, shown):
+            Label("Open this link?", systemImage: "exclamationmark.triangle")
+                .font(.headline)
+            Text("The terminal shows different text than where this link goes.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Text("Shown: \(shown.isEmpty ? "(no text)" : shown)")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(3)
+            Text(url.absoluteString)
+                .font(.system(.callout, design: .monospaced))
+                .textSelection(.enabled)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+                .accessibilityLabel("Opens \(url.absoluteString)")
+            Button {
+                links.copy(url)
+                dismiss()
+            } label: {
+                Label("Copy Link", systemImage: "doc.on.doc").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            Button {
+                UIApplication.shared.open(url)
+                dismiss()
+            } label: {
+                Label("Open", systemImage: "arrow.up.right").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
         case let .error(message):
             Label("Link not opened", systemImage: "exclamationmark.triangle")
                 .font(.headline)
@@ -211,7 +256,7 @@ struct LinkPromptView: View {
     private var title: String {
         switch prompt.kind {
         case .local: return "Local Link"
-        case .custom: return "Open Link"
+        case .custom, .hidden: return "Open Link"
         case .error: return "Link"
         }
     }

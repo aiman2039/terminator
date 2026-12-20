@@ -107,6 +107,9 @@ enum LinkDecision: Equatable {
     case askCustom(URL, scheme: String)
     /// A trusted custom scheme: open directly.
     case custom(URL)
+    /// A terminal OSC 8 link whose visible text differs from its target:
+    /// show the real target and ask before leaving the app.
+    case confirmHidden(URL, shown: String)
     case invalid(String)
 }
 
@@ -142,6 +145,49 @@ struct LinkRouter {
             if preferences.isTrusted(scheme) { return .custom(url) }
             return .askCustom(url, scheme: scheme)
         }
+    }
+
+    /// A terminal link. `shown` is the visible cell text of an explicit
+    /// (OSC 8) link, nil for a link detected in the visible text itself.
+    /// When the target is not what the cells show, a link that would leave
+    /// the app asks first and shows the real target.
+    func routeTerminalLink(_ target: String, shown: String?, project: String? = nil, room: String? = nil) -> LinkDecision? {
+        guard let decision = routeText(target, project: project, room: room) else { return nil }
+        guard let shown, !Self.terminalText(shown, matches: target) else { return decision }
+        switch decision {
+        case let .browser(url), let .custom(url):
+            return .confirmHidden(url, shown: shown.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)))
+        default:
+            // Loopback and untrusted schemes already ask and show the target;
+            // in-app routes never leave the app or send text.
+            return decision
+        }
+    }
+
+    /// True when the visible text names the same link as the target: equal
+    /// after trimming, ignoring case in the scheme and host, a trailing `/`,
+    /// and a missing `http(s)://` in the visible text.
+    static func terminalText(_ shown: String, matches target: String) -> Bool {
+        let trim = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
+        let visible = normalizedLink(shown.trimmingCharacters(in: trim))
+        let real = normalizedLink(target.trimmingCharacters(in: trim))
+        guard !visible.isEmpty else { return false }
+        if visible == real { return true }
+        for scheme in ["https://", "http://"] where real.hasPrefix(scheme) && !visible.contains("://") {
+            if visible == String(real.dropFirst(scheme.count)) { return true }
+        }
+        return false
+    }
+
+    /// Lowercases `scheme://authority` and drops one trailing `/`.
+    private static func normalizedLink(_ text: String) -> String {
+        var out = text
+        if let sep = out.range(of: "://") {
+            let authorityEnd = out[sep.upperBound...].firstIndex(where: { "/?#".contains($0) }) ?? out.endIndex
+            out = out[..<authorityEnd].lowercased() + out[authorityEnd...]
+        }
+        if out.hasSuffix("/") { out.removeLast() }
+        return out
     }
 
     /// A text value from a notice, selection or chat: a URL or `path:line`.

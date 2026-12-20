@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// Loads the chat and terminal streams of one session. Each pane has its own
@@ -9,6 +10,9 @@ final class SessionLoader: ObservableObject {
     @Published private(set) var terminalTracker = PaneLoadTracker()
     @Published private(set) var chat: ChatModel?
     @Published private(set) var terminal: TerminalModel?
+    /// The open chat's agent state, republished so the title badge follows it.
+    @Published private(set) var chatAgentState: String?
+    private var chatStateWatch: AnyCancellable?
 
     private let host: HostClient
     private let session: SessionInfo
@@ -45,6 +49,8 @@ final class SessionLoader: ObservableObject {
                     return
                 }
                 self.chat = model
+                self.chatStateWatch = model.$store.map(\.agentState).removeDuplicates()
+                    .sink { [weak self] state in self?.chatAgentState = state }
                 self.chatTracker.succeed(generation: generation)
                 self.chatTask = nil
             } catch {
@@ -56,8 +62,8 @@ final class SessionLoader: ObservableObject {
     }
 
     func ensureTerminal(take: Bool = false, force: Bool = false) {
-        // Reuse a load that is already in flight. Only an explicit Try again or
-        // Take control (force) starts another Face ID prompt.
+        // Reuse a load that is already in flight; only Try again or Take
+        // control (force) starts another open.
         if terminalTracker.isLoading { return }
         guard terminalTracker.needsLoad(hasModel: terminal != nil, force: take || force) else { return }
         let generation = terminalTracker.begin()
@@ -104,6 +110,7 @@ final class SessionLoader: ObservableObject {
         terminalTask?.cancel()
         chatTask = nil
         terminalTask = nil
+        chatStateWatch = nil
         let openChat = chat
         let openTerminal = terminal
         chat = nil
@@ -113,12 +120,14 @@ final class SessionLoader: ObservableObject {
     }
 }
 
-/// One session full screen: its terminal, or its agent chat. Each open asks
-/// for Face ID (a fresh signature bound to this connection).
+/// One session full screen: its agent chat, its live terminal, or the Reader
+/// (the same content as selectable, searchable text). Each open signs a fresh
+/// message bound to this connection with the app's Face ID approval.
 struct SessionScreen: View {
     enum Pane: String, CaseIterable, Identifiable {
         case chat = "Chat"
         case terminal = "Terminal"
+        case reader = "Reader"
         var id: String { rawValue }
     }
 
@@ -126,42 +135,62 @@ struct SessionScreen: View {
     let opened: OpenedScreen
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var systemScheme
+    @EnvironmentObject private var links: LinkCoordinator
     @StateObject private var loader: SessionLoader
+    @StateObject private var readerController = ReaderController()
     @State private var pane: Pane
-    @State private var reader = false
+    @State private var readerStyle: ReaderStyle
+    @State private var showReaderStyle = false
 
     init(host: HostClient, opened: OpenedScreen) {
         self.host = host
         self.opened = opened
         _loader = StateObject(wrappedValue: SessionLoader(host: host, opened: opened))
         _pane = State(initialValue: opened.session.chat ? .chat : .terminal)
+        _readerStyle = State(initialValue: ReaderStyle.load(opened.session.chat ? .chat : .terminal))
     }
 
-    private var terminalPane: Bool { pane == .terminal }
-    /// Reader uses the app's adaptive theme; the raw terminal stays dark.
-    private var terminalReader: Bool { terminalPane && reader }
-    private var darkChrome: Bool { terminalPane && !terminalReader }
+    private var readerKind: ReaderStyle.Kind { opened.session.chat ? .chat : .terminal }
+    private var panes: [Pane] { opened.session.chat ? Pane.allCases : [.terminal, .reader] }
+    /// Color scheme of the picker and nav bar: dark over the terminal, the
+    /// reader palette's own scheme in Reader, else the system's.
+    private var chromeScheme: ColorScheme {
+        switch pane {
+        case .terminal: return .dark
+        case .reader: return ReaderColors.of(readerStyle.palette).scheme ?? systemScheme
+        case .chat: return systemScheme
+        }
+    }
+
+    /// The session as the computer reports it now, for its live state.
+    private var liveSession: SessionInfo {
+        host.hostsInfo?.sessions.first { $0.id == opened.session.id } ?? opened.session
+    }
+
+    private var stateBadge: SessionBadge? {
+        let session = liveSession
+        guard session.kind == "agent" || session.agentState != nil else { return nil }
+        if loader.chat != nil, let state = loader.chatAgentState, state != session.agentState {
+            return SessionStatePresentation.badge(for: session.withAgentState(state))
+        }
+        return SessionStatePresentation.badge(for: session)
+    }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if opened.session.chat {
+                VStack(spacing: 0) {
                     Picker("View", selection: $pane) {
-                        ForEach(Pane.allCases) { Text($0.rawValue).tag($0) }
+                        ForEach(panes) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(paneBackground)
-                    .colorScheme(darkChrome ? .dark : systemScheme)
+                    .accessibilityHint("Chat shows the agent conversation. Terminal shows the live terminal. Reader shows the text to read, select and search.")
+                    statusLine
                 }
-                if host.status != .online && host.status != .idle {
-                    ConnectionBanner(status: host.status, name: host.name, reconnect: { host.connect() })
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(paneBackground)
-                        .colorScheme(darkChrome ? .dark : systemScheme)
-                }
+                .background(paneBackground)
+                .colorScheme(chromeScheme)
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -176,48 +205,139 @@ struct SessionScreen: View {
                     }
                     .accessibilityLabel("Close session")
                 }
-                ToolbarItem(placement: .principal) {
-                    VStack(spacing: 1) {
-                        Text(opened.session.label)
-                            .font(.headline)
-                            .lineLimit(1)
-                        if !opened.session.project.isEmpty {
-                            Text(opened.session.project)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                }
+                ToolbarItem(placement: .principal) { titleView }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    StatusBadge(
-                        text: loader.fullControl ? "Full control" : "View only",
-                        icon: loader.fullControl ? "lock.open.fill" : "eye",
-                        tone: loader.fullControl ? .success : .neutral
-                    )
+                    if pane == .reader { readerToolbar }
                 }
             }
             .toolbarBackground(paneBackground, for: .navigationBar)
-            .toolbarColorScheme(darkChrome ? .dark : systemScheme, for: .navigationBar)
+            .toolbarColorScheme(chromeScheme, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
+            .sheet(isPresented: $showReaderStyle) {
+                ReaderStyleSheet(style: $readerStyle, kind: readerKind)
+            }
         }
         .task(id: pane) {
             switch pane {
             case .chat: loader.ensureChat()
             case .terminal: loader.ensureTerminal()
+            case .reader:
+                if opened.session.chat { loader.ensureChat() } else { loader.ensureTerminal() }
             }
         }
+        .onChange(of: readerStyle) { _, style in style.save(readerKind) }
         .onDisappear { loader.close() }
     }
 
     private var paneBackground: Color {
-        darkChrome ? Theme.terminalBackground : Theme.groupedBackground
+        switch pane {
+        case .terminal: return Theme.terminalBackground
+        case .reader: return ReaderColors.of(readerStyle.palette).swiftUIBackground
+        case .chat: return Theme.groupedBackground
+        }
     }
 
+    // MARK: Header
+
+    private var titleView: some View {
+        VStack(spacing: 1) {
+            Text(opened.session.label)
+                .font(.headline)
+                .lineLimit(1)
+            HStack(spacing: 5) {
+                if !opened.session.project.isEmpty {
+                    Text(opened.session.project).lineLimit(1)
+                }
+                if let badge = stateBadge {
+                    if !opened.session.project.isEmpty { Text("·") }
+                    Image(systemName: badge.icon)
+                        .foregroundStyle(Tone(badge.tone).foreground)
+                        .accessibilityHidden(true)
+                    Text(badge.text)
+                        .foregroundStyle(Tone(badge.tone).foreground)
+                        .fontWeight(.semibold)
+                        .lineLimit(1)
+                }
+                Image(systemName: loader.fullControl ? "lock.open.fill" : "eye")
+                    .foregroundStyle(loader.fullControl ? Theme.success : Theme.textSecondary)
+                    .accessibilityHidden(true)
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(accessibilityTitle)
+    }
+
+    private var accessibilityTitle: String {
+        var parts = [opened.session.label]
+        if !opened.session.project.isEmpty { parts.append(opened.session.project) }
+        if let badge = stateBadge { parts.append(badge.text) }
+        parts.append(loader.fullControl ? "Full control" : "View only")
+        return parts.joined(separator: ", ")
+    }
+
+    /// One status line at a time: the connection while it is down (nothing
+    /// can be answered then), else a waiting permission request.
+    @ViewBuilder private var statusLine: some View {
+        if host.status != .online && host.status != .idle {
+            ConnectionBanner(status: host.status, name: host.name, reconnect: { host.connect() })
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
+        } else {
+            PermissionBanner(host: host, sessionId: opened.session.id)
+        }
+    }
+
+    @ViewBuilder private var readerToolbar: some View {
+        Button { showReaderStyle = true } label: {
+            Image(systemName: "textformat.size")
+                .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
+        }
+        .accessibilityLabel("Reader display")
+        .accessibilityHint("Text size, wrapping, font and theme.")
+        Menu {
+            Button { readerController.find() } label: { Label("Find", systemImage: "magnifyingglass") }
+            Button { readerController.scrollToTop() } label: { Label("Go to Top", systemImage: "arrow.up.to.line") }
+            Button { readerController.scrollToBottom() } label: { Label("Go to Newest", systemImage: "arrow.down.to.line") }
+            Divider()
+            Button { copyReader() } label: { Label("Copy All Text", systemImage: "doc.on.doc") }
+            Button {
+                readerStyle.wrap.toggle()
+                Announce.say(readerStyle.wrap ? "Wrapping on." : "Wrapping off.")
+            } label: {
+                Label(readerStyle.wrap ? "Don't Wrap Lines" : "Wrap Lines", systemImage: "text.word.spacing")
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
+        }
+        .accessibilityLabel("Reader actions")
+    }
+
+    private func copyReader() {
+        let text = readerController.allText()
+        guard !text.isEmpty else {
+            links.showToast("No text to copy.")
+            return
+        }
+        UIPasteboard.general.setItems(
+            [[UIPasteboard.typeAutomatic: text]],
+            options: [UIPasteboard.OptionsKey.localOnly: true]
+        )
+        Announce.say("Text copied.")
+        links.showToast("Copied.")
+    }
+
+    /// Terminal and terminal Reader share one branch, so switching between
+    /// them keeps the same live terminal view and its state.
     @ViewBuilder private var content: some View {
-        switch pane {
-        case .chat: chatContent
-        case .terminal: terminalContent.colorScheme(terminalReader ? systemScheme : .dark)
+        if pane == .chat {
+            chatContent
+        } else if pane == .reader && opened.session.chat {
+            chatReaderContent
+        } else {
+            terminalContent.colorScheme(chromeScheme)
         }
     }
 
@@ -226,20 +346,48 @@ struct SessionScreen: View {
     @ViewBuilder private var chatContent: some View {
         if let chat = loader.chat {
             VStack(spacing: 0) {
-                if case let .failed(message) = loader.chatTracker.phase {
-                    InlineBanner(
-                        text: message,
-                        icon: "exclamationmark.triangle.fill",
-                        tone: .danger,
-                        actionTitle: "Try again",
-                        action: { loader.retryChat() }
-                    )
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 6)
-                }
+                chatFailureBanner
                 ChatView(model: chat, host: host, canSend: loader.fullControl)
             }
-        } else if case let .failed(message) = loader.chatTracker.phase {
+        } else {
+            chatPlaceholder
+        }
+    }
+
+    @ViewBuilder private var chatReaderContent: some View {
+        if let chat = loader.chat {
+            VStack(spacing: 0) {
+                chatFailureBanner
+                ChatReaderView(
+                    model: chat,
+                    project: opened.session.project,
+                    room: host.id,
+                    style: $readerStyle,
+                    controller: readerController
+                )
+                .environment(\.openURL, links.openURLAction(project: opened.session.project, room: host.id))
+            }
+        } else {
+            chatPlaceholder
+        }
+    }
+
+    @ViewBuilder private var chatFailureBanner: some View {
+        if case let .failed(message) = loader.chatTracker.phase {
+            InlineBanner(
+                text: message,
+                icon: "exclamationmark.triangle.fill",
+                tone: .danger,
+                actionTitle: "Try again",
+                action: { loader.retryChat() }
+            )
+            .padding(.horizontal, 12)
+            .padding(.bottom, 6)
+        }
+    }
+
+    @ViewBuilder private var chatPlaceholder: some View {
+        if case let .failed(message) = loader.chatTracker.phase {
             ErrorStateView(
                 title: "Chat did not open",
                 message: message,
@@ -293,8 +441,9 @@ struct SessionScreen: View {
                     session: opened.session,
                     canTakeControl: loader.fullControl,
                     takeControl: { loader.retryTerminal(take: true) },
-                    chat: loader.chat,
-                    reader: $reader
+                    reader: pane == .reader,
+                    readerStyle: $readerStyle,
+                    readerController: readerController
                 )
                 .id(terminal.id)
             }
@@ -320,8 +469,8 @@ struct SessionScreen: View {
         switch (target, stage) {
         case (.chat, .faceID): return "Waiting for Face ID to open chat…"
         case (.chat, .connecting): return "Opening chat…"
-        case (.terminal, .faceID): return "Waiting for Face ID to open terminal…"
-        case (.terminal, .connecting): return "Connecting to terminal…"
+        case (_, .faceID): return "Waiting for Face ID to open terminal…"
+        case (_, .connecting): return "Connecting to terminal…"
         }
     }
 

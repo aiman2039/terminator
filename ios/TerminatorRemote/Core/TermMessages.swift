@@ -41,14 +41,37 @@ struct SessionInfo: Decodable, Hashable, Identifiable {
     let desktopAttached: Bool
     let chat: Bool
     let controller: String?
+    /// One line: the agent's current step or the last terminal line. Absent
+    /// on older daemons and for Notices-only devices.
+    var activity: String? = nil
+    /// Unix seconds of the last output or agent state change.
+    var updatedAt: UInt64? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case id, project, label, kind, agent, live, rows, cols, chat, controller
+        case id, project, label, kind, agent, live, rows, cols, chat, controller, activity
         case agentState = "agent_state"
         case desktopAttached = "desktop_attached"
+        case updatedAt = "updated_at"
+    }
+
+    var updatedDate: Date? {
+        guard let updatedAt, updatedAt > 0 else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(updatedAt))
     }
 
     var viewOnly: Bool { kind == "editor" }
+
+    /// Compact time since `updatedAt` ("now", "4 min", "2 h", "3 d"), or nil.
+    func updatedAgo(now: Date = Date()) -> String? {
+        guard let date = updatedDate else { return nil }
+        let seconds = max(0, Int(now.timeIntervalSince(date)))
+        switch seconds {
+        case ..<60: return "now"
+        case ..<3600: return "\(seconds / 60) min"
+        case ..<86_400: return "\(seconds / 3600) h"
+        default: return "\(seconds / 86_400) d"
+        }
+    }
 }
 
 struct HostsInfo: Decodable, Equatable {
@@ -56,6 +79,13 @@ struct HostsInfo: Decodable, Equatable {
     let sessions: [SessionInfo]
     /// `notices`, `view` or `control`.
     let scope: String
+    /// Agent turns completed since midnight on the computer; absent on older daemons.
+    var doneToday: Int? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case projects, sessions, scope
+        case doneToday = "done_today"
+    }
 
     var canControl: Bool { scope == "control" }
     /// View or Full control: read-only review is allowed.

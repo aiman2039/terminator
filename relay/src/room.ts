@@ -3,25 +3,29 @@ import { apnsConfigured, sendPush } from "./apns";
 import { b64urlDecode, b64urlEncode } from "./b64";
 import { ctx, equalBytes, idFromPub, randomBytes, sha256, verifyP256 } from "./crypto";
 import type { Env } from "./env";
-import { DAY_MS } from "./limiter";
+import { DAY_MS, HOUR_MS, MINUTE_MS } from "./limiter";
 import {
   DAEMON_PEER,
   FRAME_WINDOW_MS,
   FRAMES_PER_WINDOW,
   HELLO_DEADLINE_MS,
+  MAX_UNAUTH_PER_IP,
   MAX_UNAUTH_SOCKETS,
   budgetFor,
   KIND_DATA,
   KIND_PEER_STATE,
   MAX_DEVICES,
   MAX_FRAME,
+  COLLAPSE_ID_RE,
   MAX_PUSH_PAYLOAD,
   NONCE_LEN,
   PAIRING_CLOSE_GRACE_MS,
+  PAIRING_FAILS_PER_IP_PER_MIN,
   PAIRING_MAX_MS,
   PAIRING_SKEW_MS,
-  PAIRING_TRIES,
   PEER_LEN,
+  PUSHES_PER_IP_PER_DAY,
+  PUSHES_PER_ROOM_PER_HOUR,
   ROOM_TTL_MS,
   ROOMS_PER_IP_PER_DAY,
   clientRateLimitKey,
@@ -63,10 +67,16 @@ interface DeviceList {
   ids: Record<string, string>;
 }
 
+/** Slots stored by an older relay also carry a `tries` count; it is ignored. */
 interface PairingSlot {
   token_hash: string;
   expires_ms: number;
-  tries: number;
+}
+
+/** Fixed-window push count for this room. */
+interface PushWindow {
+  w: number;
+  n: number;
 }
 
 const K_DAEMON = "daemon_pub";
@@ -74,6 +84,7 @@ const K_DEVICES = "devices";
 const K_PAIRING = "pairing";
 const K_PAIRING_VERSION = "pairing_version";
 const K_LAST_HELLO = "last_hello";
+const K_PUSH_WINDOW = "push_window";
 const seqKey = (device: string) => `seq:${device}`;
 
 const enc = new TextEncoder();
@@ -149,9 +160,24 @@ export class Room extends DurableObject<Env> {
     const pending = this.ctx.getWebSockets().filter((ws) => {
       const a = ws.deserializeAttachment() as Attachment | null;
       return a !== null && !a.role && !a.ended;
-    }).length;
-    if (pending >= MAX_UNAUTH_SOCKETS) {
+    });
+    // One IP key cannot hold more than a few hello slots in a room.
+    const mine = pending.filter(
+      (ws) => (ws.deserializeAttachment() as Attachment).ip === ip,
+    ).length;
+    if (mine >= MAX_UNAUTH_PER_IP) {
       return new Response("rate_limited", { status: 429 });
+    }
+    // A full room closes its oldest pending sockets instead of refusing new
+    // ones, so others cannot lock the daemon and phones out.
+    if (pending.length >= MAX_UNAUTH_SOCKETS) {
+      const openedAt = (ws: WebSocket) =>
+        (ws.deserializeAttachment() as Attachment).opened_at ?? 0;
+      pending.sort((a, b) => openedAt(a) - openedAt(b));
+      for (const old of pending.slice(0, pending.length - MAX_UNAUTH_SOCKETS + 1)) {
+        this.trySend(old, JSON.stringify({ t: "error", code: "bad_frame" }));
+        this.kick(old, 1008, "evicted");
+      }
     }
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
@@ -312,7 +338,8 @@ export class Room extends DurableObject<Env> {
   private async helloLocked(ws: WebSocket, text: string): Promise<void> {
     // Another event can finish a hello while this one waits for the lock.
     const att = ws.deserializeAttachment() as Attachment | null;
-    if (!att || att.role !== undefined || !att.nonce) {
+    // An evicted or timed-out socket is ended and cannot finish a hello.
+    if (!att || att.role !== undefined || !att.nonce || att.ended) {
       throw new FrameError("bad_frame", true);
     }
     const f = parseJson(text);
@@ -357,13 +384,17 @@ export class Room extends DurableObject<Env> {
         throw new FrameError("no_room", true);
       }
       const slot = await this.ctx.storage.get<PairingSlot>(K_PAIRING);
-      if (!slot || Date.now() >= slot.expires_ms || slot.tries >= PAIRING_TRIES) {
+      if (!slot || Date.now() >= slot.expires_ms) {
         throw new FrameError("pairing_closed", true);
       }
+      // Wrong tokens never close the slot (a 256-bit token cannot be guessed);
+      // they are only limited per IP key, so nobody can burn another's pairing.
+      const limiter = this.env.IP_LIMITER.get(this.env.IP_LIMITER.idFromName(att.ip));
+      if (!(await limiter.under("pair", PAIRING_FAILS_PER_IP_PER_MIN, MINUTE_MS))) {
+        throw new FrameError("rate_limited", true);
+      }
       if (!equalBytes(await sha256(token), b64urlDecode(slot.token_hash)!)) {
-        slot.tries += 1;
-        if (slot.tries >= PAIRING_TRIES) await this.ctx.storage.delete(K_PAIRING);
-        else await this.ctx.storage.put(K_PAIRING, slot);
+        await limiter.hit("pair", PAIRING_FAILS_PER_IP_PER_MIN, MINUTE_MS);
         throw new FrameError("bad_sig", true);
       }
       await this.ctx.storage.delete(K_PAIRING);
@@ -448,7 +479,7 @@ export class Room extends DurableObject<Env> {
     }
     if (kind === "devices") await this.setDevices(inner);
     else if (kind === "pairing") await this.setPairing(inner);
-    else await this.push(ws, att.room, inner);
+    else await this.push(ws, att, inner);
   }
 
   private async setDevices(o: Record<string, unknown>): Promise<void> {
@@ -575,13 +606,13 @@ export class Room extends DurableObject<Env> {
     await this.ctx.storage.put(K_PAIRING, {
       token_hash: o.token_hash as string,
       expires_ms: expires,
-      tries: 0,
     } satisfies PairingSlot);
     if (version !== undefined) await this.ctx.storage.put(K_PAIRING_VERSION, version);
   }
 
-  private async push(ws: WebSocket, room: string, o: Record<string, unknown>): Promise<void> {
-    const { device, apns_token, payload, seq } = o;
+  private async push(ws: WebSocket, att: Attachment, o: Record<string, unknown>): Promise<void> {
+    const room = att.room;
+    const { device, apns_token, payload, seq, collapse } = o;
     const payloadBytes = b64urlDecode(payload);
     if (
       typeof device !== "string" ||
@@ -591,7 +622,8 @@ export class Room extends DurableObject<Env> {
       payloadBytes.length > MAX_PUSH_PAYLOAD ||
       typeof seq !== "number" ||
       !Number.isSafeInteger(seq) ||
-      seq <= 0
+      seq <= 0 ||
+      (collapse !== undefined && (typeof collapse !== "string" || !COLLAPSE_ID_RE.test(collapse)))
     ) {
       throw new FrameError("bad_frame", false);
     }
@@ -609,18 +641,42 @@ export class Room extends DurableObject<Env> {
       ws.send(JSON.stringify({ t: "error", code: "push_failed", seq, status: 0 }));
       return;
     }
-    let result;
-    try {
-      result = await sendPush(this.env, apns_token, payload as string, room);
-    } catch {
-      result = { status: 0, reason: undefined };
-    }
-    if (result.status !== 200) {
-      this.trySend(
-        ws,
-        JSON.stringify({ t: "error", code: "push_failed", seq, status: result.status, reason: result.reason }),
+    // The operator's APNs key is not an open relay: pushes are budgeted per
+    // room and per IP key. The reason is the relay's own, not from APNs.
+    if (!(await this.pushBudget(att.ip))) {
+      ws.send(
+        JSON.stringify({ t: "error", code: "push_failed", seq, status: 429, reason: "rate_limited" }),
       );
+      return;
     }
+    let status: number;
+    try {
+      status = (await sendPush(this.env, apns_token, payload as string, room, undefined, collapse as string | undefined)).status;
+    } catch {
+      status = 0;
+    }
+    if (status !== 200) {
+      // Only a coarse class: the APNs status and reason would tell an
+      // outsider which device tokens are valid.
+      const coarse = status >= 500 ? 500 : status >= 400 ? 400 : 0;
+      this.trySend(ws, JSON.stringify({ t: "error", code: "push_failed", seq, status: coarse }));
+    }
+  }
+
+  /** Counts one push against the room's hourly and the IP key's daily budget. */
+  private async pushBudget(ip: string): Promise<boolean> {
+    const roomOk = await this.locked(async () => {
+      const w = Math.floor(Date.now() / HOUR_MS);
+      const rec = await this.ctx.storage.get<PushWindow>(K_PUSH_WINDOW);
+      const cur: PushWindow = rec && rec.w === w ? rec : { w, n: 0 };
+      if (cur.n >= PUSHES_PER_ROOM_PER_HOUR) return false;
+      cur.n += 1;
+      await this.ctx.storage.put(K_PUSH_WINDOW, cur);
+      return true;
+    });
+    if (!roomOk) return false;
+    const limiter = this.env.IP_LIMITER.get(this.env.IP_LIMITER.idFromName(ip));
+    return limiter.hit("push", PUSHES_PER_IP_PER_DAY, DAY_MS);
   }
 
   // ---- data frames ----

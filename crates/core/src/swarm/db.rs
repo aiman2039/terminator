@@ -83,6 +83,12 @@ pub fn board_dir(data_dir: &Path, board_id: &str) -> Result<PathBuf, SwarmError>
 
 /// Opens an existing board's SQLite database with WAL and busy timeout.
 pub fn open_db(dir: &Path) -> Result<Connection, SwarmError> {
+    open_db_waiting(dir, Duration::from_secs(5))
+}
+
+/// [`open_db`] with a caller-chosen busy timeout, for quick periodic scans
+/// that skip a busy board instead of waiting for it.
+pub fn open_db_waiting(dir: &Path, busy: Duration) -> Result<Connection, SwarmError> {
     let path = dir.join(DB_FILE);
     if !path.is_file() {
         let name = dir
@@ -92,11 +98,11 @@ pub fn open_db(dir: &Path) -> Result<Connection, SwarmError> {
             .into_owned();
         return Err(SwarmError::BoardNotFound(name));
     }
-    configure_conn(Connection::open(&path)?)
+    configure_conn(Connection::open(&path)?, busy)
 }
 
-fn configure_conn(conn: Connection) -> Result<Connection, SwarmError> {
-    conn.busy_timeout(Duration::from_secs(5))?;
+fn configure_conn(conn: Connection, busy: Duration) -> Result<Connection, SwarmError> {
+    conn.busy_timeout(busy)?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
@@ -121,7 +127,7 @@ pub fn create_board(data_dir: &Path, config: &BoardConfig) -> Result<PathBuf, Sw
     let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
 
     let db_path = dir.join(DB_FILE);
-    let conn = configure_conn(Connection::open(&db_path)?)?;
+    let conn = configure_conn(Connection::open(&db_path)?, Duration::from_secs(5))?;
     #[cfg(unix)]
     let _ = std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600));
     conn.execute_batch(SCHEMA)?;
@@ -264,12 +270,38 @@ pub fn list_boards(data_dir: &Path, project_filter: Option<&str>) -> Vec<BoardSu
     boards
 }
 
+/// Board directories with a database, the most recently written first,
+/// from file metadata only: no database is opened.
+pub fn board_dirs_by_mtime(data_dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(boards_root(data_dir)) else {
+        return Vec::new();
+    };
+    let mtime = |path: PathBuf| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let mut dirs: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|dir| dir.file_name().and_then(|n| n.to_str()).is_some_and(id_ok))
+        .filter_map(|dir| {
+            let db = dir.join(DB_FILE);
+            let wal = dir.join(format!("{DB_FILE}-wal"));
+            let at = mtime(db)?.max(mtime(wal).unwrap_or(std::time::UNIX_EPOCH));
+            Some((at, dir))
+        })
+        .collect();
+    dirs.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    dirs.into_iter().map(|(_, dir)| dir).collect()
+}
+
 /// Summarizes one board directory.
 pub fn summarize_board(dir: &Path) -> Result<BoardSummary, SwarmError> {
-    let conn = open_db(dir)?;
-    let config = read_config(&conn)?;
+    summarize_conn(dir, &open_db(dir)?)
+}
+
+/// Summarizes the board in `dir` through an open connection.
+pub fn summarize_conn(dir: &Path, conn: &Connection) -> Result<BoardSummary, SwarmError> {
+    let config = read_config(conn)?;
     let status = events::runner_status(dir, config.ended);
-    let counts = count_states(&conn)?;
+    let counts = count_states(conn)?;
     Ok(BoardSummary {
         id: config.id,
         name: config.name,

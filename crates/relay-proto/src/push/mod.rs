@@ -11,13 +11,62 @@ use chacha20poly1305::aead::{Aead as _, KeyInit as _, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use serde::{Deserialize, Serialize};
 
-/// Decrypted alert. `body` only with the notice-text opt-in.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Decrypted alert. `body` only with the notice-text opt-in. Every field but
+/// `title` is optional: old apps decode `notice` as optional and ignore the rest.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PushAlert {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
-    pub notice: String,
+    /// The notice id, for notice pushes only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
+    /// One of [`kind`]'s values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Grouping key: a session id, `board:<id>` or `board:<id>/task:<key>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+    /// Swarm board id, for routing a tap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board: Option<String>,
+    /// Swarm task key, for routing a tap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    /// Terminal session id, for routing a tap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// Permission prompts answerable on this computer now (app icon badge).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<u32>,
+}
+
+/// `PushAlert::kind` values.
+pub mod kind {
+    /// An agent waits for input or a permission answer.
+    pub const NEEDS_YOU: &str = "needs_you";
+    /// A swarm task waits for a decision.
+    pub const WORKER_BLOCKED: &str = "worker_blocked";
+    /// An agent turn completed or failed.
+    pub const TURN_FINISHED: &str = "turn_finished";
+    /// A swarm board ended.
+    pub const SWARM_FINISHED: &str = "swarm_finished";
+}
+
+/// Bytes of the HMAC kept in a collapse id (base64url: 22 characters).
+pub const COLLAPSE_BYTES: usize = 16;
+
+/// The APNs collapse id of a push thread:
+/// `base64url(HMAC-SHA256(push key, "collapse" || thread)[..16])`. Neither the
+/// relay nor Apple can read the thread from it, and it differs per device.
+pub fn collapse_id(key: &[u8; 32], thread: &str) -> Result<String> {
+    use hmac::{Hmac, Mac};
+    let mut mac = <Hmac<sha2::Sha256> as Mac>::new_from_slice(key).map_err(|_| Error::BadKey)?;
+    mac.update(b"collapse");
+    mac.update(thread.as_bytes());
+    let full = mac.finalize().into_bytes();
+    let short = full.get(..COLLAPSE_BYTES).ok_or(Error::BadKey)?;
+    Ok(b64(short))
 }
 
 fn nonce(seq: u64) -> Nonce {

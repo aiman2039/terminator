@@ -158,7 +158,8 @@ fn push_round_trip_and_replay() {
     let alert = PushAlert {
         title: "Agent waiting".into(),
         body: Some("Proceed?".into()),
-        notice: "n-2".into(),
+        notice: Some("n-2".into()),
+        ..PushAlert::default()
     };
     let mut window = ReplayWindow::default();
     let first = push::seal(target, 5, &alert).unwrap();
@@ -205,6 +206,7 @@ fn push_request_limits_payload_size() {
         apns_token: "ab".repeat(32),
         payload: "A".repeat(control::MAX_PUSH_PAYLOAD + 1),
         seq: 1,
+        collapse: None,
     };
     assert_eq!(
         control::push_frame(&daemon, &room, &req),
@@ -397,14 +399,47 @@ fn device_names_and_push_seq_validation_strip_bidi_and_reject_zero() {
         apns_token: "ab".repeat(16),
         payload: b64(&[1, 2, 3]),
         seq: 0,
+        collapse: None,
     };
     assert!(req.validate().is_err());
     let mut nonzero = req;
     nonzero.seq = 1;
     assert!(nonzero.validate().is_ok());
+    let collapse = push::collapse_id(&[7; 32], "board:b/task:t").unwrap();
+    assert_eq!(collapse.len(), 22);
+    assert_ne!(
+        collapse,
+        push::collapse_id(&[8; 32], "board:b/task:t").unwrap()
+    );
+    assert_ne!(collapse, push::collapse_id(&[7; 32], "board:b").unwrap());
+    nonzero.collapse = Some(collapse);
+    assert!(nonzero.validate().is_ok());
+    for bad in ["", "a b", "a+b", &"a".repeat(65)] {
+        nonzero.collapse = Some(bad.to_owned());
+        assert!(nonzero.validate().is_err(), "{bad:?}");
+    }
     let slot = PairingSlot::closed().with_version(4);
     assert_eq!(
         serde_json::to_value(&slot).unwrap(),
         serde_json::json!({"version":4})
     );
+}
+
+#[test]
+fn push_alert_new_fields_are_optional_both_ways() {
+    let old: PushAlert = serde_json::from_str(r#"{"title":"t","notice":"n"}"#).unwrap();
+    assert_eq!(old.notice.as_deref(), Some("n"));
+    assert_eq!((old.kind, old.badge), (None, None));
+    let swarm = PushAlert {
+        title: "Swarm · b".into(),
+        kind: Some(push::kind::WORKER_BLOCKED.into()),
+        thread: Some("board:b/task:t".into()),
+        board: Some("b".into()),
+        task: Some("t".into()),
+        badge: Some(2),
+        ..PushAlert::default()
+    };
+    let json = serde_json::to_string(&swarm).unwrap();
+    assert!(!json.contains("notice") && !json.contains("body") && !json.contains("session"));
+    assert_eq!(serde_json::from_str::<PushAlert>(&json).unwrap(), swarm);
 }

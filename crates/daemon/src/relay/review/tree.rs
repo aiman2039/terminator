@@ -161,8 +161,9 @@ fn git_optional_bytes(repo: &Repo) -> Result<Vec<u8>> {
 }
 
 /// Reads a file for the phone. Text is cut at [`MAX_TEXT`]; small images
-/// come as base64; other files are marked binary.
-pub(super) fn preview(repo: &Repo, path: &str) -> Result<Payload> {
+/// come as base64; other files are marked binary. A non-empty `rev` (a full
+/// commit hash, checked at decode) reads the file as it was at that commit.
+pub(super) fn preview(repo: &Repo, path: &str, rev: &str) -> Result<Payload> {
     let path = repo.relative_path(path)?;
     if path.is_empty() {
         bail!("Not a file");
@@ -171,70 +172,71 @@ pub(super) fn preview(repo: &Repo, path: &str) -> Result<Payload> {
     if is_private_path(path) || repo.ignored(path)? {
         bail!("Path is not available");
     }
+    if !rev.is_empty() {
+        return super::revision::preview_at(repo, path, rev);
+    }
     let disk = repo.disk_path(path)?;
     let (mut file, meta) = open_regular(&disk, path)?;
     let bytes = meta.len();
     let media = media_type(path);
-    if let Some(media_type) = media {
-        if bytes <= MAX_IMAGE_BYTES as u64 {
-            let data = read_limited(&mut file, MAX_IMAGE_BYTES, repo.deadline_ms)?;
-            if data.len() <= MAX_IMAGE_BYTES {
-                return Ok(Payload::Preview {
-                    preview: Preview {
-                        path: path.to_owned(),
-                        text: String::new(),
-                        binary: true,
-                        truncated: false,
-                        bytes,
-                        base64: Some(B64.encode(data)),
-                        media_type: Some(media_type.to_owned()),
-                    },
-                });
-            }
+    let limit = if media.is_some() {
+        if bytes > MAX_IMAGE_BYTES as u64 {
+            return Ok(build_preview(path, bytes, None, None));
         }
-        return Ok(Payload::Preview {
-            preview: Preview {
-                path: path.to_owned(),
-                text: String::new(),
-                binary: true,
-                truncated: true,
-                bytes,
-                base64: None,
-                media_type: Some(media_type.to_owned()),
-            },
-        });
-    }
-    let data = read_limited(&mut file, MAX_TEXT, repo.deadline_ms)?;
-    let binary = data.contains(&0) || std::str::from_utf8(&data).is_err();
-    if binary {
-        return Ok(Payload::Preview {
-            preview: Preview {
-                path: path.to_owned(),
-                text: String::new(),
-                binary: true,
-                truncated: bytes > data.len() as u64,
-                bytes,
-                base64: None,
-                media_type: None,
-            },
-        });
-    }
-    let text = String::from_utf8_lossy(&data);
-    let (text, cut) = truncate(&text, MAX_TEXT);
-    Ok(Payload::Preview {
-        preview: Preview {
-            path: path.to_owned(),
-            text,
-            binary: false,
-            truncated: cut || bytes > data.len() as u64,
-            bytes,
-            base64: None,
-            media_type: None,
-        },
-    })
+        MAX_IMAGE_BYTES
+    } else {
+        MAX_TEXT
+    };
+    let data = read_limited(&mut file, limit, repo.deadline_ms)?;
+    Ok(build_preview(path, bytes, Some(&data), None))
 }
 
-fn media_type(path: &str) -> Option<&'static str> {
+/// Builds one preview from the first bytes of a file of `bytes` total size.
+/// `data` is `None` for an image too large to send; `rev` is echoed.
+pub(super) fn build_preview(
+    path: &str,
+    bytes: u64,
+    data: Option<&[u8]>,
+    rev: Option<&str>,
+) -> Payload {
+    let mut preview = Preview {
+        path: path.to_owned(),
+        text: String::new(),
+        binary: true,
+        truncated: true,
+        bytes,
+        base64: None,
+        media_type: None,
+        rev: rev.map(str::to_owned),
+    };
+    if let Some(media_type) = media_type(path) {
+        preview.media_type = Some(media_type.to_owned());
+        if let Some(data) = data
+            && data.len() <= MAX_IMAGE_BYTES
+            && bytes <= MAX_IMAGE_BYTES as u64
+        {
+            preview.truncated = false;
+            preview.base64 = Some(B64.encode(data));
+        }
+        return Payload::Preview { preview };
+    }
+    let data = data.unwrap_or_default();
+    let data = data.get(..MAX_TEXT).unwrap_or(data);
+    preview.truncated = bytes > data.len() as u64;
+    // A character cut at the end of the read is not binary.
+    let invalid = std::str::from_utf8(data).is_err_and(|error| error.error_len().is_some());
+    if data.contains(&0) || invalid {
+        return Payload::Preview { preview };
+    }
+    let text = String::from_utf8_lossy(data);
+    let (text, cut) = truncate(&text, MAX_TEXT);
+    preview.text = text;
+    preview.binary = false;
+    preview.truncated |= cut;
+    Payload::Preview { preview }
+}
+
+pub(super) fn media_type(path: &str) -> Option<&'static str> {
     let ext = path
         .rsplit_once('.')
         .map(|(_, ext)| ext.to_ascii_lowercase())?;

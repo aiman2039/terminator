@@ -88,3 +88,80 @@ fn optional_fields_stay_absent_for_older_clients() {
     let json = serde_json::to_string(&response).unwrap();
     assert_eq!(json, r#"{"id":1,"ok":true}"#);
 }
+
+#[test]
+fn preview_rev_accepts_only_full_lowercase_hashes() {
+    let sha1 = "a".repeat(40);
+    let sha256 = "0123456789abcdef".repeat(4);
+    for rev in ["", sha1.as_str(), sha256.as_str()] {
+        assert!(check_rev(rev).is_ok(), "{rev:?}");
+    }
+    let upper = "A".repeat(40);
+    let short = "a".repeat(39);
+    let mid = "a".repeat(41);
+    let long = "a".repeat(65);
+    let option = format!("--{}", "a".repeat(38));
+    let range = format!("{}..", "a".repeat(38));
+    let refname = format!("{}g", "a".repeat(39));
+    for rev in [
+        "abcdef0",
+        "HEAD",
+        upper.as_str(),
+        short.as_str(),
+        mid.as_str(),
+        long.as_str(),
+        option.as_str(),
+        range.as_str(),
+        refname.as_str(),
+    ] {
+        assert!(check_rev(rev).is_err(), "{rev:?}");
+        let json = format!(
+            r#"{{"id":1,"op":"review_preview","project":"p","path":"a.rs","rev":"{rev}"}}"#
+        );
+        assert!(request(&json).is_err(), "{json}");
+    }
+    let json =
+        format!(r#"{{"id":1,"op":"review_preview","project":"p","path":"a.rs","rev":"{sha1}"}}"#);
+    let decoded = request(&json).unwrap();
+    let PhoneOp::ReviewPreview { rev, .. } = decoded.op else {
+        panic!("preview");
+    };
+    assert_eq!(rev, sha1);
+    // Older phones omit `rev`; the working tree file is read.
+    let old = request(r#"{"id":2,"op":"review_preview","project":"p","path":"a.rs"}"#).unwrap();
+    let PhoneOp::ReviewPreview { rev, .. } = old.op else {
+        panic!("preview");
+    };
+    assert!(rev.is_empty());
+}
+
+#[test]
+fn preview_rev_is_optional_on_the_wire() {
+    let preview = Preview {
+        path: "a.rs".into(),
+        text: "x".into(),
+        binary: false,
+        truncated: false,
+        bytes: 1,
+        base64: None,
+        media_type: None,
+        rev: None,
+    };
+    let json = serde_json::to_string(&preview).unwrap();
+    assert!(!json.contains("rev"), "{json}");
+    let at = Preview {
+        rev: Some("b".repeat(40)),
+        ..preview.clone()
+    };
+    let json = serde_json::to_string(&at).unwrap();
+    assert!(
+        json.contains(&format!(r#""rev":"{}""#, "b".repeat(40))),
+        "{json}"
+    );
+    assert_eq!(serde_json::from_str::<Preview>(&json).unwrap(), at);
+    let old: Preview = serde_json::from_str(
+        r#"{"path":"a.rs","text":"x","binary":false,"truncated":false,"bytes":1}"#,
+    )
+    .unwrap();
+    assert_eq!(old, preview);
+}

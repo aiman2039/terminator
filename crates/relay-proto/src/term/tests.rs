@@ -185,3 +185,25 @@ fn old_responses_still_decode_without_terminal_fields() {
     let json = serde_json::to_string(&Response::ok(1)).unwrap();
     assert_eq!(json, r#"{"id":1,"ok":true}"#);
 }
+
+#[test]
+fn session_activity_and_done_today_round_trip_and_stay_optional() {
+    let old = r#"{"projects":[],"sessions":[{"id":"s","project":"p","label":"zsh","kind":"shell","live":true,"rows":24,"cols":80}],"scope":"view"}"#;
+    let info: HostsInfo = serde_json::from_str(old).unwrap();
+    assert_eq!(info.done_today, None);
+    assert_eq!(info.sessions[0].activity, None);
+    assert_eq!(info.sessions[0].updated_at, None);
+    let json = serde_json::to_string(&info).unwrap();
+    assert!(!json.contains("activity") && !json.contains("updated_at"));
+    assert!(!json.contains("done_today"));
+
+    let mut info = info;
+    info.done_today = Some(3);
+    info.sessions[0].activity = Some("Running tests".into());
+    info.sessions[0].updated_at = Some(1_750_000_000);
+    let json = serde_json::to_string(&info).unwrap();
+    assert!(json.contains(r#""done_today":3"#));
+    assert!(json.contains(r#""activity":"Running tests""#));
+    assert!(json.contains(r#""updated_at":1750000000"#));
+    assert_eq!(serde_json::from_str::<HostsInfo>(&json).unwrap(), info);
+}

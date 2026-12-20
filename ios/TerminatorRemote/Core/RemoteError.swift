@@ -8,12 +8,13 @@ enum PairingFailure: Error {
 /// Plain text for every error the app shows.
 enum RemoteError {
     static let rateLimitedText = "Too many messages for the relay. Wait a minute."
+    static let wrongDaemonText = "Possible attack: the relay presented a different computer key. Check your relay and network, then try again."
     static let updateRelayText = "Your relay limits terminal traffic. Update your relay (deploy the new relay/ code)."
 
     static func describe(_ error: Error) -> String {
         switch error {
         case RelayEngineError.coreNotLinked: return "The protocol core is not in this build."
-        case RelayEngineError.wrongDaemon: return PairingBlock.daemonKeyChanged.message
+        case RelayEngineError.wrongDaemon: return wrongDaemonText
         case let RelayEngineError.protocolFailure(reason): return "Secure connection failed: \(reason)."
         case ChannelError.revoked: return PairingBlock.revoked.message
         case ChannelError.replaced: return "This iPhone connected again in another session."

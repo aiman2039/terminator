@@ -130,6 +130,10 @@ pub struct Preview {
     pub base64: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_type: Option<String>,
+    /// The full commit hash the file was read at; absent for the working
+    /// tree file (and from daemons that do not read files at a commit).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<String>,
 }
 
 /// One commit that touched a file.
@@ -275,6 +279,26 @@ pub fn check_hash(hash: &str) -> Result<()> {
     Ok(())
 }
 
+/// Checks a full commit hash for a file read at a commit: exactly 40
+/// (SHA-1) or 64 (SHA-256) lowercase hex characters. Empty is allowed and
+/// means the working tree file.
+pub fn check_rev(rev: &str) -> Result<()> {
+    if rev.is_empty() || is_full_hash(rev) {
+        Ok(())
+    } else {
+        Err(Error::Invalid("bad rev".into()))
+    }
+}
+
+/// True for a full lowercase hex commit hash (40 or 64 characters).
+#[must_use]
+pub fn is_full_hash(text: &str) -> bool {
+    matches!(text.len(), 40 | 64)
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
 fn check_auth(auth: &str) -> Result<()> {
     if !auth.is_empty() {
         crate::term::check_id(auth, "auth")?;
@@ -315,10 +339,16 @@ pub fn validate(op: &PhoneOp) -> Result<()> {
         PhoneOp::ReviewPreview {
             project,
             path,
+            rev,
             auth,
             ..
+        } => {
+            check_project(project)?;
+            check_path(path, false)?;
+            check_rev(rev)?;
+            check_auth(auth)?;
         }
-        | PhoneOp::ReviewHistory {
+        PhoneOp::ReviewHistory {
             project,
             path,
             auth,

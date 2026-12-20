@@ -14,6 +14,8 @@ use zeroize::Zeroizing;
 
 const IDENTITY_FILE: &str = "relay-identity.key";
 const DEVICES_FILE: &str = "relay-devices.json";
+/// Serializes device-file writes across daemon generations.
+const DEVICES_LOCK: &str = "relay-devices.lock";
 /// The relay refuses longer lists.
 const MAX_DEVICES: usize = 32;
 
@@ -102,7 +104,7 @@ impl std::fmt::Debug for StoredDevice {
     }
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Devices {
     #[serde(default)]
     version: u64,
@@ -124,6 +126,45 @@ fn sanitize_devices(data: &mut Devices) -> bool {
     changed
 }
 
+fn find_mut<'a>(data: &'a mut Devices, id: &str) -> Result<&'a mut StoredDevice> {
+    data.devices
+        .iter_mut()
+        .find(|d| d.id == id)
+        .context("Unknown device")
+}
+
+/// Clamps Full control expiry to the managed limit; true when anything
+/// changed.
+fn reconcile(data: &mut Devices, at: u64, minutes: u32) -> bool {
+    let mut changed = false;
+    for device in &mut data.devices {
+        if device.scope != Scope::Control {
+            if device.scope_expires.is_some() {
+                device.scope_expires = None;
+                changed = true;
+            }
+            continue;
+        }
+        if device.scope_expires.is_some_and(|expires| at >= expires) {
+            device.scope = Scope::View;
+            device.scope_expires = None;
+            changed = true;
+            continue;
+        }
+        let target = if minutes == 0 {
+            None
+        } else {
+            let limit = at.saturating_add(u64::from(minutes).saturating_mul(60));
+            Some(device.scope_expires.map_or(limit, |old| old.min(limit)))
+        };
+        if device.scope_expires != target {
+            device.scope_expires = target;
+            changed = true;
+        }
+    }
+    changed
+}
+
 fn effective_scope(device: &StoredDevice, at: u64) -> Scope {
     if device.scope == Scope::Control && device.scope_expires.is_some_and(|expires| at >= expires) {
         return Scope::View;
@@ -138,10 +179,23 @@ pub(crate) struct Store {
     data: Devices,
 }
 
+/// Every save renames a new file into place, so the inode changes on each
+/// write even when mtime and length do not.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Stamp {
     modified: Option<SystemTime>,
     len: u64,
+    inode: u64,
+}
+
+#[cfg(unix)]
+fn inode_of(meta: &std::fs::Metadata) -> u64 {
+    std::os::unix::fs::MetadataExt::ino(meta)
+}
+
+#[cfg(not(unix))]
+fn inode_of(_meta: &std::fs::Metadata) -> u64 {
+    0
 }
 
 fn stamp_of(file: &Path) -> Stamp {
@@ -149,10 +203,12 @@ fn stamp_of(file: &Path) -> Stamp {
         Ok(meta) => Stamp {
             modified: meta.modified().ok(),
             len: meta.len(),
+            inode: inode_of(&meta),
         },
         Err(_) => Stamp {
             modified: None,
             len: 0,
+            inode: 0,
         },
     }
 }
@@ -261,7 +317,7 @@ impl Store {
         push_key: &[u8; 32],
     ) -> Result<String> {
         let id = entry.id.clone();
-        self.change(|devices| {
+        self.change(move |devices| {
             devices.retain(|d| d.id != entry.id);
             devices.push(StoredDevice {
                 id: entry.id,
@@ -282,24 +338,25 @@ impl Store {
 
     /// Removes a device. `false` when there was none with this id.
     pub(super) fn revoke(&mut self, id: &str) -> Result<bool> {
-        if self.find(id).is_none() {
-            return Ok(false);
-        }
-        self.change(|devices| devices.retain(|d| d.id != id))?;
-        Ok(true)
+        self.mutate(|data| {
+            let before = data.devices.len();
+            data.devices.retain(|d| d.id != id);
+            if data.devices.len() == before {
+                return Ok(false);
+            }
+            data.version = data.version.checked_add(1).context("Device version")?;
+            Ok(true)
+        })
     }
 
     /// Sets or clears (empty token) a device's APNs token. The device list
     /// the relay holds does not change.
     pub(super) fn set_apns(&mut self, id: &str, token: &str) -> Result<()> {
-        let device = self
-            .data
-            .devices
-            .iter_mut()
-            .find(|d| d.id == id)
-            .context("Unknown device")?;
-        device.apns_token = (!token.is_empty()).then(|| token.to_owned());
-        self.save()
+        self.mutate(|data| {
+            let device = find_mut(data, id)?;
+            device.apns_token = (!token.is_empty()).then(|| token.to_owned());
+            Ok(())
+        })
     }
 
     /// Sets a device's scope. The device list the relay holds does not
@@ -313,36 +370,7 @@ impl Store {
     /// policy: clamps their expiry to now + minutes, clears an old expiry when
     /// the policy has no limit, and downgrades expired Full control to View.
     pub(super) fn reconcile_policy(&mut self, at: u64, minutes: u32) -> Result<bool> {
-        let mut changed = false;
-        for device in &mut self.data.devices {
-            if device.scope != Scope::Control {
-                if device.scope_expires.is_some() {
-                    device.scope_expires = None;
-                    changed = true;
-                }
-                continue;
-            }
-            if device.scope_expires.is_some_and(|expires| at >= expires) {
-                device.scope = Scope::View;
-                device.scope_expires = None;
-                changed = true;
-                continue;
-            }
-            let target = if minutes == 0 {
-                None
-            } else {
-                let limit = at.saturating_add(u64::from(minutes).saturating_mul(60));
-                Some(device.scope_expires.map_or(limit, |old| old.min(limit)))
-            };
-            if device.scope_expires != target {
-                device.scope_expires = target;
-                changed = true;
-            }
-        }
-        if changed {
-            self.save()?;
-        }
-        Ok(changed)
+        self.mutate(|data| Ok(reconcile(data, at, minutes)))
     }
 
     /// Sets a scope and, for Full control, an optional Unix expiry time.
@@ -353,19 +381,16 @@ impl Store {
         scope: Scope,
         expires: Option<u64>,
     ) -> Result<()> {
-        let device = self
-            .data
-            .devices
-            .iter_mut()
-            .find(|d| d.id == id)
-            .context("Unknown device")?;
-        device.scope = scope;
-        device.scope_expires = if scope == Scope::Control {
-            expires
-        } else {
-            None
-        };
-        self.save()
+        self.mutate(|data| {
+            let device = find_mut(data, id)?;
+            device.scope = scope;
+            device.scope_expires = if scope == Scope::Control {
+                expires
+            } else {
+                None
+            };
+            Ok(())
+        })
     }
 
     /// A device's effective scope; Notices for an unknown device. An expired
@@ -378,16 +403,11 @@ impl Store {
 
     /// The next push `seq` of a device, saved before it is used.
     pub(super) fn next_seq(&mut self, id: &str) -> Result<u64> {
-        let device = self
-            .data
-            .devices
-            .iter_mut()
-            .find(|d| d.id == id)
-            .context("Unknown device")?;
-        device.push_seq = device.push_seq.checked_add(1).context("Push seq")?;
-        let seq = device.push_seq;
-        self.save()?;
-        Ok(seq)
+        self.mutate(|data| {
+            let device = find_mut(data, id)?;
+            device.push_seq = device.push_seq.checked_add(1).context("Push seq")?;
+            Ok(device.push_seq)
+        })
     }
 
     /// A new, higher list version for a new relay connection. The relay
@@ -405,23 +425,64 @@ impl Store {
     /// A failed save leaves the in-memory version unchanged so a retry
     /// never reuses a version the relay has already seen.
     pub(super) fn set_pairing_version(&mut self, version: u64) -> Result<()> {
-        if version <= self.data.pairing_version {
-            return Ok(());
-        }
-        let previous = self.data.pairing_version;
-        self.data.pairing_version = version;
-        if let Err(error) = self.save() {
-            self.data.pairing_version = previous;
-            return Err(error);
-        }
-        Ok(())
+        self.mutate(|data| {
+            data.pairing_version = data.pairing_version.max(version);
+            Ok(())
+        })
     }
 
     /// A device list change: a new, higher version.
     fn change(&mut self, edit: impl FnOnce(&mut Vec<StoredDevice>)) -> Result<()> {
-        edit(&mut self.data.devices);
-        self.data.version = self.data.version.checked_add(1).context("Device version")?;
-        self.save()
+        self.mutate(|data| {
+            edit(&mut data.devices);
+            data.version = data.version.checked_add(1).context("Device version")?;
+            Ok(())
+        })
+    }
+
+    /// One write: under the cross-generation file lock, re-read the file,
+    /// edit and save. Another generation's write (a newer push `seq`, a
+    /// revoke, a scope) is never overwritten by a stale in-memory copy. A
+    /// failed read, edit or save leaves the in-memory copy unchanged.
+    fn mutate<T>(&mut self, edit: impl FnOnce(&mut Devices) -> Result<T>) -> Result<T> {
+        let _lock = self.lock()?;
+        let mut data = self.read_fresh()?;
+        let value = edit(&mut data)?;
+        let previous = std::mem::replace(&mut self.data, data);
+        if let Err(error) = self.save() {
+            self.data = previous;
+            return Err(error);
+        }
+        Ok(value)
+    }
+
+    fn lock(&self) -> Result<std::fs::File> {
+        let path = self.file.with_file_name(DEVICES_LOCK);
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        }
+        fs2::FileExt::lock_exclusive(&file)?;
+        Ok(file)
+    }
+
+    /// The file as saved now. A missing file is empty; an unreadable or
+    /// corrupt one is an error, so a write never replaces it with nothing.
+    fn read_fresh(&self) -> Result<Devices> {
+        let Some(bytes) = terminator_core::secret_file::read_secret(&self.file)? else {
+            return Ok(Devices::default());
+        };
+        let bytes = Zeroizing::new(bytes);
+        let mut data: Devices = serde_json::from_slice(&bytes).context("Device file")?;
+        sanitize_devices(&mut data);
+        Ok(data)
     }
 
     fn save(&mut self) -> Result<()> {

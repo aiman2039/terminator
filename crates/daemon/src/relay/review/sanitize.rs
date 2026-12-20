@@ -109,6 +109,10 @@ fn sanitize_search(query: &mut String, paths: &mut Vec<String>, truncated: &mut 
 fn sanitize_preview(preview: &mut terminator_relay_proto::review::Preview) {
     preview.path = clean_top_path(&preview.path);
     preview.media_type = preview.media_type.as_deref().map(|s| line(s, 64));
+    preview.rev = preview
+        .rev
+        .take()
+        .filter(|rev| terminator_relay_proto::review::is_full_hash(rev));
     let before = preview.text.len();
     preview.text = block(&preview.text, MAX_TEXT);
     preview.truncated |= preview.text.len() < before;

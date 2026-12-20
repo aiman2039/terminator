@@ -16,11 +16,12 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var error: String?
     @State private var sending = false
+    @State private var sentCount = 0
     @State private var follow = ChatFollowState()
     @State private var diffFiles: [DiffFile] = []
     @State private var showReview = false
     @StateObject private var dictation = DictationController()
-    @State private var dictationBase = ""
+    @State private var dictated = DictationDraft()
     @FocusState private var composerFocused: Bool
 
     private var visibleTurns: [ChatTurn] {
@@ -29,14 +30,13 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PermissionBanner(host: host, sessionId: model.session.id)
             chatScroll
             if canSend {
                 composer
                     .onChange(of: model.store.ended) { _, _ in
                         if model.store.ended != nil {
                             composerFocused = false
-                            dictation.stop()
+                            stopDictation()
                         }
                     }
             } else {
@@ -53,14 +53,19 @@ struct ChatView: View {
         .background(Theme.groupedBackground)
         .environment(\.openURL, links.openURLAction(project: model.session.project, room: host.id))
         .onAppear { takePendingDraft() }
-        .onDisappear { dictation.stop() }
+        .onDisappear { stopDictation() }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { dictation.stop() }
+            if phase != .active { stopDictation() }
         }
         .onChange(of: host.pendingComposerDraft) { _, _ in takePendingDraft() }
+        .onChange(of: composerFocused) { _, focused in
+            // Typing takes over from dictation; its updates would replace typed text.
+            if focused && dictated.active { stopDictation() }
+        }
         .onChange(of: dictation.transcript) { _, text in
-            guard dictation.listening || !text.isEmpty else { return }
-            draft = DictationText.merge(base: dictationBase, transcript: text)
+            // Applied by session, not by listening: the final text arrives
+            // in the same update that ends listening.
+            if let next = dictated.apply(text) { draft = next }
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -220,7 +225,7 @@ struct ChatView: View {
     // MARK: Composer
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             if let error {
                 InlineBanner(
                     text: error,
@@ -237,105 +242,118 @@ struct ChatView: View {
                     dismiss: { dictation.error = nil }
                 )
             }
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 6) {
                 TextField("Message", text: $draft, axis: .vertical)
                     .lineLimit(1...6)
                     .font(.body)
-                    .textFieldStyle(.roundedBorder)
                     .focused($composerFocused)
-                    .accessibilityLabel("Message")
-                    .accessibilityHint("Grows as you type. Type does not press Enter.")
-                Button {
-                    if dictation.listening {
-                        dictation.stop()
-                    } else {
-                        dictationBase = draft
-                        Task { await dictation.start() }
+                    .submitLabel(.send)
+                    .onChange(of: draft) { old, new in
+                        // Typing takes over even when the keyboard was already up.
+                        if dictated.isUserEdit(new) { stopDictation() }
+                        returnPressed(old: old, new: new)
                     }
-                } label: {
-                    Image(systemName: dictation.listening ? "stop.circle.fill" : "mic.fill")
-                        .font(.title3)
-                        .foregroundStyle(dictation.listening ? Theme.danger : Theme.accent)
-                        .frame(width: Theme.tapTarget, height: Theme.tapTarget)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(dictation.listening ? "Stop dictation" : "Dictate")
-                .accessibilityHint("Dictates into the message draft. It never sends the message.")
+                    .padding(.leading, 14)
+                    .padding(.trailing, 4)
+                    .padding(.vertical, 9)
+                    .accessibilityLabel("Message")
+                    .accessibilityHint("Return sends the message.")
+                micButton
+                sendButton
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    typeButton(fullWidth: false)
-                    Spacer(minLength: 4)
-                    sendButton(fullWidth: false)
-                }
-                VStack(spacing: 8) {
-                    sendButton(fullWidth: true)
-                    typeButton(fullWidth: true)
-                }
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    if sending { ProgressView().controlSize(.small) }
-                    Text("Agent: \(stateText)")
+            .padding(3)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(Theme.cardBorder, lineWidth: 1)
+            )
+            if hasDraft {
+                HStack(spacing: 6) {
+                    if sending { ProgressView().controlSize(.mini) }
+                    Text(sendHint)
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
-                    Spacer(minLength: 4)
-                    enterState
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    if sending { ProgressView().controlSize(.small) }
-                    Text("Agent: \(stateText)")
-                        .font(.caption)
-                        .foregroundStyle(Theme.textSecondary)
-                    enterState
-                }
+                .padding(.horizontal, 10)
             }
-            Text(enterRuleText)
-                .font(.caption)
-                .foregroundStyle(Theme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(Theme.Spacing.medium)
+        .padding(.horizontal, Theme.Spacing.medium)
+        .padding(.vertical, 8)
         .background(.bar)
+        .sensoryFeedback(.success, trigger: sentCount)
     }
 
-    private func typeButton(fullWidth: Bool) -> some View {
+    private var hasDraft: Bool { ChatText.clean(draft) != nil }
+
+    /// Enter goes with the message only while the agent waits or is done.
+    private var submits: Bool { model.store.canSubmit }
+
+    private var sendHint: String {
+        submits
+            ? "Return or ↑ sends with Enter. Hold ↑ to type without Enter."
+            : "Agent is \(stateText). Types without Enter."
+    }
+
+    private var micButton: some View {
         Button {
-            send(submit: false)
+            if dictation.listening {
+                stopDictation()
+            } else {
+                dictated.begin(draft: draft)
+                Task { await dictation.start() }
+            }
         } label: {
-            Label("Type", systemImage: "text.cursor")
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            Image(systemName: dictation.listening ? "stop.circle.fill" : "mic.fill")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(dictation.listening ? Theme.danger : Theme.textSecondary)
+                .frame(width: 36, height: Theme.tapTarget - 4)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(SecondaryButtonStyle(fullWidth: fullWidth))
-        .disabled(sending || ChatText.clean(draft) == nil)
-        .accessibilityHint("Types the message into the agent terminal without pressing Enter.")
+        .buttonStyle(.plain)
+        .accessibilityLabel(dictation.listening ? "Stop dictation" : "Dictate")
+        .accessibilityHint("Dictates into the message draft. It never sends the message.")
     }
 
-    private func sendButton(fullWidth: Bool) -> some View {
+    private var sendButton: some View {
         Button {
-            send(submit: true)
+            send(submit: submits)
         } label: {
-            Label("Type and press Enter", systemImage: "return")
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            Image(systemName: submits ? "arrow.up" : "text.cursor")
+                .font(.body.weight(.bold))
+                .foregroundStyle(Color.white)
+                .frame(width: 34, height: 34)
+                .background(hasDraft && !sending ? Theme.accent : Theme.textTertiary, in: Circle())
+                .frame(width: Theme.tapTarget - 4, height: Theme.tapTarget - 4)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(PrimaryButtonStyle(fullWidth: fullWidth))
-        .disabled(sending || ChatText.clean(draft) == nil || !model.store.canSubmit)
-        .accessibilityHint(model.store.canSubmit
-            ? "Types the message and presses Enter."
-            : "Not available now. Enter works only while the agent waits for input or is done.")
-    }
-
-    private var enterState: some View {
-        Text(model.store.canSubmit ? "Enter on" : "Enter off")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(model.store.canSubmit ? Theme.success : Theme.textSecondary)
+        .buttonStyle(PressableButtonStyle())
+        .disabled(sending || !hasDraft)
+        .contextMenu {
+            Button { send(submit: false) } label: {
+                Label("Type without Enter", systemImage: "text.cursor")
+            }
+            Button { send(submit: true) } label: {
+                Label("Type and press Enter", systemImage: "return")
+            }
+            .disabled(!submits)
+        }
+        .accessibilityLabel(submits ? "Send" : "Type")
+        .accessibilityHint(submits
+            ? "Types the message and presses Enter. Other options in the actions menu."
+            : "Types the message without Enter. Enter works only while the agent waits or is done.")
+        .accessibilityActions {
+            Button("Type without Enter") { send(submit: false) }
+        }
     }
 
     private var stateText: String {
         NoticeStateText.text(model.store.agentState ?? "unknown").lowercased()
+    }
+
+    private func stopDictation() {
+        dictation.stop()
+        dictated.end()
     }
 
     /// Ask agent pre-fills the draft; only Type or Type and press Enter sends it.
@@ -343,13 +361,6 @@ struct ChatView: View {
         guard canSend, let pending = host.pendingComposerDraft else { return }
         draft = pending
         host.pendingComposerDraft = nil
-    }
-
-    private var enterRuleText: String {
-        if model.store.canSubmit {
-            return "Enter is on now. Type and press Enter sends the message with Enter."
-        }
-        return "Enter is off now. Type adds the message without Enter."
     }
 
     // MARK: Overflow menu
@@ -378,14 +389,26 @@ struct ChatView: View {
         .accessibilityHint("Show thinking, select text, or review changes.")
     }
 
+    /// The keyboard's Return key (one newline typed at the end) sends the
+    /// draft like the send button; pasted multi-line text is kept.
+    private func returnPressed(old: String, new: String) {
+        guard new.count == old.count + 1, new.hasSuffix("\n"), new.dropLast() == old[...] else { return }
+        draft = old
+        if !sending, ChatText.clean(old) != nil { send(submit: submits) }
+    }
+
     private func send(submit: Bool) {
         guard !sending else { return }
+        stopDictation()
         sending = true
+        let text = draft
         Task {
             do {
-                try await model.send(draft, submit: submit)
-                draft = ""
+                try await model.send(text, submit: submit)
+                // Keep anything typed while the message was being sent.
+                if draft == text { draft = "" }
                 error = nil
+                sentCount += 1
                 Announce.say(submit ? "Message typed and Enter pressed." : "Message typed without Enter.")
             } catch {
                 self.error = RemoteError.describe(error)

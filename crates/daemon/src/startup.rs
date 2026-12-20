@@ -306,6 +306,7 @@ pub(crate) fn start_shared(input: StartInput) -> Started {
         remote_transfers: Mutex::new(crate::remote::Transfers::default()),
         local_history,
         turns: Mutex::new(HashMap::new()),
+        done_today: Mutex::new(crate::relay::DoneToday::default()),
         remote_reply,
         remote_relay,
     });

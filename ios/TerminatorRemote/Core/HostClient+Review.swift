@@ -74,6 +74,27 @@ extension HostClient {
         return preview
     }
 
+    /// Reads `path` as it was at the full commit hash `rev`. An older
+    /// computer refuses `rev` or ignores it; then the current file comes back
+    /// with `atCommit` false so the screen can say so.
+    func reviewPreview(project: String, path: String, rev: String) async throws -> ReviewPreviewAt {
+        guard ReviewRev.isFullHash(rev) else {
+            return ReviewPreviewAt(preview: try await reviewPreview(project: project, path: path), atCommit: false)
+        }
+        do {
+            let (auth, ctr) = try await reviewAuth(project: project)
+            guard case let .preview(preview) = try await reviewCall(
+                .reviewPreview(project: project, path: path, rev: rev, auth: auth, openCtr: ctr)
+            ) else {
+                throw RPCError.refused("invalid")
+            }
+            return ReviewPreviewAt(preview: preview, atCommit: ReviewRev.isAtCommit(preview, rev: rev))
+        } catch {
+            guard ReviewRev.shouldFallBack(error), !Task.isCancelled else { throw error }
+            return ReviewPreviewAt(preview: try await reviewPreview(project: project, path: path), atCommit: false)
+        }
+    }
+
     func reviewHistory(
         project: String, path: String
     ) async throws -> (commits: [ReviewHistoryEntry], truncated: Bool) {
@@ -111,7 +132,7 @@ extension HostClient {
     /// when the app leaves the foreground or after the idle timeout.
     private func reviewAuth(project: String) async throws -> (String, UInt64) {
         try ensureReviewAllowed()
-        let key = try await reviewUnlock.key(blob: pairing.keyBlob, reason: "Review files on \(name)")
+        let key = try await unlock.key(blob: pairing.keyBlob, reason: "Review files on \(name)")
         guard rpc != nil, let hash = handshakeHash else { throw RPCError.closed }
         let ctr = openCounter.next()
         let message = OpenAuthMessage.bytes(

@@ -12,7 +12,7 @@ use terminator_relay_proto::review::{Payload, Scope as ReviewScope};
 use terminator_relay_proto::session::MAX_PLAINTEXT;
 use terminator_relay_proto::term::{Mode, OpenAuth};
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -27,7 +27,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
-fn repo() -> tempfile::TempDir {
+pub(super) fn repo() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     git(root, &["init", "-q"]);
@@ -53,11 +53,22 @@ fn repo() -> tempfile::TempDir {
     dir
 }
 
-fn review_response(msgs: &[Msg]) -> &Response {
+/// An unsigned preview request for project `p1`; `ask_review` signs it.
+pub(super) fn preview_op(path: String, rev: &str) -> PhoneOp {
+    PhoneOp::ReviewPreview {
+        project: "p1".into(),
+        path,
+        rev: rev.into(),
+        auth: String::new(),
+        open_ctr: 0,
+    }
+}
+
+pub(super) fn review_response(msgs: &[Msg]) -> &Response {
     response(msgs)
 }
 
-fn payload(msgs: &[Msg]) -> &Payload {
+pub(super) fn payload(msgs: &[Msg]) -> &Payload {
     review_response(msgs)
         .review
         .as_deref()
@@ -94,9 +105,12 @@ fn sign_review(r: &mut crate::relay::tests::terminal::Rig, op: PhoneOp) -> Phone
             auth,
             open_ctr,
         },
-        PhoneOp::ReviewPreview { project, path, .. } => PhoneOp::ReviewPreview {
+        PhoneOp::ReviewPreview {
+            project, path, rev, ..
+        } => PhoneOp::ReviewPreview {
             project,
             path,
+            rev,
             auth,
             open_ctr,
         },
@@ -145,14 +159,14 @@ fn wait_review(
     msgs
 }
 
-fn ask_review(r: &mut crate::relay::tests::terminal::Rig, op: PhoneOp) -> Vec<Msg> {
+pub(super) fn ask_review(r: &mut crate::relay::tests::terminal::Rig, op: PhoneOp) -> Vec<Msg> {
     let debug = format!("{op:?}");
     let op = sign_review(r, op);
     let msgs = r.ask(op);
     wait_review(r, msgs, &debug)
 }
 
-fn register(r: &mut crate::relay::tests::terminal::Rig, repo: &Path) {
+pub(super) fn register(r: &mut crate::relay::tests::terminal::Rig, repo: &Path) {
     let mut state = relock(&r.f.shared.state);
     if let Some(project) = state.projects.iter_mut().find(|project| project.id == "p1") {
         project.name = "Fixture".into();
@@ -436,15 +450,7 @@ fn view_scope_reviews_files_history_blame_and_commits() {
     };
     assert_eq!(paths, &vec!["src/lib.rs".to_owned()]);
 
-    let preview = ask_review(
-        &mut r,
-        PhoneOp::ReviewPreview {
-            project: "p1".into(),
-            path: "src/lib.rs".into(),
-            auth: String::new(),
-            open_ctr: 0,
-        },
-    );
+    let preview = ask_review(&mut r, preview_op("src/lib.rs".into(), ""));
     let Payload::Preview { preview } = payload(&preview) else {
         panic!("preview");
     };
@@ -454,12 +460,7 @@ fn view_scope_reviews_files_history_blame_and_commits() {
     let absolute = dir.path().join("src/lib.rs");
     let absolute = ask_review(
         &mut r,
-        PhoneOp::ReviewPreview {
-            project: "p1".into(),
-            path: absolute.to_string_lossy().replace('\\', "/"),
-            auth: String::new(),
-            open_ctr: 0,
-        },
+        preview_op(absolute.to_string_lossy().replace('\\', "/"), ""),
     );
     let Payload::Preview { preview } = payload(&absolute) else {
         panic!("absolute preview");
@@ -469,15 +470,7 @@ fn view_scope_reviews_files_history_blame_and_commits() {
 
     let big = "x".repeat(30 * 1024);
     std::fs::write(dir.path().join("big.txt"), &big).unwrap();
-    let truncated = ask_review(
-        &mut r,
-        PhoneOp::ReviewPreview {
-            project: "p1".into(),
-            path: "big.txt".into(),
-            auth: String::new(),
-            open_ctr: 0,
-        },
-    );
+    let truncated = ask_review(&mut r, preview_op("big.txt".into(), ""));
     let Payload::Preview { preview } = payload(&truncated) else {
         panic!("truncated preview");
     };
@@ -563,25 +556,9 @@ fn review_reports_bad_paths_missing_projects_and_ssh_limits() {
         review_response(&missing).error.as_deref(),
         Some("not_found")
     );
-    let bad = ask_review(
-        &mut r,
-        PhoneOp::ReviewPreview {
-            project: "p1".into(),
-            path: "missing.txt".into(),
-            auth: String::new(),
-            open_ctr: 0,
-        },
-    );
+    let bad = ask_review(&mut r, preview_op("missing.txt".into(), ""));
     assert_eq!(review_response(&bad).error.as_deref(), Some("failed"));
-    let outside_abs = ask_review(
-        &mut r,
-        PhoneOp::ReviewPreview {
-            project: "p1".into(),
-            path: "/etc/hosts".into(),
-            auth: String::new(),
-            open_ctr: 0,
-        },
-    );
+    let outside_abs = ask_review(&mut r, preview_op("/etc/hosts".into(), ""));
     assert_eq!(
         review_response(&outside_abs).error.as_deref(),
         Some("failed")
@@ -727,18 +704,8 @@ fn git_meta_paths_are_refused_for_every_path_operation() {
             auth: String::new(),
             open_ctr: 0,
         },
-        PhoneOp::ReviewPreview {
-            project: "p1".into(),
-            path: ".git/HEAD".into(),
-            auth: String::new(),
-            open_ctr: 0,
-        },
-        PhoneOp::ReviewPreview {
-            project: "p1".into(),
-            path: absolute_git.clone(),
-            auth: String::new(),
-            open_ctr: 0,
-        },
+        preview_op(".git/HEAD".into(), ""),
+        preview_op(absolute_git.clone(), ""),
         PhoneOp::ReviewDiff {
             project: "p1".into(),
             path: ".git/HEAD".into(),
@@ -1020,15 +987,7 @@ fn review_never_exposes_private_ignored_or_symlink_files() {
         "server.key",
         "credentials.json",
     ] {
-        let msgs = ask_review(
-            &mut r,
-            PhoneOp::ReviewPreview {
-                project: "p1".into(),
-                path: path.into(),
-                auth: String::new(),
-                open_ctr: 0,
-            },
-        );
+        let msgs = ask_review(&mut r, preview_op(path.into(), ""));
         let response = review_response(&msgs);
         assert!(!response.ok, "{path} preview was allowed");
         assert!(
@@ -1052,27 +1011,11 @@ fn review_never_exposes_private_ignored_or_symlink_files() {
         );
         assert!(!review_response(&ignored_dir).ok);
     }
-    let safe = ask_review(
-        &mut r,
-        PhoneOp::ReviewPreview {
-            project: "p1".into(),
-            path: "notes.txt".into(),
-            auth: String::new(),
-            open_ctr: 0,
-        },
-    );
+    let safe = ask_review(&mut r, preview_op("notes.txt".into(), ""));
     assert!(review_response(&safe).ok);
     #[cfg(unix)]
     {
-        let link = ask_review(
-            &mut r,
-            PhoneOp::ReviewPreview {
-                project: "p1".into(),
-                path: "link.txt".into(),
-                auth: String::new(),
-                open_ctr: 0,
-            },
-        );
+        let link = ask_review(&mut r, preview_op("link.txt".into(), ""));
         let response = review_response(&link);
         assert!(!response.ok);
         assert!(
@@ -1173,12 +1116,7 @@ fn review_file_reads_require_fresh_signature_and_reject_replay() {
     let mut r = rig(Scope::View, true);
     register(&mut r, dir.path());
     let protected = vec![
-        PhoneOp::ReviewPreview {
-            project: "p1".into(),
-            path: "src/lib.rs".into(),
-            auth: String::new(),
-            open_ctr: 0,
-        },
+        preview_op("src/lib.rs".into(), ""),
         PhoneOp::ReviewDiff {
             project: "p1".into(),
             path: "src/lib.rs".into(),
@@ -1230,15 +1168,7 @@ fn review_file_reads_require_fresh_signature_and_reject_replay() {
             .any(|entry| entry.event == "refused" && entry.detail == "auth"),
         "missing review auth was not audited"
     );
-    let signed = sign_review(
-        &mut r,
-        PhoneOp::ReviewPreview {
-            project: "p1".into(),
-            path: "src/lib.rs".into(),
-            auth: String::new(),
-            open_ctr: 0,
-        },
-    );
+    let signed = sign_review(&mut r, preview_op("src/lib.rs".into(), ""));
     let sent = r.ask(signed.clone());
     let ok = wait_review(&mut r, sent, "signed preview");
     assert!(review_response(&ok).ok, "{:?}", review_response(&ok));
@@ -1317,15 +1247,7 @@ fn preview_rejects_a_fifo_without_blocking() {
     let mut r = rig(Scope::View, true);
     register(&mut r, dir.path());
     let started = std::time::Instant::now();
-    let msgs = ask_review(
-        &mut r,
-        PhoneOp::ReviewPreview {
-            project: "p1".into(),
-            path: "pipe.txt".into(),
-            auth: String::new(),
-            open_ctr: 0,
-        },
-    );
+    let msgs = ask_review(&mut r, preview_op("pipe.txt".into(), ""));
     let response = review_response(&msgs);
     assert!(!response.ok);
     assert!(
@@ -1471,6 +1393,7 @@ fn review_auth_counter_is_scoped_to_the_noise_session() {
             PhoneOp::ReviewPreview {
                 project: "p1".into(),
                 path: "src/lib.rs".into(),
+                rev: String::new(),
                 auth,
                 open_ctr: ctr,
             },

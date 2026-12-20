@@ -5,7 +5,9 @@
 //! The iPhone may answer a prompt only when all of these hold: exactly one
 //! prompt is open for the run, it is the one the phone showed (`event_seq`),
 //! no hook event of that run came after it, no PTY input of the session came
-//! after it, and the notice was not answered from a phone before.
+//! after it, no other run of the session (a subagent) has an open prompt
+//! that could be the one on screen, and the notice was not answered from a
+//! phone before.
 use std::collections::{HashMap, VecDeque};
 use terminator_core::AgentState;
 use terminator_core::remote_relay::{PromptSignal, prompt};
@@ -224,6 +226,14 @@ impl Gate {
         }
     }
 
+    /// True when another run of `session` has an open prompt: its dialog may
+    /// sit in front of this run's, so a key could answer the wrong one.
+    fn other_open(&self, session: &str, invocation: &str) -> bool {
+        self.runs
+            .iter()
+            .any(|((s, i), run)| s == session && i != invocation && !run.open.is_empty())
+    }
+
     /// The prompt the phone may show for `notice`, if it may answer it now.
     pub(crate) fn permission(
         &self,
@@ -235,6 +245,7 @@ impl Gate {
         let answerable = !run.conflict
             && run.last == open.seq
             && last_input < open.seq
+            && !self.other_open(session, invocation)
             && !self.used.iter().any(|n| n == notice);
         answerable.then(|| Permission {
             tool: open.tool.clone(),

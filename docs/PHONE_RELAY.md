@@ -68,9 +68,17 @@ Daemon-only control frames (signed, so a relay breach cannot forge them):
   60-per-10-s control budget: pushes stop at 45, queue one newest notice per device,
   and device-list/pairing/close frames use the reserved headroom.
 - `{"t":"push","req":B64(JSON),"sig":…ctx("push",…)}`, req JSON
-  `{"device":ID,"apns_token":HEX,"payload":B64,"seq":N}`. The relay sends APNs with
+  `{"device":ID,"apns_token":HEX,"payload":B64,"seq":N,"collapse":ID?}`. `collapse` =
+  base64url(HMAC-SHA256(push key, "collapse" || thread)[..16]): opaque to the relay and
+  Apple; the relay accepts `[A-Za-z0-9_-]{1,64}` (else `bad_frame`) and sends it as
+  `apns-collapse-id`, so a newer push for the same task replaces the older one. The relay sends APNs with
   `mutable-content: 1` and body `{"aps":{"alert":{"title":"Terminator","body":"New notice"},"mutable-content":1},"c":PAYLOAD}`.
-  `payload` at most 3 KiB.
+  `payload` at most 3 KiB. A failed push answers
+  `{"t":"error","code":"push_failed","seq":N,"status":S}` with only a coarse `S`: `0` (no
+  APNs key or APNs unreachable), `400` (APNs refused) or `500` (APNs error); the APNs
+  reason is not passed on, so the relay is no device-token oracle. Pushes are budgeted
+  at 600 per room per hour and 5000 per daemon IP key per UTC day; past that the relay
+  answers `push_failed` with `"status":429,"reason":"rate_limited"` and sends nothing.
 
 Binary data frames: `kind (1 byte) || peer (16 bytes) || body`.
 - `kind 1`: data. From the daemon, `peer` is the target device or pairing session;
@@ -91,7 +99,11 @@ invalid is HTTP 400). IPv4 is counted exactly; IPv6 is counted by `/64` prefix (
 IPv4-mapped IPv6 as its IPv4 address). 20 new sockets per IP key per minute; per 10 s, the daemon socket may
 send 2400 data frames and 16 MiB, a device socket 600 data frames and 2 MiB, and the
 daemon 60 control frames (an older relay with 60 data frames per 10 s answers
-`rate_limited`; the app then shows "Update your relay"); 10 rooms created per IP key per day, pairing tokens tried 5 times per slot. Rooms with
+`rate_limited`; the app then shows "Update your relay"); 10 rooms created per IP key per day; wrong pairing tokens never close the slot but are
+limited to 10 per IP key per minute (then `rate_limited`). A room keeps at most 32
+sockets that have not sent a hello (30 s deadline), at most 4 per IP key (a 5th is HTTP
+429); past 32, a new socket closes the oldest pending one (`bad_frame`, close 1008)
+instead of being refused. Rooms with
 no hello for 30 days are deleted by a Durable Object alarm. WebSocket hibernation is
 required; heartbeat is `setWebSocketAutoResponse("ping","pong")`. No timers.
 
@@ -134,6 +146,9 @@ Phone → daemon: `{"id":N,"op":"list"}`, `{"id":N,"op":"ping"}`,
 Daemon → phone: `{"id":N,"ok":true,…}` / `{"id":N,"ok":false,"error":"stale"|"…"}`, and
 unsolicited `{"op":"notices","items":[…],"capabilities":["permission-reply-v2","relay-ping-v1"]}`
 when notices change. The `list` response carries the same `capabilities`.
+`peek` (a screen snapshot) carries at least the notice text, so it answers
+`unsupported` unless notice text is on (the computer switch and not
+`disable_notice_text`); the loopback phone page answers 403 the same way.
 `ping` is the lightweight heartbeat: it answers `{"id":N,"ok":true}` with no
 items and is advertised as `relay-ping-v1`. The app sends it through the Noise
 session every 10 s with an 8 s timeout; an older daemon without the capability
@@ -207,12 +222,20 @@ Phone → daemon (JSON, `id` as above):
 
 - `hosts_info` (View): `{"hosts":{"projects":[{id,name,remote,missing}],"sessions":[{id,project,
   label,kind:"shell"|"editor"|"agent",agent?,agent_state?,live,rows,cols,
-  desktop_attached,chat,controller?}],"scope":"view"}}`. No VNC.
+  desktop_attached,chat,controller?,activity?,updated_at?}],"scope":"view",done_today?}}`. No VNC.
+  `activity` is one sanitized line (at most 160 chars): the agent's current step (newest
+  notice summary or OSC 7501 message). Only View or Full control devices get it, and only
+  while notice text is allowed (`include_text`, cleared by `disable_notice_text`); it never
+  carries screen content (that needs a signed `term_open`). `updated_at` is the unix second of the last output or agent
+  change. `done_today` counts agent turns completed since local midnight (in memory only).
 - `term_open {session, mode:"view"|"control", take?, auth, open_ctr}` →
   `{"opened":{stream,resume,mode,rows,cols,size_owner}}`, then a snapshot (`0x01` frames
   from `SNAPSHOT_START` to `SNAPSHOT_END`) and live output. `auth` is
   `base64url(SIG(ctx("term",room_id, h || "term" 0 session 0 mode 0 || open_ctr u64 BE)))`
-  made with the device key (a fresh Face ID per open); `open_ctr` must be greater than
+  made with the device key (a fresh signature per open; the phone's one Face ID
+  approval, asked on the first connect after the app comes to the foreground, covers
+  connects, opens, review reads and swarm writes until the app is backgrounded;
+  permission answers still ask each time); `open_ctr` must be greater than
   every earlier one in this Noise session. Editors are view only. A second `control`
   open of a controlled session answers `busy` unless `take:true`; then the earlier
   phone gets `term_mode {stream, mode:"view"}`.
@@ -261,7 +284,9 @@ previews to 4 KiB), `chat_end {chat,reason}`, `term_created`. Notice items carry
 
 Limits per device: 4 streams and chats, 10 opens per minute, 50 input frames per second
 per stream, 256 KiB of paste per minute, 5 new terminals per minute (10 per daemon), at
-most 2 pending new terminals (4 per daemon) in an 8-entry queue; 8 streams per daemon.
+most 2 pending new terminals (4 per daemon) in an 8-entry queue; 8 streams per daemon,
+of which a device below Full control may fill only 6 (2 stay for Full control). Review
+jobs: 8 queued or running per daemon, at most 4 of them from one device.
 Error codes: `forbidden`, `auth`, `busy`, `limit`, `size_owned`, `no_chat`, `not_found`,
 `invalid`.
 
@@ -284,7 +309,12 @@ Phone → daemon JSON operations:
 - `review_diff {project,path,scope}` → `{"kind":"diff",path,scope,unified,truncated,binary,added,deleted}`.
 - `review_tree {project,path}` → `{"kind":"tree",path,entries:[{name,path,directory,bytes?}],truncated}`.
 - `review_search {project,query}` → `{"kind":"search",query,paths,truncated}` (file paths only).
-- `review_preview {project,path}` → `{"kind":"preview",preview:{path,text,binary,truncated,bytes,base64?,media_type?}}`.
+- `review_preview {project,path,rev?}` → `{"kind":"preview",preview:{path,text,binary,truncated,bytes,base64?,media_type?,rev?}}`.
+  `rev` (a full 40/64 lowercase hex hash, checked at decode) reads the file at that commit:
+  `rev-parse --verify --end-of-options <rev>^{commit}`, `ls-tree --end-of-options <rev> -- <path>`
+  (regular files only) and `cat-file blob <oid>`, with the same path, ignore, private and
+  size rules (non-image blobs over 1 MiB are refused). The answer repeats `rev`; an older
+  daemon omits it and the app shows "Showing the current version".
   Small images (at most 24 KiB) come as base64; other binary files have empty text.
 - `review_history {project,path}` → `{"kind":"history",path,commits:[{hash,short,author,date,subject}],truncated}`.
 - `review_blame {project,path}` → `{"kind":"blame",path,lines:[{line,hash,short,author,date,summary,text,uncommitted}],truncated}`.
@@ -369,6 +399,28 @@ rechecks device scope, the computer switch, the project and Stop before it runs.
 "iPhone attached (N)" in the header with Stop, and a PHONE chip on each pane an iPhone
 shows. The desktop keyboard always works.
 
+### Agent Swarm (`remote-swarm-v1`)
+
+View or Full control, with the computer's terminal-access switch on. `swarm_list`,
+`swarm_snapshot`, `swarm_read`; Full control adds `swarm_decide`, `swarm_post`,
+`swarm_unblock` and `swarm_stop`. With `remote-swarm-auth-v1` every write carries
+`auth` and `open_ctr`: a fresh Face ID open signature (as for `term_open`) with `kind`
+the operation name, `session` the target, mode `control` and a counter that grows within
+the Noise session. The target is `board/task#HEX` with `HEX` the lowercase hex SHA-256 of
+the UTF-8 answer or comment (`board/task` for an unblock without answer, `board` for
+stop), so a signature never covers other text. A missing, bad or reused
+signature answers `auth` and changes nothing; older phones without it are refused. Board summaries carry `total`; a snapshot carries `revision` (the newest
+task `updated_at`) and `truncated?` when tasks were left out from the end so the reply
+fits one relay frame. Tasks carry a sanitized one-line `activity` (at most 160 chars, the
+latest non-system thread message), and blocked tasks `recommendation` and `options`
+parsed from "Recommendation:" / "Options:" forms (`crates/core/src/swarm/decision.rs`).
+Approve and option buttons send that text through the unchanged `swarm_decide`.
+`swarm_changes {board,since}` returns `{board,status,revision,total,tasks,truncated?}`
+with tasks whose `updated_at > since` (newest 128, fewer when the reply would not fit one
+frame; `truncated` then). The app polls it every 4 s with
+`since = revision - 1` and uses `swarm_snapshot` when it is refused (`invalid` on older
+daemons) or `truncated`.
+
 ## Pairing
 
 1. Desktop: Pair iPhone. Daemon makes secret `S` (32 bytes), `token = HMAC-SHA256(S,"token")`,
@@ -390,10 +442,23 @@ Revoke on the desktop sends a new device list without that device.
 
 The daemon encrypts each alert for a device with ChaCha20-Poly1305, key = push key, nonce
 = 4 zero bytes || `seq` (u64 big endian), AAD = `ctx("push",room_id,device_id)`.
-Plaintext JSON `{"title":…,"body":…,"notice":ID}`; `body` is present only with the
-notice-text opt-in. Push `c` = base64url(`seq` u64 BE || ciphertext || tag); `seq` starts at 1.
+Plaintext JSON `{"title":…,"body":…,"notice":ID?,"kind":…?,"thread":…?,"board":…?,"task":…?,"session":…?,"badge":N?}`;
+`body` is present only with the notice-text opt-in. `kind` is `needs_you`,
+`worker_blocked`, `turn_finished` or `swarm_finished`; `thread` groups alerts
+(`session:<id>`, `board:<id>/task:<key>`, …); `badge` is the needs-you count. The
+extension sets the thread identifier and badge; a tap routes by ids only. With terminal
+access on, the daemon also pushes (to View/Full control devices) once per board scan when
+swarm tasks start waiting and once when a board ends. A scan (every 10 s) reads the 64 most
+recently written boards with a 100 ms busy timeout; a board it cannot read keeps its
+previous state. What was pushed is kept in `relay-swarm-pushes.json`; a push still queued
+(no budget, or the relay socket closed) is not recorded, so it is sent after a reconnect
+or restart. A swarm `body` is one line without control or BiDi characters, at most 1 KiB,
+and is left out when the sealed push would not fit. Notifications have no Allow/Deny actions: an answer needs
+Face ID over a live session. Push `c` = base64url(`seq` u64 BE || ciphertext || tag); `seq` starts at 1.
 In notice items, `created_ms: 0` means "no time". The app's
 notification service extension decrypts and replaces the alert, and rejects a `seq` it saw.
+It never shows the relay's own alert text: on any failure or timeout it shows a local
+"Terminator" / "New notice" alert carrying only a paired `r`.
 When the notice-text opt-in is on, the decrypted `body` replaces the generic alert body,
 so iOS can show it on the lock screen and in notification previews. The APNs body also
 carries `"r": ROOM_ID` (not secret: the relay knows it), so an app paired with more than

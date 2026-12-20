@@ -25,7 +25,7 @@ extension Pairing: Identifiable {
 }
 
 enum RootTab: Hashable {
-    case inbox
+    case now
     case projects
 }
 
@@ -48,8 +48,9 @@ final class HostsModel: ObservableObject {
     nonisolated static let goneNoticeMessage = "Notice is gone."
     /// Neutral fallback for a notification tap that does not identify a live
     /// notice (for example when the extension did not add the notice id).
-    nonisolated static let fallbackNoticeMessage = "Open Inbox to find this notice."
+    nonisolated static let fallbackNoticeMessage = "Open Now to find this notice."
     nonisolated static let notificationTapTimeout: Duration = .seconds(5)
+    nonisolated static let connectForSessionMessage = "Connect to the computer to open the session."
 
     @Published private(set) var hosts: [HostClient] = []
     @Published private(set) var pairingProgress: PairingProgress?
@@ -60,7 +61,7 @@ final class HostsModel: ObservableObject {
     /// The app could not publish its managed policy to the shared keychain;
     /// notice text stays off in the notification extension.
     @Published private(set) var policySyncFailed = false
-    @Published var selectedTab: RootTab = .inbox
+    @Published var selectedTab: RootTab = .now
     /// A deep link waiting for its screen to push it.
     @Published var pendingLinkRoute: AppRoute?
     /// A link or missing route error shown as its own screen.
@@ -77,6 +78,11 @@ final class HostsModel: ObservableObject {
 
     /// A notification tap or deep request to open one notice in the Inbox.
     @Published var pendingRoute: NoticeRoute?
+    /// A swarm push tap waiting for its board or task screen.
+    @Published var pendingSwarmRoute: SwarmRoute?
+    /// Sets the app icon badge to `answerableCount`; the app delegate installs
+    /// it (only applied while the app is active), tests leave it nil.
+    var applyBadge: (@MainActor (Int) -> Void)?
     /// Shown as a banner on the Inbox after a tap that could not open a notice.
     @Published var inboxNotice: String?
     /// True while a notification tap waits for the computer and refreshes notices.
@@ -211,6 +217,10 @@ final class HostsModel: ObservableObject {
         userInfo: [AnyHashable: Any],
         timeout: Duration = HostsModel.notificationTapTimeout
     ) async {
+        if let push = PushTapRoute(userInfo: userInfo) {
+            await openPushTap(push, timeout: timeout)
+            return
+        }
         resolvingNotificationTap = true
         defer { resolvingNotificationTap = false }
         inboxNotice = nil
@@ -241,6 +251,38 @@ final class HostsModel: ObservableObject {
         }
     }
 
+    /// A swarm or session push tap: picks the computer, then opens the board,
+    /// task or session by id. The screens load their own data; Face ID still
+    /// gates every terminal open and the daemon checks scope.
+    func openPushTap(_ push: PushTapRoute, timeout: Duration = HostsModel.notificationTapTimeout) async {
+        let hostId: String
+        switch push {
+        case let .swarm(route): hostId = route.hostId
+        case let .session(id, _): hostId = id
+        }
+        guard let target = host(hostId) else {
+            routeError = "This notification is for a computer that is not paired with this iPhone."
+            return
+        }
+        selected = target.id
+        if target.pairing.blocked == nil, target.status != .online {
+            target.connect()
+            _ = await target.waitUntilOnline(timeout: timeout)
+        }
+        switch push {
+        case let .swarm(route):
+            pendingSwarmRoute = route
+        case let .session(_, sessionId):
+            // Like a notice tap: an unreachable computer asks to connect
+            // instead of saying the session is not open.
+            if target.pairing.blocked == nil, target.status != .online {
+                showInboxNotice(Self.connectForSessionMessage)
+                return
+            }
+            route(AppRoute(room: hostId, destination: .session(sessionId)))
+        }
+    }
+
     func showInboxNotice(_ message: String) {
         pendingRoute = nil
         inboxNotice = message
@@ -262,7 +304,7 @@ final class HostsModel: ObservableObject {
             // A pairing link waits in PairView for an explicit tap; it never
             // starts pairing or creates a key on open.
             openedLink = link
-            selectedTab = .inbox
+            selectedTab = .now
             return
         }
         guard let host = hostForRoute(route.room) else {
@@ -279,7 +321,7 @@ final class HostsModel: ObservableObject {
             selectedTab = .projects
             Task { await openSession(host: host, sessionID: id) }
         case let .notice(id):
-            selectedTab = .inbox
+            selectedTab = .now
             inboxNotice = nil
             pendingRoute = NoticeRoute(hostId: host.id, noticeId: id)
         case let .project(id, tab, path, line):
@@ -354,13 +396,19 @@ final class HostsModel: ObservableObject {
     }
 
     private func openSession(host: HostClient, sessionID: String) async {
-        if host.terminalAccess && host.hostsInfo == nil {
+        func find() -> SessionInfo? {
+            host.hostsInfo?.sessions.first { $0.id == sessionID }
+        }
+        // The cached list can predate the session: reload before calling it missing.
+        if find() == nil, host.terminalAccess, host.status == .online {
             try? await host.loadHosts()
         }
-        guard let info = host.hostsInfo,
-              let session = info.sessions.first(where: { $0.id == sessionID })
-        else {
-            routeError = "This session is not open on the computer."
+        guard let info = host.hostsInfo, let session = find() else {
+            if host.pairing.blocked == nil, host.status != .online {
+                showInboxNotice(Self.connectForSessionMessage)
+            } else {
+                routeError = "This session is not open on the computer."
+            }
             return
         }
         presentedSession = PresentedSession(
@@ -421,7 +469,10 @@ final class HostsModel: ObservableObject {
         let items = NoticeInbox.items(hosts: live)
         let count = NoticeInbox.answerableCount(hosts: live)
         if items != inbox { inbox = items }
-        if count != answerableCount { answerableCount = count }
+        if count != answerableCount {
+            answerableCount = count
+            applyBadge?(count)
+        }
     }
 
     // MARK: Pairing

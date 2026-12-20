@@ -112,6 +112,7 @@ pub(super) fn capabilities(terminal: bool) -> Vec<String> {
         out.push(terminator_relay_proto::review::CAPABILITY.to_owned());
         out.push(terminator_relay_proto::review::AUTH_CAPABILITY.to_owned());
         out.push(terminator_relay_proto::swarm::CAPABILITY.to_owned());
+        out.push(terminator_relay_proto::swarm::AUTH_CAPABILITY.to_owned());
     }
     out
 }

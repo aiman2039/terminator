@@ -96,12 +96,18 @@ struct ReplySheet: View {
                 .font(.body)
                 .textFieldStyle(.roundedBorder)
                 .focused($fieldFocused)
-                .submitLabel(.done)
+                .submitLabel(.send)
+                .onSubmit { send() }
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .onChange(of: text) { _, value in
+                .onChange(of: text) { old, value in
+                    // A vertical field inserts a newline on Return instead of
+                    // submitting. One typed newline at the end means Return:
+                    // drop it and type the reply (still without Enter).
+                    let pressedReturn = value.hasSuffix("\n") && String(value.dropLast()) == old
                     let clean = ReplyText.sanitize(value)
                     if clean != value { text = clean }
+                    if pressedReturn { send() }
                 }
                 .accessibilityLabel("Reply text")
                 .accessibilityHint("Typed into the terminal without Enter.")
@@ -154,7 +160,7 @@ struct ReplySheet: View {
     }
 
     private func send() {
-        guard !sending else { return }
+        guard !sending, !text.isEmpty else { return }
         sending = true
         Task {
             do {

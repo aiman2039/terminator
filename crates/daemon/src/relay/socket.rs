@@ -242,6 +242,7 @@ pub(super) fn cleanup_streams(shared: &Arc<Shared>) {
             shared,
             service,
             enabled: false,
+            include_text: false,
             room: "",
             now_ms: now,
             deadline_ms: 0,

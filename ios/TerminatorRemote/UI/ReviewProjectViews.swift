@@ -79,13 +79,9 @@ struct ReviewChangesView: View {
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                 Spacer()
-                Button {
+                IconButton(systemName: "arrow.clockwise", label: "Refresh review") {
                     refreshToken &+= 1
-                } label: {
-                    Image(systemName: "arrow.clockwise")
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Refresh review")
             }
             if let summary {
                 HStack(spacing: 8) {
@@ -247,10 +243,10 @@ struct ReviewChangeRow: View {
                 .truncationMode(.middle)
             Spacer(minLength: 4)
             if let added = change.added, added > 0 {
-                Text("+\(added)").foregroundStyle(.green)
+                Text("+\(added)").foregroundStyle(Theme.diffAddedText)
             }
             if let deleted = change.deleted, deleted > 0 {
-                Text("−\(deleted)").foregroundStyle(.red)
+                Text("−\(deleted)").foregroundStyle(Theme.diffRemovedText)
             }
             Image(systemName: "chevron.right")
                 .font(.caption2.weight(.semibold))
@@ -265,8 +261,8 @@ struct ReviewChangeRow: View {
     private var statusColor: Color {
         if change.isConflict { return .orange }
         switch change.statusLetter {
-        case "A": return .green
-        case "D": return .red
+        case "A": return Theme.diffAddedText
+        case "D": return Theme.diffRemovedText
         case "M": return .blue
         case "R", "C": return .purple
         case "U", "?": return .teal
@@ -407,25 +403,18 @@ struct ReviewFilesView: View {
     private var treeHeader: some View {
         HStack(spacing: 8) {
             if !path.isEmpty {
-                Button {
+                IconButton(systemName: "chevron.left", label: "Back to parent folder") {
                     path = parent(of: path)
-                } label: {
-                    Image(systemName: "chevron.left")
                 }
-                .buttonStyle(.borderless)
             }
             Text(path.isEmpty ? project.name : path)
                 .font(.system(.footnote, design: .monospaced))
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer()
-            Button {
+            IconButton(systemName: "arrow.clockwise", label: "Refresh files") {
                 refreshToken &+= 1
-            } label: {
-                Image(systemName: "arrow.clockwise")
             }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Refresh files")
         }
         .padding(.horizontal, 2)
     }
