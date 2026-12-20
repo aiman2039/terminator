@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Fetch or create App Store distribution provisioning profiles.
 
+Registers a missing bundle id (iOS, no capabilities) first; enable any
+capability it needs in the Apple Developer portal afterwards.
+
 Uses an App Store Connect API key (ES256 JWT) and the Apple Distribution
 certificate already imported in the keychain. Writes each profile under
 ~/Library/MobileDevice/Provisioning Profiles and prints a JSON map of
@@ -88,6 +91,25 @@ def get_all(token: str, path: str) -> list:
     return items
 
 
+def bundle_resource_id(token: str, bundle: str) -> str:
+    """The resource id of `bundle`, registering it when missing. The filter
+    can also match other identifiers, so only an exact match counts."""
+    found = get_all(token, f"/v1/bundleIds?filter[identifier]={urllib.parse.quote(bundle)}&limit=200")
+    for candidate in found:
+        if candidate.get("attributes", {}).get("identifier") == bundle:
+            return candidate["id"]
+    # Names allow letters, digits and spaces only.
+    name = " ".join(part.capitalize() for part in bundle.split(".")[2:] if part.isalnum()) or "Terminator Remote"
+    created = request(
+        token,
+        "POST",
+        "/v1/bundleIds",
+        {"data": {"type": "bundleIds", "attributes": {"identifier": bundle, "name": name, "platform": "IOS"}}},
+    )
+    print(f"registered bundle id {bundle} (no capabilities enabled)", file=sys.stderr)
+    return created["data"]["id"]
+
+
 def normalize_serial(serial: str) -> str:
     return serial.strip().lstrip("0").upper()
 
@@ -126,11 +148,7 @@ def main() -> int:
                 "limit": 200,
             }
         )
-        bundles = request(token, "GET", f"/v1/bundleIds?filter[identifier]={urllib.parse.quote(bundle)}")
-        matches = bundles.get("data", [])
-        if not matches:
-            raise SystemExit(f"bundle id {bundle} is not registered in the Apple Developer portal")
-        bundle_id = matches[0]["id"]
+        bundle_id = bundle_resource_id(token, bundle)
 
         profiles = get_all(token, f"/v1/profiles?{query}")
         profile = None

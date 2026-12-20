@@ -34,7 +34,7 @@ TestFlight needs the App Store Connect app record, a Production APNs key in the 
 | Team id | `project.yml` → `settings.base.DEVELOPMENT_TEAM` | `9ZX3LU246A` |
 | Push environment | `project.yml` → `aps-environment` (`development` or `production`) | `production` (TestFlight); use `development` with `APNS_SANDBOX = "1"` in `relay/wrangler.toml` for an Xcode device build |
 
-Derived from the bundle id (no edit needed, but register them in the Apple Developer portal):
+Derived from the bundle id (no edit needed; `scripts/ios-provision.py` registers missing ones without capabilities, so enable any capability they need in the Apple Developer portal):
 
 - Extension bundle ids: `<bundle id>.notifications` (notification service) and
   `<bundle id>.widgets` (Lock Screen progress Live Activity; no capabilities)
