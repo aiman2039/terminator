@@ -17,7 +17,7 @@ use terminator_relay_proto::swarm::{
     MAX_MESSAGES, MAX_TASKS, SwarmBoardDetail, SwarmBoardSummary, SwarmChanges, SwarmMessage,
     SwarmTask, SwarmThread,
 };
-use wire::{fit_tasks, revision, to_wire_message, to_wire_task, truncate};
+use wire::{fit_messages, fit_tasks, revision, to_wire_message, to_wire_task, truncate};
 
 use super::audit;
 
@@ -302,6 +302,7 @@ fn read_thread(data: &Path, (board, task_key): (&str, &str), id: u64) -> Respons
         task: wire_task,
         messages,
     }));
+    fit_messages(&mut resp);
     resp
 }
 

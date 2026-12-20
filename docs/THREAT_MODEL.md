@@ -55,7 +55,7 @@ Allow and Deny (`permission-reply-v1`) are narrow:
 
 ## Terminal input
 
-Terminal access is off by default and needs two opt-ins: the computer switch and a per-device scope (`Notices`, `View`, `Full control`). Every terminal or chat open needs a fresh Face ID signature bound to the Noise session and a growing counter.
+Terminal access is off by default and needs two opt-ins: the computer switch and a per-device scope (`Notices`, `View`, `Full control`). Every terminal or chat open needs a fresh device-key signature bound to the Noise session and a growing counter. The phone asks Face ID once per foreground session (first connect), reuses that approval for connects, opens, review reads and swarm writes, and drops it when the app goes to the background; permission answers still ask Face ID each time. Someone holding the unlocked phone with the app in the foreground can therefore open sessions without another prompt.
 
 - View is read only.
 - Full control adds typed keys, paste, new terminals, resize and chat send.

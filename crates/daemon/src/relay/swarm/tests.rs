@@ -270,3 +270,33 @@ fn snapshot_and_changes_fit_one_relay_frame() {
     assert_eq!(changes.total, MAX_TASKS);
     assert!(!changes.tasks.is_empty() && changes.tasks.len() < MAX_TASKS);
 }
+
+#[test]
+fn a_long_thread_fits_one_relay_frame_and_keeps_the_newest() {
+    let Ok(temp) = tempfile::tempdir() else {
+        return;
+    };
+    let Some(dir) = seed_board(temp.path()) else {
+        return;
+    };
+    let Ok(mut conn) = db::open_db(&dir) else {
+        return;
+    };
+    let wide = "\"é\u{202E}".repeat(700);
+    for index in 0..MAX_MESSAGES {
+        let body = format!("{index:03} {wide}");
+        assert!(transitions::post_message(&mut conn, "t1", "worker-1", &body).is_ok());
+    }
+    let resp = read_thread(temp.path(), ("swarm-ios", "t1"), 3);
+    let bytes = DaemonMessage::Response(resp.clone()).encode().unwrap();
+    assert!(bytes.len() <= MAX_PLAINTEXT, "{} bytes", bytes.len());
+    let thread = resp.swarm_thread.unwrap();
+    assert!(!thread.messages.is_empty() && thread.messages.len() < MAX_MESSAGES);
+    let last = format!("{:03}", MAX_MESSAGES - 1);
+    assert!(
+        thread
+            .messages
+            .last()
+            .is_some_and(|m| m.body.starts_with(&last))
+    );
+}

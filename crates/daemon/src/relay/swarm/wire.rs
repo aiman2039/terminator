@@ -141,3 +141,17 @@ pub(super) fn fit_tasks(resp: &mut Response) -> bool {
         cut = true;
     }
 }
+
+/// Drops the oldest thread messages until the reply fits one relay frame.
+pub(super) fn fit_messages(resp: &mut Response) {
+    while encoded_len(resp) > MAX_PLAINTEXT {
+        let Some(thread) = resp.swarm_thread.as_deref_mut() else {
+            return;
+        };
+        if thread.messages.is_empty() {
+            return;
+        }
+        let drop = (thread.messages.len() / 4).max(1);
+        thread.messages.drain(..drop);
+    }
+}
