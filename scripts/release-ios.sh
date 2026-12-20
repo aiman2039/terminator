@@ -120,13 +120,15 @@ mkdir -p "$DERIVED" "$SWIFT_PM" "$OUT"
 # keeps package plugin validation on for the release archive.
 scripts/ios-trust-plugins.sh
 
-if [ "$UPLOAD" = 1 ]; then
+if [ "$UPLOAD" = 1 ] && [ "$MANUAL_SIGNING" = 0 ]; then
     DESTINATION="upload"
 else
     DESTINATION="export"
 fi
 
 if [ "$MANUAL_SIGNING" = 1 ]; then
+    DIST_IDENTITY="$(security find-identity -v -p codesigning \
+        | grep '"Apple Distribution' | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
     PROFILE_CERT_SERIAL="$(security find-certificate -c "Apple Distribution" -p \
         | openssl x509 -noout -serial | sed 's/^serial=//')"
     PROFILES_JSON="$OUT/profiles.json"
@@ -193,6 +195,21 @@ PLIST
         -exportOptionsPlist "$OPTIONS" \
         -exportPath "$EXPORT" \
         ${AUTH[@]+"${AUTH[@]}"})
+    # The unsigned archive export keeps the profile but drops the project's
+    # CODE_SIGN_ENTITLEMENTS (aps-environment and keychain groups). Restore
+    # them before upload.
+    python3 scripts/ios-sign-entitlements.py \
+        --ipa "$EXPORT/TerminatorRemote.ipa" \
+        --app-entitlements "ios/TerminatorRemote/TerminatorRemote.entitlements" \
+        --extension-entitlements "ios/NotificationService/NotificationService.entitlements" \
+        --team-id "$TEAM_ID" \
+        --app-bundle "$APP_BUNDLE_ID" \
+        --identity "$DIST_IDENTITY"
+    if [ "$UPLOAD" = 1 ]; then
+        echo "Uploading to TestFlight…"
+        xcrun altool --upload-app -f "$EXPORT/TerminatorRemote.ipa" \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" --p8-file-path "$ASC_KEY_FILE"
+    fi
 else
     echo "Archiving Terminator Remote ${VERSION} (build ${BUILD_NUMBER}), team ${TEAM_ID}..."
     (cd ios && xcodebuild archive \
