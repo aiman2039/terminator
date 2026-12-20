@@ -16,7 +16,7 @@ eframe = { version = "0.38", default-features = false, features = ["default_font
 block2 = "0.6.2"
 dispatch2 = "0.3.1"
 objc2 = "0.6.4"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSBundle", "NSString", "NSUserDefaults", "NSProcessInfo"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSData", "NSString", "NSURL", "NSUserDefaults", "NSProcessInfo"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibilityProtocols", "NSApplication", "NSAlert", "NSMenu", "NSMenuItem", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSResponder", "NSView", "NSImage", "NSCell", "NSWindow", "NSWindowController", "objc2-core-foundation"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

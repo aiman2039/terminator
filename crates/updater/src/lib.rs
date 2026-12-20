@@ -9,6 +9,8 @@
 //! `AppKit` method swizzling keeps `unsafe` in this crate. Other Terminator crates forbid it.
 #[cfg(any(target_os = "macos", test))]
 mod schedule;
+#[cfg(any(target_os = "macos", test))]
+mod stale_offer;
 
 #[cfg(any(target_os = "macos", test))]
 struct FeedEligibility {

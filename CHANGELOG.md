@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Updates no longer install one release after another. An open "update available" window stopped every check for the rest of the launch, so Install could install an old release and then offer the next one. Checks now continue after the window closes, and while it is open Terminator reads the update feed every 5 minutes: when a newer release is out, the window closes and the newest release is offered.
 - iPhone app: Projects has a sort menu (Computer order or Name A–Z, saved on the iPhone). Pinned projects stay first.
 - iPhone app: Projects has a New project button (and empty-state action) that adds an existing folder on the computer by absolute path (`remote-project-add-v1`, Full control). The daemon canonicalizes the folder, checks it is a directory, and rejects missing, relative or non-folder paths with a message. Needs a computer with `remote-project-add-v1`.
 - Settings → iPhone app now shows Terminal access, the per-iPhone scope and Activity (the session service did not announce `remote-terminal-v1`). Activity keeps its recent lines across a session service restart. Settings search finds "iphone", "phone page", "terminal access", "relay" and "scope".
