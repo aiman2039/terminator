@@ -1,124 +1,4 @@
-import Combine
 import SwiftUI
-
-/// Loads the chat and terminal streams of one session. Each pane has its own
-/// generation-guarded tracker and task: switching panes starts or reuses that
-/// pane's own load and never waits on the other pane.
-@MainActor
-final class SessionLoader: ObservableObject {
-    @Published private(set) var chatTracker = PaneLoadTracker()
-    @Published private(set) var terminalTracker = PaneLoadTracker()
-    @Published private(set) var chat: ChatModel?
-    @Published private(set) var terminal: TerminalModel?
-    /// The open chat's agent state, republished so the title badge follows it.
-    @Published private(set) var chatAgentState: String?
-    private var chatStateWatch: AnyCancellable?
-
-    private let host: HostClient
-    private let session: SessionInfo
-    private let control: Bool
-    private var chatTask: Task<Void, Never>?
-    private var terminalTask: Task<Void, Never>?
-
-    init(host: HostClient, opened: OpenedScreen) {
-        self.host = host
-        session = opened.session
-        control = opened.control
-    }
-
-    var canControl: Bool {
-        control && host.canControl
-    }
-
-    var fullControl: Bool {
-        canControl && !session.viewOnly
-    }
-
-    func ensureChat(force: Bool = false) {
-        guard chatTracker.needsLoad(hasModel: chat != nil, force: force) else { return }
-        let generation = chatTracker.begin()
-        chatTask?.cancel()
-        chatTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                let model = try await self.host.openChat(self.session) { [weak self] stage in
-                    self?.chatTracker.advance(to: stage, generation: generation)
-                }
-                guard !self.chatTracker.isStale(generation: generation) else {
-                    model.close()
-                    return
-                }
-                self.chat = model
-                self.chatStateWatch = model.$store.map(\.agentState).removeDuplicates()
-                    .sink { [weak self] state in self?.chatAgentState = state }
-                self.chatTracker.succeed(generation: generation)
-                self.chatTask = nil
-            } catch {
-                guard !self.chatTracker.isStale(generation: generation) else { return }
-                self.chatTracker.fail(generation: generation, message: RemoteError.describe(error))
-                self.chatTask = nil
-            }
-        }
-    }
-
-    func ensureTerminal(take: Bool = false, force: Bool = false) {
-        // Reuse a load that is already in flight; only Try again or Take
-        // control (force) starts another open.
-        if terminalTracker.isLoading { return }
-        guard terminalTracker.needsLoad(hasModel: terminal != nil, force: take || force) else { return }
-        let generation = terminalTracker.begin()
-        terminalTask?.cancel()
-        terminalTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                let opened = try await self.host.openTerminal(
-                    self.session,
-                    control: self.canControl,
-                    take: take
-                ) { [weak self] stage in
-                    self?.terminalTracker.advance(to: stage, generation: generation)
-                }
-                guard !self.terminalTracker.isStale(generation: generation) else {
-                    opened.close()
-                    return
-                }
-                let previous = self.terminal
-                self.terminal = opened
-                self.terminalTracker.succeed(generation: generation)
-                self.terminalTask = nil
-                if previous !== opened { previous?.close() }
-            } catch {
-                guard !self.terminalTracker.isStale(generation: generation) else { return }
-                self.terminalTracker.fail(generation: generation, message: RemoteError.describe(error))
-                self.terminalTask = nil
-            }
-        }
-    }
-
-    func retryChat() {
-        ensureChat(force: true)
-    }
-
-    func retryTerminal(take: Bool = false) {
-        ensureTerminal(take: take, force: true)
-    }
-
-    func close() {
-        chatTracker.reset()
-        terminalTracker.reset()
-        chatTask?.cancel()
-        terminalTask?.cancel()
-        chatTask = nil
-        terminalTask = nil
-        chatStateWatch = nil
-        let openChat = chat
-        let openTerminal = terminal
-        chat = nil
-        terminal = nil
-        openChat?.close()
-        openTerminal?.close()
-    }
-}
 
 /// One session full screen: its agent chat, its live terminal, or the Reader
 /// (the same content as selectable, searchable text). Each open signs a fresh
@@ -207,6 +87,7 @@ struct SessionScreen: View {
                 }
                 ToolbarItem(placement: .principal) { titleView }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    refreshButton
                     if pane == .reader { readerToolbar }
                 }
             }
@@ -287,6 +168,20 @@ struct SessionScreen: View {
         } else {
             PermissionBanner(host: host, sessionId: opened.session.id)
         }
+    }
+
+    /// Reconnects and reopens this pane's stream, e.g. after the phone slept.
+    private var refreshButton: some View {
+        Button {
+            let chatStream = pane == .chat || (pane == .reader && opened.session.chat)
+            loader.reload(chatStream ? .chat : .terminal)
+            Announce.say("Refreshing.")
+        } label: {
+            Image(systemName: "arrow.clockwise")
+                .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
+        }
+        .accessibilityLabel("Refresh")
+        .accessibilityHint("Reconnects and opens this view again.")
     }
 
     @ViewBuilder private var readerToolbar: some View {
