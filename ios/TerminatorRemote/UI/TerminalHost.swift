@@ -9,6 +9,7 @@ final class TerminalViewport: ObservableObject {
     fileprivate var selectedTextAction: (() -> String?)?
     fileprivate var readTextAction: (() -> String)?
     fileprivate var dismissKeyboardAction: (() -> Void)?
+    fileprivate var toggleKeyboardAction: (() -> Void)?
     fileprivate var scrollUpAction: (() -> Void)?
     fileprivate var scrollDownAction: (() -> Void)?
 
@@ -18,6 +19,7 @@ final class TerminalViewport: ObservableObject {
     /// Full terminal text, including scrollback, without ANSI cells.
     func readText() -> String { readTextAction?() ?? "" }
     func dismissKeyboard() { dismissKeyboardAction?() }
+    func toggleKeyboard() { toggleKeyboardAction?() }
     /// Scrolls terminal history by one page without sending any key.
     func scrollUp() { scrollUpAction?() }
     func scrollDown() { scrollDownAction?() }
@@ -28,6 +30,7 @@ final class TerminalViewport: ObservableObject {
         selectedTextAction = nil
         readTextAction = nil
         dismissKeyboardAction = nil
+        toggleKeyboardAction = nil
         scrollUpAction = nil
         scrollDownAction = nil
     }
@@ -140,6 +143,9 @@ struct TerminalHost: UIViewRepresentable {
         coordinator.viewport.dismissKeyboardAction = { [weak coordinator = context.coordinator] in
             coordinator?.dismissKeyboard()
         }
+        coordinator.viewport.toggleKeyboardAction = { [weak coordinator = context.coordinator] in
+            coordinator?.toggleKeyboard()
+        }
         coordinator.viewport.scrollUpAction = { [weak coordinator = context.coordinator] in
             coordinator?.scrollPage(up: true)
         }
@@ -223,6 +229,7 @@ struct TerminalHost: UIViewRepresentable {
         private var readerActive = false
         private var readerScheduled = false
         private var readerDirty = false
+        private var didAutoFocus = false
 
         init(
             model: TerminalModel,
@@ -246,7 +253,8 @@ struct TerminalHost: UIViewRepresentable {
             self.openLink = openLink
             terminal = ControlledTerminalView(
                 frame: .zero,
-                font: Self.font(model.reflow ? textScale : 1)
+                font: Self.font(model.reflow ? textScale : 1),
+                options: TerminalOptions(scrollback: 10_000)
             )
             super.init()
             terminal.nativeBackgroundColor = TerminalHost.background
@@ -322,6 +330,16 @@ struct TerminalHost: UIViewRepresentable {
 
         func dismissKeyboard() {
             if terminal.isFirstResponder { terminal.resignFirstResponder() }
+        }
+
+        func toggleKeyboard() {
+            guard model.state.controls, !readerActive else { return }
+            if terminal.isFirstResponder {
+                terminal.resignFirstResponder()
+            } else {
+                didAutoFocus = true
+                _ = terminal.becomeFirstResponder()
+            }
         }
 
         /// One page of terminal history up or down. In an alternate-screen app
@@ -468,6 +486,7 @@ struct TerminalHost: UIViewRepresentable {
                 scheduleReaderRefresh()
             } else {
                 readerDirty = false
+                didAutoFocus = false
             }
         }
 
@@ -537,6 +556,8 @@ struct TerminalHost: UIViewRepresentable {
                 if terminal.isFirstResponder { terminal.resignFirstResponder() }
                 return
             }
+            guard !didAutoFocus else { return }
+            didAutoFocus = true
             guard !terminal.isFirstResponder else { return }
             Task { @MainActor [weak self] in
                 guard let self, self.model.state.controls, !self.readerActive,

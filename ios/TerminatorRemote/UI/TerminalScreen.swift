@@ -10,6 +10,7 @@ struct TerminalScreen: View {
     let session: SessionInfo
     let canTakeControl: Bool
     let takeControl: () -> Void
+    let chat: ChatModel?
     @Binding var reader: Bool
     @EnvironmentObject private var links: LinkCoordinator
     @StateObject private var bar = KeyBarState()
@@ -19,6 +20,7 @@ struct TerminalScreen: View {
     @State private var phoneSize: (rows: Int, cols: Int)?
     @State private var textScale = TerminalTextScale.load()
     @State private var readerText = ""
+    @State private var keyboardVisible = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -45,13 +47,17 @@ struct TerminalScreen: View {
                 .allowsHitTesting(!reader)
                 .accessibilityHidden(reader)
                 if reader {
-                    TerminalReaderView(
-                        text: readerText,
-                        project: model.session.project,
-                        room: host.id,
-                        ended: model.state.ended
-                    )
-                    .environment(\.openURL, links.openURLAction(project: model.session.project, room: host.id))
+                    if let chat {
+                        ChatView(model: chat, host: host, canSend: false, isReader: true)
+                    } else {
+                        TerminalReaderView(
+                            text: readerText,
+                            project: model.session.project,
+                            room: host.id,
+                            ended: model.state.ended
+                        )
+                        .environment(\.openURL, links.openURLAction(project: model.session.project, room: host.id))
+                    }
                 }
             }
             .overlay(alignment: .bottomTrailing) {
@@ -65,22 +71,32 @@ struct TerminalScreen: View {
                 }
             }
             if model.state.controls && !reader {
-                KeyBar(
-                    bar: bar,
-                    press: { key in send(key) },
-                    scrollUp: { viewport.scrollUp() },
-                    scrollDown: { viewport.scrollDown() }
-                )
+                KeyBar(bar: bar) { key in send(key) }
             }
         }
         .background(reader ? Theme.groupedBackground : Theme.terminalBackground)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                if model.state.controls && !reader {
+                    Button {
+                        viewport.toggleKeyboard()
+                    } label: {
+                        Image(systemName: keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard")
+                            .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
+                    }
+                    .accessibilityLabel(keyboardVisible ? "Hide keyboard" : "Show keyboard")
+                }
                 actionsMenu
             }
         }
         .onAppear { model.setVisible(true) }
         .onDisappear { model.setVisible(false) }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardVisible = false
+        }
         .onChange(of: reader) { _, on in
             if on {
                 viewport.dismissKeyboard()
@@ -355,57 +371,28 @@ final class KeyBarState: ObservableObject {
     var applicationCursor = false
 }
 
-/// Esc, Tab, Ctrl, arrows, Ctrl-C and a few symbols, above the keyboard,
-/// with fixed scroll up/down buttons at the trailing edge.
+/// Esc, Tab, Ctrl, arrows, Ctrl-C and a few symbols, above the keyboard.
 struct KeyBar: View {
     @ObservedObject var bar: KeyBarState
     let press: (BarKey) -> Void
-    let scrollUp: () -> Void
-    let scrollDown: () -> Void
 
     var body: some View {
-        HStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(BarKey.allCases) { key in
-                        Button(key.rawValue) { press(key) }
-                            .buttonStyle(.bordered)
-                            .tint(key == .control && bar.ctrlLatched ? Theme.accent : Theme.textSecondary)
-                            .font(.themeMono(.callout))
-                            .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
-                            .accessibilityLabel(key.accessibilityLabel)
-                            .accessibilityValue(key == .control ? (bar.ctrlLatched ? "On" : "Off") : "")
-                            .accessibilityHint(key.accessibilityHint)
-                            .accessibilityAddTraits(key == .control && bar.ctrlLatched ? .isSelected : [])
-                    }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(BarKey.allCases) { key in
+                    Button(key.rawValue) { press(key) }
+                        .buttonStyle(.bordered)
+                        .tint(key == .control && bar.ctrlLatched ? Theme.accent : Theme.textSecondary)
+                        .font(.themeMono(.callout))
+                        .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
+                        .accessibilityLabel(key.accessibilityLabel)
+                        .accessibilityValue(key == .control ? (bar.ctrlLatched ? "On" : "Off") : "")
+                        .accessibilityHint(key.accessibilityHint)
+                        .accessibilityAddTraits(key == .control && bar.ctrlLatched ? .isSelected : [])
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
             }
-            Rectangle()
-                .fill(Color.white.opacity(0.16))
-                .frame(width: 1)
-                .padding(.vertical, 8)
-            Button(action: scrollUp) {
-                Image(systemName: "chevron.up")
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(Theme.terminalForeground)
-                    .frame(width: Theme.tapTarget, height: Theme.tapTarget)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressableButtonStyle())
-            .accessibilityLabel("Scroll up")
-            .accessibilityHint("Shows older terminal history.")
-            Button(action: scrollDown) {
-                Image(systemName: "chevron.down")
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(Theme.terminalForeground)
-                    .frame(width: Theme.tapTarget, height: Theme.tapTarget)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressableButtonStyle())
-            .accessibilityLabel("Scroll down")
-            .accessibilityHint("Shows newer terminal output.")
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
         }
         .background(Theme.terminalSurface)
     }

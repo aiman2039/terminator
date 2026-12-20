@@ -65,6 +65,8 @@ targets:
             CFBundleURLSchemes: [terminator]
         NSCameraUsageDescription: The camera scans the pairing QR code on your computer.
         NSFaceIDUsageDescription: Face ID protects the key that connects this iPhone to your computer.
+        NSMicrophoneUsageDescription: Dictation uses the microphone to turn your speech into message text.
+        NSSpeechRecognitionUsageDescription: On-device speech recognition turns your dictation into message text.
         ITSAppUsesNonExemptEncryption: false
         TRKeychainGroup: $(AppIdentifierPrefix)$(APP_BUNDLE_ID).shared
         UILaunchScreen: {}

@@ -293,6 +293,7 @@ struct SessionScreen: View {
                     session: opened.session,
                     canTakeControl: loader.fullControl,
                     takeControl: { loader.retryTerminal(take: true) },
+                    chat: loader.chat,
                     reader: $reader
                 )
                 .id(terminal.id)

@@ -8,8 +8,10 @@ struct ChatView: View {
     @ObservedObject var model: ChatModel
     @ObservedObject var host: HostClient
     let canSend: Bool
+    var isReader = false
     @EnvironmentObject private var links: LinkCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showThinking = false
     @State private var selectText = false
     @State private var draft = ""
@@ -18,6 +20,8 @@ struct ChatView: View {
     @State private var follow = ChatFollowState()
     @State private var diffFiles: [DiffFile] = []
     @State private var showReview = false
+    @StateObject private var dictation = DictationController()
+    @State private var dictationBase = ""
     @FocusState private var composerFocused: Bool
 
     private var visibleTurns: [ChatTurn] {
@@ -26,14 +30,19 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PermissionBanner(host: host, sessionId: model.session.id)
+            if !isReader {
+                PermissionBanner(host: host, sessionId: model.session.id)
+            }
             chatScroll
             if canSend {
                 composer
                     .onChange(of: model.store.ended) { _, _ in
-                        if model.store.ended != nil { composerFocused = false }
+                        if model.store.ended != nil {
+                            composerFocused = false
+                            dictation.stop()
+                        }
                     }
-            } else {
+            } else if !isReader {
                 InlineBanner(
                     text: "View only. Full control lets you type messages.",
                     icon: "eye",
@@ -47,10 +56,20 @@ struct ChatView: View {
         .background(Theme.groupedBackground)
         .environment(\.openURL, links.openURLAction(project: model.session.project, room: host.id))
         .onAppear { takePendingDraft() }
+        .onDisappear { dictation.stop() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { dictation.stop() }
+        }
         .onChange(of: host.pendingComposerDraft) { _, _ in takePendingDraft() }
+        .onChange(of: dictation.transcript) { _, text in
+            guard dictation.listening || !text.isEmpty else { return }
+            draft = DictationText.merge(base: dictationBase, transcript: text)
+        }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                overflowMenu
+            if !isReader {
+                ToolbarItem(placement: .topBarTrailing) {
+                    overflowMenu
+                }
             }
         }
         .sheet(isPresented: $showReview) {
@@ -215,13 +234,40 @@ struct ChatView: View {
                     dismiss: { self.error = nil }
                 )
             }
-            TextField("Message", text: $draft, axis: .vertical)
-                .lineLimit(1...6)
-                .font(.body)
-                .textFieldStyle(.roundedBorder)
-                .focused($composerFocused)
-                .accessibilityLabel("Message")
-                .accessibilityHint("Grows as you type. Type does not press Enter.")
+            if let dictationError = dictation.error {
+                InlineBanner(
+                    text: dictationError,
+                    icon: "mic.slash.fill",
+                    tone: .warning,
+                    dismiss: { dictation.error = nil }
+                )
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField("Message", text: $draft, axis: .vertical)
+                    .lineLimit(1...6)
+                    .font(.body)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($composerFocused)
+                    .accessibilityLabel("Message")
+                    .accessibilityHint("Grows as you type. Type does not press Enter.")
+                Button {
+                    if dictation.listening {
+                        dictation.stop()
+                    } else {
+                        dictationBase = draft
+                        Task { await dictation.start() }
+                    }
+                } label: {
+                    Image(systemName: dictation.listening ? "stop.circle.fill" : "mic.fill")
+                        .font(.title3)
+                        .foregroundStyle(dictation.listening ? Theme.danger : Theme.accent)
+                        .frame(width: Theme.tapTarget, height: Theme.tapTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(dictation.listening ? "Stop dictation" : "Dictate")
+                .accessibilityHint("Dictates into the message draft. It never sends the message.")
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
                     typeButton(fullWidth: false)
