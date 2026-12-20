@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// One session full screen: its agent chat, its live terminal, or the Reader
-/// (the same content as selectable, searchable text). Each open signs a fresh
-/// message bound to this connection with the app's Face ID approval.
+/// One session full screen: its agent chat, its live terminal, or (for a
+/// session without a chat) the Reader, the terminal as selectable,
+/// searchable text. Each open signs a fresh message bound to this connection
+/// with the app's Face ID approval.
 struct SessionScreen: View {
     enum Pane: String, CaseIterable, Identifiable {
         case chat = "Chat"
@@ -27,11 +28,12 @@ struct SessionScreen: View {
         self.opened = opened
         _loader = StateObject(wrappedValue: SessionLoader(host: host, opened: opened))
         _pane = State(initialValue: opened.session.chat ? .chat : .terminal)
-        _readerStyle = State(initialValue: ReaderStyle.load(opened.session.chat ? .chat : .terminal))
+        _readerStyle = State(initialValue: ReaderStyle.load())
     }
 
-    private var readerKind: ReaderStyle.Kind { opened.session.chat ? .chat : .terminal }
-    private var panes: [Pane] { opened.session.chat ? Pane.allCases : [.terminal, .reader] }
+    /// Chat has its own find, copy and text size, so an agent session needs
+    /// no Reader.
+    private var panes: [Pane] { opened.session.chat ? [.chat, .terminal] : [.terminal, .reader] }
     /// Color scheme of the picker and nav bar: dark over the terminal, the
     /// reader palette's own scheme in Reader, else the system's.
     private var chromeScheme: ColorScheme {
@@ -66,7 +68,9 @@ struct SessionScreen: View {
                     .pickerStyle(.segmented)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .accessibilityHint("Chat shows the agent conversation. Terminal shows the live terminal. Reader shows the text to read, select and search.")
+                    .accessibilityHint(opened.session.chat
+                        ? "Chat shows the agent conversation. Terminal shows the live terminal."
+                        : "Terminal shows the live terminal. Reader shows the text to read, select and search.")
                     statusLine
                 }
                 .background(paneBackground)
@@ -95,18 +99,16 @@ struct SessionScreen: View {
             .toolbarColorScheme(chromeScheme, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
             .sheet(isPresented: $showReaderStyle) {
-                ReaderStyleSheet(style: $readerStyle, kind: readerKind)
+                ReaderStyleSheet(style: $readerStyle)
             }
         }
         .task(id: pane) {
             switch pane {
             case .chat: loader.ensureChat()
-            case .terminal: loader.ensureTerminal()
-            case .reader:
-                if opened.session.chat { loader.ensureChat() } else { loader.ensureTerminal() }
+            case .terminal, .reader: loader.ensureTerminal()
             }
         }
-        .onChange(of: readerStyle) { _, style in style.save(readerKind) }
+        .onChange(of: readerStyle) { _, style in style.save() }
         .onDisappear { loader.close() }
     }
 
@@ -173,8 +175,7 @@ struct SessionScreen: View {
     /// Reconnects and reopens this pane's stream, e.g. after the phone slept.
     private var refreshButton: some View {
         Button {
-            let chatStream = pane == .chat || (pane == .reader && opened.session.chat)
-            loader.reload(chatStream ? .chat : .terminal)
+            loader.reload(pane == .chat ? .chat : .terminal)
             Announce.say("Refreshing.")
         } label: {
             Image(systemName: "arrow.clockwise")
@@ -229,8 +230,6 @@ struct SessionScreen: View {
     @ViewBuilder private var content: some View {
         if pane == .chat {
             chatContent
-        } else if pane == .reader && opened.session.chat {
-            chatReaderContent
         } else {
             terminalContent.colorScheme(chromeScheme)
         }
@@ -243,24 +242,6 @@ struct SessionScreen: View {
             VStack(spacing: 0) {
                 chatFailureBanner
                 ChatView(model: chat, host: host, canSend: loader.fullControl)
-            }
-        } else {
-            chatPlaceholder
-        }
-    }
-
-    @ViewBuilder private var chatReaderContent: some View {
-        if let chat = loader.chat {
-            VStack(spacing: 0) {
-                chatFailureBanner
-                ChatReaderView(
-                    model: chat,
-                    project: opened.session.project,
-                    room: host.id,
-                    style: $readerStyle,
-                    controller: readerController
-                )
-                .environment(\.openURL, links.openURLAction(project: opened.session.project, room: host.id))
             }
         } else {
             chatPlaceholder

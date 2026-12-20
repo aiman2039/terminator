@@ -18,6 +18,12 @@ struct ChatView: View {
     @State private var sending = false
     @State private var sentCount = 0
     @State private var follow = ChatFollowState()
+    @State private var finding = false
+    @State private var findQuery = ""
+    @State private var find = ChatFind()
+    /// A match to scroll to, taken by the scroll view.
+    @State private var findTarget: UInt64?
+    @State private var textSize = ChatTextSize.load()
     @State private var diffFiles: [DiffFile] = []
     @State private var showReview = false
     @StateObject private var dictation = DictationController()
@@ -30,7 +36,18 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if finding {
+                ChatFindBar(
+                    query: $findQuery,
+                    label: find.label,
+                    hasMatches: !find.matches.isEmpty,
+                    previous: { findTarget = find.previous() },
+                    next: { findTarget = find.next() },
+                    close: closeFind
+                )
+            }
             chatScroll
+                .dynamicTypeSize(textSize.dynamicTypeSizes)
             if canSend {
                 composer
                     .onChange(of: model.store.ended) { _, _ in
@@ -86,6 +103,36 @@ struct ChatView: View {
         .onChange(of: selectText) { _, on in
             Announce.say(on ? "Select text on." : "Select text off.")
         }
+        .onChange(of: findQuery) { _, query in
+            findTarget = find.search(query, in: visibleTurns)
+            if !find.isEmpty { Announce.say(find.label) }
+        }
+        .onChange(of: model.store.revision) { _, _ in find.refresh(visibleTurns) }
+        .onChange(of: showThinking) { _, _ in find.refresh(visibleTurns) }
+        .onChange(of: textSize) { _, size in
+            size.save()
+            Announce.say("Chat text size \(size.title).")
+        }
+    }
+
+    private func closeFind() {
+        finding = false
+        findQuery = ""
+        find = ChatFind()
+    }
+
+    private func copyAll() {
+        let text = ChatTranscriptText.text(model.store.visible(showThinking: false))
+        guard !text.isEmpty else {
+            links.showToast("No text to copy.")
+            return
+        }
+        UIPasteboard.general.setItems(
+            [[UIPasteboard.typeAutomatic: text]],
+            options: [UIPasteboard.OptionsKey.localOnly: true]
+        )
+        Announce.say("Chat copied.")
+        links.showToast("Copied.")
     }
 
     // MARK: Scroll
@@ -118,6 +165,7 @@ struct ChatView: View {
                                     TurnView(
                                         turn: turn,
                                         selectText: selectText,
+                                        highlighted: finding && find.current == turn.index,
                                         project: model.session.project,
                                         room: host.id
                                     )
@@ -179,6 +227,15 @@ struct ChatView: View {
                     .onChange(of: showThinking) { _, _ in
                         if follow.update(turns: visibleTurns, countUnread: false) {
                             scrollToBottom(proxy: proxy)
+                        }
+                    }
+                    .onChange(of: findTarget) { _, target in
+                        guard let target else { return }
+                        findTarget = nil
+                        if reduceMotion {
+                            proxy.scrollTo(target, anchor: .center)
+                        } else {
+                            withAnimation(.default) { proxy.scrollTo(target, anchor: .center) }
                         }
                     }
                     if follow.unread > 0 {
@@ -367,6 +424,23 @@ struct ChatView: View {
 
     private var overflowMenu: some View {
         Menu {
+            Button {
+                finding = true
+            } label: {
+                Label("Find", systemImage: "magnifyingglass")
+            }
+            Button {
+                copyAll()
+            } label: {
+                Label("Copy All Text", systemImage: "doc.on.doc")
+            }
+            Picker(selection: $textSize) {
+                ForEach(ChatTextSize.allCases) { Text($0.title).tag($0) }
+            } label: {
+                Label("Text Size", systemImage: "textformat.size")
+            }
+            .pickerStyle(.menu)
+            Divider()
             Toggle(isOn: $showThinking) {
                 Label("Show thinking", systemImage: "brain")
             }
@@ -386,7 +460,7 @@ struct ChatView: View {
                 .frame(minWidth: Theme.tapTarget, minHeight: Theme.tapTarget)
         }
         .accessibilityLabel("Chat actions")
-        .accessibilityHint("Show thinking, select text, or review changes.")
+        .accessibilityHint("Find, copy all, text size, show thinking, select text, or review changes.")
     }
 
     /// The keyboard's Return key (one newline typed at the end) sends the
@@ -436,15 +510,29 @@ private struct ChatScrollMetricsKey: PreferenceKey {
 private struct TurnView: View, Equatable {
     let turn: ChatTurn
     let selectText: Bool
+    /// The current Find match.
+    let highlighted: Bool
     let project: String?
     let room: String?
 
     static func == (lhs: TurnView, rhs: TurnView) -> Bool {
-        lhs.turn == rhs.turn && lhs.selectText == rhs.selectText
+        lhs.turn == rhs.turn && lhs.selectText == rhs.selectText && lhs.highlighted == rhs.highlighted
             && lhs.project == rhs.project && lhs.room == rhs.room
     }
 
     var body: some View {
+        content
+            .padding(highlighted ? 4 : 0)
+            .overlay {
+                if highlighted {
+                    RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                        .strokeBorder(Theme.accent, lineWidth: 2)
+                }
+            }
+            .accessibilityAddTraits(highlighted ? .isSelected : [])
+    }
+
+    @ViewBuilder private var content: some View {
         switch turn.role {
         case "user":
             HStack {
@@ -644,5 +732,24 @@ private struct ToolTurnView: View {
             )
             .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
         }
+    }
+}
+
+private extension ChatTextSize {
+    /// Every size for System (the iPhone's own setting stays in effect),
+    /// else just the chosen one.
+    var dynamicTypeSizes: ClosedRange<DynamicTypeSize> {
+        let fixed: DynamicTypeSize
+        switch self {
+        case .system: return DynamicTypeSize.xSmall...DynamicTypeSize.accessibility5
+        case .small: fixed = .small
+        case .medium: fixed = .medium
+        case .large: fixed = .large
+        case .xLarge: fixed = .xLarge
+        case .xxLarge: fixed = .xxLarge
+        case .xxxLarge: fixed = .xxxLarge
+        case .huge: fixed = .accessibility2
+        }
+        return fixed...fixed
     }
 }

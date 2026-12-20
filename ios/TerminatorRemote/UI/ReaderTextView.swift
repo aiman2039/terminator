@@ -8,7 +8,6 @@ struct ReaderTextView: UIViewRepresentable {
     let text: String
     /// Style runs of terminal text (colors, bold, OSC 8 links).
     var runs: [ReaderRun] = []
-    let markdown: Bool
     let project: String?
     let room: String?
     @Binding var style: ReaderStyle
@@ -59,7 +58,6 @@ struct ReaderTextView: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.controller = controller
         controller.textView = view
-        coordinator.markdown = markdown
         coordinator.project = project
         coordinator.room = room
         coordinator.openURL = context.environment.openURL
@@ -67,14 +65,13 @@ struct ReaderTextView: UIViewRepresentable {
         coordinator.onStyleChange = { new in
             if style != new { style = new }
         }
-        coordinator.apply(text: text, runs: markdown ? [] : runs, style: style)
+        coordinator.apply(text: text, runs: runs, style: style)
     }
 
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
         weak var view: ReaderUITextView?
         weak var controller: ReaderController?
-        var markdown = false
         var project: String?
         var room: String?
         var openURL: OpenURLAction?
@@ -133,11 +130,6 @@ struct ReaderTextView: UIViewRepresentable {
             in view: ReaderUITextView
         ) -> Int {
             let storage = view.textStorage
-            if markdown {
-                // Rendered text differs from the source, so diff what is shown.
-                replaceTail(storage: storage, with: attributed(new, runs: [], style: style))
-                return 0
-            }
             var oldUnits = Array(old.utf16)
             let newUnits = Array(new.utf16)
             guard storage.length == oldUnits.count else {
@@ -173,23 +165,6 @@ struct ReaderTextView: UIViewRepresentable {
             return removed
         }
 
-        /// Replaces the shown text after the last line it shares with `rendered`.
-        private func replaceTail(storage: NSTextStorage, with rendered: NSAttributedString) {
-            let oldUnits = Array(storage.string.utf16)
-            let newUnits = Array(rendered.string.utf16)
-            let common = sharedLines(oldUnits, newUnits)
-            guard common > 0 else {
-                storage.setAttributedString(rendered)
-                return
-            }
-            storage.beginEditing()
-            storage.replaceCharacters(
-                in: NSRange(location: common, length: oldUnits.count - common),
-                with: rendered.attributedSubstring(from: NSRange(location: common, length: newUnits.count - common))
-            )
-            storage.endEditing()
-        }
-
         /// Length of the common prefix, backed off to the start of a line so
         /// links and styles are rebuilt for whole lines only.
         private func sharedLines(_ old: [UInt16], _ new: [UInt16]) -> Int {
@@ -223,11 +198,10 @@ struct ReaderTextView: UIViewRepresentable {
             return nil
         }
 
-        /// Markdown renders the whole text (it is short); terminal text
-        /// renders only what it is given, with its style runs.
+        /// Renders only the text it is given, with its style runs.
         private func attributed(_ text: String, runs: [ReaderRun], style: ReaderStyle) -> NSAttributedString {
             let renderer = ReaderRenderer(style: style, fontSize: liveSize ?? style.fontSize, project: project, room: room)
-            return markdown ? renderer.markdown(text) : renderer.terminal(text, runs: runs)
+            return renderer.terminal(text, runs: runs)
         }
 
         private func font(_ style: ReaderStyle) -> UIFont {

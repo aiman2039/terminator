@@ -1,14 +1,8 @@
 import Foundation
 
-/// How the Reader shows text on this iPhone. Terminal and chat readers keep
-/// separate saved styles: terminal output reads best unwrapped and monospaced,
-/// chat prose reads best wrapped in the system font.
+/// How the terminal Reader shows text on this iPhone. Terminal output reads
+/// best unwrapped and monospaced, so those are the defaults.
 struct ReaderStyle: Codable, Equatable {
-    enum Kind: String {
-        case terminal
-        case chat
-    }
-
     enum Palette: String, Codable, CaseIterable, Identifiable {
         case system
         case light
@@ -52,14 +46,7 @@ struct ReaderStyle: Codable, Equatable {
     var face: Face
     var lineSpacing: Double
 
-    static func defaults(_ kind: Kind) -> ReaderStyle {
-        switch kind {
-        case .terminal:
-            return ReaderStyle(fontSize: 12, wrap: false, palette: .system, face: .mono, lineSpacing: 2)
-        case .chat:
-            return ReaderStyle(fontSize: 15, wrap: true, palette: .system, face: .system, lineSpacing: 3)
-        }
-    }
+    static let defaults = ReaderStyle(fontSize: 12, wrap: false, palette: .system, face: .mono, lineSpacing: 2)
 
     /// Keeps every value in range, so a saved or pinched value is always usable.
     func clamped() -> ReaderStyle {
@@ -75,17 +62,18 @@ struct ReaderStyle: Codable, Equatable {
         return min(max(value.rounded(), sizeRange.lowerBound), sizeRange.upperBound)
     }
 
-    private static func key(_ kind: Kind) -> String { "reader-style.\(kind.rawValue)" }
+    /// The key from when chat had its own Reader, so saved styles carry over.
+    private static let key = "reader-style.terminal"
 
-    static func load(_ kind: Kind, defaults store: UserDefaults = .standard) -> ReaderStyle {
-        guard let data = store.data(forKey: key(kind)),
+    static func load(defaults store: UserDefaults = .standard) -> ReaderStyle {
+        guard let data = store.data(forKey: key),
               let saved = try? JSONDecoder().decode(ReaderStyle.self, from: data)
-        else { return defaults(kind) }
+        else { return defaults }
         return saved.clamped()
     }
 
-    func save(_ kind: Kind, defaults store: UserDefaults = .standard) {
+    func save(defaults store: UserDefaults = .standard) {
         guard let data = try? JSONEncoder().encode(clamped()) else { return }
-        store.set(data, forKey: Self.key(kind))
+        store.set(data, forKey: Self.key)
     }
 }

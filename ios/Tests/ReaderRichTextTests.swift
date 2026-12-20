@@ -176,12 +176,12 @@ struct MarkdownBlocksTests {
         #expect(MarkdownBlocks.diffKind(" x") == nil)
     }
 
-    @Test func chatReaderTextIsMarkdown() {
+    @Test func chatTranscriptTextIsMarkdown() {
         let turns = [
             ChatTurn(index: 1, role: "user", text: "hi", tool: nil, path: nil, unified: nil),
             ChatTurn(index: 2, role: "assistant", text: "## Done", tool: nil, path: nil, unified: nil),
         ]
-        let text = ChatReaderText.text(turns)
+        let text = ChatTranscriptText.text(turns)
         #expect(text == "**You**\nhi\n\n## Done")
         #expect(MarkdownBlocks.parse(text) == [.paragraph("**You**\nhi"), .heading(level: 2, text: "Done")])
     }

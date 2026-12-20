@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- iPhone app: an agent session shows Chat and Terminal; its Reader tab, which showed the same conversation as flat text, is gone. Chat's menu now has Find (matches in messages, tool cards and diff paths, newest first, with Previous and Next), Copy All Text and Text Size (the iPhone setting or a fixed size for the chat). A terminal session without a chat keeps Terminal and Reader, and Reader keeps its saved display settings.
 - iPhone app: Projects has a sort menu (Computer order or Name A–Z, saved on the iPhone). Pinned projects stay first.
 - iPhone app: Projects has a New project button (and empty-state action) that adds an existing folder on the computer by absolute path (`remote-project-add-v1`, Full control). The daemon canonicalizes the folder, checks it is a directory, and rejects missing, relative or non-folder paths with a message. Needs a computer with `remote-project-add-v1`.
 - Settings → iPhone app now shows Terminal access, the per-iPhone scope and Activity (the session service did not announce `remote-terminal-v1`). Activity keeps its recent lines across a session service restart. Settings search finds "iphone", "phone page", "terminal access", "relay" and "scope".
