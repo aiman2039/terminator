@@ -327,11 +327,11 @@ impl App {
     /// state is unknown), or the agent still working.
     pub(crate) fn turn_revert_blockers(&self, session: &str, items: &[RevertItem]) -> Vec<String> {
         let mut blockers = Vec::new();
-        let running = self
-            .state
-            .agents
-            .iter()
-            .any(|a| a.session_id == session && a.state == AgentState::Running);
+        let running = self.state.agents.iter().any(|a| {
+            a.session_id == session
+                && a.state == AgentState::Running
+                && (a.parent_invocation_id.is_none() || a.active_child(terminator_core::now()))
+        });
         if running {
             blockers.push("The agent is still working: wait for the turn to end.".to_owned());
         }

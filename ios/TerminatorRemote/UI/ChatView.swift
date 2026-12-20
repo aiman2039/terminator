@@ -486,7 +486,7 @@ private struct TurnView: View, Equatable {
     private func bubble(_ text: String, color: Color) -> some View {
         copyWhole(
             selectable(
-                Text(LinkText.attributed(text, project: project, room: room))
+                Text(ChatInline.attributed(text, project: project, room: room))
                     .font(.body)
                     .foregroundStyle(Theme.textPrimary)
                     .padding(.horizontal, 12)

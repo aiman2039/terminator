@@ -185,6 +185,59 @@ fn claude_installs_post_tool_use_failure() {
     .unwrap();
     let config = fs::read_to_string(path).unwrap();
     assert!(config.contains("\"PostToolUseFailure\""));
+    // Without SubagentStop a child seen through its tool events never ends.
+    assert!(config.contains("\"SubagentStart\""));
+    assert!(config.contains("\"SubagentStop\""));
+}
+#[test]
+fn claude_subagent_stop_and_tool_events_name_the_same_child() {
+    let event = |payload: Value| {
+        normalize(NormalizeInput {
+            kind: "claude",
+            session: "s",
+            parent: "p",
+            payload: &payload,
+        })
+        .unwrap()
+        .unwrap()
+    };
+    // Documented SubagentStop input (background `run_in_background` agents too).
+    let stop = event(json!({
+        "hook_event_name": "SubagentStop",
+        "session_id": "a",
+        "stop_hook_active": false,
+        "agent_id": "a72f6e4efe867a663",
+        "agent_type": "general-purpose",
+        "agent_transcript_path": "/tmp/t/subagents/agent-a72f6e4efe867a663.jsonl",
+        "last_assistant_message": "done"
+    }));
+    let tool = event(json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "a",
+        "agent_id": "a72f6e4efe867a663",
+        "agent_type": "general-purpose",
+        "tool_name": "Read",
+        "tool_input": {},
+        "tool_use_id": "t1"
+    }));
+    let start = event(json!({
+        "hook_event_name": "SubagentStart",
+        "session_id": "a",
+        "agent_id": "a72f6e4efe867a663",
+        "agent_type": "general-purpose"
+    }));
+    assert_eq!(stop.state, AgentState::Completed);
+    assert_eq!(tool.state, AgentState::Running);
+    assert_eq!(
+        stop.effective_invocation_id(),
+        tool.effective_invocation_id()
+    );
+    assert_eq!(
+        stop.effective_invocation_id(),
+        start.effective_invocation_id()
+    );
+    assert!(start.subagent_start);
+    assert!(!tool.subagent_start && !stop.subagent_start);
 }
 #[test]
 fn hook_model_and_permission_mode_become_usage_without_changing_state() {

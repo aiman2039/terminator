@@ -91,6 +91,26 @@ final class ReaderUITextView: UITextView {
     /// True while the user's finger or a fling moves the view.
     var userScrolling: Bool { isTracking || isDragging || isDecelerating }
 
+    private var followedSize = CGSize.zero
+    private var followedHeight: CGFloat = 0
+
+    /// While following, the newest line stays in view through every layout:
+    /// the first sizing by SwiftUI, a rotation, re-wrapping and text growth.
+    /// A Reader therefore opens at the bottom, and keeps the user's place
+    /// once they scroll up (dragging turns following off).
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard following, !userScrolling, bounds.height > 0, textStorage.length > 0 else { return }
+        let size = bounds.size
+        let height = contentSize.height
+        guard size != followedSize || height != followedHeight else { return }
+        followedSize = size
+        followedHeight = height
+        let inset = adjustedContentInset
+        let y = max(-inset.top, height + inset.bottom - size.height)
+        if contentOffset.y != y { contentOffset = CGPoint(x: contentOffset.x, y: y) }
+    }
+
     /// Copies stay on this iPhone, like every other terminal text copy.
     override func copy(_ sender: Any?) {
         guard let range = selectedTextRange, let text = text(in: range), !text.isEmpty else { return }
@@ -124,5 +144,23 @@ final class ReaderUITextView: UITextView {
     func scrollToStart(animated: Bool) {
         let inset = adjustedContentInset
         setContentOffset(CGPoint(x: -inset.left, y: -inset.top), animated: animated)
+    }
+}
+
+extension ReaderColors {
+    /// Text and background as RGB in light or dark mode, for terminal
+    /// color mapping (fixed palettes give the same answer for both).
+    func rgb(dark: Bool) -> (text: RGB, background: RGB) {
+        let traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
+        return (Self.rgb(of: text, traits), Self.rgb(of: background, traits))
+    }
+
+    private static func rgb(of color: UIColor, _ traits: UITraitCollection) -> RGB {
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        color.resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return RGB(Double(min(max(r, 0), 1)), Double(min(max(g, 0), 1)), Double(min(max(b, 0), 1)))
     }
 }

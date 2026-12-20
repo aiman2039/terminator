@@ -80,8 +80,35 @@ final class TerminalModel: ObservableObject, Identifiable {
         } else if let desired = desiredSize, desired.rows == state.rows && desired.cols == state.cols {
             desiredSize = nil
         }
-        if state.needsSnapshotAfterResume {
+        if state.reclaimsSizeAfterResume(reflow: reflow, hasPhoneSize: lastSize != nil),
+           host?.canControl == true, let size = lastSize {
+            reclaimSize(size)
+        } else if state.needsSnapshotAfterResume {
             host?.post(.unpause(stream: id))
+        }
+    }
+
+    /// The computer gave the PTY back to the desktop size while the phone
+    /// was away (background, lock, network) and replayed output drawn for
+    /// that size, and the view's grid did not change, so nothing resized it
+    /// back. Do what Refresh does without Face ID: a fresh snapshot (pause
+    /// and unpause; output until then is dropped), then the phone size, so
+    /// the program redraws for the phone. A pause gives the desktop its size
+    /// back, so the resize must come after it.
+    private func reclaimSize(_ size: (rows: Int, cols: Int)) {
+        resizeTask?.cancel()
+        resizeTask = nil
+        state.unpause()
+        host?.post(.pause(stream: id))
+        host?.post(.unpause(stream: id))
+        desiredSize = size
+        resizeTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled, let self else { return }
+            // A layout may have cleared the wish as already met: the shown
+            // size is stale here, so send it anyway.
+            if self.desiredSize == nil { self.desiredSize = size }
+            await self.sendDesiredSize(force: true)
         }
     }
 
@@ -159,10 +186,12 @@ final class TerminalModel: ObservableObject, Identifiable {
         }
     }
 
-    private func sendDesiredSize() async {
+    /// `force` sends even when the last known size matches: after a
+    /// reconnect that size may be stale (the desktop got its size back).
+    private func sendDesiredSize(force: Bool = false) async {
         guard host?.canControl == true, let size = desiredSize, reflow, state.controls,
               state.ended == nil, !state.paused else { return }
-        if state.rows == size.rows && state.cols == size.cols {
+        if !force && state.rows == size.rows && state.cols == size.cols {
             desiredSize = nil
             return
         }

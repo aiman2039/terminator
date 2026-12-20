@@ -32,6 +32,7 @@ fn hook(id: &str, state: AgentState) -> HookEvent {
         turn_id: None,
         question_resolved: false,
         notification_only: false,
+        subagent_start: false,
     }
 }
 

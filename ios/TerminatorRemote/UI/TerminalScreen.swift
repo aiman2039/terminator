@@ -21,7 +21,7 @@ struct TerminalScreen: View {
     @State private var error: String?
     @State private var phoneSize: (rows: Int, cols: Int)?
     @State private var textScale = TerminalTextScale.load()
-    @State private var readerText = ""
+    @State private var readerText = ReaderContent.empty
     @State private var keyboardVisible = false
     @State private var pinchPreview: Double?
 
@@ -50,12 +50,13 @@ struct TerminalScreen: View {
                 .accessibilityHidden(reader)
                 if reader {
                     TerminalReaderView(
-                        text: readerText,
+                        content: readerText,
                         project: model.session.project,
                         room: host.id,
                         ended: model.state.ended,
                         style: $readerStyle,
-                        controller: readerController
+                        controller: readerController,
+                        openTerminalLink: { target, shown in handleLink(target, shown: shown) }
                     )
                     .environment(\.openURL, links.openURLAction(project: model.session.project, room: host.id))
                 }
@@ -94,8 +95,8 @@ struct TerminalScreen: View {
         .onAppear {
             model.setVisible(true)
             if reader {
-                let text = viewport.readText()
-                if !text.isEmpty { readerText = text }
+                let content = viewport.readText()
+                if !content.isEmpty { readerText = content }
             }
         }
         .onDisappear { model.setVisible(false) }
@@ -108,8 +109,8 @@ struct TerminalScreen: View {
         .onChange(of: reader) { _, on in
             if on {
                 viewport.dismissKeyboard()
-                let text = viewport.readText()
-                if !text.isEmpty { readerText = text }
+                let content = viewport.readText()
+                if !content.isEmpty { readerText = content }
                 Announce.say("Reader view on.")
             } else {
                 Announce.say("Terminal view on.")

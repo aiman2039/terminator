@@ -5,13 +5,15 @@ import SwiftUI
 /// state; this view shows the same content as selectable, searchable text in
 /// the reader style chosen on this iPhone.
 struct TerminalReaderView: View {
-    let text: String
+    let content: ReaderContent
     let project: String
     let room: String
     let ended: String?
     var markdown = false
     @Binding var style: ReaderStyle
     @ObservedObject var controller: ReaderController
+    /// A tapped OSC 8 link: its target and visible text.
+    var openTerminalLink: ((String, String) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -28,7 +30,7 @@ struct TerminalReaderView: View {
                 .padding(.horizontal, Theme.Spacing.medium)
                 .padding(.vertical, 6)
             }
-            if text.isEmpty {
+            if content.isEmpty {
                 EmptyStateView(
                     icon: "doc.plaintext",
                     title: "Nothing to read yet",
@@ -37,12 +39,14 @@ struct TerminalReaderView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ReaderTextView(
-                    text: text,
+                    text: content.text,
+                    runs: content.runs,
                     markdown: markdown,
                     project: project,
                     room: room,
                     style: $style,
-                    controller: controller
+                    controller: controller,
+                    openTerminalLink: openTerminalLink
                 )
                 .ignoresSafeArea(.container, edges: .bottom)
                 .overlay(alignment: .bottomTrailing) { jumpButtons }

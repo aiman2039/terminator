@@ -908,6 +908,7 @@ fn active_generation_refuses_a_forged_permission_answer_for_an_old_owner() {
         turn_id: None,
         question_resolved: false,
         notification_only: false,
+        subagent_start: false,
     };
     f.old
         .shared
