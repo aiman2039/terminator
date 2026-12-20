@@ -6,6 +6,7 @@
 //! `complete`, `fail`, `block`, `unblock`, `escalate`, `events`, `wait`) are
 //! shared between CLI and MCP through [`execute_args`].
 mod actions;
+mod recover;
 mod runner;
 mod worker;
 
@@ -397,29 +398,30 @@ fn start_swarm(paths: Paths, args: StartArgs) -> Result<()> {
         ended: false,
     };
     let dir = db::create_board(&paths.data, &config)?;
+    let lock = events::hold_runner(&dir)?;
     let interrupted = runner::interrupt_flag()?;
     Output::line_or_drop(format_args!("Swarm {id}: started"));
-    runner::SwarmRunner::new(paths, project, config, (dir, interrupted)).run()
+    runner::SwarmRunner::new(paths, project, config, (dir, interrupted)).run(lock)
 }
 
 fn resume_swarm(paths: Paths, board: &str) -> Result<()> {
     let dir = db::board_dir(&paths.data, board)?;
-    ensure!(
-        !events::runner_alive(&dir),
-        "Swarm {board} is already running"
-    );
     let conn = db::open_db(&dir)?;
     let mut config = db::read_config(&conn)?;
     let project = project_of(&paths, &config.project_id)?;
     if ui_preferences::trust_answer(&paths.data, &project.path) == Some(false) {
         bail!("This project is not trusted; swarms stay off");
     }
+    // Hold the lock before touching the board, so a failed resume leaves
+    // it as it was. `hold_runner` rides out brief status probes.
+    let lock = events::hold_runner(&dir)
+        .map_err(|_| anyhow::anyhow!("Swarm {board} is already running"))?;
     events::clear_cancel(&dir)?;
     db::set_ended(&conn, false)?;
     config.ended = false;
     let interrupted = runner::interrupt_flag()?;
     Output::line_or_drop(format_args!("Swarm {board}: resumed"));
-    runner::SwarmRunner::new(paths, project, config, (dir, interrupted)).run()
+    runner::SwarmRunner::new(paths, project, config, (dir, interrupted)).run(lock)
 }
 
 fn execute(cli: Cli) -> Result<Value> {

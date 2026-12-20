@@ -1,6 +1,7 @@
 //! Worker pool runner loop for `terminator-hook swarm start`.
 use super::{
     super::lookup::Ctl,
+    recover,
     worker::{self, ActiveWorker, LaunchCtx},
 };
 use crate::output::Output;
@@ -80,11 +81,11 @@ impl SwarmRunner {
         }
     }
 
-    pub(super) fn run(mut self) -> Result<()> {
-        let _lock = events::hold_runner(&self.dir)?;
-        // A resumed board's claims belong to workers of the earlier runner.
-        self.release_claims();
+    /// Runs until cancelled. `_lock` is the board's held `runner.lock`.
+    pub(super) fn run(mut self, _lock: std::fs::File) -> Result<()> {
+        // Names first: releasing claims forgets who held them.
         self.seed_notified();
+        self.recover_claims();
         let resuming = self.config.lead_session.is_some();
         if let Some(lead_cmd) = self.config.lead_command.clone()
             && !self.lead_alive()
@@ -98,13 +99,15 @@ impl SwarmRunner {
                 }
                 Err(err) => {
                     Output::line_or_drop(format_args!("Lead launch error: {err:#}"));
+                    self.record_lead_failure(&format!("{err:#}"));
                 }
             }
         }
 
         let looped = self.run_loop();
+        let mine: Vec<String> = self.workers.keys().cloned().collect();
         self.stop_background_jobs();
-        self.release_claims();
+        self.release_claims(&mine);
         if let Ok(conn) = db::open_db(&self.dir) {
             let _ = db::set_ended(&conn, true);
             let _ = events::record_event(
@@ -133,28 +136,40 @@ impl SwarmRunner {
         })
     }
 
-    /// Failures and decisions from before a resume were already announced,
-    /// and earlier workers' names are taken.
+    fn record_lead_failure(&self, err: &str) {
+        if let Ok(conn) = db::open_db(&self.dir) {
+            let _ = events::record_event(
+                &conn,
+                &NewEvent {
+                    event_type: events::LEAD_FAILED,
+                    channel: CHANNEL_WORK,
+                    task_key: None,
+                    actor: "system",
+                    summary: &format!(
+                        "Lead agent did not start: {}",
+                        terminator_core::one_line(err)
+                    ),
+                },
+            );
+        }
+    }
+
+    /// Failures, decisions, and a finish from before a resume were already
+    /// announced, and earlier workers' names are taken.
     fn seed_notified(&mut self) {
         let Ok(conn) = db::open_db(&self.dir) else {
             return;
         };
+        // Keep worker names unique across runs: continue after the highest
+        // name any event, message, or claim mentions.
+        if let Ok(actors) = events::actor_names(&conn) {
+            let next = recover::next_worker_num(actors.iter().map(String::as_str));
+            self.next_worker_num = self.next_worker_num.max(next);
+        }
         let Ok(all) = tasks::list_tasks(&conn, &TaskFilter::default()) else {
             return;
         };
-        // Keep worker names unique across runs: continue after the highest.
-        let highest = all
-            .iter()
-            .filter_map(|t| {
-                t.claimed_by
-                    .as_deref()?
-                    .strip_prefix("worker-")?
-                    .parse::<u64>()
-                    .ok()
-            })
-            .max()
-            .unwrap_or(0);
-        self.next_worker_num = self.next_worker_num.max(highest.saturating_add(1));
+        self.notified_finished = board_finished(&all);
         for task in all {
             match task.state {
                 TaskState::Failed => {
@@ -168,9 +183,40 @@ impl SwarmRunner {
         }
     }
 
-    fn release_claims(&self) {
+    /// Claims left by an earlier runner: stops its workers that still run
+    /// and returns their tasks, and the tasks of ended terminals, to the queue.
+    fn recover_claims(&self) {
+        let Ok(conn) = db::open_db(&self.dir) else {
+            return;
+        };
+        let Ok(all) = tasks::list_tasks(&conn, &TaskFilter::default()) else {
+            return;
+        };
+        drop(conn);
+        if all.iter().all(|t| t.state != TaskState::Claimed) {
+            return;
+        }
+        let live: Option<BTreeSet<String>> = Ctl::snapshot(&self.paths).ok().map(|state| {
+            state
+                .sessions
+                .iter()
+                .filter(|s| s.lifecycle.live())
+                .map(|s| s.id.clone())
+                .collect()
+        });
+        let plan = recover::plan(&all, live.as_ref());
+        for session in plan.stop {
+            let _ = rpc(&self.paths, Request::Stop { session });
+        }
+        self.release_claims(&plan.release);
+    }
+
+    fn release_claims(&self, keys: &[String]) {
+        if keys.is_empty() {
+            return;
+        }
         if let Ok(mut conn) = db::open_db(&self.dir) {
-            let _ = tasks::release_claims(&mut conn);
+            let _ = tasks::release_claims(&mut conn, keys);
         }
     }
 
@@ -358,8 +404,6 @@ impl SwarmRunner {
         }
     }
 
-    /// Ends every agent this runner started: background jobs, worker
-    /// terminals, and the lead. Their worktrees and terminal output stay.
     /// Tells the owner, through the lead's terminal, when a task fails and
     /// when every task has ended. Each is sent once per runner.
     fn notify_progress(&mut self) {
@@ -378,10 +422,7 @@ impl SwarmRunner {
                 ));
             }
         }
-        let ended = |t: &&terminator_core::swarm::Task| {
-            matches!(t.state, TaskState::Done | TaskState::Failed)
-        };
-        let finished = !all.is_empty() && all.iter().all(|t| ended(&t));
+        let finished = board_finished(&all);
         if finished && !self.notified_finished {
             let failed = all.iter().filter(|t| t.state == TaskState::Failed).count();
             notes.push((
@@ -406,6 +447,8 @@ impl SwarmRunner {
         }
     }
 
+    /// Ends every agent this runner started: background jobs, worker
+    /// terminals, and the lead. Their worktrees and terminal output stay.
     fn stop_background_jobs(&mut self) {
         let mut sessions: Vec<String> = self
             .workers
@@ -423,4 +466,12 @@ impl SwarmRunner {
             let _ = rpc(&self.paths, Request::Stop { session });
         }
     }
+}
+
+/// True when the board has tasks and every one is done or failed.
+fn board_finished(all: &[Task]) -> bool {
+    !all.is_empty()
+        && all
+            .iter()
+            .all(|t| matches!(t.state, TaskState::Done | TaskState::Failed))
 }

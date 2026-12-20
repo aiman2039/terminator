@@ -3,13 +3,15 @@
 use super::SwarmAct;
 use crate::*;
 use terminator_core::AgentState;
-use terminator_core::swarm::{BoardSnapshot, RunnerStatus, TaskState};
+use terminator_core::swarm::{BoardSnapshot, RunnerStatus, TaskState, events};
 
 /// What the board shows about the swarm's current phase.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Phase {
     /// The runner is up but the lead terminal does not exist yet.
     StartingLead,
+    /// The runner could not start the lead agent.
+    LeadFailed,
     /// The lead is working and has not created a task yet.
     Planning,
     /// The lead stopped to ask the user something.
@@ -42,6 +44,9 @@ pub(super) fn phase(board: &BoardSnapshot, lead: Option<AgentState>) -> Phase {
     if board.tasks.is_empty() {
         return match (&board.config.lead_session, lead) {
             _ if lead_waiting => Phase::LeadWaiting,
+            (None, _) if board.config.lead_command.is_some() && lead_failed(board) => {
+                Phase::LeadFailed
+            }
             (None, _) if board.config.lead_command.is_some() => Phase::StartingLead,
             (None, _) => Phase::NoLead,
             (Some(_), Some(AgentState::Completed | AgentState::Failed | AgentState::Stopped)) => {
@@ -69,9 +74,23 @@ pub(super) fn phase(board: &BoardSnapshot, lead: Option<AgentState>) -> Phase {
     }
 }
 
+/// True when this run's lead launch failed: a lead failure is newer than
+/// the last runner stop.
+fn lead_failed(board: &BoardSnapshot) -> bool {
+    board
+        .recent_events
+        .iter()
+        .rev()
+        .find(|e| matches!(e.event_type.as_str(), events::LEAD_FAILED | "swarm_stopped"))
+        .is_some_and(|e| e.event_type == events::LEAD_FAILED)
+}
+
 fn describe(phase: &Phase, age: &str) -> String {
     match phase {
         Phase::StartingLead => "Starting the lead agent…".to_owned(),
+        Phase::LeadFailed => {
+            "The lead agent did not start. Add tasks below or stop and resume the swarm.".to_owned()
+        }
         Phase::Planning => {
             format!("Lead is planning the work ({age}). Tasks appear here as it creates them.")
         }
@@ -119,7 +138,10 @@ impl App {
             phase,
             Phase::StartingLead | Phase::Planning | Phase::Working { .. }
         );
-        let warn = matches!(phase, Phase::LeadWaiting | Phase::LeadIdleNoTasks);
+        let warn = matches!(
+            phase,
+            Phase::LeadWaiting | Phase::LeadIdleNoTasks | Phase::LeadFailed
+        );
         ui.horizontal_wrapped(|ui| {
             if busy {
                 ui.add(egui::Spinner::new().size(crate::appearance::FONT_SMALL));
@@ -222,6 +244,25 @@ mod tests {
             phase(&board(Some("s"), &[]), Some(AgentState::Completed)),
             Phase::LeadIdleNoTasks
         );
+    }
+
+    #[test]
+    fn failed_lead_launch_stops_the_spinner() {
+        let event = |seq, kind: &str| terminator_core::swarm::BoardEvent {
+            seq,
+            event_type: kind.into(),
+            channel: "work".into(),
+            task_key: None,
+            actor: "system".into(),
+            summary: String::new(),
+            created_at: 0,
+        };
+        let mut b = board(None, &[]);
+        b.recent_events = vec![event(1, events::LEAD_FAILED)];
+        assert_eq!(phase(&b, None), Phase::LeadFailed);
+        // A later stop means a resumed run is starting the lead again.
+        b.recent_events.push(event(2, "swarm_stopped"));
+        assert_eq!(phase(&b, None), Phase::StartingLead);
     }
 
     #[test]

@@ -393,6 +393,10 @@ impl App {
     }
 
     fn resume_swarm(&mut self, board_id: String) {
+        // One runner start at a time: a second click waits for the first.
+        if self.swarm.starting.is_some() {
+            return;
+        }
         let Some(root) = self
             .swarm
             .boards

@@ -189,42 +189,52 @@ pub fn expire_leases(conn: &mut Connection) -> Result<Vec<String>, SwarmError> {
     Ok(expired)
 }
 
-/// Returns every claimed task to the queue. A runner calls this when it stops
-/// or resumes: claims from its earlier workers have no agent behind them.
-pub fn release_claims(conn: &mut Connection) -> Result<Vec<String>, SwarmError> {
+/// Returns the named claimed tasks to the queue: claims a runner knows have
+/// no agent behind them.
+pub fn release_claims(conn: &mut Connection, keys: &[String]) -> Result<Vec<String>, SwarmError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let released = return_claims_tx(&tx, None, "Swarm runner stopped")?;
+    let released = return_claims_tx(&tx, Pick::Keys(keys), "Swarm runner stopped")?;
     tx.commit()?;
     Ok(released)
 }
 
 fn expire_leases_tx(tx: &Transaction<'_>, now: u64) -> Result<Vec<String>, SwarmError> {
-    return_claims_tx(tx, Some(now), "Lease expired")
+    return_claims_tx(tx, Pick::LeaseEndedBy(now), "Lease expired")
 }
 
-/// Returns claimed tasks to `ready`: those whose lease ended by `cutoff`,
-/// or all of them without one.
+/// Which claimed tasks go back to `ready`.
+enum Pick<'a> {
+    LeaseEndedBy(u64),
+    Keys(&'a [String]),
+}
+
 fn return_claims_tx(
     tx: &Transaction<'_>,
-    cutoff: Option<u64>,
+    pick: Pick<'_>,
     why: &str,
 ) -> Result<Vec<String>, SwarmError> {
     let now = crate::now();
     let now_i = i64::try_from(now).unwrap_or(i64::MAX);
-    let cutoff_i = cutoff.map_or(i64::MAX, |c| i64::try_from(c).unwrap_or(i64::MAX));
     let mut stmt = tx.prepare(
-        "SELECT key, channel, claimed_by FROM tasks
-         WHERE state = 'claimed' AND (?2 OR (lease_until IS NOT NULL AND lease_until <= ?1))",
+        "SELECT key, channel, claimed_by, lease_until FROM tasks WHERE state = 'claimed'",
     )?;
-    let rows: Vec<(String, String, Option<String>)> = stmt
-        .query_map(params![cutoff_i, cutoff.is_none()], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+    type Claim = (String, String, Option<String>, Option<i64>);
+    let rows: Vec<Claim> = stmt
+        .query_map([], |row| -> rusqlite::Result<Claim> {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?
-        .collect::<Result<Vec<_>, _>>()?;
+        .filter(|row| match (&pick, row) {
+            (_, Err(_)) => true,
+            (Pick::Keys(keys), Ok((key, ..))) => keys.contains(key),
+            (Pick::LeaseEndedBy(cutoff), Ok((.., until))) => {
+                until.is_some_and(|u| u <= i64::try_from(*cutoff).unwrap_or(i64::MAX))
+            }
+        })
+        .collect::<Result<_, _>>()?;
     drop(stmt);
 
     let mut expired = Vec::with_capacity(rows.len());
-    for (key, channel, prev_actor) in rows {
+    for (key, channel, prev_actor, _) in rows {
         tx.execute(
             "UPDATE tasks
              SET state = 'ready', claimed_by = NULL, lease_until = NULL,

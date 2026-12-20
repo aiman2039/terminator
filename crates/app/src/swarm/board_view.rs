@@ -109,7 +109,8 @@ impl App {
                 }
                 if let Some(board) = &current {
                     ui.add_space(8.0);
-                    paint_board_controls(ui, board, self.swarm.action.is_some(), act);
+                    let busy = self.swarm.action.is_some() || self.swarm.starting.is_some();
+                    paint_board_controls(ui, board, busy, act);
                 }
             });
         });

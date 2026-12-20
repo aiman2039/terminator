@@ -8,6 +8,13 @@ use rusqlite::{Connection, params};
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// Event a runner records when the lead agent could not be started.
+pub const LEAD_FAILED: &str = "lead_failed";
+
+/// How long `hold_runner` retries a lock held by a status probe.
+const HOLD_RETRY: Duration = Duration::from_millis(500);
 
 /// Records one event in the ordered board event log.
 pub fn record_event(conn: &Connection, ev: &NewEvent<'_>) -> Result<i64, SwarmError> {
@@ -71,6 +78,18 @@ pub fn events_after(
     Ok(out)
 }
 
+/// Every actor name the board has seen: event actors, message authors, and
+/// current claim holders. A resumed runner reads it to keep names unique.
+pub fn actor_names(conn: &Connection) -> Result<Vec<String>, SwarmError> {
+    let mut stmt = conn.prepare(
+        "SELECT actor FROM events UNION SELECT author FROM messages
+         UNION SELECT claimed_by FROM tasks WHERE claimed_by IS NOT NULL",
+    )?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(SwarmError::from)
+}
+
 /// Reads the newest `limit` events in chronological order.
 pub fn recent_events(conn: &Connection, limit: usize) -> Result<Vec<BoardEvent>, SwarmError> {
     let limit_i = i64::try_from(limit).unwrap_or(50);
@@ -124,15 +143,25 @@ pub fn snapshot(dir: &Path) -> Result<BoardSnapshot, SwarmError> {
     })
 }
 
-/// Acquires an exclusive non-blocking lock for the live swarm runner.
+/// Acquires the exclusive lock for the live swarm runner. `runner_alive`
+/// probes take the same lock for a moment, so a held lock is retried for
+/// up to [`HOLD_RETRY`] before the board counts as running.
 pub fn hold_runner(dir: &Path) -> Result<File, SwarmError> {
     let file = OpenOptions::new()
         .create(true)
         .write(true)
         .truncate(false)
         .open(dir.join(RUNNER_LOCK))?;
-    file.try_lock_exclusive()?;
-    Ok(file)
+    let begin = Instant::now();
+    loop {
+        match file.try_lock_exclusive() {
+            Ok(()) => return Ok(file),
+            Err(_) if begin.elapsed() < HOLD_RETRY => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
 }
 
 /// True when a swarm runner currently holds `runner.lock`.

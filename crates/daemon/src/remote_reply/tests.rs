@@ -339,6 +339,12 @@ fn peek_is_refused_without_the_notice_text_switch() {
     let (status, body) = f.get("/api/notices/n1/screen", Some(&token));
     assert_eq!(status, 403);
     assert!(!body.contains("screen of the agent"), "{body}");
+    // The page hides its Peek button from this flag.
+    let (status, list) = f.get("/api/notices", Some(&token));
+    assert_eq!(status, 200);
+    assert!(list.contains("\"include_text\":false"), "{list}");
+    let (_, script) = f.get("/app.js", None);
+    assert!(script.contains("peekButton.hidden = !canPeek"), "{script}");
 }
 
 #[test]

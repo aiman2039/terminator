@@ -74,14 +74,15 @@ async function refresh() {
     if (response.status === 429) return status("Locked for a minute after failed tries.");
     if (!response.ok) return status("Error " + response.status);
     const data = await response.json();
-    render(data.notices);
+    render(data.notices, data.include_text === true);
     status("Updated " + new Date().toLocaleTimeString());
   } catch (error) {
     status("Offline");
   }
 }
 
-function render(notices) {
+// Peek is served only with notice text on, so its button follows that switch.
+function render(notices, canPeek) {
   const list = $("list");
   list.replaceChildren();
   if (notices.length === 0) {
@@ -91,17 +92,19 @@ function render(notices) {
     list.append(empty);
     return;
   }
-  for (const notice of notices) list.append(card(notice));
+  for (const notice of notices) list.append(card(notice, canPeek));
 }
 
-function card(notice) {
+function card(notice, canPeek) {
   const node = $("card").content.firstElementChild.cloneNode(true);
   if (notice.snoozed) node.classList.add("snoozed");
   node.querySelector(".agent").textContent = notice.agent;
   node.querySelector(".state").textContent = notice.label + (notice.snoozed ? " (snoozed)" : "");
   node.querySelector(".where").textContent = [notice.project, notice.session].filter(Boolean).join(" · ");
   node.querySelector(".text").textContent = notice.text || "";
-  node.querySelector(".peek").addEventListener("click", () => peek(notice));
+  const peekButton = node.querySelector(".peek");
+  peekButton.hidden = !canPeek;
+  peekButton.addEventListener("click", () => peek(notice));
   node.querySelector(".snooze").addEventListener("click", () => act(notice, "snooze"));
   node.querySelector(".dismiss").addEventListener("click", () => act(notice, "dismiss"));
   const reply = node.querySelector(".reply");

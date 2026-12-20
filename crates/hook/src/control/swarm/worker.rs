@@ -36,6 +36,8 @@ enum WorkerKind {
     Job {
         child: Child,
         out_path: std::path::PathBuf,
+        /// Where this job's output starts in the appended log.
+        out_start: u64,
     },
     Session {
         session_id: String,
@@ -62,7 +64,11 @@ impl ActiveWorker {
         snapshot: Option<&State>,
     ) -> Option<Result<Option<String>, String>> {
         match &mut self.kind {
-            WorkerKind::Job { child, out_path } => poll_job(child, out_path),
+            WorkerKind::Job {
+                child,
+                out_path,
+                out_start,
+            } => poll_job(child, out_path, *out_start),
             WorkerKind::Session {
                 session_id,
                 started,
@@ -89,11 +95,15 @@ impl ActiveWorker {
     }
 }
 
-fn poll_job(child: &mut Child, out_path: &Path) -> Option<Result<Option<String>, String>> {
+fn poll_job(
+    child: &mut Child,
+    out_path: &Path,
+    out_start: u64,
+) -> Option<Result<Option<String>, String>> {
     match child.try_wait() {
         Ok(None) => None,
         Ok(Some(status)) => {
-            let note = read_short_output(out_path);
+            let note = read_short_output(out_path, out_start);
             if status.success() {
                 Some(Ok(note))
             } else {
@@ -144,8 +154,12 @@ fn poll_session(
     }
 }
 
-fn read_short_output(path: &Path) -> Option<String> {
-    let raw = std::fs::read_to_string(path).ok()?;
+fn read_short_output(path: &Path, start: u64) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    let skip = usize::try_from(start)
+        .unwrap_or(usize::MAX)
+        .min(bytes.len());
+    let raw = String::from_utf8_lossy(bytes.get(skip..)?);
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -163,16 +177,19 @@ pub(super) fn launch_lead(ctx: &LaunchCtx<'_>, command: &str, resuming: bool) ->
         cwd: None,
         file: None,
     })?;
+    let hook = hook_program();
     let prompt = prompts::lead_prompt(
-        &hook_program(),
+        &hook,
         &ctx.config.id,
         &ctx.config.goal,
         ctx.config.auto_worktree,
     );
     let prompt = if resuming {
         format!(
-            "{prompt}\n\nThis board is resuming after a stop. Tasks may already exist: run `swarm status` first, \
-             continue from the current state, and do not recreate existing tasks."
+            "{prompt}\n\nThis board is resuming after a stop. Tasks may already exist: run \
+             `{hook} swarm status {}` first, continue from the current state, and do not \
+             recreate existing tasks.",
+            ctx.config.id
         )
     } else {
         prompt
@@ -310,12 +327,14 @@ fn spawn_headless_job(
     let out_path = jobs_dir.join(format!("{task_key}-{actor}.out"));
     let err_path = jobs_dir.join(format!("{task_key}-{actor}.err"));
     let line = prompt_command(command, prompt_file);
+    let out = append(&out_path)?;
+    let out_start = out.metadata().map_or(0, |m| m.len());
     let mut proc = Command::new("sh");
     proc.args(["-c", &line])
         .current_dir(cwd)
         .stdin(Stdio::null())
-        .stdout(std::fs::File::create(&out_path)?)
-        .stderr(std::fs::File::create(&err_path)?)
+        .stdout(out)
+        .stderr(append(&err_path)?)
         .env_remove("TERMINATOR_SESSION_ID")
         .env_remove("TERMINATOR_SESSION_TOKEN")
         .env("TERMINATOR_DATA_DIR", &ctx.paths.data)
@@ -329,8 +348,20 @@ fn spawn_headless_job(
     Ok(ActiveWorker {
         actor: actor.to_owned(),
         last_renew: Instant::now(),
-        kind: WorkerKind::Job { child, out_path },
+        kind: WorkerKind::Job {
+            child,
+            out_path,
+            out_start,
+        },
     })
+}
+
+/// Opens a job log for appending, so a reused name never loses old output.
+fn append(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
 }
 
 /// This runner's own `terminator-hook`, shell-quoted. Agent terminals do not
