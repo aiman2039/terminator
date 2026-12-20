@@ -370,6 +370,7 @@ fn a_run_whose_runner_is_gone_takes_no_answer_and_can_be_removed() {
     assert_eq!(status(), control::RunStatus::Running);
     // The OS lets the lock go when the runner ends in any way.
     drop(runner);
+    wait_released(&dir);
     let view = control::read_run(&dir).unwrap();
     assert_eq!(view.status, control::RunStatus::RunnerGone);
     assert_eq!(view.status.label(), "stopped (runner gone)");
@@ -705,4 +706,16 @@ fn save_writes_only_a_correct_flow_and_replaces_only_when_told() {
         files::save(project.path(), "../x", &draft, false),
         Err(files::LoadError::Name)
     ));
+}
+
+/// Waits until no one holds the runner lock. A child process that another
+/// test forks at the moment of the drop keeps a copy of the descriptor (and
+/// with it the lock) until its exec closes it, so the release can lag.
+fn wait_released(dir: &std::path::Path) {
+    for _ in 0..500 {
+        if !control::alive(dir) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }
