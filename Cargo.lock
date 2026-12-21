@@ -2293,9 +2293,9 @@ dependencies = [
 
 [[package]]
 name = "dugong"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd39f152f0f67b380b5a37b705b768a774527925c18f5512cdb6377e715593f7"
+checksum = "88a1245e7e65c2e65c0ed167832935c6a16a4af95d30f636d48efa80d9881203"
 dependencies = [
  "dugong-graphlib",
  "rustc-hash 2.1.3",
@@ -2303,9 +2303,9 @@ dependencies = [
 
 [[package]]
 name = "dugong-graphlib"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7dc207f004fb4a10a7f75f0701105b3ed412d62402e54d0ee49542b6a0c3575f"
+checksum = "ded84f3393497c3789da1b4b4ca35b19144325bfbbb21039dc500d006b820a5b"
 dependencies = [
  "hashbrown 0.17.1",
  "rustc-hash 2.1.3",
@@ -2351,9 +2351,9 @@ dependencies = [
 
 [[package]]
 name = "ecolor"
-version = "0.38.0"
+version = "0.38.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa37fe156f296ffe69bb2a132b513cbe06075b3f8f8157179c06f9ea7b274c05"
+checksum = "ad0cd7b06ea90f9f9dc0170e86e3965fbef8361954f934dd1eefb0d966e75da5"
 dependencies = [
  "bytemuck",
  "emath",
@@ -2400,9 +2400,9 @@ dependencies = [
 
 [[package]]
 name = "egui"
-version = "0.38.0"
+version = "0.38.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e31ec8afef9124ff0d878187fc02023e61af8823e328bbefd4a4c2b112ca438b"
+checksum = "45edb9465240e7d8b3837bacfeb690bce8bf9d8a63a02de7e6c1f8ae7285db26"
 dependencies = [
  "accesskit",
  "ahash",
@@ -2511,9 +2511,9 @@ dependencies = [
 
 [[package]]
 name = "egui_extras"
-version = "0.38.0"
+version = "0.38.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "415c7371df0c92b5ec5212afc03cf24fafc9bf1ff018cd8f6313ebef1cc6259d"
+checksum = "dada321f2007e3eeb6a258cbf8f424f805f62c852471ef00d39a721d3609780b"
 dependencies = [
  "ahash",
  "egui",
@@ -2594,9 +2594,9 @@ dependencies = [
 
 [[package]]
 name = "emath"
-version = "0.38.0"
+version = "0.38.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38818ee44b05cd130535c99758d0c991286c052ffaccf4104d2a096698c7c906"
+checksum = "81529a8267210f2d5956e1b248113915992b98046a2815a1e3e9989bf30e2c75"
 dependencies = [
  "bytemuck",
  "serde",
@@ -2710,9 +2710,9 @@ dependencies = [
 
 [[package]]
 name = "epaint"
-version = "0.38.0"
+version = "0.38.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "21e2d10b3623c6d8f717d1aade61137eda2a4c40d99d4ddb06395712d3a560ac"
+checksum = "7e3c896059bf64a121101c8f6c2f45d067f95a8856e197f31a1b362c3e7380ba"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -2737,9 +2737,9 @@ dependencies = [
 
 [[package]]
 name = "epaint_default_fonts"
-version = "0.38.0"
+version = "0.38.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0ae6efb3ef44405ea764cb736c6886414b9b9dc4cc0ffb6fb0fb68dbc42da64"
+checksum = "ce0a6abdf4287d0cf22a9f1e0e7397e1a8cf7ac7210c5161e82db904e7fdafe4"
 
 [[package]]
 name = "equivalent"
@@ -4774,9 +4774,9 @@ dependencies = [
 
 [[package]]
 name = "ksni"
-version = "0.3.8"
+version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d49a7ac89853917f01d75f6bac3e7c8e282ae621dd63fbbfc50fe331304fa580"
+checksum = "5a8d7f1e0780c380123b30566c46f273a42612eb54b607724ed99a6f7dedb332"
 dependencies = [
  "arc-swap",
  "async-executor",
@@ -5005,9 +5005,9 @@ checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
 name = "manatee"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d79c7b77dee85dde7f38b7d16081130e0d7914e7f2eddda2f9071a9248c52e6"
+checksum = "9a499b942c38ed8a4e324f81f51549f282b83c07bc2ee03ed5b2927b25e19492"
 dependencies = [
  "indexmap",
  "libm",
@@ -5069,9 +5069,9 @@ dependencies = [
 
 [[package]]
 name = "merman"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7c49fb5432d494e9b1f737a37fee641c5df5f5cbc8b2c6ffc2750fa9fb113f0b"
+checksum = "51805ad485d741884a6889e166a9954485e58605fab12b41fa05770816964fb4"
 dependencies = [
  "merman-analysis",
  "merman-ascii",
@@ -5088,9 +5088,9 @@ dependencies = [
 
 [[package]]
 name = "merman-analysis"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "74655a8913ced3fd52fef6da4195e198a2b8d1f78a30eadc5b3fcf3b4453a07c"
+checksum = "b30878d503013c3ac06c312af971f15cae077d3829ede29a8c92696a8daa538d"
 dependencies = [
  "merman-core",
  "merman-model",
@@ -5101,9 +5101,9 @@ dependencies = [
 
 [[package]]
 name = "merman-ascii"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5f6191b4634663465a45a17d9f0da2ff176c93a12065804ca823710cab84239f"
+checksum = "07a7e8bdd38f0b994a0ac72dabfa9170a65280dda87ff8f3669703d2a72adbac"
 dependencies = [
  "merman-ascii-core",
  "merman-ascii-graph",
@@ -5118,9 +5118,9 @@ dependencies = [
 
 [[package]]
 name = "merman-ascii-core"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5d950ba022a80198de7bf066a06e92dae25db30887d1930a38a9664fcb01c68"
+checksum = "7c4c99ec0f8a11595d3936997c9883fbd1872e2324b6898e0f89a2b38030ba23"
 dependencies = [
  "merman-model",
  "merman-theme-contract",
@@ -5132,9 +5132,9 @@ dependencies = [
 
 [[package]]
 name = "merman-ascii-graph"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f018d7f2caa4d726cb6748f911b00da53735ff6a49a594a9cef49759e0797dfa"
+checksum = "b124d35635eebfb77168c75e9d7a5549677a6a144bc0c6bf7805b9b052e21a70"
 dependencies = [
  "dugong",
  "merman-ascii-core",
@@ -5147,9 +5147,9 @@ dependencies = [
 
 [[package]]
 name = "merman-ascii-sequence"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "76f5867dc1bc75a64c00a1f4d63db3794cea333e4914830ffcbec9ed3db0f45c"
+checksum = "d3753d5b45f38116ef20a24c74f05ae205291a67e875e5830c77ea8c298be120"
 dependencies = [
  "merman-ascii-core",
  "merman-model",
@@ -5157,9 +5157,9 @@ dependencies = [
 
 [[package]]
 name = "merman-ascii-structured"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2426292abffed614fd573200b755dd533d797b429b6077e95173f7bc3b86c5a9"
+checksum = "fd0c19e3772b205cbcc039fcef9857e9afd47f1280280dda0f674939bc2bfe96"
 dependencies = [
  "merman-ascii-core",
  "merman-model",
@@ -5168,9 +5168,9 @@ dependencies = [
 
 [[package]]
 name = "merman-core"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8757f3d3a5c7803961fada09c3543a3e97cc31b7e206833791a8fd8906fec6cf"
+checksum = "8510cb46f593b0db183dd13c51e2ba79c81699bc30bbe7ef53ce48a5c452aa53"
 dependencies = [
  "cssparser",
  "merman-core-flow",
@@ -5188,9 +5188,9 @@ dependencies = [
 
 [[package]]
 name = "merman-core-flow"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a81af51ab895b31fba8807bfac281b0b33e6ec77fdf57da411da5b875a1fb48e"
+checksum = "b8119e389dda8c51ed59de623424df38a538e5ba04e88a6ecb9801c33d020400"
 dependencies = [
  "indexmap",
  "merman-core-preprocess",
@@ -5203,9 +5203,9 @@ dependencies = [
 
 [[package]]
 name = "merman-core-graph"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4c72d17400e89be727c7a57499207f1c280ad93f59e1ae0ec7b7321b77f42ab9"
+checksum = "28e49b785d0394910be2342edf2237d3005e67e1d70cab30b274f1b4eff34f3e"
 dependencies = [
  "indexmap",
  "merman-core-preprocess",
@@ -5217,9 +5217,9 @@ dependencies = [
 
 [[package]]
 name = "merman-core-preprocess"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "237e8c1dd5f6fe2278634ea001839c74ad9af93852033eb6c310ab7a68fd73fc"
+checksum = "63a1f43db689da85bad2870d41233ea07f4f74339c6ca958e569fae5795f7e62"
 dependencies = [
  "granit-parser",
  "json5",
@@ -5230,9 +5230,9 @@ dependencies = [
 
 [[package]]
 name = "merman-core-sequence"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89e44fcc9681e6c0ed52c23bdf9c83839dc82efb033e593c048f5cb5dcae6d15"
+checksum = "d78df4ef014f7af293631245b89d499680188d7a8ce0c9d64d44083c286b7d68"
 dependencies = [
  "cssparser",
  "indexmap",
@@ -5247,9 +5247,9 @@ dependencies = [
 
 [[package]]
 name = "merman-core-structured"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "776c6caf508b999a09c05d40f0535d3d1f2ed6a968900e926ce2e38805094a9b"
+checksum = "36422d982d9a4b7655bc1ad7813052123cb8b9410ebfd5332c52c49b2d338339"
 dependencies = [
  "indexmap",
  "merman-core-preprocess",
@@ -5261,9 +5261,9 @@ dependencies = [
 
 [[package]]
 name = "merman-editor-core"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3d2a756b729e8a017c559689a227b3bda503b3472441c746926fbe3429fad54"
+checksum = "bebb89a108c95cf812dd30d942f459916a8092ff58b37c0da44fdaf327e4e8f4"
 dependencies = [
  "merman-analysis",
  "merman-core",
@@ -5273,9 +5273,9 @@ dependencies = [
 
 [[package]]
 name = "merman-markup"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9f7671f180abbd07954864025e11755f501c8b31558fd142f4ae43862477dac"
+checksum = "cdac04d7ebcdf86d240a82681776527ab3ef81d9c03ad53d6de98883c5f96865"
 dependencies = [
  "html5ever",
  "htmlize",
@@ -5287,9 +5287,9 @@ dependencies = [
 
 [[package]]
 name = "merman-model"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e142dd19b03d23a0216b7439fa13117f4577b5d1ef604e2fd0cbdd85b1b525a"
+checksum = "0af05375af84f5ef3bd01f927041d4189bd5d07582a8e1efe37b6b02da7d834f"
 dependencies = [
  "htmlize",
  "indexmap",
@@ -5303,9 +5303,9 @@ dependencies = [
 
 [[package]]
 name = "merman-render"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92d7a55ba8d6ae9cf7b690c542836559f130a09398b96384e398aa7f47d3cda2"
+checksum = "e25241d87acd3ff1fc666118b7c5bdc24e5591804c870d686e5114e7242cf0c9"
 dependencies = [
  "dugong",
  "indexmap",
@@ -5327,9 +5327,9 @@ dependencies = [
 
 [[package]]
 name = "merman-render-charts"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c430c012b34adfd80ed4861020ed41a7ccba2e72db9680d3f7f7826973ca0cc2"
+checksum = "81a3e08a0b53cc9863cefb25c53830fec4a62e44076e4917985c6344074a04d2"
 dependencies = [
  "cssparser",
  "indexmap",
@@ -5350,9 +5350,9 @@ dependencies = [
 
 [[package]]
 name = "merman-render-core"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "01db99f4bb358f14696565f7736bd508ad88b3d12575b7382e778240a45c20f8"
+checksum = "58ddf26af5f9011e6db062e1b314fef9cedf1e9fe60febcb917c83be65ce44e8"
 dependencies = [
  "cssparser",
  "data-url",
@@ -5382,9 +5382,9 @@ dependencies = [
 
 [[package]]
 name = "merman-render-flow"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5aca7f65d7f3b74dd3eac7bcd8acfb534bf36a7adcc06b6e51e04c9dc3602ac9"
+checksum = "0b9e7da37866ad0b7d5c6184b696f07288638c7f76ef28d0d7c3a7a8d252953c"
 dependencies = [
  "base64 0.23.1",
  "cssparser",
@@ -5408,9 +5408,9 @@ dependencies = [
 
 [[package]]
 name = "merman-render-graph"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3a949858dbf2aac80aed08ef72a27e10dd6744c8a8231bda7da639f6f0a5f6bb"
+checksum = "23f7270fd932fcdfea3fca6bb2e74008dd5f5a9951df0d75cf6939995e72e5ae"
 dependencies = [
  "base64 0.23.1",
  "cssparser",
@@ -5434,9 +5434,9 @@ dependencies = [
 
 [[package]]
 name = "merman-render-sequence"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7f45d8676f7405ed3ca6a45861604b8807ca16ba93dae7f7a9ec86464ac98ec"
+checksum = "235933ee78871693de1cf23e8c3b2f363f72ecca265c15affed937159fb64fd2"
 dependencies = [
  "cssparser",
  "kurbo",
@@ -5453,9 +5453,9 @@ dependencies = [
 
 [[package]]
 name = "merman-render-structured"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9215e801f18bea7f7f70908276f47f7d3571b52699fd2aaaeff5c84272655692"
+checksum = "7ac0ee3e49995b7710cd3353f34a52879d477cd77374b35452c82ea97c2a75ca"
 dependencies = [
  "base64 0.23.1",
  "cssparser",
@@ -5473,9 +5473,9 @@ dependencies = [
 
 [[package]]
 name = "merman-theme-contract"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "26cef721d3c340484294d2c64732a09bca9f217ce3d971d68bd9b9e15f0aed85"
+checksum = "6218ea5cd633c6164bc0fa4426928115deff0f44f14f2cff4dcbdd99a965e278"
 dependencies = [
  "serde",
  "serde_json",
@@ -5485,9 +5485,9 @@ dependencies = [
 
 [[package]]
 name = "merman-unicode-linebreak"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "60c498609f6455a472b65354048dea21c99d94e1e43f5515ae54f008838155f9"
+checksum = "e7f95618e1aebdaef068958c23d0f70d51081a8c197635801415571a380769d3"
 
 [[package]]
 name = "microfft"
@@ -7232,7 +7232,7 @@ version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e67ba7e9b2b56446f1d419b1d807906278ffa1a658a8a5d8a39dcb1f5a78614f"
 dependencies = [
- "toml_edit 0.25.21+spec-1.1.0",
+ "toml_edit 0.25.22+spec-1.1.0",
 ]
 
 [[package]]
@@ -8234,9 +8234,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.48"
+version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
+checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
  "aws-lc-rs",
  "once_cell",
@@ -8532,8 +8532,6 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
- "foldhash 0.2.0",
- "indexmap",
  "itoa",
  "memchr",
  "serde",
@@ -8980,9 +8978,9 @@ dependencies = [
 
 [[package]]
 name = "socket2"
-version = "0.6.5"
+version = "0.6.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
+checksum = "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -9502,9 +9500,9 @@ dependencies = [
 
 [[package]]
 name = "tar"
-version = "0.4.46"
+version = "0.4.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f6221d9a6003c78398e3b239969f352578258df48c8eb051caadae0015bc840"
+checksum = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c"
 dependencies = [
  "filetime",
  "libc",
@@ -9644,7 +9642,7 @@ dependencies = [
  "terminator-sys",
  "terminator-updater",
  "tokio",
- "toml_edit 0.25.21+spec-1.1.0",
+ "toml_edit 0.25.22+spec-1.1.0",
  "url",
  "uuid",
  "whisper-rs",
@@ -9682,7 +9680,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-util",
- "toml_edit 0.25.21+spec-1.1.0",
+ "toml_edit 0.25.22+spec-1.1.0",
  "url",
  "uuid",
  "walkdir 3.1.1",
@@ -9783,7 +9781,7 @@ dependencies = [
  "tempfile",
  "terminator-core",
  "thiserror 2.0.21",
- "toml_edit 0.25.21+spec-1.1.0",
+ "toml_edit 0.25.22+spec-1.1.0",
 ]
 
 [[package]]
@@ -9824,7 +9822,7 @@ dependencies = [
  "tempfile",
  "terminator-core",
  "thiserror 2.0.21",
- "toml_edit 0.25.21+spec-1.1.0",
+ "toml_edit 0.25.22+spec-1.1.0",
  "zip",
 ]
 
@@ -10054,9 +10052,9 @@ checksum = "1f3ccbac311fea05f86f61904b462b55fb3df8837a366dfc601a0161d0532f20"
 
 [[package]]
 name = "tokio"
-version = "1.54.1"
+version = "1.54.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
+checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
 dependencies = [
  "bytes",
  "libc",
@@ -10207,9 +10205,9 @@ dependencies = [
 
 [[package]]
 name = "toml_edit"
-version = "0.25.21+spec-1.1.0"
+version = "0.25.22+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "88497dab46de5bf343ec66b05c251e48c6213f3e9170c70a70a823f7abe886a4"
+checksum = "6b9e2f174230a9e221833335599d494f42b5888d57ba05bad4ea1eea52708a79"
 dependencies = [
  "indexmap",
  "serde_core",
@@ -10357,22 +10355,21 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter"
-version = "0.27.2"
+version = "0.27.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37b2bed8f39a73439f3b0b7ed8f452be5d2911b5e9da69d352ef113bb7448fb8"
+checksum = "8221f172d73e6d0f86fda99359d832340b3d96fa9e7a16893dd3dba485621efc"
 dependencies = [
  "cc",
  "regex",
- "serde_json",
  "streaming-iterator",
  "tree-sitter-language",
 ]
 
 [[package]]
 name = "tree-sitter-highlight"
-version = "0.27.2"
+version = "0.27.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e307e63afde73bb842097e97725f1956a88b371f7d81517557a1949a2d02d9a"
+checksum = "b1ff52625bbb5d8fa6ce19c083dbb6ac2fa2a3b15655344acc598675014156b2"
 dependencies = [
  "regex",
  "streaming-iterator",
@@ -12349,7 +12346,7 @@ dependencies = [
  "terminator-core",
  "terminator-relay-proto",
  "terminator-sys",
- "toml_edit 0.25.21+spec-1.1.0",
+ "toml_edit 0.25.22+spec-1.1.0",
  "tungstenite",
  "url",
  "uuid",
