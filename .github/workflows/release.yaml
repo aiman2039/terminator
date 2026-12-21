@@ -295,6 +295,8 @@ jobs:
     environment: production-release
     runs-on: windows-2025
     timeout-minutes: 90
+    env:
+      SPARKLE_PUBLIC_ED_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -318,6 +320,46 @@ jobs:
           s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+
+  sign-windows:
+    needs: [prepare, build-windows]
+    environment: production-release
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-x86_64-pc-windows-msvc
+          path: dist
+      - name: Fetch pinned Sparkle signing tool
+        run: |
+          curl --fail --location --retry 3 https://github.com/sparkle-project/Sparkle/releases/download/2.10.0/Sparkle-2.10.0.tar.xz -o "$RUNNER_TEMP/Sparkle.tar.xz"
+          echo "c2bf58aa8387266ac179357b1415d6f2635f044da8be41042af32425dae6da0c  $RUNNER_TEMP/Sparkle.tar.xz" | shasum -a 256 --check
+          mkdir -p "$RUNNER_TEMP/sparkle"
+          tar -xf "$RUNNER_TEMP/Sparkle.tar.xz" -C "$RUNNER_TEMP/sparkle"
+      - name: Sign final Windows installer and generate its appcast
+        env:
+          SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
+        run: >-
+          python3 scripts/windows/appcast.py
+          --installer "dist/terminator-${TAG}-x86_64-pc-windows-msvc-setup.exe"
+          --sign-tool "$RUNNER_TEMP/sparkle/bin/sign_update"
+          --tag "$TAG" --repo "$GH_REPO" --output dist/appcast-windows.xml
+      - name: Test Windows appcast generation
+        run: python3 -m unittest discover -s scripts/windows -p 'test_*.py'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-windows-appcast
+          path: dist/appcast-windows.xml
+          if-no-files-found: error
+          retention-days: 7
 
   assemble-macos:
     needs: [prepare, build-macos]
@@ -712,7 +754,7 @@ jobs:
 
   upload-draft:
     # Build in parallel with validation, but never upload unvalidated assets.
-    needs: [prepare, checks, security, build-linux, build-linux-portable, build-windows, assemble-macos]
+    needs: [prepare, checks, security, build-linux, build-linux-portable, build-windows, sign-windows, assemble-macos]
     if: needs.prepare.outputs.tag != ''
     runs-on: ubuntu-24.04
     concurrency:
@@ -734,9 +776,9 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          # dmg + appcast, 2 Linux, 2 portable Linux, Windows zip.
-          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 7
-          sha256sum ./*.dmg ./*.tar.gz ./*.zip appcast.xml > SHA256SUMS.txt
+          # dmg + appcast, 2 Linux, 2 portable Linux, Windows zip + setup + appcast.
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 9
+          sha256sum ./*.dmg ./*.tar.gz ./*.zip ./*-setup.exe appcast.xml appcast-windows.xml > SHA256SUMS.txt
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             prerelease=()
             if [[ "$TAG" == *-* ]]; then
@@ -749,7 +791,7 @@ jobs:
             echo "::error::Refusing to replace published update bytes. Bump the version."
             exit 1
           fi
-          gh release upload "$TAG" ./*.dmg ./*.tar.gz ./*.zip appcast.xml SHA256SUMS.txt --clobber
+          gh release upload "$TAG" ./*.dmg ./*.tar.gz ./*.zip ./*-setup.exe appcast.xml appcast-windows.xml SHA256SUMS.txt --clobber
           gh release view "$TAG" --json assets > "$RUNNER_TEMP/draft-assets.json"
           python3 - "$RUNNER_TEMP/draft-assets.json" <<'ASSETS'
           import json, pathlib, sys

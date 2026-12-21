@@ -20,7 +20,7 @@ impl App {
                 self.player_status_row(ui);
             }
             self.notification_status_badge(ui);
-            #[cfg(any(not(target_os = "macos"), test))]
+            #[cfg(any(not(any(target_os = "macos", windows)), test))]
             self.update_status_chip(ui);
             let flow_end = ui.cursor().left();
             // Single right-aligned block (see status_right_end): resource

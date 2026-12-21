@@ -41,6 +41,13 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::*;
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::*;
+#[cfg(any(windows, test))]
+mod windows_exit;
+
 /// One pending agent notice in the menu-bar status menu. The GUI rebuilds
 /// this list every frame; the status item only rebuilds its `NSMenu` when the
 /// serialized list changes, and reports the picked id back.
@@ -74,7 +81,7 @@ pub use linux_tray::{
     take_status_selection,
 };
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 mod other {
     use eframe::egui;
     pub struct Updater;
@@ -113,7 +120,7 @@ mod other {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub use other::*;
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]

@@ -1,3 +1,26 @@
+#[test]
+fn automatic_install_requires_a_fresh_release_with_both_assets() {
+    let mut check = WindowsUpdateCheck::new();
+    let tag = "v9999.0.0";
+    let mut assets = vec![("appcast-windows.xml".into(), String::new())];
+    for expected in [false, true] {
+        let (tx, rx) = std::sync::mpsc::channel();
+        check.worker = Some(rx);
+        tx.send(Ok(Fetched::Latest {
+            latest: (tag.into(), String::new(), assets.clone(), String::new()),
+            etag: None,
+        }))
+        .unwrap();
+        assert_eq!(check.probe_installer(), Some(expected));
+        assets.push((
+            format!("terminator-{tag}-x86_64-pc-windows-msvc-setup.exe"),
+            String::new(),
+        ));
+    }
+    check.finish(Err(FetchError::other("offline".into())));
+    assert!(!check.installer_available());
+}
+
 use super::*;
 use std::time::{SystemTime, UNIX_EPOCH};
 

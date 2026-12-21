@@ -69,7 +69,15 @@ Edit Markdown beside its preview. Open images, HTML, audio, CSV and PDF files in
 brew install --cask aiman2039/tap/terminator-workspace
 ```
 
-**Linux:** download the latest release archive for `x86_64` from [GitHub Releases](https://github.com/aiman2039/terminator/releases/latest), then run:
+| Channel | Command |
+| --- | --- |
+| macOS (Apple Silicon), Homebrew cask | `brew install --cask aiman2039/tap/terminator-workspace` |
+| Windows x86-64 | Run `terminator-vVERSION-x86_64-pc-windows-msvc-setup.exe` from [Releases](https://github.com/aiman2039/terminator/releases/latest) |
+| Debian, Ubuntu `.deb` (template) | `sudo apt install ./terminator-workspace_VERSION_amd64.deb` |
+| Fedora, RHEL, openSUSE `.rpm` (template) | `sudo dnf install ./terminator-workspace-VERSION-1.x86_64.rpm` |
+| Arch Linux, AUR (template) | `yay -S terminator-workspace-bin` |
+| Any Linux, release archive | `tar xzf terminator-vVERSION-x86_64-unknown-linux-gnu.tar.gz && ./terminator/terminator` |
+| From source | the [build guide](docs/REFERENCE.md#build-and-run) |
 
 ```sh
 tar xzf terminator-vVERSION-x86_64-unknown-linux-gnu.tar.gz
@@ -81,6 +89,12 @@ tar xzf terminator-vVERSION-x86_64-unknown-linux-gnu.tar.gz
 **From source:** see the [build guide](docs/REFERENCE.md#build-and-run).
 
 > On Linux, packages and launchers use the name `terminator-workspace` to avoid a conflict with the unrelated `terminator` terminal emulator.
+
+Windows Setup checks PowerShell 7, Git with Git Bash, Neovim, and WebView2, then installs the
+missing tools you select. It shows each step and lets you retry a failed step.
+Windows updates use WinSparkle with signed installers. **Settings → Updates**
+has **Check for Updates…** and optional automatic install and restart (off by
+default). Running terminal sessions continue during app updates.
 
 ## Get started
 
