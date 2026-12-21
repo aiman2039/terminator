@@ -1,8 +1,8 @@
 import Foundation
 
-/// Markdown reader text for an agent chat: full history even when the terminal
+/// The chat as one Markdown text, for Copy All Text: full history even when the terminal
 /// app uses the alternate screen, without the chat bubble layout.
-enum ChatReaderText {
+enum ChatTranscriptText {
     static func text(_ turns: [ChatTurn]) -> String {
         var blocks: [String] = []
         for turn in turns {

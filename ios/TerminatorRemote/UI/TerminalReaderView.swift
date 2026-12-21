@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Native reading view of the terminal screen and its scrollback (or of an
-/// agent chat). The raw terminal stays mounted underneath and keeps building
+/// Native reading view of the terminal screen and its scrollback. The raw terminal stays mounted underneath and keeps building
 /// state; this view shows the same content as selectable, searchable text in
 /// the reader style chosen on this iPhone.
 struct TerminalReaderView: View {
@@ -9,7 +8,6 @@ struct TerminalReaderView: View {
     let project: String
     let room: String
     let ended: String?
-    var markdown = false
     @Binding var style: ReaderStyle
     @ObservedObject var controller: ReaderController
     /// A tapped OSC 8 link: its target and visible text.
@@ -41,7 +39,6 @@ struct TerminalReaderView: View {
                 ReaderTextView(
                     text: content.text,
                     runs: content.runs,
-                    markdown: markdown,
                     project: project,
                     room: room,
                     style: $style,
@@ -80,7 +77,6 @@ struct TerminalReaderView: View {
 /// show at once behind the sheet and are saved on this iPhone.
 struct ReaderStyleSheet: View {
     @Binding var style: ReaderStyle
-    let kind: ReaderStyle.Kind
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -137,10 +133,10 @@ struct ReaderStyleSheet: View {
 
                 Section {
                     Button("Reset to Default") {
-                        style = ReaderStyle.defaults(kind)
+                        style = ReaderStyle.defaults
                         Announce.say("Reader display reset.")
                     }
-                    .disabled(style == ReaderStyle.defaults(kind))
+                    .disabled(style == ReaderStyle.defaults)
                 }
             }
             .navigationTitle("Reader Display")
