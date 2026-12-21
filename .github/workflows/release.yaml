@@ -289,12 +289,18 @@ jobs:
           retention-days: 7
           overwrite: true
 
+  # Windows is best effort: a failed build or signing step releases without
+  # Windows assets. continue-on-error hides the failure from `needs.*.result`,
+  # so downstream jobs gate on the explicit `built`/`signed` outputs instead.
   build-windows:
     needs: prepare
     name: Build x86_64-pc-windows-msvc
     environment: production-release
     runs-on: windows-2025
     timeout-minutes: 90
+    continue-on-error: true
+    outputs:
+      built: ${{ steps.done.outputs.built }}
     env:
       SPARKLE_PUBLIC_ED_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
     steps:
@@ -320,12 +326,19 @@ jobs:
           s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      - id: done
+        shell: bash
+        run: echo "built=true" >> "$GITHUB_OUTPUT"
 
   sign-windows:
     needs: [prepare, build-windows]
+    if: needs.build-windows.outputs.built == 'true'
     environment: production-release
     runs-on: macos-15
     timeout-minutes: 15
+    continue-on-error: true
+    outputs:
+      signed: ${{ steps.done.outputs.signed }}
     env:
       TAG: ${{ needs.prepare.outputs.tag }}
       GH_REPO: ${{ github.repository }}
@@ -360,6 +373,8 @@ jobs:
           path: dist/appcast-windows.xml
           if-no-files-found: error
           retention-days: 7
+      - id: done
+        run: echo "signed=true" >> "$GITHUB_OUTPUT"
 
   assemble-macos:
     needs: [prepare, build-macos]
@@ -605,11 +620,15 @@ jobs:
     needs: [prepare, security]
     if: vars.IOS_TESTFLIGHT == 'true' && needs.prepare.outputs.tag != '' && !contains(needs.prepare.outputs.tag, '-')
     environment: production-release
-    # App Store Connect requires the iOS 26 SDK (Xcode 26 or later).
-    runs-on: macos-26
+    # App Store Connect requires the iOS 27 SDK from April 2027 (ITMS-90725).
+    # The macos-26 image tops out at Xcode 26.x; xcode-27 is macOS 27 with
+    # Xcode 27.x. Pin a stable release, not the image default or an RC.
+    runs-on: xcode-27
     timeout-minutes: 60
     permissions:
       contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -755,7 +774,13 @@ jobs:
   upload-draft:
     # Build in parallel with validation, but never upload unvalidated assets.
     needs: [prepare, checks, security, build-linux, build-linux-portable, build-windows, sign-windows, assemble-macos]
-    if: needs.prepare.outputs.tag != ''
+    # sign-windows is skipped when the Windows build fails; that alone must
+    # not skip the release. Every non-Windows dependency still has to pass.
+    if: >-
+      !cancelled() && needs.prepare.outputs.tag != '' &&
+      needs.checks.result == 'success' && needs.security.result == 'success' &&
+      needs.build-linux.result == 'success' && needs.build-linux-portable.result == 'success' &&
+      needs.assemble-macos.result == 'success'
     runs-on: ubuntu-24.04
     concurrency:
       group: publish-${{ needs.prepare.outputs.tag }}
@@ -766,6 +791,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.prepare.outputs.tag }}
+      WINDOWS_SIGNED: ${{ needs.sign-windows.outputs.signed }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -776,9 +802,18 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          # dmg + appcast, 2 Linux, 2 portable Linux, Windows zip + setup + appcast.
-          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 9
-          sha256sum ./*.dmg ./*.tar.gz ./*.zip ./*-setup.exe appcast.xml appcast-windows.xml > SHA256SUMS.txt
+          # dmg + appcast, 2 Linux, 2 portable Linux, then Windows zip + setup + appcast.
+          expected=6
+          if [[ "$WINDOWS_SIGNED" == true ]]; then
+            expected=9
+          else
+            echo "::warning::Windows build or signing failed; releasing without Windows assets."
+            # Drop partial Windows output (an unsigned build without its appcast).
+            rm -f ./*.zip ./*-setup.exe appcast-windows.xml
+          fi
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq "$expected"
+          sha256sum ./* > "$RUNNER_TEMP/SHA256SUMS.txt"
+          mv "$RUNNER_TEMP/SHA256SUMS.txt" SHA256SUMS.txt
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             prerelease=()
             if [[ "$TAG" == *-* ]]; then
@@ -791,7 +826,7 @@ jobs:
             echo "::error::Refusing to replace published update bytes. Bump the version."
             exit 1
           fi
-          gh release upload "$TAG" ./*.dmg ./*.tar.gz ./*.zip ./*-setup.exe appcast.xml appcast-windows.xml SHA256SUMS.txt --clobber
+          gh release upload "$TAG" ./* --clobber
           gh release view "$TAG" --json assets > "$RUNNER_TEMP/draft-assets.json"
           python3 - "$RUNNER_TEMP/draft-assets.json" <<'ASSETS'
           import json, pathlib, sys

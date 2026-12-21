@@ -48,8 +48,8 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Source: "dependencies.ps1"; Flags: dontcopy
 
 [Icons]
-Name: "{group}\Terminator"; Filename: "{app}\terminator.exe"; WorkingDir: "{userprofile}"
-Name: "{autodesktop}\Terminator"; Filename: "{app}\terminator.exe"; WorkingDir: "{userprofile}"; Tasks: desktopicon
+Name: "{group}\Terminator"; Filename: "{app}\terminator.exe"; WorkingDir: "{%USERPROFILE}"
+Name: "{autodesktop}\Terminator"; Filename: "{app}\terminator.exe"; WorkingDir: "{%USERPROFILE}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\terminator.exe"; Description: "Open Terminator"; Flags: nowait postinstall skipifsilent; Check: NotUpdate
