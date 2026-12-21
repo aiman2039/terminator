@@ -124,13 +124,13 @@ export default function App() {
 
       <main id="top">
         <section className="hero">
-          <p className="eyebrow">For macOS and Linux</p>
-          <h1>Terminals, AI agents, and project files in one place.</h1>
+          <a className="eyebrow" href={`${REPO}/releases`}>What’s new in Terminator →</a>
+          <h1>One terminal for all your agents</h1>
           <p className="lede">
-            A native terminal workspace that keeps your projects organized, your sessions running, and your agents in view.
+            Run Claude Code and Codex side by side. Get an alert when an agent needs you, review its changes, and commit from the same window.
           </p>
           <div className="actions">
-            <a className="btn" href={DOWNLOAD} target="_blank" rel="noreferrer">Download for macOS / Linux</a>
+            <a className="btn" href={DOWNLOAD} target="_blank" rel="noreferrer">Download for macOS and Linux</a>
             <a className="btn ghost" href={REPO} target="_blank" rel="noreferrer">View on GitHub</a>
           </div>
           <div className="hero-shot">
@@ -141,7 +141,7 @@ export default function App() {
         <section id="features" className="section">
           <div className="section-head">
             <h2>Everything in one window</h2>
-            <p>Focus on the features that matter day to day.</p>
+            <p>Close Terminator and reopen it later. Your sessions keep running.</p>
           </div>
           <div className="feature-grid">
             {FEATURES.map((f) => (
