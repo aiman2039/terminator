@@ -83,7 +83,7 @@ fn find_action(label: &str) -> [Value; 3] {
     [
         // Any target that always shows: the key does not click it.
         json!({"target":"settings","key":"A","command":true,"shift":true}),
-        json!({"target":"palette-search","text":label.trim_end_matches('…').to_lowercase()}),
+        json!({"target":"palette-search","text":label.trim_end_matches('…')}),
         json!({"target":format!("palette-item:Action  {label}")}),
     ]
 }

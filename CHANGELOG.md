@@ -9,6 +9,7 @@
 - Agents inbox: a card that waits for input has Reply (button, R, menu). It opens the composer, and your present tab stays after the send.
 - Agents badge, header and status bar show one count: waiting agents in amber, or unread sessions when no agent waits.
 - Clear saved scrollback… is now the last pane menu row and asks before it clears. The key and Find Action ask too.
+- Find Action, Search Everywhere, Go to File and File structure find results when you type capital letters.
 - What's New does not open by itself after an update. The status bar shows "Updated to X · What's new" until you open or close it.
 - iPhone app: a tap on a notification always opens its notice. It closes an open sheet or session first, waits for the unlock, and on a slow connection shows "Opening the notice… Waiting for" the computer, with Cancel.
 - iPhone app: Reply shows only while the agent waits for input. Open chat is the main button of a notice whose session this iPhone may open, and is also on the permission screen. When Peek is refused because notice text is off, the app names the computer setting to turn on.

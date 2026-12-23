@@ -109,10 +109,11 @@ impl App {
                 })
                 .unwrap_or_default()
         });
-        let query = self.palette.query.trim();
+        // The matcher ignores case only for a lowercase needle.
+        let query = self.palette.query.trim().to_lowercase();
         let mut matcher = nucleo::Matcher::new(nucleo::Config::DEFAULT);
         let mut needle_buf = Vec::new();
-        let needle = nucleo::Utf32Str::new(query, &mut needle_buf);
+        let needle = nucleo::Utf32Str::new(&query, &mut needle_buf);
         let mut haystack_buf = Vec::new();
         symbols
             .into_iter()
@@ -174,6 +175,8 @@ impl App {
         files: &str,
         items: Vec<PaletteItem>,
     ) -> Vec<RankedItem> {
+        // The matcher ignores case only for a lowercase needle.
+        let (query, files) = (&*query.to_lowercase(), &*files.to_lowercase());
         let mut matcher = nucleo::Matcher::new(nucleo::Config::DEFAULT);
         let mut needle_buf = Vec::new();
         let needle = nucleo::Utf32Str::new(query, &mut needle_buf);
@@ -203,7 +206,7 @@ impl App {
             let title = item.title();
             let boost = if title.eq_ignore_ascii_case(query) {
                 80
-            } else if title.to_lowercase().starts_with(&query.to_lowercase()) {
+            } else if title.to_lowercase().starts_with(query) {
                 25
             } else {
                 0
