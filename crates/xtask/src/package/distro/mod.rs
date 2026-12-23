@@ -3,6 +3,7 @@
 //! stay side by side under `/usr/lib/PACKAGE`, as the app expects. No
 //! external packaging tool runs; nothing is installed or published.
 mod deb;
+mod elf;
 mod rpm_package;
 #[cfg(test)]
 mod tests;
@@ -43,6 +44,14 @@ pub(super) struct Meta {
     pub(super) version: String,
     /// `std::env::consts::ARCH`: `x86_64` or `aarch64`.
     pub(super) arch: String,
+}
+
+impl Meta {
+    /// The version inside the package. A prerelease (`1.2.0-beta.1`) uses
+    /// `~`: it sorts before the release, and RPM refuses `-`.
+    pub(super) fn package_version(&self) -> String {
+        self.version.replace('-', "~")
+    }
 }
 
 pub(super) const SUMMARY: &str =

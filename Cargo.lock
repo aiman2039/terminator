@@ -12333,6 +12333,7 @@ dependencies = [
  "flate2",
  "fs2",
  "glob",
+ "goblin",
  "image",
  "plist",
  "rayon",

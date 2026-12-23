@@ -1,5 +1,19 @@
 # Validation evidence — 2026-09-08
 
+## Linux packages in releases — 2026-12-23
+
+- Built `.deb` and `.rpm` files with the package builder from the published
+  v0.233.0 Linux archives, then installed them without recommended packages in
+  clean containers. The GUI ran on Xvfb with software rendering.
+- ARM64: Ubuntu 24.04, Debian 13 and Fedora 45 passed install, GUI start,
+  install beside the `terminator` emulator package, and removal.
+- x86-64: Ubuntu 24.04 passed install and library checks (GUI not started).
+- Faults found and fixed: no `libxkbcommon-x11-0` requirement (the GUI stopped
+  at start on X11), no glibc version requirement, Fedora-only `.rpm`
+  requirement names, and `/usr/lib/terminator-workspace` left after `.rpm`
+  removal.
+- Not tested: the x86-64 `.rpm`, a real desktop, Wayland, RHEL, and the changed
+  release workflow on GitHub.
 ## Security fixes, attention UX, agent models and remote workers — 2026-12-23
 
 - Workspace on macOS arm64: `cargo fmt --check`, `sarah`, `cargo clippy

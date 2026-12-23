@@ -10,6 +10,8 @@ Rust 1.97.1 and the committed Cargo.lock. It does not use Docker.
 | Linux ARM64 | `ubuntu-24.04-arm` | `terminator-vVERSION-aarch64-unknown-linux-gnu.tar.gz` |
 | Linux x86-64 portable | `ubuntu-24.04` (AlmaLinux 8 container) | `terminator-vVERSION-x86_64-unknown-linux-gnu-portable.tar.gz` |
 | Linux ARM64 portable | `ubuntu-24.04-arm` (AlmaLinux 8 container) | `terminator-vVERSION-aarch64-unknown-linux-gnu-portable.tar.gz` |
+| Debian and Ubuntu packages | the two Linux runners | `terminator-workspace_VERSION_amd64.deb`, `terminator-workspace_VERSION_arm64.deb` |
+| Fedora, RHEL and openSUSE packages | the two Linux runners | `terminator-workspace-VERSION-1.x86_64.rpm`, `terminator-workspace-VERSION-1.aarch64.rpm` |
 | Windows x86-64 | `windows-2025` | `terminator-vVERSION-x86_64-pc-windows-msvc-setup.exe` and compatibility `.zip` |
 
 Each package includes the GUI, daemon, hook executable, and the existing
@@ -19,8 +21,8 @@ Linux archives contain a `terminator/` directory, and so does the Windows zip
 (portable install: unzip anywhere, run `terminator.exe`). Windows Setup detects
 and installs selected missing tools with WinGet. WinSparkle verifies update
 signatures from `appcast-windows.xml`; Authenticode is not yet configured.
-`SHA256SUMS.txt` covers all nine assets: the DMG, four Linux archives,
-Windows zip and setup executable, and both appcasts.
+`SHA256SUMS.txt` covers all 13 assets: the DMG, four Linux archives, two
+`.deb` and two `.rpm` packages, Windows zip and setup executable, and both appcasts.
 Neovim is not bundled; Windows Setup offers Neovim 0.10+ for CodeDiff reviews.
 
 ## Build dependencies and caches
@@ -282,8 +284,7 @@ and [GitHub's certificate setup](https://docs.github.com/en/actions/how-tos/depl
 - Windows needs a port of Unix sockets, process/session handling, and packaging.
   It cannot be added simply by extending the build matrix. BSD, mobile, and web
   targets are not currently supported or validated.
-- AppImage and Flatpak are not generated. The release workflow does not yet
-  upload `.deb` or `.rpm` files (see below).
+- AppImage and Flatpak are not generated.
 
 ## Linux packages and package-manager templates
 
@@ -300,7 +301,15 @@ On Linux, `cargo xtask package` (not `--portable`) writes, beside
   which belongs to the unrelated `terminator` emulator package.
 
 The name is `terminator_core::distribution::LINUX_PACKAGE_NAME`; change it
-there. The packages are unsigned and not uploaded by the release workflow.
+there. The packages are unsigned; `SHA256SUMS.txt` covers them. There is no apt
+or dnf repository: each update is a new download.
+
+The programs link the glibc of the build runner (2.39 on `ubuntu-24.04`), so the
+packages need Ubuntu 24.04, Debian 13, Fedora 40 or newer. The builder reads the
+glibc version and the `.rpm` library requirements from the ELF headers, so an
+older system refuses the install. Use the portable archive there. Libraries that
+the GUI opens at run time (`libxkbcommon-x11`, for example) are not in the ELF
+headers; the builder lists them by hand.
 
 `packaging/homebrew/terminator-workspace.rb.in` (cask) and
 `packaging/aur/PKGBUILD.in` (`terminator-workspace-bin`) are templates.

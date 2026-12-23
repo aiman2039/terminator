@@ -1,6 +1,6 @@
 //! `.deb`: an `ar` archive of `debian-binary`, `control.tar.gz` and
 //! `data.tar.gz`, written with the `ar`, `tar` and `flate2` crates.
-use super::{Entry, Meta, SUMMARY};
+use super::{Entry, Meta, SUMMARY, elf};
 use anyhow::Result;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -32,9 +32,14 @@ fn installed_kib(entries: &[Entry]) -> Result<u64> {
 }
 
 pub(super) fn control(entries: &[Entry], meta: &Meta) -> Result<String> {
+    let libc = elf::needs(entries)?
+        .glibc()
+        .map_or_else(String::new, |(major, minor)| {
+            format!(" (>= {major}.{minor})")
+        });
     Ok(format!(
-        "Package: {LINUX_PACKAGE_NAME}\nVersion: {}\nArchitecture: {}\nMaintainer: Terminator maintainers <https://github.com/{RELEASE_REPO}>\nInstalled-Size: {}\nDepends: libc6, libgtk-3-0, libwebkit2gtk-4.1-0, libxkbcommon0, libfontconfig1, libasound2t64 | libasound2\nRecommends: neovim, git\nSection: devel\nPriority: optional\nHomepage: https://github.com/{RELEASE_REPO}\nDescription: {SUMMARY}\n GUI, session daemon and hook helper installed side by side in\n /usr/lib/{LINUX_PACKAGE_NAME}. Launch it as {LINUX_PACKAGE_NAME}.\n",
-        meta.version,
+        "Package: {LINUX_PACKAGE_NAME}\nVersion: {}\nArchitecture: {}\nMaintainer: Terminator maintainers <https://github.com/{RELEASE_REPO}>\nInstalled-Size: {}\nDepends: libc6{libc}, libgtk-3-0, libwebkit2gtk-4.1-0, libxkbcommon0, libxkbcommon-x11-0, libfontconfig1, libasound2t64 | libasound2\nRecommends: neovim, git\nSection: devel\nPriority: optional\nHomepage: https://github.com/{RELEASE_REPO}\nDescription: {SUMMARY}\n GUI, session daemon and hook helper installed side by side in\n /usr/lib/{LINUX_PACKAGE_NAME}. Launch it as {LINUX_PACKAGE_NAME}.\n",
+        meta.package_version(),
         arch(meta),
         installed_kib(entries)?
     ))
