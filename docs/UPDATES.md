@@ -29,7 +29,7 @@ bytes. Deltas are disabled. The feed is:
 `https://github.com/aiman2039/terminator/releases/latest/download/appcast.xml`
 
 Enclosures use immutable `releases/download/vVERSION/` URLs. A draft receives the
-macOS DMG, both Linux archives, appcast, and SHA256SUMS before publication.
+macOS DMG, the Linux archives and packages, appcast, and SHA256SUMS before publication.
 Published assets cannot be replaced by a rerun; bump the version instead.
 Publication requires `SIGNED_UPDATE_VALIDATED=true` and the
 `production-release` GitHub environment. Keep that variable unset until the

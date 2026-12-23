@@ -73,8 +73,8 @@ brew install --cask aiman2039/tap/terminator-workspace
 | --- | --- |
 | macOS (Apple Silicon), Homebrew cask | `brew install --cask aiman2039/tap/terminator-workspace` |
 | Windows x86-64 | Run `terminator-vVERSION-x86_64-pc-windows-msvc-setup.exe` from [Releases](https://github.com/aiman2039/terminator/releases/latest) |
-| Debian, Ubuntu `.deb` (template) | `sudo apt install ./terminator-workspace_VERSION_amd64.deb` |
-| Fedora, RHEL, openSUSE `.rpm` (template) | `sudo dnf install ./terminator-workspace-VERSION-1.x86_64.rpm` |
+| Debian 13+, Ubuntu 24.04+ `.deb` | `sudo apt install ./terminator-workspace_VERSION_amd64.deb` |
+| Fedora 40+ `.rpm` | `sudo dnf install ./terminator-workspace-VERSION-1.x86_64.rpm` |
 | Arch Linux, AUR (template) | `yay -S terminator-workspace-bin` |
 | Any Linux, release archive | `tar xzf terminator-vVERSION-x86_64-unknown-linux-gnu.tar.gz && ./terminator/terminator` |
 | From source | the [build guide](docs/REFERENCE.md#build-and-run) |
@@ -84,7 +84,7 @@ tar xzf terminator-vVERSION-x86_64-unknown-linux-gnu.tar.gz
 ./terminator/terminator
 ```
 
-`.deb`, `.rpm`, and AUR packages are available in `packaging/` and built with `cargo xtask package`.
+Get the `.deb` and `.rpm` files (x86-64 and ARM64) from [Releases](https://github.com/aiman2039/terminator/releases/latest). They are not signed. To update, install the newer file. On an older Linux, use the `-portable` archive. The AUR package is a template in `packaging/`.
 
 **From source:** see the [build guide](docs/REFERENCE.md#build-and-run).
 

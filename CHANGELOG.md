@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Releases now have `.deb` (Debian 13+, Ubuntu 24.04+) and `.rpm` (Fedora 40+) packages for x86-64 and ARM64. The packages now require the correct glibc version and all the libraries that the app loads, so an install on a system that is too old stops with a clear error.
 - iPhone app: an agent session shows Chat and Terminal; its Reader tab, which showed the same conversation as flat text, is gone. Chat's menu now has Find (matches in messages, tool cards and diff paths, newest first, with Previous and Next), Copy All Text and Text Size (the iPhone setting or a fixed size for the chat). A terminal session without a chat keeps Terminal and Reader, and Reader keeps its saved display settings.
 - iPhone app: Projects has a sort menu (Computer order or Name A–Z, saved on the iPhone). Pinned projects stay first.
 - iPhone app: Projects has a New project button (and empty-state action) that adds an existing folder on the computer by absolute path (`remote-project-add-v1`, Full control). The daemon canonicalizes the folder, checks it is a directory, and rejects missing, relative or non-folder paths with a message. Needs a computer with `remote-project-add-v1`.

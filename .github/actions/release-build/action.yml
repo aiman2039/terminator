@@ -179,6 +179,9 @@ runs:
               exit 1
             fi
           done
+          # `xtask package` also writes one .deb and one .rpm (docs/RELEASING.md).
+          dpkg-deb --info "$package"/terminator-workspace_*.deb
+          mv "$package"/terminator-workspace_*.deb "$package"/terminator-workspace-*.rpm "$artifacts/"
         fi
     - name: Test Windows install, reinstall and uninstall
       if: runner.os == 'Windows'

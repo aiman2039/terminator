@@ -802,10 +802,10 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          # dmg + appcast, 2 Linux, 2 portable Linux, then Windows zip + setup + appcast.
-          expected=6
+          # dmg + appcast, 2 Linux, 2 portable Linux, 2 deb, 2 rpm, then Windows zip + setup + appcast.
+          expected=10
           if [[ "$WINDOWS_SIGNED" == true ]]; then
-            expected=9
+            expected=13
           else
             echo "::warning::Windows build or signing failed; releasing without Windows assets."
             # Drop partial Windows output (an unsigned build without its appcast).

@@ -129,7 +129,7 @@ fn deb_holds_control_and_data_in_dpkg_order() {
 }
 
 #[test]
-fn rpm_lists_the_same_files() {
+fn rpm_lists_the_same_files_and_its_own_folders() {
     let dir = tempfile::tempdir().unwrap();
     let entries = layout(&staged(dir.path())).unwrap();
     let output = dir.path().join(rpm_package::file_name(&meta()));
@@ -145,8 +145,61 @@ fn rpm_lists_the_same_files() {
         .map(|path| path.display().to_string())
         .collect();
     let mut expected: Vec<String> = entries.iter().map(|e| e.path().to_owned()).collect();
+    // The package owns its folders, so a removal leaves nothing behind.
+    expected.extend([
+        "/usr/lib/terminator-workspace".to_owned(),
+        "/usr/lib/terminator-workspace/radio".to_owned(),
+    ]);
     let mut found = files.clone();
     expected.sort();
     found.sort();
     assert_eq!(found, expected);
+}
+
+#[test]
+fn requirements_follow_the_newest_glibc_symbol() {
+    let versions = ["GLIBC_2.9", "GLIBC_2.39", "GLIBC_2.4", "GLIBC_PRIVATE"];
+    let needs = elf::Needs {
+        versions: versions
+            .map(|version| ("libc.so.6".to_owned(), version.to_owned()))
+            .into(),
+        ..Default::default()
+    };
+    assert_eq!(needs.glibc(), Some((2, 39)));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn elf_programs_add_their_libraries_to_the_requirements() {
+    let program = Entry::File {
+        path: "/usr/lib/terminator-workspace/terminator".into(),
+        source: std::env::current_exe().unwrap(),
+        mode: 0o755,
+    };
+    let entries = [program];
+    assert!(elf::needs(&entries).unwrap().glibc().is_some());
+    let requirements = rpm_package::requirements(&entries).unwrap();
+    assert!(requirements.contains(&"libc.so.6()(64bit)".to_owned()));
+    let control = deb::control(&entries, &meta()).unwrap();
+    assert!(control.contains("Depends: libc6 (>= 2."), "{control}");
+}
+
+#[test]
+fn packages_require_the_libraries_that_the_gui_loads_at_run_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let entries = layout(&staged(dir.path())).unwrap();
+    let control = deb::control(&entries, &meta()).unwrap();
+    assert!(control.contains("libxkbcommon-x11-0"), "{control}");
+    let requirements = rpm_package::requirements(&entries).unwrap();
+    assert!(requirements.contains(&"libxkbcommon-x11.so.0()(64bit)".to_owned()));
+}
+
+#[test]
+fn prerelease_packages_sort_before_the_release() {
+    let meta = Meta {
+        version: "1.2.0-beta.1".into(),
+        arch: "x86_64".into(),
+    };
+    assert_eq!(meta.package_version(), "1.2.0~beta.1");
+    assert!(deb::file_name(&meta).contains("1.2.0-beta.1"));
 }
