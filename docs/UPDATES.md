@@ -244,27 +244,71 @@ fixture covers initial migration, generation diagnostics, an unsaved Markdown
 preview, GUI relaunch, the all-owner warning, cancellation and confirmed cleanup. These are isolated
 local fixtures, not a signed Sparkle rollout or cross-release compatibility proof.
 
-## Windows releases and update checks
+## Windows installer and updates
 
-The release workflow builds `x86_64-pc-windows-msvc` on `windows-2025` with the
-same `release-build` action as Linux. `cargo xtask package` stages the three
-`.exe` binaries plus README, radio, licenses, and icon under `terminator/` and
-writes `terminator-windows.zip` with the in-tree ZIP writer (deflated entries,
-no extra dependencies). The archive is renamed to
-`terminator-vVERSION-x86_64-pc-windows-msvc.zip`, verified (three non-empty
-exes plus README), and uploaded with the draft; drafts now carry five files
-(DMG, two Linux archives, Windows zip, appcast) plus SHA256SUMS.
+Windows x86-64 releases include an Inno Setup 6 installer named
+`terminator-vVERSION-x86_64-pc-windows-msvc-setup.exe`. It installs per user in
+`%LOCALAPPDATA%\Programs\Terminator` and adds Start menu and uninstall entries.
+Setup has Welcome, location, tools, shortcuts, summary, progress, and Finish
+steps. The tools page detects PowerShell 7, Git with Git Bash, Neovim 0.10+, and WebView2.
+Installed tools are kept; missing tools are selected by default and can be
+cleared. WinGet installs only selected missing tools from its `winget` source.
+Setup keeps cleared tool choices for later upgrades. **Check again** refreshes
+the detected tool status. `/DEPENDENCIES=none` explicitly skips shared-tool
+installation for offline setup or CI.
+Each step is checked again after install; failures offer Retry or Cancel and
+a per-tool log. If WinGet is absent, install App Installer from Microsoft Store
+or install the tool yourself, then Retry. Tool setup can require Internet access
+and administrator approval. Windows PowerShell remains the shell fallback.
+Dependencies are shared tools and are not removed with Terminator.
 
-There is no signed installer yet: the zip is a portable install (unzip
-anywhere, run `terminator.exe`). A signed MSIX can replace the zip later; the
-updater below only depends on the asset name.
+The flow follows the clear steps, detected tool status and re-check behavior
+in [Orca's setup](https://github.com/stablyai/orca/tree/main/src/renderer/src/components/onboarding),
+using native Inno Setup pages. It adds no browser-based installer framework.
 
-Windows and Linux have no Sparkle. Settings → Updates shows a notify-only
+The same payload remains available in the compatibility `.zip`. The installer
+and zip include WinSparkle 0.9.4 and its license notices. The build downloads
+the official archive and verifies SHA-256
+`6037df37fc263bd1650a1c4949681a9d40ffe991d01f35892a406cb5d103c976`.
+Local packaging requires `WINSPARKLE_DIR` and Inno Setup 6
+(`INNO_SETUP_COMPILER` can select its path). The production build embeds
+`SPARKLE_PUBLIC_ED_KEY`; no private key is compiled into the app.
+
+WinSparkle reads
+`https://github.com/aiman2039/terminator/releases/latest/download/appcast-windows.xml`.
+The separate signing job uses the pinned Sparkle `sign_update` tool and the
+existing `SPARKLE_PRIVATE_ED_KEY` secret over stdin. It signs the final installer
+bytes and emits an immutable download URL, semantic version, Windows x64 filter,
+length, Ed25519 signature, and Inno Setup arguments. The signature authenticates
+in-app updates; Windows Authenticode signing is not configured by this change.
+The draft inventory and checksums cover the setup executable and Windows appcast.
+
+The GUI checks once per minute, with no overlapping checks, and has manual
+**Check for Updates…** in Settings, the header menu and Find Action. WinSparkle
+owns the native update prompt, download and signature verification. Optional
+**Install updates and relaunch automatically** defaults off and is a GUI-only
+preference. The GUI saves unsaved files and checkpoints the workspace before
+WinSparkle can start the installer. Cancel or a failed checkpoint refuses the
+update. Setup replaces installed files and restarts the GUI; generation-owned
+daemon/helper copies keep live sessions running. It never stops session owners.
+If a legacy owner still locks an installed binary, setup must refuse replacement
+instead of terminating it. Portable users can run Setup to move to this managed
+installation. Development and isolated launches do not load the update runtime.
+
+Before release, run a real Windows test of a clean install, selected and cleared
+tools, missing WinGet, tool failure and Retry, uninstall, a signed old-to-new
+update, signature rejection, custom install location, a cancelled unsaved-file
+prompt, and live session continuity. These checks require Windows and are not
+covered by a macOS cross-check. Keep the release publication gate in place.
+
+## Linux update checks
+
+Settings → Updates shows a notify-only
 checker backed by the GitHub Releases API (`releases/latest` for
 `aiman2039/terminator`): once a minute and on demand via **Check for
 Updates…**, a worker thread compares the latest `vMAJOR.MINOR.PATCH` tag
-against the build and offers a download link for this platform's asset (the
-Windows zip or the `ARCH-unknown-linux-gnu.tar.gz` archive; release page as
+against the build and offers a download link for the
+`ARCH-unknown-linux-gnu.tar.gz` archive (release page as
 fallback). Nothing downloads or installs automatically; the toggle persists as
 `automatic_update_checks` (default on) next to `notification_sound`.
 Development and isolated launches (`TERMINATOR_DATA_DIR`, `--data-dir`,

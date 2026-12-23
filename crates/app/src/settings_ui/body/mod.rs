@@ -138,7 +138,7 @@ impl App {
                     ui.separator();
                 }
                 if show_updates {
-                    #[cfg(any(not(target_os = "macos"), test))]
+                    #[cfg(any(not(any(target_os = "macos", windows)), test))]
                     self.windows_updates.settings(
                         ui,
                         &mut self.settings_draft.automatic_update_checks,
@@ -146,6 +146,12 @@ impl App {
                     );
                     #[cfg(target_os = "macos")]
                     self.updater.settings(ui);
+                    #[cfg(windows)]
+                    self.updater.settings_windows(
+                        ui,
+                        &mut self.settings_draft.automatic_update_checks,
+                        &mut self.preferences.automatic_windows_update_install,
+                    );
                 }
             }
         });

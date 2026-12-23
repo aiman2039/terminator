@@ -4,6 +4,7 @@ mod distro;
 mod dmg;
 mod manifests;
 mod platform;
+mod windows;
 
 use crate::harness::root;
 use anyhow::{Context, Result, anyhow, ensure};

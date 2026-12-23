@@ -84,6 +84,7 @@ impl Default for UiPreferences {
             quota_alerts: Default::default(),
             agent_device_control: false,
             skipped_update_version: None,
+            automatic_windows_update_install: false,
             recent_native_files: Vec::new(),
             pinned_native_files: HashSet::new(),
             lsp_trust: HashMap::new(),

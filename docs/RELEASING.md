@@ -10,16 +10,18 @@ Rust 1.97.1 and the committed Cargo.lock. It does not use Docker.
 | Linux ARM64 | `ubuntu-24.04-arm` | `terminator-vVERSION-aarch64-unknown-linux-gnu.tar.gz` |
 | Linux x86-64 portable | `ubuntu-24.04` (AlmaLinux 8 container) | `terminator-vVERSION-x86_64-unknown-linux-gnu-portable.tar.gz` |
 | Linux ARM64 portable | `ubuntu-24.04-arm` (AlmaLinux 8 container) | `terminator-vVERSION-aarch64-unknown-linux-gnu-portable.tar.gz` |
-| Windows x86-64 | `windows-2025` | `terminator-vVERSION-x86_64-pc-windows-msvc.zip` |
+| Windows x86-64 | `windows-2025` | `terminator-vVERSION-x86_64-pc-windows-msvc-setup.exe` and compatibility `.zip` |
 
 Each package includes the GUI, daemon, hook executable, and the existing
 packager's resources and dependency notices. The macOS ZIP is an intermediate
 Apple Silicon app; assembly embeds Sparkle and does not lipo extra slices.
 Linux archives contain a `terminator/` directory, and so does the Windows zip
-(portable install: unzip anywhere, run `terminator.exe`; unsigned until an
-MSIX lands). `SHA256SUMS.txt` covers the DMG, both Linux archives, the
-Windows zip, and `appcast.xml`.
-Neovim is not bundled; install Neovim 0.10+ for CodeDiff reviews.
+(portable install: unzip anywhere, run `terminator.exe`). Windows Setup detects
+and installs selected missing tools with WinGet. WinSparkle verifies update
+signatures from `appcast-windows.xml`; Authenticode is not yet configured.
+`SHA256SUMS.txt` covers all nine assets: the DMG, four Linux archives,
+Windows zip and setup executable, and both appcasts.
+Neovim is not bundled; Windows Setup offers Neovim 0.10+ for CodeDiff reviews.
 
 ## Build dependencies and caches
 
@@ -224,8 +226,8 @@ for `master` only. A repository admin can bypass branch rulesets and environment
 protection; keep those settings restricted to trusted maintainers.
 
 The upload job runs only after all packages and macOS assembly pass their checks.
-It creates a draft if needed, uploads the DMG, Linux archives, Windows zip,
-appcast and checksums, and verifies the asset inventory. Draft assets can be replaced on
+It creates a draft if needed, uploads the DMG, Linux archives, Windows zip and
+installer, both appcasts and checksums, and verifies the asset inventory. Draft assets can be replaced on
 retry; published bytes are never replaced. New versions containing a hyphen are
 marked prerelease. Publication additionally requires `SIGNED_UPDATE_VALIDATED`
 and the `production-release` environment. See [the update rollout guide](UPDATES.md).

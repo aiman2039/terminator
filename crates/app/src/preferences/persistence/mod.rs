@@ -328,6 +328,9 @@ pub struct UiPreferences {
     /// Release tag the user chose to skip: the update chip hides for it only.
     #[serde(default)]
     pub skipped_update_version: Option<String>,
+    /// Windows: install signed updates without an update prompt. GUI-only.
+    #[serde(default)]
+    pub automatic_windows_update_install: bool,
     /// Most recently opened native editor files, newest first.
     #[serde(default)]
     pub recent_native_files: Vec<PathBuf>,

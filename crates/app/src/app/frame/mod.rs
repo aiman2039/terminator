@@ -207,7 +207,13 @@ impl App {
         }
         self.poll_relay_secret_clipboard();
         self.updater.poll();
-        #[cfg(any(not(target_os = "macos"), test))]
+        #[cfg(windows)]
+        self.updater.poll_windows(
+            self.settings_draft.automatic_update_checks,
+            self.preferences.automatic_windows_update_install,
+            || self.windows_updates.probe_installer(),
+        );
+        #[cfg(any(not(any(target_os = "macos", windows)), test))]
         if self
             .windows_updates
             .poll(self.settings_draft.automatic_update_checks)

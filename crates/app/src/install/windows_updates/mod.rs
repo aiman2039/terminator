@@ -1,16 +1,10 @@
-//! Windows and Linux release polling: a notify-only replacement for Sparkle.
-//!
-//! There is no signed auto-installer outside macOS yet. Once a minute (and on
-//! demand from Settings → Updates, the header menu or the palette) the GUI
-//! asks the GitHub Releases API for the latest tag; a newer tag surfaces a
-//! download link for this platform's published archive, a status-bar chip
-//! (unless the user skipped that version) and the release notes. Nothing downloads or
-//! installs automatically, and development/isolated launches never touch the
-//! feed.
+//! Linux release notices and silent Windows installer availability checks.
 
+#[cfg(any(not(windows), test))]
 mod chip;
 mod feed;
 
+#[cfg(any(not(windows), test))]
 use crate::*;
 use feed::{FetchError, FetchResult, Fetched, Latest};
 use std::{
@@ -156,18 +150,21 @@ pub struct WindowsUpdateCheck {
     /// slow the poll.
     error_streak: u32,
     /// Release-notes Markdown render cache.
+    #[cfg(any(not(windows), test))]
     notes_cache: egui_commonmark::CommonMarkCache,
 }
 
 /// The version the status-bar chip offers: the available one, unless the
 /// user skipped exactly that version.
 #[must_use]
+#[cfg(any(not(windows), test))]
 pub fn chip_version<'a>(available: Option<&'a str>, skipped: Option<&str>) -> Option<&'a str> {
     available.filter(|version| Some(*version) != skipped)
 }
 
 /// "Skip this version" hides the status-bar chip for this version only;
 /// a later release shows it again.
+#[cfg(any(not(windows), test))]
 fn skip_version_row(ui: &mut egui::Ui, version: &str, skipped: &mut Option<String>) {
     if skipped.as_deref() == Some(version) {
         ui.horizontal(|ui| {
@@ -199,6 +196,7 @@ impl WindowsUpdateCheck {
             cached: None,
             rate_limit_streak: 0,
             error_streak: 0,
+            #[cfg(any(not(windows), test))]
             notes_cache: egui_commonmark::CommonMarkCache::default(),
         }
     }
@@ -267,6 +265,29 @@ impl WindowsUpdateCheck {
         true
     }
 
+    #[cfg(any(windows, test))]
+    pub(crate) fn probe_installer(&mut self) -> Option<bool> {
+        if self.worker.is_none() && self.started.elapsed() < self.next {
+            return Some(false);
+        }
+        self.poll(true).then(|| self.installer_available())
+    }
+
+    #[cfg(any(windows, test))]
+    fn installer_available(&self) -> bool {
+        if self.error_streak != 0 || self.rate_limit_streak != 0 {
+            return false;
+        }
+        self.cached.as_ref().is_some_and(|(tag, _, assets, _)| {
+            let setup = format!("terminator-{tag}-x86_64-pc-windows-msvc-setup.exe");
+            newer_than(tag)
+                && !tag.contains('-')
+                && [setup.as_str(), "appcast-windows.xml"]
+                    .iter()
+                    .all(|expected| assets.iter().any(|(name, _)| name == expected))
+        })
+    }
+
     /// Minute-cadence poll for the GUI update loop. Returns true when the UI
     /// should repaint soon (a check finished).
     pub fn poll(&mut self, enabled: bool) -> bool {
@@ -317,6 +338,7 @@ impl WindowsUpdateCheck {
 
     /// Immediate re-check for the Settings button. Runs once on the next
     /// poll even when automatic checks are off.
+    #[cfg(any(not(windows), test))]
     pub fn check_now(&mut self) {
         self.next = Duration::ZERO;
         self.started = Instant::now();
@@ -329,6 +351,7 @@ impl WindowsUpdateCheck {
     }
 
     /// The newer release this check found, if any.
+    #[cfg(any(not(windows), test))]
     pub fn available_version(&self) -> Option<&str> {
         match &self.status {
             Status::Available { version, .. } => Some(version),
@@ -336,6 +359,7 @@ impl WindowsUpdateCheck {
         }
     }
 
+    #[cfg(any(not(windows), test))]
     pub fn settings(
         &mut self,
         ui: &mut egui::Ui,

@@ -6,8 +6,7 @@ extension NSAttributedString.Key {
 }
 
 /// Builds the Reader's attributed text: terminal output with its cell
-/// colors, styles and links, or chat markdown with headings, lists, quotes
-/// and code blocks. One renderer serves one Reader style.
+/// colors, styles and links. One renderer serves one Reader style.
 @MainActor
 final class ReaderRenderer {
     let style: ReaderStyle
@@ -30,13 +29,10 @@ final class ReaderRenderer {
         }
     }
 
-    func paragraph(spacingAfter: CGFloat = 0, indent: CGFloat = 0, hanging: CGFloat = 0) -> NSParagraphStyle {
+    func paragraph() -> NSParagraphStyle {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = CGFloat(style.lineSpacing)
         paragraph.lineBreakMode = style.wrap ? .byWordWrapping : .byClipping
-        paragraph.paragraphSpacing = spacingAfter
-        paragraph.firstLineHeadIndent = indent
-        paragraph.headIndent = indent + hanging
         return paragraph
     }
 
@@ -45,7 +41,7 @@ final class ReaderRenderer {
     /// Terminal text: detected links first, then each cell style run on top
     /// (an OSC 8 link wins over a detected one).
     func terminal(_ text: String, runs: [ReaderRun]) -> NSAttributedString {
-        let out = NSMutableAttributedString(attributedString: inline(text, markdown: false, font: baseFont))
+        let out = NSMutableAttributedString(attributedString: linked(text))
         guard !runs.isEmpty else { return out }
         let length = out.length
         for run in runs where run.location < length {
@@ -114,171 +110,23 @@ final class ReaderRenderer {
         UIColor(red: CGFloat(rgb.r), green: CGFloat(rgb.g), blue: CGFloat(rgb.b), alpha: 1)
     }
 
-    // MARK: Markdown
+    // MARK: Links
 
-    /// Chat markdown as Reader text. The rendered text hides the syntax.
-    func markdown(_ text: String) -> NSAttributedString {
-        let out = NSMutableAttributedString()
-        let gap = baseFont.pointSize * 0.7
-        let blocks = MarkdownBlocks.parse(text)
-        for (index, block) in blocks.enumerated() {
-            let next = index + 1 < blocks.count ? blocks[index + 1] : nil
-            let listContinues: Bool = {
-                if case .listItem = block, case .listItem = next { return true }
-                return false
-            }()
-            let after = listContinues ? baseFont.pointSize * 0.25 : gap
-            let rendered = render(block, spacingAfter: after)
-            out.append(rendered)
-            if next != nil {
-                // The line break belongs to this block's paragraph.
-                let attributes = rendered.length > 0
-                    ? rendered.attributes(at: rendered.length - 1, effectiveRange: nil)
-                    : [.font: baseFont, .foregroundColor: colors.text, .paragraphStyle: paragraph()]
-                var plain = attributes
-                plain[.link] = nil
-                plain[.backgroundColor] = nil
-                out.append(NSAttributedString(string: "\n", attributes: plain))
-            }
-        }
-        return out
-    }
-
-    private func render(_ block: MarkdownBlock, spacingAfter: CGFloat) -> NSAttributedString {
-        switch block {
-        case let .heading(level, text):
-            let scale: CGFloat = [1.4, 1.25, 1.12, 1.04, 1, 1][min(max(level, 1), 6) - 1]
-            let size = baseFont.pointSize * scale
-            let sized = style.face == .mono
-                ? UIFont.monospacedSystemFont(ofSize: size, weight: .bold)
-                : UIFont.systemFont(ofSize: size, weight: .bold)
-            let line = NSMutableAttributedString(attributedString: inline(text, markdown: true, font: sized))
-            line.addAttribute(.paragraphStyle, value: paragraph(spacingAfter: spacingAfter * 0.6), range: whole(line))
-            return line
-        case let .paragraph(text):
-            let line = NSMutableAttributedString(attributedString: inline(text, markdown: true, font: baseFont))
-            line.addAttribute(.paragraphStyle, value: paragraph(spacingAfter: spacingAfter), range: whole(line))
-            return line
-        case let .listItem(marker, depth, text):
-            let indent = CGFloat(depth) * baseFont.pointSize * 1.2
-            let prefix = marker + " "
-            let hanging = (prefix as NSString).size(withAttributes: [.font: baseFont]).width
-            let line = NSMutableAttributedString(string: prefix, attributes: [
-                .font: baseFont,
-                .foregroundColor: colors.text.withAlphaComponent(0.7),
-            ])
-            line.append(inline(text, markdown: true, font: baseFont))
-            line.addAttribute(
-                .paragraphStyle,
-                value: paragraph(spacingAfter: spacingAfter, indent: indent, hanging: hanging),
-                range: whole(line)
-            )
-            return line
-        case let .quote(text):
-            let bar = NSMutableAttributedString(string: "▍", attributes: [
-                .font: baseFont,
-                .foregroundColor: colors.link.withAlphaComponent(0.6),
-            ])
-            let body = NSMutableAttributedString(attributedString: inline(text, markdown: true, font: baseFont))
-            body.addAttribute(.foregroundColor, value: colors.text.withAlphaComponent(0.75), range: whole(body))
-            bar.append(body)
-            let hanging = ("▍" as NSString).size(withAttributes: [.font: baseFont]).width
-            bar.addAttribute(.paragraphStyle, value: paragraph(spacingAfter: spacingAfter, hanging: hanging), range: whole(bar))
-            return bar
-        case let .code(language, lines):
-            return codeBlock(language: language, lines: lines, spacingAfter: spacingAfter)
-        case .rule:
-            return NSAttributedString(string: String(repeating: "─", count: 12), attributes: [
-                .font: baseFont,
-                .foregroundColor: colors.text.withAlphaComponent(0.35),
-                .paragraphStyle: paragraph(spacingAfter: spacingAfter),
-            ])
-        }
-    }
-
-    private func codeBlock(language: String, lines: [String], spacingAfter: CGFloat) -> NSAttributedString {
-        let mono = UIFont.monospacedSystemFont(ofSize: baseFont.pointSize * 0.92, weight: .regular)
-        let background = codeBackground
-        let diff = MarkdownBlocks.isDiff(language: language, lines: lines)
-        let out = NSMutableAttributedString()
-        let shown = lines.isEmpty ? [""] : lines
-        for (index, line) in shown.enumerated() {
-            let last = index == shown.count - 1
-            var attributes: [NSAttributedString.Key: Any] = [
-                .font: mono,
-                .foregroundColor: colors.text,
-                .backgroundColor: background,
-                .paragraphStyle: paragraph(spacingAfter: last ? spacingAfter : 0),
-            ]
-            if diff, let kind = MarkdownBlocks.diffKind(line) {
-                switch kind {
-                case .added:
-                    attributes[.foregroundColor] = diffColor(added: true)
-                    attributes[.backgroundColor] = diffColor(added: true).withAlphaComponent(0.14)
-                case .removed:
-                    attributes[.foregroundColor] = diffColor(added: false)
-                    attributes[.backgroundColor] = diffColor(added: false).withAlphaComponent(0.14)
-                case .hunk:
-                    attributes[.foregroundColor] = colors.link
-                case .header:
-                    attributes[.font] = UIFont.monospacedSystemFont(ofSize: mono.pointSize, weight: .semibold)
-                }
-            }
-            // A non-breaking space keeps an empty code line's background.
-            let text = (line.isEmpty ? "\u{00A0}" : line) + (last ? "" : "\n")
-            out.append(NSAttributedString(string: text, attributes: attributes))
-        }
-        return out
-    }
-
-    private var codeBackground: UIColor {
-        colors.text.withAlphaComponent(colors.dark == true ? 0.09 : 0.06)
-    }
-
-    private func diffColor(added: Bool) -> UIColor {
-        let dark = colors.dark
-        func pick(_ isDark: Bool) -> UIColor {
-            added
-                ? (isDark ? UIColor(red: 0.35, green: 0.82, blue: 0.48, alpha: 1) : UIColor(red: 0.06, green: 0.5, blue: 0.2, alpha: 1))
-                : (isDark ? UIColor(red: 1, green: 0.48, blue: 0.45, alpha: 1) : UIColor(red: 0.75, green: 0.13, blue: 0.13, alpha: 1))
-        }
-        if let dark { return pick(dark) }
-        return UIColor { pick($0.userInterfaceStyle == .dark) }
-    }
-
-    // MARK: Inline
-
-    /// Inline text with links; `markdown` also renders bold, italic and
-    /// code spans (code on a subtle background).
-    func inline(_ text: String, markdown: Bool, font: UIFont) -> NSAttributedString {
-        let linked = LinkText.attributed(text, project: project, room: room, markdown: markdown)
+    /// Plain text in the base font with its detected links.
+    private func linked(_ text: String) -> NSAttributedString {
+        let linked = LinkText.attributed(text, project: project, room: room, markdown: false)
         let out = NSMutableAttributedString()
         let defaultParagraph = paragraph()
         for run in linked.runs {
-            let piece = String(linked.characters[run.range])
             var attributes: [NSAttributedString.Key: Any] = [
-                .font: runFont(font, intent: run.inlinePresentationIntent),
+                .font: baseFont,
                 .foregroundColor: colors.text,
                 .paragraphStyle: defaultParagraph,
             ]
-            if run.inlinePresentationIntent?.contains(.code) == true {
-                attributes[.backgroundColor] = codeBackground
-            }
-            if run.inlinePresentationIntent?.contains(.strikethrough) == true {
-                attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-            }
             if let link = run.link { attributes[.link] = link }
-            out.append(NSAttributedString(string: piece, attributes: attributes))
+            out.append(NSAttributedString(string: String(linked.characters[run.range]), attributes: attributes))
         }
         return out
-    }
-
-    private func runFont(_ base: UIFont, intent: InlinePresentationIntent?) -> UIFont {
-        guard let intent else { return base }
-        if intent.contains(.code), style.face == .system {
-            return .monospacedSystemFont(ofSize: base.pointSize * 0.92, weight: .regular)
-        }
-        return font(bold: intent.contains(.stronglyEmphasized), italic: intent.contains(.emphasized), base: base)
     }
 
     private func font(bold: Bool, italic: Bool, base: UIFont) -> UIFont {
@@ -291,9 +139,5 @@ final class ReaderRenderer {
         let made = base.fontDescriptor.withSymbolicTraits(traits).map { UIFont(descriptor: $0, size: base.pointSize) } ?? base
         if base === baseFont { fonts[UInt8(key)] = made }
         return made
-    }
-
-    private func whole(_ text: NSAttributedString) -> NSRange {
-        NSRange(location: 0, length: text.length)
     }
 }

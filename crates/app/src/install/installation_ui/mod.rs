@@ -18,9 +18,11 @@ impl App {
     }
 
     /// "Check for Updates…" from the header menu or the palette. Outside
-    /// macOS it starts a release check now; Sparkle owns it on macOS.
+    /// macOS and Windows use their native updater; Linux checks releases.
     pub(crate) fn check_for_updates(&mut self) {
-        #[cfg(any(not(target_os = "macos"), test))]
+        #[cfg(windows)]
+        self.updater.check_now();
+        #[cfg(any(not(any(target_os = "macos", windows)), test))]
         self.windows_updates.check_now();
         self.open_installation_settings();
     }

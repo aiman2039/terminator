@@ -68,6 +68,10 @@ runs:
       if: runner.os == 'Windows'
       shell: bash
       run: echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe" >> "$GITHUB_ENV"
+    - name: Prepare Windows installer and update runtime
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: ./scripts/windows/prepare-build.ps1
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       with:
         shared-key: release-${{ inputs.runner-label }}-${{ inputs.target }}
@@ -149,6 +153,7 @@ runs:
           done
           ditto -c -k --sequesterRsrc --keepParent "$package/Terminator.app" "$artifacts/$asset.zip"
         elif [[ "$RUNNER_OS" == Windows ]]; then
+          mv "$package/terminator-windows-setup.exe" "$artifacts/$asset-setup.exe"
           mv "$package/terminator-windows.zip" "$artifacts/$asset.zip"
           mkdir -p "$package/verify"
           # Windows tar supports ZIP; Git Bash's GNU tar does not.
@@ -159,6 +164,7 @@ runs:
             test -s "$path"
           done
           test -f "$package/verify/terminator/README.md"
+          test -s "$package/verify/terminator/WinSparkle.dll"
         else
           mv "$package/terminator-linux.tar.gz" "$artifacts/$asset.tar.gz"
           mkdir -p "$package/verify"
@@ -174,6 +180,15 @@ runs:
             fi
           done
         fi
+    - name: Test Windows install, reinstall and uninstall
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        TAG: ${{ inputs.tag }}
+        TARGET: ${{ inputs.target }}
+      run: >-
+        ./scripts/windows/smoke-installer.ps1
+        -Installer "$env:RUNNER_TEMP/terminator-build-artifacts/terminator-$env:TAG-$env:TARGET-setup.exe"
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
         name: ${{ runner.os == 'macOS' && format('macos-slice-{0}', inputs.target) || format('release-{0}', inputs.target) }}

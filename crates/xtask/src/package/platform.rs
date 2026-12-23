@@ -98,10 +98,9 @@ fn write_info_plist(app: &Path) -> Result<()> {
 }
 
 pub(super) fn windows(app: &Path, staging: &Path, destination: &Path) -> Result<()> {
-    // Portable install: unzip anywhere and run terminator.exe. The zip
-    // holds the same tree as the Linux tarball (binaries, README, radio,
-    // licenses, icon). A signed MSIX can replace this once the release
-    // flow has signing; the updater only needs the asset name below.
+    // Keep the portable archive for existing download links. WinSparkle
+    // updates install the same tree through the per-user setup executable.
+    fs::copy(root().join("LICENSE"), app.join("LICENSE"))?;
     fs::copy(
         root().join("crates/app/assets/branding/terminator-512.png"),
         app.join("terminator.png"),
@@ -112,6 +111,7 @@ pub(super) fn windows(app: &Path, staging: &Path, destination: &Path) -> Result<
     if super::dictation_model::wanted(false) {
         super::dictation_model::install(app)?;
     }
+    super::windows::installer(app, staging, destination)?;
     let mut entries = Vec::new();
     crate::zip_writer::append_tree(&mut entries, "terminator", app)?;
     let staged = staging.join("terminator-windows.zip");
