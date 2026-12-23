@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Updates no longer install one release after another. An open "update available" window stopped every check for the rest of the launch, so Install could install an old release and then offer the next one. Checks now continue after the window closes, and while it is open Terminator reads the update feed every 5 minutes: when a newer release is out, the window closes and the newest release is offered.
+
 - iPhone app: an agent session shows Chat and Terminal; its Reader tab, which showed the same conversation as flat text, is gone. Chat's menu now has Find (matches in messages, tool cards and diff paths, newest first, with Previous and Next), Copy All Text and Text Size (the iPhone setting or a fixed size for the chat). A terminal session without a chat keeps Terminal and Reader, and Reader keeps its saved display settings.
 - iPhone app: Projects has a sort menu (Computer order or Name A–Z, saved on the iPhone). Pinned projects stay first.
 - iPhone app: Projects has a New project button (and empty-state action) that adds an existing folder on the computer by absolute path (`remote-project-add-v1`, Full control). The daemon canonicalizes the folder, checks it is a directory, and rejects missing, relative or non-folder paths with a message. Needs a computer with `remote-project-add-v1`.

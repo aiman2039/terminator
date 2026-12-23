@@ -29,6 +29,8 @@ struct UpdateIvars {
     unavailable: RefCell<Option<String>>,
     /// Sparkle's immediate-install handler, run on the next frame.
     install_now: RefCell<Option<RcBlock<dyn Fn()>>>,
+    stale: RefCell<crate::stale_offer::StaleOffer>,
+    feed: feed_watch::FeedResult,
 }
 
 define_class!(
@@ -42,7 +44,12 @@ define_class!(
         fn found(&self, _: &AnyObject, item: &AnyObject) {
             // SAFETY: Sparkle calls this with the SUAppcastItem. `versionString` is its NSString.
             let version: Retained<NSString> = unsafe { msg_send![item, versionString] };
+            self.ivars().stale.borrow_mut().found(&version.to_string());
             self.ivars().schedule.borrow_mut().found(version.to_string());
+        }
+        #[unsafe(method(updater:didDownloadUpdate:))]
+        fn downloaded(&self, _: &AnyObject, _: &AnyObject) {
+            self.ivars().stale.borrow_mut().downloaded();
         }
         #[unsafe(method(updater:didFinishUpdateCycleForUpdateCheck:error:))]
         fn finished(&self, _: &AnyObject, _: isize, error: Option<&AnyObject>) {
@@ -122,6 +129,7 @@ impl UpdateDelegate {
         }
     }
 }
+mod feed_watch;
 mod status_button;
 mod termination;
 use status_button::keep_sparkle_status_button_in_layout;
@@ -135,6 +143,7 @@ pub struct Updater {
     delegate: Option<Retained<UpdateDelegate>>,
     started: Instant,
     menu_installed: Cell<bool>,
+    feed_url: Option<String>,
     // NSBundle must stay loaded for every retained Sparkle object.
     _framework: Option<Retained<NSBundle>>,
 }
@@ -145,6 +154,7 @@ impl Updater {
             delegate: None,
             started: Instant::now(),
             menu_installed: Cell::new(false),
+            feed_url: None,
             _framework: None,
         };
         if cfg!(test) {
@@ -170,6 +180,10 @@ impl Updater {
                 *delegate.ivars().controller.borrow_mut() = Some(controller.clone());
                 result.controller = Some(controller);
                 result._framework = Some(framework);
+                result.feed_url = NSBundle::mainBundle()
+                    .objectForInfoDictionaryKey(ns_string!("SUFeedURL"))
+                    .and_then(|url| url.downcast::<NSString>().ok())
+                    .map(|url| url.to_string());
             }
             Err(reason) => {
                 *delegate.ivars().unavailable.borrow_mut() = Some(reason);
@@ -205,20 +219,31 @@ impl Updater {
         }
         let enabled = NSUserDefaults::standardUserDefaults()
             .boolForKey(ns_string!("TerminatorAutomaticUpdateChecks"));
+        if enabled {
+            feed_watch::watch(delegate, self.feed_url.as_deref(), self.started.elapsed());
+        }
         // SAFETY: `controller` is our SPUStandardUpdaterController and `updater` is its
-        // SUUpdater. The selectors match Sparkle and the Bool is only read as a bool.
+        // SUUpdater. The selectors match Sparkle and the Bools are only read as bools.
         unsafe {
             let updater: *mut AnyObject = msg_send![controller, updater];
-            let available: Bool = msg_send![updater, canCheckForUpdates];
+            // `canCheckForUpdates` is also true while the update window
+            // shows, but Sparkle ignores every check during a session.
+            let can: Bool = msg_send![updater, canCheckForUpdates];
+            let busy: Bool = msg_send![updater, sessionInProgress];
             let action = delegate.ivars().schedule.borrow_mut().next_action(
                 self.started.elapsed(),
                 enabled,
-                available.as_bool(),
+                can.as_bool() && !busy.as_bool(),
             );
             // Release the RefCell before invoking APIs which can call the delegate.
             match action {
                 super::schedule::Action::Probe => {
                     let _: () = msg_send![updater, checkForUpdateInformation];
+                    // An accepted probe starts a session before returning.
+                    let started: Bool = msg_send![updater, sessionInProgress];
+                    if !started.as_bool() {
+                        delegate.ivars().schedule.borrow_mut().rejected();
+                    }
                 }
                 super::schedule::Action::Offer => {
                     let _: () = msg_send![updater, checkForUpdatesInBackground];
@@ -320,6 +345,8 @@ fn new_delegate(mtm: MainThreadMarker) -> Retained<UpdateDelegate> {
                 controller: RefCell::new(None),
                 unavailable: RefCell::new(None),
                 install_now: RefCell::new(None),
+                stale: RefCell::new(crate::stale_offer::StaleOffer::default()),
+                feed: feed_watch::FeedResult::default(),
             })),
             init
         ]

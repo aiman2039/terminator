@@ -46,6 +46,11 @@ impl UpdateSchedule {
         self.probing = true;
         Action::Probe
     }
+    /// Sparkle ignored the probe (it had a session in progress): no
+    /// completion will come, so do not wait for one.
+    pub fn rejected(&mut self) {
+        self.probing = false;
+    }
     pub fn found(&mut self, version: String) {
         if self.probing {
             self.pending = Some(version);
@@ -140,6 +145,16 @@ mod tests {
         let mut s = UpdateSchedule::default();
         assert_eq!(s.next_action(at(0), true, false), Action::None);
         assert_eq!(s.next_action(at(0), true, true), Action::Probe);
+    }
+
+    #[test]
+    fn a_probe_sparkle_ignored_does_not_stop_later_probes() {
+        let mut s = UpdateSchedule::default();
+        assert_eq!(s.next_action(at(0), true, true), Action::Probe);
+        // No completion ever arrives for an ignored probe.
+        s.rejected();
+        assert_eq!(s.next_action(at(59), true, true), Action::None);
+        assert_eq!(s.next_action(at(60), true, true), Action::Probe);
     }
 
     #[test]
