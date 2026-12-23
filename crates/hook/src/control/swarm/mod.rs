@@ -6,11 +6,18 @@
 //! `complete`, `fail`, `block`, `unblock`, `escalate`, `events`, `wait`) are
 //! shared between CLI and MCP through [`execute_args`].
 mod actions;
+mod commands;
+mod notify;
 mod recover;
+mod remote;
+mod remote_start;
+#[cfg(test)]
+mod remote_tests;
+mod remote_work;
 mod runner;
 mod worker;
 
-use super::{cli_paths, lookup::Ctl};
+use super::{cli_paths, lookup::Ctl, remote_turn::DaemonLink};
 use crate::output::Output;
 use anyhow::{Result, bail, ensure};
 use clap::{Args, Parser, Subcommand};
@@ -20,7 +27,7 @@ use terminator_core::{
     Paths, Project, generations,
     swarm::{
         BoardConfig, CHANNEL_WORK, DEFAULT_LEASE_SECS, DEFAULT_WORKERS, MAX_LEASE_SECS,
-        MAX_WORKERS, db, events, prompts,
+        MAX_WORKERS, db, events, placement, prompts,
     },
     ui_preferences,
 };
@@ -124,12 +131,21 @@ struct StartArgs {
     /// Agent command for the Lead session (pass empty to run Lead manually).
     #[arg(long, default_value = "claude")]
     lead: String,
+    /// Model of the Lead agent (claude, codex and cursor-agent commands).
+    #[arg(long, value_name = "MODEL")]
+    lead_model: Option<String>,
     /// Default agent command for worker tasks.
     #[arg(long, default_value = "claude")]
     worker: String,
+    /// Model of the worker agents.
+    #[arg(long, value_name = "MODEL")]
+    worker_model: Option<String>,
     /// Optional separate agent command for reviewer tasks.
     #[arg(long)]
     reviewer: Option<String>,
+    /// Model of the reviewer agents (without --reviewer: the worker's agent).
+    #[arg(long, value_name = "MODEL")]
+    reviewer_model: Option<String>,
     /// Maximum concurrent workers (1..=16).
     #[arg(long, default_value_t = DEFAULT_WORKERS, value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_WORKERS)))]
     workers: u32,
@@ -139,6 +155,9 @@ struct StartArgs {
     /// Disable automatic Git worktree creation per claimed task.
     #[arg(long)]
     no_worktree: bool,
+    /// Verified remote agents that also take tasks (JSON list of targets).
+    #[arg(long, value_name = "JSON")]
+    remote: Option<String>,
 }
 
 #[derive(Args)]
@@ -279,6 +298,15 @@ fn program_args(args: &[String]) -> impl Iterator<Item = String> {
     std::iter::once("terminator-hook swarm".to_owned()).chain(args.iter().cloned())
 }
 
+fn sample_task(actor: &str) -> prompts::PromptTask<'_> {
+    prompts::PromptTask {
+        board_id: "<BOARD_ID>",
+        task_key: "<TASK_KEY>",
+        actor,
+        brief: "<BRIEF>",
+    }
+}
+
 pub fn run(args: &[String]) -> Result<()> {
     let cli = Cli::parse_from(program_args(args));
     match cli.command {
@@ -287,24 +315,12 @@ pub fn run(args: &[String]) -> Result<()> {
                 Some("lead") => {
                     prompts::lead_prompt("terminator-hook", "<BOARD_ID>", "<GOAL>", true)
                 }
-                Some("worker") => prompts::worker_prompt(
-                    "terminator-hook",
-                    &prompts::PromptTask {
-                        board_id: "<BOARD_ID>",
-                        task_key: "<TASK_KEY>",
-                        actor: "worker-1",
-                        brief: "<BRIEF>",
-                    },
-                ),
-                Some("reviewer") => prompts::reviewer_prompt(
-                    "terminator-hook",
-                    &prompts::PromptTask {
-                        board_id: "<BOARD_ID>",
-                        task_key: "<TASK_KEY>",
-                        actor: "reviewer-1",
-                        brief: "<BRIEF>",
-                    },
-                ),
+                Some("worker") => {
+                    prompts::worker_prompt("terminator-hook", &sample_task("worker-1"))
+                }
+                Some("reviewer") => {
+                    prompts::reviewer_prompt("terminator-hook", &sample_task("reviewer-1"))
+                }
                 _ => SKILL.to_owned(),
             };
             Output::text(&text);
@@ -374,22 +390,23 @@ fn start_swarm(paths: Paths, args: StartArgs) -> Result<()> {
     if ui_preferences::trust_answer(&paths.data, &project.path) == Some(false) {
         bail!("This project is not trusted; swarms stay off");
     }
+    let commands = commands::Commands::of(&args)?;
+    let remote = remote_start::select(&paths, &project, (args.remote.as_deref(), &commands))?;
     let now = terminator_core::now();
     let id = args.board.unwrap_or_else(|| format!("swarm-{now}"));
     let name = args
         .name
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| id.clone());
-    let lead_command = (!args.lead.trim().is_empty()).then(|| args.lead.trim().to_owned());
     let config = BoardConfig {
         id: id.clone(),
         name,
         goal: args.goal,
         project_id: project.id.clone(),
         project_path: project.path.clone(),
-        lead_command,
-        worker_command: args.worker,
-        reviewer_command: args.reviewer.filter(|r| !r.trim().is_empty()),
+        lead_command: commands.lead,
+        worker_command: commands.worker,
+        reviewer_command: commands.reviewer,
         max_workers: args.workers,
         lease_secs: args.lease,
         auto_worktree: !args.no_worktree,
@@ -398,10 +415,21 @@ fn start_swarm(paths: Paths, args: StartArgs) -> Result<()> {
         ended: false,
     };
     let dir = db::create_board(&paths.data, &config)?;
+    placement::set_workers(&db::open_db(&dir)?, &remote)?;
     let lock = events::hold_runner(&dir)?;
+    run_board((paths, project), (config, dir), (lock, "started"))
+}
+
+fn run_board(
+    (paths, project): (Paths, Project),
+    (config, dir): (BoardConfig, PathBuf),
+    (lock, how): (std::fs::File, &str),
+) -> Result<()> {
+    let link = Box::new(DaemonLink(paths.clone()));
+    let pool = remote::Pool::open(&dir, &config, link)?;
     let interrupted = runner::interrupt_flag()?;
-    Output::line_or_drop(format_args!("Swarm {id}: started"));
-    runner::SwarmRunner::new(paths, project, config, (dir, interrupted)).run(lock)
+    Output::line_or_drop(format_args!("Swarm {}: {how}", config.id));
+    runner::SwarmRunner::new(paths, project, (config, pool), (dir, interrupted)).run(lock)
 }
 
 fn resume_swarm(paths: Paths, board: &str) -> Result<()> {
@@ -416,12 +444,11 @@ fn resume_swarm(paths: Paths, board: &str) -> Result<()> {
     // it as it was. `hold_runner` rides out brief status probes.
     let lock = events::hold_runner(&dir)
         .map_err(|_| anyhow::anyhow!("Swarm {board} is already running"))?;
+    placement::read_all(&conn)?;
     events::clear_cancel(&dir)?;
     db::set_ended(&conn, false)?;
     config.ended = false;
-    let interrupted = runner::interrupt_flag()?;
-    Output::line_or_drop(format_args!("Swarm {board}: resumed"));
-    runner::SwarmRunner::new(paths, project, config, (dir, interrupted)).run(lock)
+    run_board((paths, project), (config, dir), (lock, "resumed"))
 }
 
 fn execute(cli: Cli) -> Result<Value> {

@@ -204,10 +204,12 @@ impl FileIndex {
                 .map(|file| (0, file.clone()))
                 .collect();
         }
+        // The matcher ignores case only for a lowercase needle.
+        let pattern = pattern.to_lowercase();
         let mut matcher = nucleo::Matcher::new(nucleo::Config::DEFAULT);
         let mut needle_buf = Vec::new();
         let mut haystack_buf = Vec::new();
-        let needle = nucleo::Utf32Str::new(pattern, &mut needle_buf);
+        let needle = nucleo::Utf32Str::new(&pattern, &mut needle_buf);
         let mut narrowed = self
             .narrowed
             .lock()
@@ -243,7 +245,7 @@ impl FileIndex {
             }
         }
         *narrowed = Some(Narrowed {
-            pattern: pattern.to_owned(),
+            pattern,
             root: root.map(Path::to_path_buf),
             exclude: exclude.to_vec(),
             matches,
@@ -320,6 +322,17 @@ mod tests {
         let hits = index.query("main", 10);
         assert_eq!(hits.len(), 1);
         assert!(hits[0].ends_with("src/main.rs"));
+    }
+
+    #[test]
+    fn capital_letters_in_the_query_find_the_same_files() {
+        let (_dir, root) = fixture_tree();
+        let index = FileIndex::scan(&[root], MAX_INDEX_FILES);
+        for query in ["readme", "README", "ReadMe"] {
+            let hits = index.query(query, 10);
+            assert_eq!(hits.len(), 1, "{query}");
+            assert!(hits[0].ends_with("README.md"), "{query}");
+        }
     }
 
     #[test]

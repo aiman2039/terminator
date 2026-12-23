@@ -56,9 +56,21 @@ fn cursor_session_end_state(payload: &Value) -> AgentState {
     }
 }
 
+/// True when `cwd` is not the folder this helper runs in. Codex starts hooks
+/// in the folder of the turn and reports the folder of the command in `cwd`,
+/// so a difference is a changed working folder that the phone must show.
+fn other_folder(cwd: &str) -> bool {
+    let Ok(own) = std::env::current_dir() else {
+        return true;
+    };
+    let cwd = std::path::Path::new(cwd);
+    let real = |path: &std::path::Path| path.canonicalize().ok();
+    own != cwd && (real(cwd).is_none() || real(&own) != real(cwd))
+}
+
 /// What a hook says about permission prompts (`permission-reply-v1`). The
-/// key and summary are made here, in the hook helper: the raw tool input
-/// never reaches the daemon.
+/// key, summary and details are made here, in the hook helper: any other
+/// tool input never reaches the daemon.
 fn prompt_signal(name: &str, payload: &Value) -> Option<PromptSignal> {
     let tool = first_str(payload, &["tool_name", "toolName"]).unwrap_or("");
     let input = payload
@@ -68,13 +80,24 @@ fn prompt_signal(name: &str, payload: &Value) -> Option<PromptSignal> {
     let key = || prompt::tool_key(tool, input);
     match name {
         "PermissionRequest" | "permission_request" => {
-            let (tool, tool_cut) = prompt::one_line(tool, prompt::MAX_TOOL);
-            let (summary, summary_cut) = prompt::tool_summary(input);
+            let (shown, _) = prompt::one_line(tool, prompt::MAX_TOOL);
+            let folder = first_str(payload, &["cwd"]).filter(|cwd| other_folder(cwd));
+            let (summary, complete) = prompt::tool_summary(tool, input, folder);
+            // A cut or cleaned tool name is not the name the agent runs.
+            let complete = complete && shown == tool;
+            let details = if shown == tool {
+                prompt::tool_details(tool, input, folder)
+            } else {
+                Vec::new()
+            };
             Some(PromptSignal::Open {
                 key: key(),
-                tool,
+                tool: shown,
                 summary,
-                truncated: Some(tool_cut || summary_cut),
+                // An older daemon reads only `truncated`.
+                truncated: Some(!complete),
+                complete,
+                details,
             })
         }
         "PostToolUse" | "PostToolUseFailure" | "postToolUse" | "postToolUseFailure" => {

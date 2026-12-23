@@ -2,7 +2,7 @@
 //! (`remote-terminal-v1`). 0600, rotated at 1 MiB into one older file.
 //! Only the relay worker writes it. Never typed or chat text: a chat send
 //! records its byte count.
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use terminator_core::remote_relay::AuditEntry;
@@ -10,6 +10,9 @@ use terminator_core::remote_relay::AuditEntry;
 const FILE: &str = "relay-audit.log";
 const OLD: &str = "relay-audit.log.1";
 const MAX_BYTES: u64 = 1024 * 1024;
+/// Equal refusals of one device in this time are one line and a count, so a
+/// paired phone cannot push older events out of the log.
+const MERGE_SECS: u64 = 600;
 /// Lines kept for Settings → iPhone Activity.
 pub(crate) const RECENT: usize = 50;
 
@@ -17,6 +20,19 @@ pub(crate) struct Audit {
     file: PathBuf,
     old: PathBuf,
     recent: VecDeque<AuditEntry>,
+    /// Refusals that have a line already, by (device, event, code). The
+    /// session or notice id is not part of the key: the phone chooses it.
+    refusals: HashMap<(String, String, String), Repeats>,
+}
+
+/// Repeats of one refusal since its last line.
+struct Repeats {
+    since: u64,
+    count: u64,
+}
+
+fn repeated(code: &str, count: u64) -> String {
+    format!("{code} (repeated {count} times)")
 }
 
 impl Audit {
@@ -42,6 +58,70 @@ impl Audit {
             file,
             old: data.join(OLD),
             recent,
+            refusals: HashMap::new(),
+        }
+    }
+
+    /// Adds a refusal; its `detail` is the error code. The first one is a
+    /// line at once. Repeats only count, and [`Self::flush`] writes the count.
+    pub(crate) fn refuse(&mut self, mut entry: AuditEntry) {
+        self.flush(entry.at);
+        let key = (
+            entry.device.clone(),
+            entry.event.clone(),
+            entry.detail.clone(),
+        );
+        let Some(repeats) = self.refusals.get_mut(&key) else {
+            let since = entry.at;
+            self.refusals.insert(key, Repeats { since, count: 0 });
+            self.record(entry);
+            return;
+        };
+        let old = repeated(&entry.detail, repeats.count);
+        repeats.count = repeats.count.saturating_add(1);
+        let new = repeated(&entry.detail, repeats.count);
+        // Activity shows the count at once.
+        let shown = self.recent.iter_mut().rev().find(|line| {
+            line.device == entry.device
+                && line.event == entry.event
+                && (line.detail == entry.detail || line.detail == old)
+        });
+        if let Some(line) = shown {
+            line.detail = new;
+        } else {
+            entry.detail = new;
+            self.show(entry);
+        }
+    }
+
+    /// Writes the counts whose time is over. A refusal that did not repeat
+    /// is forgotten, so its next use is a line again.
+    pub(crate) fn flush(&mut self, now: u64) {
+        let mut lines = Vec::new();
+        self.refusals.retain(|(device, event, code), repeats| {
+            if now.saturating_sub(repeats.since) < MERGE_SECS {
+                return true;
+            }
+            if repeats.count == 0 {
+                return false;
+            }
+            lines.push(AuditEntry {
+                at: now,
+                device: device.clone(),
+                event: event.clone(),
+                session: String::new(),
+                detail: repeated(code, repeats.count),
+            });
+            repeats.since = now;
+            repeats.count = 0;
+            true
+        });
+        for line in lines {
+            // The written line replaces its live copy in Activity.
+            self.recent.retain(|old| {
+                old.device != line.device || old.event != line.event || old.detail != line.detail
+            });
+            self.record(line);
         }
     }
 
@@ -51,6 +131,10 @@ impl Audit {
             line.push(b'\n');
             let _ = self.append(&line);
         }
+        self.show(entry);
+    }
+
+    fn show(&mut self, entry: AuditEntry) {
         self.recent.push_back(entry);
         while self.recent.len() > RECENT {
             self.recent.pop_front();
@@ -134,6 +218,35 @@ mod tests {
         let mode = std::fs::metadata(&file).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         assert!(std::fs::read_to_string(&file).unwrap().contains("\"s2\""));
+    }
+
+    #[test]
+    fn repeated_refusals_are_one_line_with_a_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut audit = Audit::new(dir.path());
+        let log = || std::fs::read_to_string(dir.path().join(FILE)).unwrap();
+        let refusal = |device: &str, notice: u64, at| AuditEntry {
+            at,
+            ..entry(device, "refused", &notice.to_string(), "forbidden")
+        };
+        audit.record(entry("d", "scope", "", "notices"));
+        for n in 0..10_000 {
+            audit.refuse(refusal("d", n, 1_000 + n / 100));
+        }
+        audit.refuse(refusal("other", 1, 1_100));
+        assert_eq!(log().lines().count(), 3);
+        let recent = audit.recent();
+        assert_eq!(recent.len(), 3);
+        assert_eq!(recent[0].event, "scope", "older events stay");
+        assert_eq!(recent[1].detail, "forbidden (repeated 9999 times)");
+        audit.flush(1_000 + MERGE_SECS);
+        assert_eq!(log().lines().count(), 4);
+        assert!(log().contains("forbidden (repeated 9999 times)"));
+        assert_eq!(audit.recent().len(), 3);
+        // Quiet for a full period: the next refusal is a line again.
+        audit.flush(1_000 + 2 * MERGE_SECS);
+        audit.refuse(refusal("d", 1, 1_001 + 2 * MERGE_SECS));
+        assert_eq!(log().lines().count(), 5);
     }
 
     #[test]

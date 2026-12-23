@@ -179,6 +179,24 @@ struct LinkRouter {
         return false
     }
 
+    /// True when an OSC 8 cell payload (`params;URL`) is the link that
+    /// SwiftTerm reports for a tap. Its tap handler splits at every `;` and
+    /// reports the second field, so a URL with a `;` arrives cut; its link
+    /// lookup reports the whole URL. Both forms match.
+    static func payload(_ payload: String, reports target: String) -> Bool {
+        let fields = payload.split(separator: ";", omittingEmptySubsequences: false)
+        guard fields.count > 1 else { return false }
+        return fields[1] == target || fields.dropFirst().joined(separator: ";") == target
+    }
+
+    /// The visible text to compare for a tapped link that no OSC 8 cell on
+    /// the screen explains: nil (the text is the target) only when the target
+    /// itself is visible in `screen`, else "" so the app asks first. Rows are
+    /// joined without a separator, so a wrapped link is found.
+    static func unexplainedText(target: String, screen: [String]) -> String? {
+        !target.isEmpty && screen.joined().contains(target) ? nil : ""
+    }
+
     /// Lowercases `scheme://authority` and drops one trailing `/`.
     private static func normalizedLink(_ text: String) -> String {
         var out = text

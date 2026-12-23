@@ -281,6 +281,7 @@ impl App {
             plugins: crate::plugins::PluginsState::default(),
             detail: None,
             close_session: None,
+            clear_scrollback: None,
             popups: popup::Popups::default(),
             layout_save_name: None,
             editor_close_sessions: HashSet::new(),

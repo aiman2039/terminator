@@ -11,7 +11,8 @@ interface Bucket {
 }
 
 /**
- * Fixed-window counters for one client IP (one object per IP, `idFromName(ip)`).
+ * Fixed-window counters for one client IP key, IPv6 /48 or APNs token hash
+ * (one object per key, `idFromName(key)`).
  * State lives at most until the end of the next UTC day: then an alarm deletes it.
  */
 export class IpLimiter extends DurableObject<Env> {

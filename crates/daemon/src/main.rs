@@ -21,9 +21,15 @@ mod workers;
 #[derive(Clone, Copy)]
 enum Launch {
     Shell,
-    RemoteAgent,
+    /// `another`: also when the host has a live agent.
+    RemoteAgent {
+        transport: terminator_core::remote::agent::Transport,
+        another: bool,
+    },
     Editor,
-    Review { staged: bool },
+    Review {
+        staged: bool,
+    },
 }
 mod remote;
 mod remote_apps;

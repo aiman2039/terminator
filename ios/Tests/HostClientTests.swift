@@ -242,6 +242,44 @@ struct HostClientPermissionTests {
 }
 
 @MainActor
+struct HostClientPolicyTests {
+    private func policy(_ json: String) throws -> ManagedPolicy {
+        let object = try JSONSerialization.jsonObject(with: Data(json.utf8))
+        return try ManagedPolicy.parse(#require(object as? [String: Any]))
+    }
+
+    @Test func refusedRelayDisconnectsAndShowsThePolicy() throws {
+        for json in [
+            #"{"version":1,"relay":{"disabled":true}}"#,
+            #"{"version":1,"relay":{"managed_url":"wss://relay.corp.example"}}"#,
+            #"{"version":1,"relay":{"deny_hosts":["relay.example.com"]}}"#,
+        ] {
+            let host = try makeTestHost()
+            host.setStatusForTesting(.online)
+            let opened = Opened(stream: 7, resume: "r", mode: "view", rows: 24, cols: 80, sizeOwner: "desktop", agent: nil)
+            let session = SessionInfo(
+                id: "s", project: "p", label: "zsh", kind: "shell", agent: nil, agentState: nil,
+                live: true, rows: 24, cols: 80, desktopAttached: false, chat: false, controller: nil
+            )
+            let model = TerminalModel(host: host, session: session, opened: opened)
+            host.terminals[7] = model
+            let refused = try policy(json)
+            host.policyDidChange(policy: refused)
+            let problem = try #require(refused.relayProblem(host.pairing.relayURL))
+            #expect(host.status == .offline(problem))
+            #expect(host.terminals.isEmpty && model.state.ended != nil)
+        }
+    }
+
+    @Test func allowedRelayKeepsTheConnection() throws {
+        let host = try makeTestHost()
+        host.setStatusForTesting(.online)
+        host.policyDidChange(policy: try policy(#"{"version":1,"disable_notice_text":true}"#))
+        #expect(host.status == .online)
+    }
+}
+
+@MainActor
 struct HostClientForgetTests {
     @Test func forgetClearsPushOnLiveRpcAndDeletesPins() async throws {
         let store = try makeTestStore(pairing: makeTestPairing())

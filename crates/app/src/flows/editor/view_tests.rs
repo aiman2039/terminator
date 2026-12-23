@@ -315,7 +315,9 @@ fn inspector_edits_the_selected_card_and_refuses_a_cycle() {
     for label in [
         "Step",
         "ID",
-        "Command",
+        "Agent",
+        "Model",
+        "Runs as: claude",
         "Prompt",
         "Worktree",
         "Folder",

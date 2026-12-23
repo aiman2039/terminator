@@ -159,6 +159,8 @@ fn dispatch_hub(
     match op {
         GatewayOp::Stop { device } => {
             let service = ctx.service;
+            // Queued writes stop now; only a key write in flight is waited for.
+            relock(&service.hub).invalidate(device.as_deref());
             let _device_locks = service.lock_stop_devices(device.as_deref())?;
             let _authorization = relock(&service.authorization);
             let _file_lock = service.lock_authorization()?;

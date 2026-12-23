@@ -170,7 +170,12 @@ fn read_short_output(path: &Path, start: u64) -> Option<String> {
 }
 
 /// Starts the Lead agent in a new interactive Terminator terminal.
-pub(super) fn launch_lead(ctx: &LaunchCtx<'_>, command: &str, resuming: bool) -> Result<String> {
+/// `remote` names the other computers that have workers.
+pub(super) fn launch_lead(
+    ctx: &LaunchCtx<'_>,
+    command: &str,
+    (resuming, remote): (bool, &[&str]),
+) -> Result<String> {
     let ctl = Ctl::connect(ctx.paths)?;
     let session = ctl.create_session(NewSession {
         project: ctx.project,
@@ -184,6 +189,11 @@ pub(super) fn launch_lead(ctx: &LaunchCtx<'_>, command: &str, resuming: bool) ->
         &ctx.config.goal,
         ctx.config.auto_worktree,
     );
+    let prompt = if remote.is_empty() {
+        prompt
+    } else {
+        format!("{prompt}\n\n{}", prompts::remote_note(remote))
+    };
     let prompt = if resuming {
         format!(
             "{prompt}\n\nThis board is resuming after a stop. Tasks may already exist: run \

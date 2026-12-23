@@ -174,7 +174,7 @@ struct ReviewDiffView: View {
         ) { line in
             Button("Ask agent") { askAgent(line) }
             Button("Copy \(line.pathLine)") {
-                UIPasteboard.general.string = line.pathLine
+                LocalPasteboard.string = line.pathLine
                 links.showToast("Copied \(line.pathLine)")
             }
             Button("View file") {
@@ -308,7 +308,7 @@ struct ReviewDiffView: View {
         if hosts.askAgent(host: host, projectID: project.id, prompt: prompt) {
             links.showToast("Prompt added to the agent composer.")
         } else {
-            UIPasteboard.general.string = prompt
+            LocalPasteboard.string = prompt
             links.showToast("Ask agent prompt copied.")
         }
     }

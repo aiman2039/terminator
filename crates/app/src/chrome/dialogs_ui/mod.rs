@@ -1,4 +1,5 @@
 //! Modal rendering.
+mod clear_scrollback;
 mod pickers;
 mod session_close;
 #[cfg(test)]
@@ -45,6 +46,7 @@ impl App {
         self.layout_save_dialog(ctx);
         self.host_key_dialog(ctx);
         self.restart_confirm_dialog(ctx);
+        self.clear_scrollback_dialog(ctx);
         self.open_requested_picker(frame);
         if self.close_workspace.is_none() && self.close_session.is_none() {
             self.idle_close_fallback = None;

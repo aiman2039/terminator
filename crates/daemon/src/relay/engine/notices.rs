@@ -146,14 +146,18 @@ impl Engine {
             .retain(|queued| matches!(queued.push, Pending::Swarm(_)));
     }
 
-    /// Permission prompts the phone can answer now: the app's badge count.
+    /// Waiting agents of this computer, counted like the app's "Needs you":
+    /// one per session. The app cannot match notices without a session
+    /// (terminal access off), so each of them counts.
     fn badge(&self) -> u32 {
-        let count = self.notices.as_ref().map_or(0, |items| {
-            items
-                .iter()
-                .filter(|item| item.state == "waiting_permission" && item.permission.is_some())
-                .count()
-        });
+        let mut sessions = std::collections::HashSet::new();
+        let count = self
+            .notices
+            .iter()
+            .flatten()
+            .filter(|item| item.state.starts_with("waiting_"))
+            .filter(|item| item.session.as_ref().is_none_or(|id| sessions.insert(id)))
+            .count();
         u32::try_from(count).unwrap_or(u32::MAX)
     }
 

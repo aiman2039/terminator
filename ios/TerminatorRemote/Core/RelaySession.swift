@@ -41,6 +41,10 @@ protocol RelaySession: AnyObject {
 
     /// Decrypts one transport message.
     func open(_ ciphertext: Data) throws -> Data
+
+    /// Hashes the shown fields and signs that hash with the session, room,
+    /// notice and hook event. Refuses a text that a screen cannot show in full.
+    func signShownPermission(signer: DeviceSigner, shown: ShownPrompt) throws -> PromptApproval
 }
 
 enum RelayEngineError: Error, Equatable {

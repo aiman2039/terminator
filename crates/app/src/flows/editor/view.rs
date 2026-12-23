@@ -240,6 +240,7 @@ impl App {
         if inspect {
             self.poll_remote_agents(ui.ctx());
             let machines = self.verified_machines();
+            let models = crate::agent_launch::reported_models(&self.state);
             let colors = Colors::of(&self.theme);
             let panel = egui::Rect::from_min_max(egui::pos2(split, full.top()), full.max);
             ui.painter()
@@ -249,6 +250,7 @@ impl App {
             let mut panel_ui = ui.new_child(egui::UiBuilder::new().max_rect(panel.shrink(12.0)));
             let show = inspector::Show {
                 machines: &machines,
+                models: &models,
                 colors,
                 run: run.map(|run| &run.state.steps),
                 error,

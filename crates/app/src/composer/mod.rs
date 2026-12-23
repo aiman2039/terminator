@@ -7,12 +7,15 @@
 //! completed, the composer offers "Send next" for one click. Dictation
 //! (`dictation`) only edits the draft.
 pub(crate) mod dictation;
+mod draft;
 mod mention;
+mod reply;
 mod view;
 
 use crate::App;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 use terminator_core::AgentState;
 
 pub(crate) use mention::{insert_mention, mention_at};
@@ -38,13 +41,30 @@ pub(crate) struct Composer {
     pub(crate) caret: usize,
     /// Highlighted `@` completion row.
     pub(crate) pick: usize,
+    /// The target's name, kept for when its session goes away.
+    label: String,
+    /// The window just opened: put the caret after the draft and drop the
+    /// text field's undo history of the last draft.
+    fresh: bool,
+    /// The text area had focus after the last frame. egui drops the focus
+    /// before the frame that reads Esc.
+    focused: bool,
+    /// Opened with Reply on an inbox card: the tab stays after a paste.
+    pub(crate) stay: bool,
 }
 
-/// Composer state: the window and the follow-up queues by session (GUI
-/// memory only).
+/// Composer state: the window, the drafts and the follow-up queues by
+/// session (GUI memory only).
 #[derive(Default)]
 pub(crate) struct ComposerState {
     pub(crate) open: Option<Composer>,
+    /// Text of closed composers that was not sent, pasted or queued.
+    pub(crate) drafts: HashMap<String, String>,
+    /// The inbox Reply click that waits for the next composer pass.
+    pub(crate) reply: Option<String>,
+    /// The last terminal that got a prompt. It stays attached for a short
+    /// time, so a hidden one takes all of the text.
+    pasted: Option<(String, Instant)>,
     pub(crate) queues: HashMap<String, VecDeque<String>>,
     pub(crate) dictation: dictation::Dictation,
 }
@@ -134,17 +154,19 @@ impl App {
             self.info = Some("This terminal has no running agent.".into());
             return;
         }
-        let keep = self
-            .composer
-            .open
-            .take()
-            .filter(|open| open.target == target);
+        let open = match self.composer.open.take() {
+            Some(open) if open.target == target => open,
+            other => {
+                if let Some(other) = other {
+                    self.keep_draft(other);
+                }
+                self.draft_composer(target)
+            }
+        };
         self.composer.open = Some(Composer {
             focus: true,
-            ..keep.unwrap_or(Composer {
-                target,
-                ..Composer::default()
-            })
+            stay: false,
+            ..open
         });
     }
 
@@ -159,18 +181,21 @@ impl App {
     }
 
     /// Pastes `text` into `session` through the Ask agent path; `enter`
-    /// also sends it. Keeps it in the project's history. True when pasted.
+    /// also sends it. Keeps it in the project's history. The focused tab
+    /// does not change. True when pasted.
     pub(crate) fn composer_paste(&mut self, session: &str, text: &str, enter: bool) -> bool {
-        let bracketed = self.backends.get(session).is_some_and(|backend| {
+        // A hidden terminal is not painted: read its newest mode first.
+        let bracketed = self.backends.get_mut(session).is_some_and(|backend| {
             backend
-                .last_content()
+                .sync()
                 .terminal_mode
                 .contains(egui_term::TerminalMode::BRACKETED_PASTE)
         });
         let text = paste_text(text, bracketed);
-        if !self.paste_prompt(session, &text, enter) {
+        if !self.type_prompt(session, &text, enter) {
             return false;
         }
+        self.composer.pasted = Some((session.to_owned(), Instant::now()));
         if let Some(root) = self.session_root(session) {
             remember_for(&mut self.preferences.prompt_history, &root, &text);
         }
@@ -178,17 +203,19 @@ impl App {
     }
 
     /// Queues `text` for `session`; it waits for a "Send next" click.
-    pub(crate) fn queue_prompt(&mut self, session: &str, text: &str) {
+    /// False when the queue did not take it (blank text or a full queue).
+    pub(crate) fn queue_prompt(&mut self, session: &str, text: &str) -> bool {
         let text = text.trim();
         if text.is_empty() {
-            return;
+            return false;
         }
         let queue = self.composer.queues.entry(session.to_owned()).or_default();
         if queue.len() >= QUEUE_MAX {
             self.info = Some(format!("The queue holds at most {QUEUE_MAX} prompts."));
-            return;
+            return false;
         }
         queue.push_back(text.to_owned());
+        true
     }
 
     /// The explicit "Send next" click: pastes and sends the first queued
@@ -232,5 +259,7 @@ impl App {
     }
 }
 
+#[cfg(all(test, unix))]
+mod draft_tests;
 #[cfg(test)]
 mod tests;

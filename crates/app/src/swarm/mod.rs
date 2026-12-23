@@ -7,6 +7,7 @@
 mod activity;
 mod board_view;
 mod columns;
+mod computers;
 mod inspector;
 mod launch;
 mod new_form;
@@ -39,6 +40,8 @@ pub(crate) struct NewSwarmDraft {
     pub(crate) workers: u32,
     pub(crate) lease_mins: u64,
     pub(crate) auto_worktree: bool,
+    /// Remote workers per saved SSH host.
+    pub(crate) remote: BTreeMap<String, usize>,
 }
 
 impl Default for NewSwarmDraft {
@@ -53,6 +56,7 @@ impl Default for NewSwarmDraft {
             workers: DEFAULT_WORKERS,
             lease_mins: 5,
             auto_worktree: true,
+            remote: BTreeMap::new(),
         }
     }
 }
@@ -104,6 +108,7 @@ pub(super) enum SwarmAct {
     Refresh,
     OpenNewForm,
     CloseNewForm,
+    RemoteSetup,
     StartSwarm,
     SelectBoard(String),
     SelectTask(Option<String>),
@@ -282,6 +287,7 @@ impl App {
             SwarmAct::Refresh => self.swarm.dirty = true,
             SwarmAct::OpenNewForm => self.swarm.new_form.open = true,
             SwarmAct::CloseNewForm => self.swarm.new_form.open = false,
+            SwarmAct::RemoteSetup => self.open_agent_setup(),
             SwarmAct::StartSwarm => self.start_new_swarm(),
             SwarmAct::SelectBoard(id) => {
                 self.swarm.selected_board = Some(id);
@@ -363,6 +369,14 @@ impl App {
                 .set("Enter a worker agent command (for example claude or codex).");
             return;
         }
+        let hosts = self.worker_hosts(&draft.worker, &draft.remote);
+        let remote = match computers::picked(hosts.as_deref().unwrap_or_default(), &draft.remote) {
+            Ok(remote) => remote,
+            Err(problem) => {
+                self.error.set(problem);
+                return;
+            }
+        };
         let Ok(exe) = std::env::current_exe() else {
             self.error.set("Could not find the terminator-hook helper.");
             return;
@@ -382,6 +396,7 @@ impl App {
             workers: draft.workers.clamp(1, 16),
             lease_secs: draft.lease_mins.clamp(1, 240).saturating_mul(60),
             auto_worktree: draft.auto_worktree,
+            remote: &remote,
         });
         let launch_cfg = launch::SwarmLaunch {
             program,

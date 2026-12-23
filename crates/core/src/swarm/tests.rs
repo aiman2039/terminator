@@ -6,7 +6,7 @@ use super::{
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-fn sample_config(id: &str) -> BoardConfig {
+pub(super) fn sample_config(id: &str) -> BoardConfig {
     BoardConfig {
         id: id.to_owned(),
         name: "Test Swarm".to_owned(),
@@ -25,7 +25,7 @@ fn sample_config(id: &str) -> BoardConfig {
     }
 }
 
-fn task_input(key: &str, role: &str, needs: &[&str]) -> CreateTask {
+pub(super) fn task_input(key: &str, role: &str, needs: &[&str]) -> CreateTask {
     CreateTask {
         key: key.to_owned(),
         channel: CHANNEL_WORK.to_owned(),
@@ -61,6 +61,7 @@ fn dependencies_gate_claims_and_prevent_double_claim() {
             actor: "reviewer-1".to_owned(),
             lease_secs: 60,
             worktree_name: None,
+            remote: None,
         },
     )
     .ok()
@@ -75,6 +76,7 @@ fn dependencies_gate_claims_and_prevent_double_claim() {
             actor: "worker-1".to_owned(),
             lease_secs: 60,
             worktree_name: Some("swarm-build".to_owned()),
+            remote: None,
         },
     )
     .ok()
@@ -89,6 +91,7 @@ fn dependencies_gate_claims_and_prevent_double_claim() {
             actor: "worker-2".to_owned(),
             lease_secs: 60,
             worktree_name: None,
+            remote: None,
         },
     )
     .ok()
@@ -115,6 +118,7 @@ fn dependencies_gate_claims_and_prevent_double_claim() {
             actor: "reviewer-1".to_owned(),
             lease_secs: 60,
             worktree_name: None,
+            remote: None,
         },
     )
     .ok()
@@ -145,6 +149,7 @@ fn expired_lease_returns_task_to_queue() {
             actor: "worker-1".to_owned(),
             lease_secs: 60,
             worktree_name: None,
+            remote: None,
         },
     )
     .ok()
@@ -179,6 +184,7 @@ fn stopped_runner_releases_live_claims() {
         actor: "worker-1".to_owned(),
         lease_secs: 600,
         worktree_name: None,
+        remote: None,
     };
     assert!(tasks::claim_next(&mut conn, &req).ok().flatten().is_some());
 
@@ -232,6 +238,7 @@ fn only_the_claim_holder_lead_or_owner_settles_a_claimed_task() {
             actor: "worker-2".to_owned(),
             lease_secs: 600,
             worktree_name: None,
+            remote: None,
         };
         assert!(tasks::claim_next(&mut conn, &req).ok().flatten().is_some());
     }

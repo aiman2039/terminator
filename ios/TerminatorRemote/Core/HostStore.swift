@@ -62,6 +62,15 @@ struct HostStore {
         try push.save(PushSecrets(roomId: pairing.roomId, deviceId: pairing.deviceId, pushKey: pushKey))
     }
 
+    /// The user's name for this computer, or nil.
+    func name(_ roomId: String) -> String? {
+        push.name(roomId: roomId)
+    }
+
+    func setName(_ name: String?, for roomId: String) throws {
+        try push.setName(name, roomId: roomId)
+    }
+
     func forget(_ roomId: String) {
         keychain.delete(Self.account(roomId))
         push.delete(roomId: roomId)

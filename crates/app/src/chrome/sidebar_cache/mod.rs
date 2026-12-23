@@ -51,7 +51,9 @@ pub(crate) struct Index {
     pub pending: Vec<Notification>,
     pub pending_groups: Vec<NoticeGroup>,
     pub terminal_pending: Vec<TerminalNotice>,
+    /// Sessions with an unread pending notice, waiting ones included.
     pub unread_count: usize,
+    /// Sessions whose agent waits for the user.
     pub waiting_count: usize,
     /// Live sessions whose agent hook state is Running.
     pub working_count: usize,

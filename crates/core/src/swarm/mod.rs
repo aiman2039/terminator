@@ -7,9 +7,13 @@
 //! - `runner.lock` is held exclusively by `terminator-hook swarm start`
 //!   while the worker pool runner lives.
 //! - `cancel` and `limit` control files mirror `terminator_core::flow`.
+pub mod claims;
 pub mod db;
 pub mod decision;
 pub mod events;
+pub mod placement;
+#[cfg(test)]
+mod placement_tests;
 pub mod prompts;
 pub mod tasks;
 #[cfg(test)]
@@ -247,6 +251,8 @@ pub struct ClaimRequest {
     pub actor: String,
     pub lease_secs: u64,
     pub worktree_name: Option<String>,
+    /// The remote agent that takes the task; `None`: this computer.
+    pub remote: Option<placement::RemoteClaim>,
 }
 
 /// Runtime metadata attached to a claimed task.
@@ -323,6 +329,11 @@ pub struct BoardSnapshot {
     pub tasks: Vec<Task>,
     pub messages: BTreeMap<String, Vec<TaskMessage>>,
     pub recent_events: Vec<BoardEvent>,
+    /// Where tasks ran, for tasks that a remote agent took or the owner holds.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub placements: BTreeMap<String, placement::Placement>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote_workers: Vec<placement::RemoteWorker>,
 }
 
 /// Lightweight summary of a board for listing.

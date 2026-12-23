@@ -900,6 +900,8 @@ fn active_generation_refuses_a_forged_permission_answer_for_an_old_owner() {
             tool: "Bash".into(),
             summary: "cargo test".into(),
             truncated: Some(false),
+            complete: true,
+            details: Vec::new(),
         }),
         idle_reminder: false,
         parent_invocation_id: None,
@@ -940,6 +942,7 @@ fn active_generation_refuses_a_forged_permission_answer_for_an_old_owner() {
         notice: item.id.clone(),
         event_seq: prompt.event_seq,
         auth,
+        details: String::new(),
     };
     let forged = ops::answer_from(
         &host,
@@ -1052,6 +1055,7 @@ fn an_old_target_that_cannot_prove_v2_never_receives_allow() {
                 notice: "n1".into(),
                 event_seq: 1,
                 auth,
+                details: String::new(),
             },
         ),
         (false, false),

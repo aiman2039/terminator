@@ -123,7 +123,7 @@ impl Shared {
             generation,
             pid,
         } = input;
-        let editor = !matches!(launch, Launch::Shell | Launch::RemoteAgent);
+        let editor = !matches!(launch, Launch::Shell | Launch::RemoteAgent { .. });
         Session {
             remote,
             review: matches!(launch, Launch::Review { .. }),
@@ -162,7 +162,9 @@ impl Shared {
                 file_name()
             ),
             Launch::Editor => file_name().into(),
-            Launch::RemoteAgent => "Remote agent · Mosh".into(),
+            Launch::RemoteAgent { transport, .. } => {
+                format!("Remote agent · {}", transport.label())
+            }
             Launch::Shell => format!(
                 "Terminal {}",
                 relock(&self.state)

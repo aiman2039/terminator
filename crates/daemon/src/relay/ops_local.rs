@@ -2,6 +2,7 @@
 use std::sync::{Arc, Mutex};
 use terminator_core::{AgentState, State, now};
 use terminator_relay_proto::app::NoticeItem;
+use terminator_relay_proto::permission::Details;
 
 use super::gate::{self, Closed};
 use super::ops::{Caller, MAX_ITEMS, verify_permission};
@@ -19,6 +20,16 @@ impl LocalHost {
         let last = relock(&runtime).last_input;
         Some(last)
     }
+
+    /// Later PTY input or an ended session makes a prompt unanswerable for
+    /// good: its full details go.
+    fn forget_old_details(&self) {
+        let sessions = relock(&self.0.remote_relay.gate).detailed_sessions();
+        for session in sessions {
+            let before = self.last_input(&session).unwrap_or(u64::MAX);
+            relock(&self.0.remote_relay.gate).forget_details(&session, before);
+        }
+    }
 }
 
 impl Host for LocalHost {
@@ -32,6 +43,7 @@ impl Host for LocalHost {
         _terminal: bool,
         _caller: Option<&Caller<'_>>,
     ) -> Vec<NoticeItem> {
+        self.forget_old_details();
         let (views, runs) = {
             let state = relock(&self.0.state);
             let views: Vec<_> = api::notices(&state, include_text, now())
@@ -70,7 +82,7 @@ impl Host for LocalHost {
                     created_ms: n.created.saturating_mul(1000),
                     text: n.text,
                     permission,
-                    session: Some(n.session),
+                    session: Some(n.session_id),
                 }
             })
             .collect()
@@ -132,6 +144,25 @@ impl Host for LocalHost {
             Ok(terminator_core::Response::Ok) => Ok(()),
             _ => Err(Refusal::NotFound),
         }
+    }
+
+    /// The same rules as the summary in the notice list.
+    fn permission_details(
+        &self,
+        notice: &str,
+        event_seq: u64,
+        _caller: &Caller<'_>,
+    ) -> Result<Details, PromptRefusal> {
+        let (session, invocation, agent) = {
+            let state = relock(&self.0.state);
+            api::permission_session(&state, notice)?;
+            prompt_run(&state, notice).ok_or(PromptRefusal::Stale)?
+        };
+        gate::key_for(&agent, true).ok_or(PromptRefusal::UnsupportedAgent)?;
+        let last_input = self.last_input(&session).ok_or(PromptRefusal::Stale)?;
+        relock(&self.0.remote_relay.gate)
+            .details(notice, (&session, &invocation), (event_seq, last_input))
+            .map_err(closed_refusal)
     }
 
     // sarah-allow(large_function): verifies the answer, reserves the writer and returns one permission reply
@@ -219,6 +250,14 @@ impl Host for LocalHost {
     }
 }
 
+fn closed_refusal(closed: Closed) -> PromptRefusal {
+    match closed {
+        Closed::Stale => PromptRefusal::Stale,
+        Closed::Truncated => PromptRefusal::Truncated,
+        Closed::Details => PromptRefusal::Details,
+    }
+}
+
 fn reserve(
     shared: &Shared,
     runtime: &Arc<Mutex<Runtime>>,
@@ -231,16 +270,12 @@ fn reserve(
         return Err(PromptRefusal::Stale);
     }
     let previous_input = rt.last_input;
-    let ticket = gate
-        .take(
-            answer.notice,
-            run,
-            (answer.event_seq, rt.last_input, answer.allow),
-        )
-        .map_err(|closed| match closed {
-            Closed::Stale => PromptRefusal::Stale,
-            Closed::Truncated => PromptRefusal::Truncated,
-        })?;
+    let seen = (answer.event_seq, rt.last_input);
+    let ticket = match answer.details {
+        Some(shown) if answer.allow => gate.take_details(answer.notice, run, (seen, shown)),
+        _ => gate.take(answer.notice, run, (seen.0, seen.1, answer.allow)),
+    }
+    .map_err(closed_refusal)?;
     let tick = gate.next_tick();
     rt.last_input = tick;
     rt.inputs_in_flight = rt.inputs_in_flight.saturating_add(1);

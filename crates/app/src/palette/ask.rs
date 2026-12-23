@@ -112,10 +112,19 @@ impl App {
         true
     }
 
+    /// [`Self::type_prompt`], then shows the agent's terminal.
+    pub(crate) fn paste_prompt(&mut self, session: &str, text: &str, enter: bool) -> bool {
+        let pasted = self.type_prompt(session, text, enter);
+        if pasted {
+            self.go_session(session);
+        }
+        pasted
+    }
+
     /// Pastes `text` into the live agent terminal `session`; `enter` also
     /// presses Enter. The one path for Ask agent and the prompt composer;
     /// only an explicit click or key calls it. True when pasted.
-    pub(crate) fn paste_prompt(&mut self, session: &str, text: &str, enter: bool) -> bool {
+    pub(crate) fn type_prompt(&mut self, session: &str, text: &str, enter: bool) -> bool {
         // The agent can exit while the dialog is open: never type into
         // what is now a plain shell.
         if !self.ask_targets().iter().any(|(id, _)| id == session) {
@@ -129,7 +138,6 @@ impl App {
         if enter && let Some(backend) = self.backends.get_mut(session) {
             backend.process_command(egui_term::BackendCommand::Write(b"\r".to_vec()));
         }
-        self.go_session(session);
         true
     }
 

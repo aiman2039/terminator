@@ -120,19 +120,80 @@ struct NoticeInboxTests {
         #expect(items.last?.notice.id == "old")
     }
 
-    @Test func countsOnlyAnswerableNotices() {
+    @Test func needsYouHasEveryWaitingAgentOncePerSession() {
+        func item(_ id: String, _ state: String, session: String?, permission: PermissionPrompt? = nil) -> Notice {
+            Notice(
+                id: id, agent: "claude", project: "web", state: state, createdMs: 10, text: nil,
+                permission: permission, session: session
+            )
+        }
         let a = NoticeHostSnapshot(
             id: "A",
-            notices: [notice("n1", permission: prompt), notice("n2", state: "waiting_permission")],
-            capabilities: [Capability.permissionReply]
+            notices: [
+                item("input", "waiting_input", session: "s1"),
+                // The same agent: its answerable prompt wins.
+                item("prompt", "waiting_permission", session: "s1", permission: prompt),
+                item("other", "waiting_input", session: "s2"),
+                item("done", "completed", session: "s3"),
+            ],
+            capabilities: [Capability.permissionReply],
+            sessionIds: ["s1", "s2", "s3"]
         )
+        // Same session id on another computer; no permission support; no session ids.
         let b = NoticeHostSnapshot(
             id: "B",
-            notices: [notice("n3", permission: prompt), notice("n4", state: "running")],
-            capabilities: []
+            notices: [
+                item("b1", "waiting_permission", session: "s1", permission: prompt),
+                item("b2", "waiting_input", session: nil),
+                item("b3", "waiting_input", session: nil),
+            ],
+            capabilities: [],
+            sessionIds: ["s1"]
         )
-        #expect(NoticeInbox.answerableCount(hosts: [a, b]) == 1)
-        #expect(NoticeInbox.answerableCount(hosts: []) == 0)
+        let shown = NoticeInbox.needsYou(NoticeInbox.items(hosts: [a, b]), hosts: [a, b])
+        #expect(shown.map(\.id) == ["A/prompt", "A/other", "B/b1", "B/b2", "B/b3"])
+        #expect(NoticeInbox.needsYou([], hosts: []).isEmpty)
+    }
+
+    @Test func aSessionLabelOfAnOlderComputerIsNeverAnId() throws {
+        func item(_ id: String, label: String) -> Notice {
+            Notice(
+                id: id, agent: "claude", project: "web", state: "waiting_input", createdMs: 10, text: nil,
+                session: label, projectId: "p"
+            )
+        }
+        func session(_ id: String, state: String = "waiting_input", agent: String = "claude") throws -> SessionInfo {
+            let json = #"{"id":"\#(id)","project":"p","label":"x","kind":"agent","agent":"\#(agent)","agent_state":"\#(state)","live":true,"rows":24,"cols":80,"desktop_attached":false,"chat":true}"#
+            return try JSONDecoder().decode(SessionInfo.self, from: Data(json.utf8))
+        }
+        let one = item("n1", label: "web")
+        #expect(NoticeRules.sessionId(one, known: ["s1"]) == nil)
+        #expect(NoticeRules.sessionId(item("n", label: "s1"), known: ["s1"]) == "s1")
+        // Two agents with the same label stay two rows.
+        let old = NoticeHostSnapshot(
+            id: "A", notices: [one, item("n2", label: "web")], capabilities: [], sessionIds: ["s1", "s2"]
+        )
+        #expect(NoticeInbox.needsYou(NoticeInbox.items(hosts: [old]), hosts: [old]).count == 2)
+
+        // One waiting session, one notice: the same agent, counted once.
+        let waiting = try session("s1")
+        #expect(NoticeRules.covered([waiting], by: [one]) == ["s1"])
+        #expect(NoticeRules.covered([waiting, try session("s2", state: "running")], by: [one]) == ["s1"])
+        // Not provable: both sessions stay visible.
+        #expect(try NoticeRules.covered([waiting, session("s2")], by: [one]).isEmpty)
+        #expect(try NoticeRules.covered([session("s1", agent: "codex")], by: [one]).isEmpty)
+        // A newer computer names the session.
+        #expect(try NoticeRules.covered([waiting, session("s2")], by: [item("n", label: "s2")]) == ["s2"])
+    }
+
+    @Test func replyIsOfferedOnlyWhileTheAgentWaitsForInput() {
+        #expect(NoticeRules.canReply(notice("n", state: "waiting_input")))
+        for state in ["waiting_permission", "completed", "failed", "running", ""] {
+            #expect(!NoticeRules.canReply(notice("n", state: state)), "\(state)")
+        }
+        #expect(NoticeRules.isScreenTextOff(RPCError.refused("unsupported")))
+        #expect(!NoticeRules.isScreenTextOff(RPCError.refused("not_found")))
+        #expect(!NoticeRules.isScreenTextOff(RPCError.closed))
     }
 
     @Test func optimisticRollbackRestoresIndexAndKeepsNewNotices() {
@@ -201,6 +262,16 @@ private func tapModel(blocked: PairingBlock? = nil) throws -> HostsModel {
     return HostsModel(engine: TapRelayEngine(), store: store)
 }
 
+/// Waits (at most 5 s) for a tap task to reach a state.
+@MainActor
+private func eventually(_ ready: () -> Bool) async -> Bool {
+    for _ in 0..<500 {
+        if ready() { return true }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return ready()
+}
+
 @MainActor
 struct NotificationTapRoutingTests {
     @Test func tapWithoutNoticeIdUsesTheNeutralFallbackEvenWhenNoticesExist() async throws {
@@ -209,10 +280,10 @@ struct NotificationTapRoutingTests {
         host.setStatusForTesting(.online)
         host.setNoticesForTesting([notice("n1")], capabilities: [])
 
-        await model.handleNotificationTap(userInfo: ["r": tapRoom], timeout: .zero)
-        #expect(model.pendingRoute == nil)
+        model.handleNotificationTap(userInfo: ["r": tapRoom])
+        #expect(model.pendingTap == nil)
         #expect(model.inboxNotice == HostsModel.fallbackNoticeMessage)
-        #expect(!model.resolvingNotificationTap)
+        #expect(model.opening == nil)
     }
 
     @Test func missingNoticeUsesTheNeutralFallback() async throws {
@@ -221,28 +292,75 @@ struct NotificationTapRoutingTests {
         host.setStatusForTesting(.online)
         host.setNoticesForTesting([notice("n1")], capabilities: [])
 
-        await model.handleNotificationTap(
-            userInfo: ["r": tapRoom, "notice": "missing"],
-            timeout: .zero
-        )
-        #expect(model.pendingRoute == nil)
+        model.handleNotificationTap(userInfo: ["r": tapRoom, "notice": "missing"])
+        await model.tapTask?.value
+        #expect(model.pendingTap == nil && model.opening == nil)
         #expect(model.inboxNotice == HostsModel.fallbackNoticeMessage)
     }
 
-    @Test func offlineHostAsksToConnectInsteadOfSayingGone() async throws {
+    @Test func aSlowComputerKeepsTheTargetAndOpensItWhenItConnects() async throws {
         let model = try tapModel()
         let host = try #require(model.host(tapRoom))
-        host.setStatusForTesting(.offline("The computer went offline."))
-        host.setNoticesForTesting([notice("n1")], capabilities: [])
 
-        await model.handleNotificationTap(
-            userInfo: ["r": tapRoom, "notice": "n1"],
-            timeout: .zero
-        )
-        #expect(model.pendingRoute == nil)
-        #expect(model.inboxNotice == "Connect to the computer to open the notice.")
-        try? await Task.sleep(for: .milliseconds(20))
+        model.handleNotificationTap(userInfo: ["r": tapRoom, "notice": "n1"])
+        #expect(await eventually { model.opening != nil })
+        let target = try #require(model.pendingTap)
+        #expect(target.kind == .notice("n1"))
+        #expect(model.opening == target, "the opening screen waits")
+        // The connection attempt fails; the target stays.
+        #expect(await eventually { if case .offline = host.status { true } else { false } })
+        #expect(model.opening == target && model.inboxNotice == nil)
+
         host.disconnect()
+        host.setStatusForTesting(.online)
+        host.setNoticesForTesting([notice("n1", state: "waiting_input")], capabilities: [])
+        await model.tapTask?.value
+        #expect(model.opening == nil)
+        #expect(model.pendingTap == target, "the same screen shows the notice now")
+        #expect(model.inboxNotice == nil)
+    }
+
+    @Test func cancelDropsTheTarget() async throws {
+        let model = try tapModel()
+        let host = try #require(model.host(tapRoom))
+        model.handleNotificationTap(userInfo: ["r": tapRoom, "notice": "n1"])
+        #expect(await eventually { model.opening != nil })
+        let task = model.tapTask
+        model.cancelOpening()
+        host.disconnect()
+        host.setStatusForTesting(.online)
+        host.setNoticesForTesting([notice("n1")], capabilities: [])
+        await task?.value
+        #expect(model.opening == nil && model.pendingTap == nil && model.inboxNotice == nil)
+    }
+
+    @Test func aNewerTapReplacesTheWaitingOne() async throws {
+        let model = try tapModel()
+        let host = try #require(model.host(tapRoom))
+        model.handleNotificationTap(userInfo: ["r": tapRoom, "notice": "n1"])
+        #expect(await eventually { model.opening != nil })
+        let first = model.tapTask
+        model.handleNotificationTap(userInfo: ["r": tapRoom, "notice": "n2"])
+        host.disconnect()
+        host.setStatusForTesting(.online)
+        host.setNoticesForTesting([notice("n1"), notice("n2")], capabilities: [])
+        await first?.value
+        await model.tapTask?.value
+        #expect(model.pendingTap?.kind == .notice("n2"))
+    }
+
+    @Test func aLockedAppShowsNothingUntilTheUnlock() async throws {
+        let model = try tapModel()
+        let host = try #require(model.host(tapRoom))
+        host.setStatusForTesting(.online)
+        host.setNoticesForTesting([notice("n1")], capabilities: [])
+        model.tapsHeld = true
+        model.handleNotificationTap(userInfo: ["r": tapRoom, "notice": "n1"])
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(model.pendingTap == nil && model.opening == nil && model.inboxNotice == nil)
+        model.tapsHeld = false
+        await model.tapTask?.value
+        #expect(model.pendingTap?.kind == .notice("n1"))
     }
 
     @Test func blockedHostDoesNotConnectAndShowsTheNeutralFallback() async throws {
@@ -250,16 +368,14 @@ struct NotificationTapRoutingTests {
         let host = try #require(model.host(tapRoom))
         #expect(host.pairing.blocked == .revoked)
 
-        await model.handleNotificationTap(
-            userInfo: ["r": tapRoom, "notice": "n1"],
-            timeout: .zero
-        )
-        #expect(model.pendingRoute == nil)
+        model.handleNotificationTap(userInfo: ["r": tapRoom, "notice": "n1"])
+        await model.tapTask?.value
+        #expect(model.pendingTap == nil)
         #expect(model.inboxNotice == HostsModel.fallbackNoticeMessage)
         #expect(host.status == .idle)
     }
 
-    @Test func liveNoticeStillRoutesToPermission() async throws {
+    @Test func aLiveNoticeOpensAndASecondTapOpensItAgain() async throws {
         let model = try tapModel()
         let host = try #require(model.host(tapRoom))
         host.setStatusForTesting(.online)
@@ -267,14 +383,35 @@ struct NotificationTapRoutingTests {
             [notice("n1", permission: prompt)],
             capabilities: [Capability.permissionReply]
         )
+        model.handleNotificationTap(userInfo: ["r": tapRoom, "notice": "n1"])
+        await model.tapTask?.value
+        #expect(model.inboxNotice == nil && model.opening == nil)
+        let first = try #require(model.pendingTap)
+        #expect(first.hostId == tapRoom && first.kind == .notice("n1"))
+        model.handleNotificationTap(userInfo: ["r": tapRoom, "notice": "n1"])
+        await model.tapTask?.value
+        #expect(model.pendingTap?.kind == first.kind && model.pendingTap != first)
+    }
 
-        await model.handleNotificationTap(
-            userInfo: ["r": tapRoom, "notice": "n1"],
-            timeout: .zero
+    @Test func aSessionTapPresentsTheSessionOnceConnected() async throws {
+        let model = try tapModel()
+        let host = try #require(model.host(tapRoom))
+        let info = #"{"projects":[],"scope":"view","sessions":[{"id":"s1","project":"p","label":"a","kind":"agent","live":true,"rows":24,"cols":80,"desktop_attached":false,"chat":true}]}"#
+        host.hostsInfo = try JSONDecoder().decode(HostsInfo.self, from: Data(info.utf8))
+        host.setStatusForTesting(.online)
+
+        model.handleNotificationTap(
+            userInfo: ["r": tapRoom, "kind": PushKind.turnFinished, "session": "s1"]
         )
-        #expect(model.inboxNotice == nil)
-        #expect(model.pendingRoute == NoticeRoute(hostId: tapRoom, noticeId: "n1"))
-        #expect(!model.resolvingNotificationTap)
+        await model.tapTask?.value
+        #expect(model.pendingSession?.screen.session.id == "s1")
+        #expect(model.pendingSession?.screen.control == false)
+        #expect(model.opening == nil && model.pendingTap == nil && model.routeError == nil)
+
+        model.open(TapTarget(hostId: tapRoom, kind: .session("gone")))
+        await model.tapTask?.value
+        #expect(model.pendingSession == nil)
+        #expect(model.routeError == "This session is not open on the computer.")
     }
 }
 
@@ -316,55 +453,62 @@ struct PushTapHostsModelTests {
         let host = try #require(model.host(tapRoom))
         host.setStatusForTesting(.online)
 
-        await model.handleNotificationTap(
-            userInfo: ["r": tapRoom, "kind": "worker_blocked", "board": "b1", "task": "t1"],
-            timeout: .zero
+        model.handleNotificationTap(
+            userInfo: ["r": tapRoom, "kind": "worker_blocked", "board": "b1", "task": "t1"]
         )
+        await model.tapTask?.value
         #expect(model.pendingSwarmRoute == SwarmRoute(hostId: tapRoom, board: "b1", task: "t1"))
-        #expect(model.pendingRoute == nil)
+        #expect(model.pendingTap == nil)
         #expect(model.inboxNotice == nil)
         #expect(model.selected == tapRoom)
     }
 
     @Test func swarmTapForAnUnknownComputerOpensNothing() async throws {
         let model = try tapModel()
-        await model.handleNotificationTap(
-            userInfo: ["r": "other", "board": "b1"],
-            timeout: .zero
-        )
+        model.handleNotificationTap(userInfo: ["r": "other", "board": "b1"])
+        await model.tapTask?.value
         #expect(model.pendingSwarmRoute == nil)
         #expect(model.routeError != nil)
     }
 
-    @Test func finishedTurnForAnOfflineComputerAsksToConnect() async throws {
+    @Test func finishedTurnForAnOfflineComputerWaitsForIt() async throws {
         let model = try tapModel()
         let host = try #require(model.host(tapRoom))
-        host.setStatusForTesting(.offline("The computer went offline."))
 
-        await model.handleNotificationTap(
-            userInfo: ["r": tapRoom, "kind": PushKind.turnFinished, "session": "s1"],
-            timeout: .zero
+        model.handleNotificationTap(
+            userInfo: ["r": tapRoom, "kind": PushKind.turnFinished, "session": "s1"]
         )
-        #expect(model.inboxNotice == HostsModel.connectForSessionMessage)
-        #expect(model.routeError == nil)
-        #expect(model.presentedSession == nil)
-        #expect(model.pendingRoute == nil)
-        try? await Task.sleep(for: .milliseconds(20))
+        #expect(await eventually { model.opening != nil })
+        #expect(model.opening?.kind == .session("s1"))
+        #expect(model.pendingTap == model.opening)
+        #expect(model.inboxNotice == nil && model.routeError == nil && model.pendingSession == nil)
+        model.cancelOpening()
         host.disconnect()
     }
 
-    @Test func badgeFollowsTheAnswerableCount() throws {
+    @Test func theBadgeFollowsNeedsYouWithOneRowPerSession() async throws {
         let model = try tapModel()
+        let now = NowModel()
         var applied: [Int] = []
         model.applyBadge = { applied.append($0) }
+        now.attach(model)
         let host = try #require(model.host(tapRoom))
-        host.setNoticesForTesting(
-            [notice("p1", permission: prompt), notice("w1", state: "waiting_input")],
-            capabilities: [Capability.permissionReply]
-        )
-        #expect(model.answerableCount == 1)
-        #expect(applied == [1])
-        host.setNoticesForTesting([], capabilities: [Capability.permissionReply])
-        #expect(applied == [1, 0])
+        let info = #"{"projects":[],"scope":"view","sessions":[{"id":"s1","project":"p","label":"a","kind":"agent","agent_state":"waiting_input","live":true,"rows":24,"cols":80,"desktop_attached":false,"chat":true},{"id":"s2","project":"p","label":"b","kind":"agent","agent_state":"waiting_input","live":true,"rows":24,"cols":80,"desktop_attached":false,"chat":true}]}"#
+        host.setStatusForTesting(.online)
+        host.setNoticesForTesting([
+            Notice(
+                id: "w1", agent: "claude", project: "web", state: "waiting_input", createdMs: 1,
+                text: nil, session: "s1"
+            ),
+            notice("d1", state: "completed"),
+        ], capabilities: [TermCapability.terminal])
+        host.hostsInfo = try JSONDecoder().decode(HostsInfo.self, from: Data(info.utf8))
+        #expect(await eventually { now.counts.needsYou == 2 })
+        #expect(model.needsYou.map(\.notice.id) == ["w1"])
+        #expect(now.waiting.map(\.session.id) == ["s2"], "s1 already shows as its notice")
+        #expect(applied.last == 2)
+        host.setNoticesForTesting([], capabilities: [])
+        #expect(await eventually { now.counts.needsYou == 0 })
+        #expect(applied.last == 0)
     }
 }

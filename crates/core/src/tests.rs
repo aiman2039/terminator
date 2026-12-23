@@ -658,6 +658,8 @@ fn permission_request(seq: u64, request_id: Option<&str>, key: &str, summary: &s
         tool: "Bash".into(),
         summary: summary.into(),
         truncated: Some(false),
+        complete: true,
+        details: Vec::new(),
     });
     e
 }

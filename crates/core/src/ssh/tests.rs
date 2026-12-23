@@ -48,6 +48,31 @@ fn ssh_terminals_may_prompt_but_keep_forwarding_disabled() {
     assert!(!args.contains(&OsString::from("-oStrictHostKeyChecking=yes")));
 }
 #[test]
+fn agent_terminals_never_prompt_share_or_escape() {
+    let config = SshOptions {
+        host: "fixture".into(),
+        ..SshOptions::default()
+    };
+    let agent = agent_terminal_arguments(&config).unwrap();
+    for argument in ["-tt", "-oEscapeChar=none"] {
+        assert!(agent.contains(&OsString::from(argument)), "{argument}");
+    }
+    let batch = unshared_arguments(&config).unwrap();
+    assert!(batch.contains(&OsString::from("-T")));
+    for args in [agent, batch] {
+        for argument in [
+            "-oStrictHostKeyChecking=yes",
+            "-oBatchMode=yes",
+            "-oControlMaster=no",
+            "-oControlPath=none",
+            "-oForwardAgent=no",
+            "-oClearAllForwardings=yes",
+        ] {
+            assert!(args.contains(&OsString::from(argument)), "{argument}");
+        }
+    }
+}
+#[test]
 fn forward_master_is_a_batch_master_that_persists_until_exit() {
     let config = SshOptions {
         host: "fixture".into(),

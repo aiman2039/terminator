@@ -17,6 +17,8 @@ pub(super) fn verify_refusals(h: &Harness, target: &agent::Target) -> Result<()>
     wrong.host = "wrong.invalid".into();
     let mut stale = target.clone();
     stale.challenge = terminator_core::id();
+    let mut other_model = target.clone();
+    other_model.model = None;
     for (response, reason) in [
         (submit(wrong, "test".into()), "Wrong remote agent"),
         (
@@ -24,6 +26,10 @@ pub(super) fn verify_refusals(h: &Harness, target: &agent::Target) -> Result<()>
             "Expected a prompt up to 128 KiB",
         ),
         (submit(stale, "test".into()), "Agent assignment changed."),
+        (
+            submit(other_model, "test".into()),
+            "Agent assignment changed.",
+        ),
     ] {
         let error = response.unwrap_err();
         assert!(matches!(error, agent::CallError::Refused(_)), "{error}");
@@ -147,7 +153,7 @@ pub(super) fn verify_start_and_exit(
     project: &str,
     target: &agent::Target,
 ) -> Result<()> {
-    let single = "version = 1\nname = \"Single\"\n[[step]]\nid = \"one\"\ncommand = \"codex\"\nprompt = \"hold\"\n";
+    let single = "version = 1\nname = \"Single\"\n[[step]]\nid = \"one\"\ncommand = \"codex --model gpt-test\"\nprompt = \"hold\"\n";
     fs::write(
         flow::files::path_of(&h.root.join("checkout"), "demo")?,
         single,

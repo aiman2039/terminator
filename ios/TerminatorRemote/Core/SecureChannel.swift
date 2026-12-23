@@ -136,6 +136,10 @@ actor SecureChannel {
         try session.open(try await nextData())
     }
 
+    func signShownPermission(signer: DeviceSigner, shown: ShownPrompt) throws -> PromptApproval {
+        try session.signShownPermission(signer: signer, shown: shown)
+    }
+
     nonisolated func close() {
         socket.close()
     }

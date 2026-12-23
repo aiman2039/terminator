@@ -103,19 +103,23 @@ and Git on the SSH path. Its checkout must have the same HEAD as the
 local flow project. The host account must be able to write to the parent
 folder. Terminator installs no software.
 
-1. Select **Connect with Mosh**. Complete SSH sign-in in the host setup
-   first. Agent sessions always use the default `mosh-server new` command
-   and a local `mosh-client`. The saved shell and server overrides do
-   not apply. Each check requires a new code from the Mosh terminal.
-2. Select **Codex** or **Claude Code** and **Start**. This checks sign-in
-   and creates a sibling Git worktree on branch `terminator/<session>`.
+1. Select **Connect with SSH** (`remote-agent-ssh-v1`) or **Connect with
+   Mosh**. Complete SSH sign-in in the host setup first. SSH uses your
+   OpenSSH config, with `ProxyJump` and `ProxyCommand`. Mosh needs a direct
+   UDP path, the default `mosh-server new` command and a local
+   `mosh-client`. The saved shell and server overrides do not apply. Each
+   check requires a new code from the agent terminal.
+2. Select **Codex** or **Claude Code**, a **Model** and **Start**. The model
+   stays with the conversation; Default uses the settings of the CLI on the
+   host. Start checks sign-in and creates a sibling Git worktree on branch `terminator/<session>`.
    The setup page shows its path. The worktree remains after the session
    ends so you can review the changes.
 3. Select **Verify agent**. This sends a short model request that can
    incur a charge. The CLI must return the requested code and a
    conversation ID. Each task resumes that conversation.
 4. In a local flow, give a step the command `codex` or `claude` and a
-   prompt. Leave Folder, Worktree and Racers empty. Select **Machine**
+   prompt. The Machine list shows only verified agents with the agent and
+   the model of the step. Leave Folder, Worktree and Racers empty. Select **Machine**
    in the editor or the run review. Assign one agent per remote step.
    **Local** is the default. Steps that depend on a race winner stay
    local. Machine selections stay with the editor tab. The flow file
@@ -129,23 +133,91 @@ folder. Terminator installs no software.
    of the branch history stops the task.
 5. Select the session in **Agents → All live**, **SSH Hosts** or
    **Agent track** to open the original terminal. Type a follow-up
-   after a reply. Paste keeps the text until you press Enter. If Mosh
+   after a reply. Paste keeps the text until you press Enter. If the terminal
    cannot use bracketed paste, Terminator puts the text on one line.
    The run tab shows the last report and the full saved reply. A status
    check does not reset the inactivity timer. Dependent steps get up to
    4,096 characters of each reply.
 
-An inline worker runs in the Mosh terminal. It accepts structured requests
-on a private Unix socket through the SSH connection. Each request needs
-a matching code that arrived over Mosh. Prompts go through standard input.
+An inline worker runs in the agent terminal. It accepts structured requests
+on a private Unix socket through a separate SSH call. Each request needs
+a matching code that arrived through the agent terminal. Prompts go through standard input.
 The worker reads Codex events one at a time. Each event or Claude JSON
 response can use up to 1 MiB. The final reply can use up to 128 KiB.
 Closing the window leaves the daemon and flow runner active. A refused
 request fails the step and shows the reason. A lost reply shows
 **Unknown**. The runner checks the original turn and never resends it.
 **Cancel run** stops local tracking.
-The agent can continue on the host. If the terminal ends, the step fails.
+The agent can continue on the host. If a Mosh terminal ends, the step fails.
 Check the worktree before you start another task.
+
+### Agents over SSH, jump hosts and Teleport
+
+- The agent terminal has its own OpenSSH connection: strict host keys, no
+  prompts, no shared master and no escape character. Host key policy for a
+  jump host comes from your SSH config.
+- If the SSH connection drops, the worker finishes the turn that runs (up to
+  2 hours) and keeps its result for 1 hour. The runner reads that turn and
+  never sends the prompt again. The worker takes no new work after a drop:
+  connect, start and verify again. Stop ends the worker and its agent.
+- A host that stops all processes of a closed session (for example
+  `KillUserProcesses=yes` in systemd-logind) loses the turn.
+- When a status read or the first check fails on the shared master without a
+  known reason, Terminator repeats it once on its own connection. Requests
+  that start work are never repeated.
+- Teleport: put the output of `tsh config` in your SSH config, run
+  `tsh login` in a terminal, then add the host. Terminator never runs
+  `tsh login` and never reads Teleport credentials. When the connection
+  fails, the page shows the error of OpenSSH or `tsh` and tells you to run
+  `tsh login`. Teleport itself is not tested yet; the tests use OpenSSH with
+  `ProxyJump` and `ProxyCommand`.
+
+### Remote agents as swarm workers
+
+The New swarm form has **Workers on each computer**: this computer (1–16)
+and each saved host that has an agent. `+` adds one verified agent of that
+host, up to 16 remote agents per swarm. An agent counts only when its agent
+and model are those of the Workers row and its base commit is the HEAD of
+the local project. One agent does one task at a time, so two workers on a
+host need two agents: select **Connect another agent** on the setup page
+(`remote-agent-pool-v1`), then Start and Verify. Nothing connects, starts or
+verifies by itself.
+
+- **Start Swarm** is the consent to send tasks to the selected agents. The
+  board, the runner and the lead stay on this computer. The host gets the
+  prompt text only: the brief, the messages of the task, and the results of
+  the tasks it needs. It gets no access to the board or to this computer. A
+  remote agent has the permissions that its CLI has on that host.
+- The runner checks an agent before each task. An agent that changed or
+  ended gets no more tasks of that run.
+- The runner saves the turn, then sends the prompt once. The claim has no
+  lease end. After a lost connection the task stays with its agent and the
+  runner polls the same turn. When the result cannot be read (the session
+  ended, the host does not know the turn, or no contact for 3 hours), the
+  task goes to **Blocked** with the reason. Only you can continue it, and it
+  then runs on this computer. The lead cannot give it to another worker.
+- Results stay on the host. The board shows the computer, folder, branch and
+  commit, and tells you when the agent left changes that are not in a
+  commit. Terminator does not fetch, merge or push them. All tasks of one
+  agent follow each other on its one branch.
+- A task runs only on the computer that has the files of the tasks it needs.
+  When these are on two computers, or no agent of the swarm can work there,
+  the task waits in **Blocked** and the reason names the computers. Bring the
+  files to this computer, then select **Run on this computer**.
+- A review runs where the change is. For a remote change it needs another
+  agent on that host that matches the Reviewer row; without one it waits for
+  you.
+- **Stop** ends the lead and the workers on this computer. A remote agent
+  finishes its task on the host, and **Resume** reads that result. Resume
+  uses the agents that you selected at Start; for other agents, start a new
+  swarm.
+- A reply is untrusted text. The board keeps up to 4,096 characters without
+  control characters, and a file in the board folder has the whole reply.
+  Its first line can be `RESULT: DONE`, `RESULT: BLOCKED` or
+  `RESULT: FAILED`; it changes only the state of that task.
+- CLI: `terminator-hook swarm start --remote JSON`, a list of the targets
+  that the daemon reported for verified agents. There is no MCP tool for it.
+  `swarm status` and `swarm read` show where each task ran.
 
 ## Authentication and commands
 

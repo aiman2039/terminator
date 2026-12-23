@@ -56,8 +56,10 @@ Text frames are JSON control frames; binary frames carry data.
 Daemon-only control frames (signed, so a relay breach cannot forge them):
 
 - `{"t":"devices","list":B64(JSON),"sig":SIG(ctx("devices",room_id,list_bytes))}`, where
-  the list JSON is `{"version":N,"devices":[{"id":…,"pub":…,"name":…}]}`. The relay keeps
+  the list JSON is `{"version":N,"devices":[{"id":…,"pub":…,"name":""}]}`. The relay keeps
   only a strictly higher `version`, and closes sockets of removed devices at once.
+  `name` is always empty: device names stay on the computer (older daemons sent them;
+  the relay never stored them). The field stays because the signed schema needs it.
 - `{"t":"pairing","slot":B64(JSON),"sig":…ctx("pairing",…)}`, slot JSON
   `{"version":N,"token_hash":B64,"expires_ms":N}`; `expires_ms` at most 10 minutes ahead.
   `version` grows for every signed opening and closing frame and the relay rejects a
@@ -76,8 +78,11 @@ Daemon-only control frames (signed, so a relay breach cannot forge them):
   `payload` at most 3 KiB. A failed push answers
   `{"t":"error","code":"push_failed","seq":N,"status":S}` with only a coarse `S`: `0` (no
   APNs key or APNs unreachable), `400` (APNs refused) or `500` (APNs error); the APNs
-  reason is not passed on, so the relay is no device-token oracle. Pushes are budgeted
-  at 600 per room per hour and 5000 per daemon IP key per UTC day; past that the relay
+  reason is not passed on. The daemon shows this status as its error text. A sender that
+  already has a device token can still learn from a failure that APNs refuses it; tokens
+  cannot practically be guessed. Pushes are budgeted at 600 per room per hour, 5000 per
+  daemon IP key per UTC day and 1200 per device token per hour over all rooms (the relay
+  keeps that counter under the token's SHA-256, never the token); past that the relay
   answers `push_failed` with `"status":429,"reason":"rate_limited"` and sends nothing.
 
 Binary data frames: `kind (1 byte) || peer (16 bytes) || body`.
@@ -96,15 +101,18 @@ Noise session on either signal.
 
 Limits in the relay: connections must carry a valid `CF-Connecting-IP` (missing or
 invalid is HTTP 400). IPv4 is counted exactly; IPv6 is counted by `/64` prefix (and
-IPv4-mapped IPv6 as its IPv4 address). 20 new sockets per IP key per minute; per 10 s, the daemon socket may
+IPv4-mapped IPv6 as its IPv4 address). 20 new sockets per IP key per minute, and 240 per
+IPv6 `/48` per minute; per 10 s, the daemon socket may
 send 2400 data frames and 16 MiB, a device socket 600 data frames and 2 MiB, and the
 daemon 60 control frames (an older relay with 60 data frames per 10 s answers
 `rate_limited`; the app then shows "Update your relay"); 10 rooms created per IP key per day; wrong pairing tokens never close the slot but are
 limited to 10 per IP key per minute (then `rate_limited`). A room keeps at most 32
 sockets that have not sent a hello (30 s deadline), at most 4 per IP key (a 5th is HTTP
-429); past 32, a new socket closes the oldest pending one (`bad_frame`, close 1008)
-instead of being refused. Rooms with
-no hello for 30 days are deleted by a Durable Object alarm. WebSocket hibernation is
+429). A new socket past 8 pending from one IPv6 `/48` closes the oldest pending one of that
+`/48`; past 32, it closes the oldest pending one of the network (IPv4 address or IPv6 `/48`)
+that holds the most (`bad_frame`, close 1008). It is not refused. Rooms with
+no hello for 30 days are deleted by a Durable Object alarm, and a room that never had a
+hello is deleted when its last pending socket ends. WebSocket hibernation is
 required; heartbeat is `setWebSocketAutoResponse("ping","pong")`. No timers.
 
 
@@ -142,9 +150,10 @@ Phone → daemon: `{"id":N,"op":"list"}`, `{"id":N,"op":"ping"}`,
 `{"id":N,"op":"reply","notice":ID,"state":STATE,"text":"…"}`,
 `{"id":N,"op":"dismiss","notice":ID}`, `{"id":N,"op":"snooze","notice":ID,"minutes":15}`,
 `{"id":N,"op":"apns","token":HEX}`,
-`{"id":N,"op":"allow","notice":ID,"event_seq":N,"auth":SIG}`, `{"id":N,"op":"deny","notice":ID,"event_seq":N,"auth":SIG}`.
+`{"id":N,"op":"permission_details","notice":ID,"event_seq":N}`,
+`{"id":N,"op":"allow","notice":ID,"event_seq":N,"auth":SIG,"details":HASH?}`, `{"id":N,"op":"deny","notice":ID,"event_seq":N,"auth":SIG}`.
 Daemon → phone: `{"id":N,"ok":true,…}` / `{"id":N,"ok":false,"error":"stale"|"…"}`, and
-unsolicited `{"op":"notices","items":[…],"capabilities":["permission-reply-v2","relay-ping-v1"]}`
+unsolicited `{"op":"notices","items":[…],"capabilities":["permission-reply-v2","relay-ping-v1","permission-details-v1"]}`
 when notices change. The `list` response carries the same `capabilities`.
 `peek` (a screen snapshot) carries at least the notice text, so it answers
 `unsupported` unless notice text is on (the computer switch and not
@@ -159,10 +168,11 @@ the connect loop reconnects. Only a real timeout ends the session as
 stay as they are.
 
 Notice item: `{"id":…,"agent":…,"project":…,"project_id":…?,"state":"waiting_permission","created_ms":N,
-"text":…?,"permission":{"tool":"Bash","summary":"cargo test","event_seq":N}?}`.
+"text":…?,"permission":{"tool":"Bash","summary":"cargo test","event_seq":N,"truncated":true?,"details":true?}?}`.
 `permission` is present only when the phone may answer now; `tool` and `summary` come
 only from the agent's hook input (tool name and a short line of the tool input), never
-from terminal text. `session` and `project_id` are present only with terminal access on.
+from terminal text. `session` (the terminal session id) and `project_id` are present only
+with terminal access on. Daemons before `permission-details-v1` sent the session label.
 
 ### Allow and deny (`permission-reply-v2`)
 
@@ -172,8 +182,37 @@ the item has `permission`; the old unsigned `permission-reply-v1` is not adverti
 made with a fresh device-key Face ID key, bound to the Noise session hash `h`, the
 room, the notice, the hook event and the choice. A missing or wrong signature,
 or a notice from no current paired device, is refused as `auth` with nothing typed.
-`permission.truncated` warns that the summary was cut at 160 chars (or the tool name at
-64 chars); Allow on such a prompt is refused as `truncated`, while Deny stays available.
+`permission.truncated` means "no Allow of the summary" (only `permission-details-v1`
+below can still allow the call): the summary (160 chars, tool name 64 chars) does
+not show everything that changes what the call does, it is empty, or the prompt is a menu
+(`ExitPlanMode`, `EnterPlanMode`, `AskUserQuestion`, `request_user_input`,
+`request_permissions`), where `1` is not "allow once". Allow on such a prompt is refused
+as `truncated`, while Deny stays available. The field is unchanged, so every app version
+without details turns Allow off. The hook helper checks each input field (`complete` in the prompt signal;
+a helper that does not send it gets no Allow):
+
+- Known tools show the main field, then each set field that changes the call as
+  `[name: value]`. An unknown field, a removed hidden character or a text over 160 chars
+  means no Allow of the summary.
+
+  | Tool | Shown | Not shown (harmless) |
+  | --- | --- | --- |
+  | `Bash` (also Codex), `PowerShell` | `command`, `run_in_background`, `dangerouslyDisableSandbox`, `sandbox_permissions`, a `network-access` target | `description`, `timeout` |
+  | `apply_patch` | the patch | |
+  | `Edit` | `file_path`, `old_string`, `new_string`, `replace_all` | |
+  | `Write` | `file_path`, `content` | |
+  | `NotebookEdit` | `notebook_path`, `edit_mode`, `cell_id`, `cell_type`, `new_source` | |
+  | `Read` | `file_path` | line and page range, `allow_large` |
+  | `Glob`, `Grep` | `pattern`, `path`, `glob`, `type` | output options |
+  | `WebFetch` | `url` | `prompt`, `offset` |
+  | `WebSearch` | `query`, `allowed_domains`, `blocked_domains` | `mode` |
+
+- MCP tools and all other tools show the whole input as JSON, or get no Allow.
+- A line break shows as `⏎`. A call in another folder than the agent's shows `[cwd: "…"]`.
+- When the full text does not fit, the summary has only the main field, never a part of
+  the rest.
+- Codex does not report extra sandbox permissions of a command
+  (`additional_permissions`) or a remote environment to hooks, so the phone cannot show them.
 The daemon answers with one key per agent: `claude` and `codex`
 allow `1`, deny ESC. It never sends Enter, `2`, or an "always" key. Another agent gets
 `unsupported_agent` and nothing is typed. The key is sent only when all hold:
@@ -191,11 +230,93 @@ allow `1`, deny ESC. It never sends Enter, `2`, or an "always" key. Another agen
 
 Else the answer is `stale` and nothing is typed. A queued answer gets its final `ok` or
 `stale` response after the writer checks and writes the key; the check runs under the
-PTY writer lock, the session commit lock and the device authorization lock. A blocked
-write stalls only that session and device, not other hooks or authorization changes.
+PTY writer lock, the session commit lock and the device authorization lock. Before it
+takes the last two, the writer waits at most 250 ms until the PTY takes input; a PTY
+that stays full gets no key, and the answer is `stale` with the prompt open again (macOS
+and Linux). Revoke, a scope change and Stop save and end the phone's rights first and
+only then wait for a key write in flight, so no key is written after their reply.
 After the key, the daemon resolves the notice (a deny fires no hook) and adds
 "Answered from iPhone NAME: Allow once|Deny" to its details. A spooled `PermissionRequest` (see `docs/INTEGRATIONS.md`) older than 60 s never
 offers Allow. Prompt state is memory only.
+
+### Full details of a permission prompt (`permission-details-v1`)
+
+A summary of 160 characters cannot show an edit. With this capability the phone asks for
+every field of the call, shows it in a view that scrolls, and allows exactly that text.
+The relay sees only encrypted bytes, as before.
+
+**Offer.** `permission.details: true` in a notice item means that the daemon has the full
+details of this open prompt. It can be true while `truncated` is true. It is absent when
+the text is over the limit, has a hidden character or an unknown field, when the prompt is
+a menu, or when the hook helper is older.
+
+**Request.** Send `{"id":N,"op":"permission_details","notice":ID,"event_seq":N}` when the
+permission screen opens, never for each notice of a list. The answer:
+
+```json
+{"id":N,"ok":true,"details":{"tool":"Edit","event_seq":N,"fields":[
+  {"name":"file_path","value":"/repo/src/main.rs"},
+  {"name":"old_string","value":"…"},{"name":"new_string","value":"…"}]}}
+```
+
+The first field is the main one. Names are the tool's own field names, `input` for the
+whole input of an MCP or other tool (JSON), and `cwd` for a call in another folder than the
+agent's. `tool`, names and values together are at most 8192 UTF-8 bytes, in 1 to 32
+fields; a name is at most 64 bytes. A value can have line breaks and tabs, but no other
+control character and no invisible or BiDi character. The phone refuses an answer that
+breaks these limits.
+
+**Allow.** Send `"details":HASH` with `allow`, and sign the hash:
+
+- `part(x)` = length of the UTF-8 bytes of `x` as u32 BE, then these bytes.
+- `hash` = `SHA256(ctx("permission-fields", "", part(tool) || part(name1) || part(value1) || …))`,
+  in the order of the answer. `HASH` is its base64url form without padding (43 characters).
+- `auth` = `base64url(SIG(ctx("permission-details", room_id, h || notice 0 || event_seq u64 BE || hash)))`.
+
+The label differs from `permission`, so neither signature is valid as the other one. The
+phone computes the hash from the fields that it showed; the daemon sends no hash. In Swift,
+`NoiseSession.signShownPermission(signer:shown:)` does the checks, the hash and the
+signature, and returns `auth` and `details`. Test vectors: `permission_fields`,
+`permission_details`, `permission_details_hex` and `permission_details_sig` in
+`crates/relay-proto/testdata/vectors.json`.
+
+The daemon compares the hash with the open prompt and then applies every rule of the
+section above. Deny does not change: it has no `details` and uses the `permission` label.
+
+**Limits.** 12 `permission_details` requests per device per 10 s. The scope is that of the
+summary: each paired device, also "Notices only".
+
+| Error | Meaning | The phone |
+| --- | --- | --- |
+| `details` | No full details, or the hash is not that of the open prompt | Clear the text, refresh the list; Deny only until new details come |
+| `stale` | Answered, a newer event, another `event_seq`, or input since | Close the screen and refresh the list |
+| `truncated` | Allow without `details` of an incomplete summary | Ask for the details |
+| `auth` | The signature is wrong or is the one of the other form | Show an error |
+| `limit` | Too many requests | Wait, then try again |
+| `unsupported` | The daemon that owns the session is older | Use the summary rule |
+
+Nothing is typed after an error.
+
+**The screen.** Show every field with its name and exact text (monospaced, plain text, no
+Markdown, no links, no "…"). Enable Allow only after the end of the text was on the screen.
+A changed `event_seq` clears the text and the enabled Allow. Keep the details only while
+the screen is open: not in a cache, a log, a notification, a widget or the clipboard.
+
+**Compatibility.** Without the capability, or without `permission.details`, the phone uses
+the summary: Allow only when `truncated` is not set, signed with the `permission` label
+and no `details` field. An older daemon ignores `details` and refuses the new signature as
+`auth`. An older app ignores the new field and keeps the summary rule. An older hook helper
+sends no details, and its summary allows Deny only.
+
+**Storage.** The hook helper sends the details to the daemon over the local socket. The
+daemon keeps them only in the memory of the open prompt, and only when the relay is on as
+the prompt opens. An answer, a newer hook event of the run or the end of the session
+removes them; after terminal input they cannot be read, and the next notice check removes
+them. They are never in a push, ntfy, SQLite, a log, `relay-audit.log` (it has the
+operation, the notice id and the byte count) or the hook spool. So a prompt that came
+through the spool has no details: a long edit then allows Deny only.
+
+### Other phone rules
 
 Rules kept from the phone page: allowlist only; reply is one line, at most 2 KiB, control
 characters removed, typed without Enter; reply is bound to notice id and state (stale →
@@ -286,7 +407,8 @@ Limits per device: 4 streams and chats, 10 opens per minute, 50 input frames per
 per stream, 256 KiB of paste per minute, 5 new terminals per minute (10 per daemon), at
 most 2 pending new terminals (4 per daemon) in an 8-entry queue; 8 streams per daemon,
 of which a device below Full control may fill only 6 (2 stay for Full control). Review
-jobs: 8 queued or running per daemon, at most 4 of them from one device.
+jobs: 8 queued or running per daemon, at most 4 of them from one device. Per 10 s and
+device: 30 `hosts_info`, 15 `swarm_list`, 60 `review_cancel` and 6 `apns`; more get `limit`.
 Error codes: `forbidden`, `auth`, `busy`, `limit`, `size_owned`, `no_chat`, `not_found`,
 `invalid`.
 
@@ -341,7 +463,13 @@ directory without following a symlink and open regular files with `O_NOFOLLOW`,
 `O_NONBLOCK` and bounded deadline-aware reads; a filesystem race that swaps an ancestor
 directory is still possible for another local process and is documented as a residual
 limit. Blame runs with `--no-textconv`, so a repository textconv driver cannot run
-commands. PR chips call `gh` or `glab` only for exact `github.com` or `gitlab.com`
+commands. Every configured `filter.*` driver (`clean`, `smudge`, `process`) is overridden
+with an empty one, `log.showSignature` is off, and no Git call can fetch
+(`GIT_NO_LAZY_FETCH=1`, `GIT_ALLOW_PROTOCOL=none`). git-lfs is off too, because it reads
+commands from the repository's configuration: a changed LFS file shows its raw content
+against the pointer text, and a file whose driver encrypts it (git-crypt) shows as binary.
+In a partial clone, an object that is not on the computer makes the request fail. Changes
+inside a submodule are not shown, only a moved submodule commit. PR chips call `gh` or `glab` only for exact `github.com` or `gitlab.com`
 origin hosts, and accept only `https://` URLs on that remote host; remote URL credentials
 are rejected for chips.
 
@@ -363,7 +491,7 @@ current relay and terminal switches and the device scope) is checked before rate
 admission, and the worker checks the current switches and scope again before it runs.
 Policy refusals (access, rate or queue limit, and an older generation) are written to
 `relay-audit.log` (`refused` with the error code); ordinary review errors such as a
-missing project or a failed Git call are not. `review_cancel {request}` cancels a queued
+missing project or a failed Git call are not. `review_cancel {request}` (View) cancels a queued
 job or marks a running job to stop at the next Git/CLI call; its key is the device peer,
 the Noise handshake hash and the request id, so a reconnect cannot hit an older job. The
 app sends it only for canceled review Tasks, never for terminal, chat or notice calls.
@@ -385,7 +513,9 @@ an overflow drops the buffer and sends a resync snapshot. It flushes a stream wh
 wait or the oldest byte is 50 ms old (200 ms when the phone sent no key for 2 s), and at
 once after a phone key. `relay-audit.log` (0600, 1 MiB, two files) records opens, closes,
 takes, creates, scope changes, stops, revokes and refusals, and the byte count of a chat
-send, never typed or chat text.
+send, never typed or chat text. A good answer to `list` or `ping` leaves no line. The
+first refusal with one code is a line; its repeats from the same device are one line per
+10 minutes, `CODE (repeated N times)`.
 
 Typed keys, pastes, chat sends, notice replies and permission keys go to a per-session
 writer thread (256 queued writes), never from the relay worker. Before each PTY write the
@@ -401,7 +531,8 @@ shows. The desktop keyboard always works.
 
 ### Agent Swarm (`remote-swarm-v1`)
 
-View or Full control, with the computer's terminal-access switch on. `swarm_list`,
+View or Full control, with the computer's terminal-access switch on. `swarm_list` (the
+64 boards that changed last; a board whose database stays busy for 100 ms is left out),
 `swarm_snapshot`, `swarm_read`; Full control adds `swarm_decide`, `swarm_post`,
 `swarm_unblock` and `swarm_stop`. With `remote-swarm-auth-v1` every write carries
 `auth` and `open_ctr`: a fresh Face ID open signature (as for `term_open`) with `kind`
@@ -445,7 +576,9 @@ The daemon encrypts each alert for a device with ChaCha20-Poly1305, key = push k
 Plaintext JSON `{"title":…,"body":…,"notice":ID?,"kind":…?,"thread":…?,"board":…?,"task":…?,"session":…?,"badge":N?}`;
 `body` is present only with the notice-text opt-in. `kind` is `needs_you`,
 `worker_blocked`, `turn_finished` or `swarm_finished`; `thread` groups alerts
-(`session:<id>`, `board:<id>/task:<key>`, …); `badge` is the needs-you count. The
+(`session:<id>`, `board:<id>/task:<key>`, …); `badge` is the needs-you
+count of this computer: the listed `waiting_*` notices (snoozed ones too), one per
+`session`, or one per notice when terminal access is off and no session is sent. The
 extension sets the thread identifier and badge; a tap routes by ids only. With terminal
 access on, the daemon also pushes (to View/Full control devices) once per board scan when
 swarm tasks start waiting and once when a board ends. A scan (every 10 s) reads the 64 most
@@ -454,7 +587,11 @@ previous state. What was pushed is kept in `relay-swarm-pushes.json`; a push sti
 (no budget, or the relay socket closed) is not recorded, so it is sent after a reconnect
 or restart. A swarm `body` is one line without control or BiDi characters, at most 1 KiB,
 and is left out when the sealed push would not fit. Notifications have no Allow/Deny actions: an answer needs
-Face ID over a live session. Push `c` = base64url(`seq` u64 BE || ciphertext || tag); `seq` starts at 1.
+Face ID over a live session. Push `c` = base64url(`seq` u64 BE || ciphertext || tag); `seq` 0 is never valid.
+`seq` always grows and is saved before use. The first one after a daemon start, a new
+pairing or a change of `relay-devices.json` by another writer is at least the Unix time in
+ms, so a restored or copied data directory does not use a nonce again; later ones grow by
+one, so pushes that arrive late stay in the phone's 128-entry window.
 In notice items, `created_ms: 0` means "no time". The app's
 notification service extension decrypts and replaces the alert, and rejects a `seq` it saw.
 It never shows the relay's own alert text: on any failure or timeout it shows a local

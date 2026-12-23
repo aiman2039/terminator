@@ -5,6 +5,7 @@ import UIKit
 struct PairView: View {
     @EnvironmentObject private var client: HostsModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.isPresented) private var isPresented
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scanning = false
     @State private var pasted = ""
@@ -17,6 +18,8 @@ struct PairView: View {
     /// An external or pasted link waits here until the user checks the
     /// relay host, room and fingerprint and taps Pair explicitly.
     @State private var pendingLink: PairingLink?
+    /// The name step after pairing.
+    @State private var computerName = ""
 
     var body: some View {
         NavigationStack {
@@ -37,8 +40,12 @@ struct PairView: View {
             .sheet(isPresented: $scanning) { scannerSheet }
             .onAppear(perform: takeOpenedLink)
             .onChange(of: client.openedLink) { _, _ in takeOpenedLink() }
-            // Shown as a sheet for another computer: close when it is paired.
-            .onChange(of: client.hosts.count) { old, new in if new > old, old > 0 { dismiss() } }
+            // Shown as a sheet for another computer: close when it is named.
+            .onChange(of: client.pairingProgress) { old, new in
+                if case .name = old, new == nil, isPresented { dismiss() }
+            }
+            // Closed by a swipe: the computer keeps its default name.
+            .onDisappear { client.finishNaming(nil) }
         }
     }
 
@@ -259,6 +266,8 @@ struct PairView: View {
             }
             Button("Cancel pairing") { client.cancelPairing() }
                 .buttonStyle(SecondaryButtonStyle(fullWidth: true))
+        case let .name(roomId):
+            namingSection(client.host(roomId))
         case let .failed(message):
             Card {
                 VStack(alignment: .leading, spacing: 10) {
@@ -274,6 +283,38 @@ struct PairView: View {
             }
             Button("Try again") { client.cancelPairing() }
                 .buttonStyle(PrimaryButtonStyle(fullWidth: true))
+        }
+    }
+
+    private func namingSection(_ host: HostClient?) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+            Card {
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("Paired", systemImage: "checkmark.circle.fill")
+                        .font(.headline)
+                        .foregroundStyle(Theme.success)
+                    Text("Name this computer")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                    TextField(host?.pairing.computerName ?? "Computer", text: $computerName)
+                        .textFieldStyle(.roundedBorder)
+                        .submitLabel(.done)
+                        .onSubmit { client.finishNaming(computerName) }
+                        .accessibilityLabel("Computer name")
+                    Text("Alerts and permission requests show this name. It stays on this iPhone.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+            Button("Save") { client.finishNaming(computerName) }
+                .buttonStyle(PrimaryButtonStyle(fullWidth: true))
+                .disabled(ComputerName.clean(computerName) == nil)
+            Button("Not now") { client.finishNaming(nil) }
+                .buttonStyle(SecondaryButtonStyle(fullWidth: true))
+        }
+        .onAppear {
+            computerName = host?.customName ?? ""
+            Announce.say("Paired. Name this computer.")
         }
     }
 

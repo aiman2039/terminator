@@ -73,6 +73,77 @@ fn restart_confirmation_stops_terminal_input_and_escape_cancels_it() {
     assert!(!app.popups.confirm_open());
 }
 
+/// Paints the Clear confirmation; returns the painted text.
+#[cfg(feature = "test-support")]
+fn paint_clear(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> String {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1000.0, 700.0),
+        )),
+        events,
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| {
+        app.popups.begin_frame(ui.ctx());
+        app.clear_scrollback_dialog(ui.ctx());
+        app.popups.end_frame();
+    });
+    output.textures_delta.clear();
+    crate::app::tests::support::painted_strings(&output.shapes).join("\n")
+}
+
+/// The key, Find Action and the menu row only open the confirmation: the
+/// saved output goes on its Clear button and on nothing else.
+#[cfg(feature = "test-support")]
+#[test]
+fn saved_scrollback_is_cleared_only_by_the_clear_button() {
+    use crate::app::tests::support::{
+        agent_target, fixture, frame_press, key_press, session_fixture,
+    };
+    let (mut app, ctx, _dir) = fixture();
+    let (jobs, received) = std::sync::mpsc::channel();
+    app.jobs = jobs.into();
+    let mut session = session_fixture("shell", SessionKind::Shell);
+    session.label = "Tests".into();
+    app.state.sessions = vec![session];
+    app.active_session = Some("shell".into());
+    let cleared = || {
+        received
+            .try_iter()
+            .filter(|job| {
+                matches!(job, Job::Control(request, _)
+                    if matches!(&**request, Request::ClearHistory { session: Some(sid) } if sid == "shell"))
+            })
+            .count()
+    };
+    for key in [egui::Key::Escape, egui::Key::Enter] {
+        app.run_shortcut(&ctx, Action::ClearScrollback);
+        paint_clear(&mut app, &ctx, Vec::new());
+        let text = paint_clear(&mut app, &ctx, Vec::new());
+        assert!(text.contains("saved output of “Tests”?"), "{text}");
+        paint_clear(&mut app, &ctx, vec![key_press(key)]);
+        assert!(app.clear_scrollback.is_none(), "{key:?} cancels");
+    }
+    assert_eq!(cleared(), 0);
+    app.run_shortcut(&ctx, Action::ClearScrollback);
+    paint_clear(&mut app, &ctx, Vec::new());
+    paint_clear(&mut app, &ctx, Vec::new());
+    let clear = agent_target(&ctx, "confirm-clear-scrollback")
+        .expect("Clear button")
+        .center();
+    paint_clear(&mut app, &ctx, vec![egui::Event::PointerMoved(clear)]);
+    paint_clear(&mut app, &ctx, vec![frame_press(clear, true)]);
+    paint_clear(&mut app, &ctx, vec![frame_press(clear, false)]);
+    assert_eq!(cleared(), 1);
+    assert!(app.clear_scrollback.is_none());
+    // A session that goes away takes its question with it.
+    app.run_shortcut(&ctx, Action::ClearScrollback);
+    app.state.sessions.clear();
+    paint_clear(&mut app, &ctx, Vec::new());
+    assert!(app.clear_scrollback.is_none());
+}
+
 /// Enter in the restart confirmation is Cancel: stopping every session is
 /// destructive, so it is never the default.
 #[test]

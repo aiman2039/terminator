@@ -86,6 +86,8 @@ fn stall_badge_reads_only_session_and_hook_state() {
     assert_eq!(status::stall(&step, &snapshot, now, 0), None, "0 is off");
     step.remote = Some(flow::machines::Turn {
         target: terminator_core::remote::agent::Target {
+            model: None,
+            transport: Default::default(),
             session: "s1".into(),
             host: "host".into(),
             folder: "/work".into(),

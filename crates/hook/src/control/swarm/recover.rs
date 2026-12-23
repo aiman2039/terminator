@@ -8,11 +8,13 @@ pub(super) fn pool_worker_num(actor: &str) -> Option<u64> {
     actor.strip_prefix("worker-")?.parse().ok()
 }
 
-/// The first worker number after every `worker-N` in `actors`.
+/// The first worker number after every `worker-N` and `remote-N` in `actors`.
 pub(super) fn next_worker_num<'a>(actors: impl IntoIterator<Item = &'a str>) -> u64 {
     actors
         .into_iter()
-        .filter_map(pool_worker_num)
+        .filter_map(|actor| {
+            pool_worker_num(actor).or_else(|| actor.strip_prefix("remote-")?.parse().ok())
+        })
         .max()
         .map_or(1, |n| n.saturating_add(1))
 }
@@ -105,5 +107,6 @@ mod tests {
             next_worker_num(["lead", "worker-2", "worker-10", "worker-x", "system"]),
             11
         );
+        assert_eq!(next_worker_num(["worker-2", "remote-4"]), 5);
     }
 }

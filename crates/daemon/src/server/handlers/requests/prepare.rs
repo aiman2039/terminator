@@ -46,7 +46,7 @@ impl RequestClass {
             || matches!(
                 request,
                 Request::Create { .. }
-                    | Request::CreateRemoteAgent { .. }
+                    | Request::CreateRemoteAgent(_)
                     | Request::CreateReview { .. }
                     | Request::VncConnect { .. }
                     | Request::RemoteAppsConnect { .. }

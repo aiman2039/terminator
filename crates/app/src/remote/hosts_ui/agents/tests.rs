@@ -5,6 +5,49 @@ use terminator_core::{
     remote::{self, RemoteSession},
 };
 
+/// The New swarm form offers a host with the number of its agents that
+/// match the worker role.
+fn assert_swarm_hosts(app: &mut App, ctx: &egui::Context) {
+    let mut second = app.state.sessions.last().unwrap().clone();
+    second.id = "second".into();
+    app.state.sessions.push(second);
+    let sessions = &mut app.remote_ui.hosts.agents.sessions;
+    let mut report = sessions["worker"].report.clone().unwrap();
+    report.session = "second".into();
+    sessions.insert(
+        "second".into(),
+        Monitor {
+            received: Some(Instant::now()),
+            checked: Some(Instant::now()),
+            report: Some(report),
+            ..Default::default()
+        },
+    );
+    let none = Default::default();
+    let hosts = app.worker_hosts("codex", &none).unwrap();
+    assert_eq!((hosts.len(), hosts[0].targets.len()), (1, 2));
+    assert_eq!(hosts[0].status, "Mosh · Ready");
+    for (command, status) in [
+        ("claude", "Needs claude"),
+        ("codex --model x", "Needs codex · x"),
+        ("make work", "Needs a plain codex or claude worker"),
+    ] {
+        let hosts = app.worker_hosts(command, &none).unwrap();
+        assert!(hosts[0].targets.is_empty());
+        assert_eq!(hosts[0].status, status);
+    }
+    app.swarm.new_form.open = true;
+    app.swarm.new_form.worker = "codex".into();
+    app.swarm.new_form.remote = [("remote".to_owned(), 2)].into();
+    for page in [App::swarm_board_view, App::ssh_page_center] {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| page(app, ui));
+        output.textures_delta.clear();
+    }
+    app.swarm.new_form.open = false;
+    app.state.sessions.pop();
+    app.remote_ui.hosts.agents.sessions.remove("second");
+}
+
 #[test]
 fn setup_and_inbox_reuse_only_current_verified_mosh_sessions() {
     let (mut app, ctx, _dir) = fixture();
@@ -17,6 +60,7 @@ fn setup_and_inbox_reuse_only_current_verified_mosh_sessions() {
     session.project_id = host.id.clone();
     session.remote = Some(RemoteSession {
         agent: true,
+        transport: Default::default(),
         ssh: host.ssh.clone(),
         root: host.root.clone(),
         cwd: host.root.clone(),
@@ -28,9 +72,11 @@ fn setup_and_inbox_reuse_only_current_verified_mosh_sessions() {
         session: "worker".into(),
         phase: Phase::Ready,
         provider: Some(Provider::Codex),
+        model: None,
         folder: "/work".into(),
         head: "commit".into(),
         current_head: "commit".into(),
+        dirty: None,
         thread: "thread".into(),
         challenge: "abc".into(),
         reply: "PONG abc".into(),
@@ -58,6 +104,7 @@ fn setup_and_inbox_reuse_only_current_verified_mosh_sessions() {
     });
     output.textures_delta.clear();
     assert_eq!(app.verified_machines().len(), 1);
+    assert_swarm_hosts(&mut app, &ctx);
     let monitor = app
         .remote_ui
         .hosts

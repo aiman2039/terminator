@@ -340,6 +340,8 @@ mod tests {
         let other = dir.join("other.md");
         let mut turn = terminator_core::flow::machines::Turn {
             target: terminator_core::remote::agent::Target {
+                model: None,
+                transport: Default::default(),
                 session: "s1".into(),
                 host: "host".into(),
                 folder: "/work".into(),

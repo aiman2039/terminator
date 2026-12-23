@@ -1,6 +1,7 @@
 //! UniFFI exports for terminal and chat streams (`remote-terminal-v1`).
 use super::{FfiResult, Foreign, NoiseError, NoiseSession, NoiseSigner};
 use crate::app::PermissionAuth;
+use crate::permission::{self, DetailsAuth, Field};
 use crate::term::binary::{Input, Output};
 use crate::term::{Mode, OpenAuth};
 
@@ -83,6 +84,70 @@ impl NoiseSession {
         };
         self.transport(|transport| {
             auth.sign(&signer, transport.room_id(), transport.handshake_hash())
+        })
+    }
+}
+
+/// One field of a `permission_details` answer, exactly as received.
+#[derive(Clone, uniffi::Record)]
+pub struct PermissionField {
+    pub name: String,
+    pub value: String,
+}
+
+/// What the permission screen showed when the user tapped Allow.
+#[derive(Clone, uniffi::Record)]
+pub struct ShownPermission {
+    pub notice: String,
+    pub event_seq: u64,
+    pub tool: String,
+    pub fields: Vec<PermissionField>,
+}
+
+/// The `auth` and `details` of one `allow`.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DetailsAnswer {
+    pub auth: String,
+    pub details: String,
+}
+
+/// One signed Allow with full details (`permission-details-v1`).
+#[uniffi::export]
+impl NoiseSession {
+    /// Hashes the shown fields and signs that hash with the session, room,
+    /// notice and hook event (Face ID). It refuses fields that a screen
+    /// cannot show in full.
+    pub fn sign_shown_permission(
+        &self,
+        signer: Box<dyn NoiseSigner>,
+        shown: ShownPermission,
+    ) -> FfiResult<DetailsAnswer> {
+        let signer = Foreign(signer);
+        let fields: Vec<Field> = shown
+            .fields
+            .into_iter()
+            .map(|field| Field {
+                name: field.name,
+                value: field.value,
+            })
+            .collect();
+        if !permission::showable(&shown.tool, &fields) {
+            return Err(NoiseError::Protocol {
+                reason: "details cannot be shown in full".into(),
+            });
+        }
+        let details = permission::hash(&shown.tool, &fields);
+        let auth = DetailsAuth {
+            notice: &shown.notice,
+            event_seq: shown.event_seq,
+            details,
+        };
+        let auth = self.transport(|transport| {
+            auth.sign(&signer, transport.room_id(), transport.handshake_hash())
+        })?;
+        Ok(DetailsAnswer {
+            auth,
+            details: permission::encode_hash(&details),
         })
     }
 }

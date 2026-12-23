@@ -203,7 +203,7 @@ impl Fixture {
                     s.get("left_agents")
                         .is_some_and(|value| value == &json!(false))
                         && s.get("agent_bar_badge")
-                            .is_some_and(|badge| badge == "1 waiting · 1 unread")
+                            .is_some_and(|badge| badge == "1 waiting")
                         && s.get("attention")
                             .is_some_and(|attention| attention == &json!([1, false]))
                 })

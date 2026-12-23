@@ -7,15 +7,18 @@
 //! needs the QR secret, the same 6-digit code on both sides and an explicit
 //! Approve here.
 pub(crate) mod audit;
+mod auth_lock;
 pub(crate) mod bridge;
 mod chat;
 mod dialer;
 mod engine;
 pub(crate) mod gate;
 pub(crate) mod gateway;
+mod identity;
 pub(crate) mod limits;
 pub(crate) mod ops;
 mod ops_local;
+mod ops_shared;
 mod ops_types;
 mod review;
 mod socket;
@@ -27,20 +30,17 @@ pub(crate) mod terminal;
 mod tests;
 
 use anyhow::{Context, Result, ensure};
-use fs2::FileExt;
-use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
-use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use terminator_core::remote_relay::{Connection, Control, Options, Pairing, Reply, Secret, Status};
-use terminator_relay_proto::control::MAX_PAIRING_AHEAD_MS;
-use terminator_relay_proto::keys;
 use terminator_relay_proto::pairing::{PairingSecret, PairingUrl};
+use terminator_relay_proto::{control::MAX_PAIRING_AHEAD_MS, keys};
 
 use crate::server::{Shared, relock};
-use store::{Identity, Store};
+use identity::Identity;
+use store::Store;
 pub(crate) use terminal::activity::DoneToday;
 pub(crate) use terminal::tap::Tap;
 
@@ -217,53 +217,6 @@ impl Service {
         lock
     }
 
-    /// Takes the cross-generation authorization lock.
-    pub(crate) fn lock_authorization(&self) -> Result<AuthorizationLock> {
-        Self::lock_file(&self.authorization_file)
-    }
-
-    /// Takes the authorization lock of one device.
-    pub(crate) fn lock_device_authorization(&self, device: &str) -> Result<AuthorizationLock> {
-        let name = hex::encode(Sha256::digest(device.as_bytes()));
-        Self::lock_file(&self.data.join(format!("relay-auth-{name}.lock")))
-    }
-
-    /// Takes every authorization lock a Stop affects.
-    pub(crate) fn lock_stop_devices(&self, device: Option<&str>) -> Result<Vec<AuthorizationLock>> {
-        let devices: Vec<String> = if let Some(device) = device {
-            vec![device.to_owned()]
-        } else {
-            let mut ids: Vec<String> = relock(&self.store)
-                .devices()
-                .map(|device| device.id.clone())
-                .collect();
-            ids.push(String::new());
-            ids.sort();
-            ids.dedup();
-            ids
-        };
-        devices
-            .iter()
-            .map(|device| self.lock_device_authorization(device))
-            .collect()
-    }
-
-    fn lock_file(path: &Path) -> Result<AuthorizationLock> {
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(path)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-        }
-        file.lock_exclusive()?;
-        Ok(AuthorizationLock(file))
-    }
-
     /// A fresh globally unique phone stream id.
     pub(crate) fn next_stream_id(&self) -> u32 {
         loop {
@@ -360,56 +313,71 @@ impl Service {
                 self.queue(Command::Cancel);
             }
             Control::Revoke { id } => {
-                let _device_lock = self.lock_device_authorization(&id)?;
-                let _authorization = relock(&self.authorization);
-                let _file_lock = self.lock_authorization()?;
-                let removed = relock(&self.store).revoke(&id)?;
-                ensure!(removed, "No paired iPhone with this ID");
-                relock(&self.hub).invalidate(Some(&id));
-                self.review.cancel_device(&id);
-                self.queue(Command::Note(audit::entry(&id, "revoke", "", "")));
-                self.queue(Command::CancelReviewDevice { device: id });
+                {
+                    let _authorization = relock(&self.authorization);
+                    let _file_lock = self.lock_authorization()?;
+                    let removed = relock(&self.store).revoke(&id)?;
+                    ensure!(removed, "No paired iPhone with this ID");
+                    relock(&self.hub).invalidate(Some(&id));
+                    self.review.cancel_device(&id);
+                    self.queue(Command::Note(audit::entry(&id, "revoke", "", "")));
+                    self.queue(Command::CancelReviewDevice { device: id.clone() });
+                }
+                self.wait_for_key_writes(Some(&id));
             }
             Control::SetScope { id, scope } => {
-                let _device_lock = self.lock_device_authorization(&id)?;
-                let _authorization = relock(&self.authorization);
-                let _file_lock = self.lock_authorization()?;
-                let effective = terminator_core::policy::EffectivePolicy::load();
-                ensure!(
-                    !(effective.policy.disable_terminal
-                        || effective.policy.relay.disabled
-                        || effective.error.is_some())
-                        || scope == terminator_core::remote_relay::Scope::Notices,
-                    "Terminal access is disabled by your organization"
-                );
-                let expires = if scope == terminator_core::remote_relay::Scope::Control
-                    && effective.error.is_none()
-                    && effective.policy.terminal_control_minutes > 0
-                {
-                    terminator_core::now().checked_add(
-                        u64::from(effective.policy.terminal_control_minutes).saturating_mul(60),
-                    )
-                } else {
-                    None
-                };
-                relock(&self.store).set_scope_until(&id, scope, expires)?;
-                relock(&self.hub).invalidate(Some(&id));
-                self.review.cancel_device(&id);
-                self.queue(Command::Note(audit::entry(&id, "scope", "", scope.wire())));
-                self.queue(Command::CancelReviewDevice { device: id });
+                self.set_scope(&id, scope)?;
+                self.wait_for_key_writes(Some(&id));
             }
             Control::StopRemote { device } => {
-                let _device_locks = self.lock_stop_devices(device.as_deref())?;
-                let _authorization = relock(&self.authorization);
-                let _file_lock = self.lock_authorization()?;
-                relock(&self.hub).invalidate(device.as_deref());
-                self.queue(Command::Stop { device });
+                {
+                    let _authorization = relock(&self.authorization);
+                    let _file_lock = self.lock_authorization()?;
+                    relock(&self.hub).invalidate(device.as_deref());
+                    self.queue(Command::Stop {
+                        device: device.clone(),
+                    });
+                }
+                self.wait_for_key_writes(device.as_deref());
             }
         }
         Ok(Reply {
             status: self.status(),
             pairing_url,
         })
+    }
+
+    /// Saves the scope of one device and ends what its old scope allowed.
+    fn set_scope(&self, id: &str, scope: terminator_core::remote_relay::Scope) -> Result<()> {
+        use terminator_core::remote_relay::Scope;
+        let _authorization = relock(&self.authorization);
+        let _file_lock = self.lock_authorization()?;
+        let effective = terminator_core::policy::EffectivePolicy::load();
+        ensure!(
+            scope == Scope::Notices
+                || !policy_blocks_terminal_value(&effective.policy, effective.error.is_some()),
+            "Terminal access is disabled by your organization"
+        );
+        let minutes = u64::from(effective.policy.terminal_control_minutes);
+        let expires = (scope == Scope::Control && minutes > 0)
+            .then(|| terminator_core::now().checked_add(minutes.saturating_mul(60)))
+            .flatten();
+        relock(&self.store).set_scope_until(id, scope, expires)?;
+        relock(&self.hub).invalidate(Some(id));
+        self.review.cancel_device(id);
+        self.queue(Command::Note(audit::entry(id, "scope", "", scope.wire())));
+        self.queue(Command::CancelReviewDevice {
+            device: id.to_owned(),
+        });
+        Ok(())
+    }
+
+    /// Waits for a permission key write in flight, after the change that
+    /// forbids later ones was saved: no key is typed after the reply. A lock
+    /// file that cannot open stops the writer too, so its error is no reason
+    /// to report the saved change as failed.
+    fn wait_for_key_writes(&self, device: Option<&str>) {
+        drop(self.lock_stop_devices(device));
     }
 
     fn queue(&self, command: Command) {
@@ -450,14 +418,6 @@ impl Service {
             attached,
             activity: relock(&self.audit).recent(),
         }
-    }
-}
-
-pub(crate) struct AuthorizationLock(File);
-
-impl Drop for AuthorizationLock {
-    fn drop(&mut self) {
-        let _ = fs2::FileExt::unlock(&self.0);
     }
 }
 

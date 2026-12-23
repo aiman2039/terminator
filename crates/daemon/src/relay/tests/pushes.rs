@@ -5,7 +5,12 @@ use terminator_core::swarm::{BoardConfig, DEFAULT_LEASE_SECS, EscalateInput, db,
 use terminator_relay_proto::control::PushRequest;
 use terminator_relay_proto::push::{PushAlert, kind};
 
-fn open_push(f: &Fixture, relay: &FakeRelay, key: &LocalSigner, pushed: &PushRequest) -> PushAlert {
+pub(super) fn open_push(
+    f: &Fixture,
+    relay: &FakeRelay,
+    key: &LocalSigner,
+    pushed: &PushRequest,
+) -> PushAlert {
     let device = keys::device_id(&key.public_key_bytes()).unwrap();
     let stored = relock(&f.shared.remote_relay.store)
         .find(&device)
@@ -102,11 +107,65 @@ fn notice_push_carries_kind_thread_badge_and_a_collapse_id() {
     let alert = open_push(&f, &relay, &key, &pushed);
     assert_eq!(alert.notice.as_deref(), Some("n2"));
     assert_eq!(alert.kind.as_deref(), Some(kind::NEEDS_YOU));
-    assert_eq!(alert.badge, Some(0), "no answerable permission prompt");
+    assert_eq!(alert.badge, Some(2), "without sessions, each notice counts");
     // Terminal access is off: no session id leaves the daemon.
     assert_eq!(alert.session, None);
     assert!(alert.thread.unwrap().starts_with("agent:"));
     assert_eq!((alert.board, alert.task, alert.body), (None, None, None));
+}
+
+#[test]
+fn the_badge_counts_each_waiting_session_once_like_needs_you() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let identity = f.shared.remote_relay.identity().unwrap();
+    let mut engine = Engine::new(Arc::clone(&identity));
+    let mut relay = FakeRelay::new(&identity.public_key);
+    let key = LocalSigner::generate();
+    let mut phone = paired_phone(&f, &host, (&mut engine, &mut relay), &key);
+    phone.messages(&mut relay);
+    let token = PhoneOp::Apns {
+        token: "aabbcc".into(),
+    };
+    phone.ask(&mut relay, (&mut engine, &ctx(&f, &host, 0)), token);
+    {
+        let mut state = relock(&f.shared.state);
+        state.settings.remote_relay.terminal = true;
+        let first = state.notifications[0].clone();
+        // Two terminals with the same name are two rows.
+        let second = Session {
+            id: "s2".into(),
+            ..state.sessions[0].clone()
+        };
+        state.sessions.push(second);
+        // n1 and the permission prompt share a session. The snoozed notice
+        // of s2 still counts, like in the app; dismissed, resolved and
+        // finished ones do not.
+        let waiting = AgentState::WaitingInput;
+        for (id, session, notice_state, snoozed, dismissed, resolved) in [
+            ("n2", "s1", AgentState::WaitingPermission, 0, false, false),
+            ("n3", "s2", waiting, u64::MAX, false, false),
+            ("n4", "s2", AgentState::Completed, 0, false, false),
+            ("n5", "s2", waiting, 0, true, false),
+            ("n6", "s2", waiting, 0, false, true),
+        ] {
+            state.notifications.push(Notification {
+                id: id.into(),
+                session_id: session.into(),
+                state: notice_state,
+                snoozed_until: snoozed,
+                dismissed,
+                resolved,
+                ..first.clone()
+            });
+        }
+    }
+    let tick = terminal_ctx(&f, &host, 10_000);
+    engine.tick(&tick);
+    relay.pump(&mut engine, &tick);
+    let pushed = relay.pushes.last().expect("notice push").clone();
+    let alert = open_push(&f, &relay, &key, &pushed);
+    assert_eq!(alert.badge, Some(2), "s1 and s2");
 }
 
 #[test]

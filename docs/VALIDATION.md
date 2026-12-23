@@ -14,6 +14,29 @@
   removal.
 - Not tested: the x86-64 `.rpm`, a real desktop, Wayland, RHEL, and the changed
   release workflow on GitHub.
+## Security fixes, attention UX, agent models and remote workers — 2026-12-23
+
+- Workspace on macOS arm64: `cargo fmt --check`, `sarah`, `cargo clippy
+  --workspace --all-targets --all-features -- -D warnings`, and `cargo test
+  --workspace --all-features` passed (4,237 tests).
+  `live_rust_analyzer_diagnostics` and
+  `live_rust_analyzer_checks_again_after_a_save` failed (no diagnostics
+  arrive); both also failed without the desktop and model changes.
+- Relay: type check and 79 tests passed.
+- OpenSSH fixture (Docker): remote agents behind ProxyJump and ProxyCommand,
+  and one swarm with two fixture agents on one host. Each task arrived once.
+- iPhone: 265 core tests ran on macOS, and the sources were type-checked for
+  Mac Catalyst with stand-ins. No iOS build and no device check yet.
+- Native windows: 23 of 24 `cargo xtask gui all` cases passed. `diff-hunks`
+  timed out after `diff-edit-save`; it also times out on `ae90b825`.
+  `cargo xtask gui feature-review` now also shows the update chip, What's
+  New, the clear scrollback question, Reply on an inbox card, the New swarm
+  form and the remote agents page.
+- One of these window runs stopped for more than 10 s at start (egui
+  debug lock timeout, "Service task panicked"). It did not occur again and
+  its cause is not known.
+- Not checked: real agents in a remote swarm or flow, Teleport, the live
+  relay and APNs, `phone-e2e`, Linux and Windows.
 
 ## Formal verification additions — 2026-12-19
 

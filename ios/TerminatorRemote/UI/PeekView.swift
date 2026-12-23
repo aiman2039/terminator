@@ -11,6 +11,8 @@ struct PeekView: View {
     @State private var replying = false
     @State private var acting = false
     @State private var confirmDismiss = false
+    /// The computer keeps screens off while its notice-text switch is off.
+    @State private var screenTextOff = false
     /// The Snooze or Dismiss that failed, so Try again repeats it.
     @State private var failedAction: (() async throws -> Void)?
 
@@ -140,6 +142,15 @@ struct PeekView: View {
             }
         } else if loading {
             LoadingStateView(title: "Loading screen…")
+        } else if screenTextOff {
+            EmptyStateView(
+                icon: "text.badge.xmark",
+                title: "Screen text is off",
+                message: "To see the screen here, open Settings → Notifications → iPhone app on the computer. At “Notice text on the iPhone”, turn on “Show the notice text”.",
+                actionTitle: "Try again",
+                action: { Task { await load() } }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             EmptyStateView(
                 icon: "rectangle.dashed",
@@ -155,27 +166,48 @@ struct PeekView: View {
     private var bottomBar: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 10) {
-                replyButton(fullWidth: true)
+                mainButtons
                 moreMenu
             }
             VStack(spacing: 8) {
-                replyButton(fullWidth: true)
+                mainButtons
                 moreMenu.frame(maxWidth: .infinity)
             }
         }
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, Theme.Spacing.medium)
         .padding(.vertical, Theme.Spacing.small)
         .background(.bar)
     }
 
-    private func replyButton(fullWidth: Bool) -> some View {
+    /// Open chat is the main action when this iPhone may open the session;
+    /// Reply shows only while the agent waits for input.
+    @ViewBuilder private var mainButtons: some View {
+        let canReply = NoticeRules.canReply(live)
+        if let session = client.openableSession(live) {
+            OpenChatButton(host: client, session: session)
+                .buttonStyle(PrimaryButtonStyle(fullWidth: true))
+                .disabled(acting)
+            if canReply {
+                replyButton.buttonStyle(SecondaryButtonStyle())
+            }
+        } else if canReply {
+            replyButton.buttonStyle(PrimaryButtonStyle(fullWidth: true))
+        }
+    }
+
+    /// The newest copy: the agent can stop waiting while this screen shows.
+    private var live: Notice {
+        client.notices.first { $0.id == notice.id } ?? notice
+    }
+
+    private var replyButton: some View {
         Button {
             replying = true
         } label: {
             Label("Reply", systemImage: "arrowshape.turn.up.left.fill")
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .buttonStyle(PrimaryButtonStyle(fullWidth: fullWidth))
         .disabled(acting)
         .accessibilityHint("Opens the one-line reply sheet. Text is typed without Enter.")
     }
@@ -225,8 +257,16 @@ struct PeekView: View {
         defer { loading = false }
         do {
             screen = try await client.peek(notice)
+            screenTextOff = false
             error = nil
             failedAction = nil
+        } catch where NoticeRules.isScreenTextOff(error) {
+            // The user turned it off: also drop a screen loaded before.
+            screen = nil
+            screenTextOff = true
+            self.error = nil
+            failedAction = nil
+            Announce.say("Screen text is off on the computer.")
         } catch {
             failedAction = nil
             self.error = RemoteError.describe(error)

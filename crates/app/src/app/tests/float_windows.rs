@@ -741,6 +741,39 @@ fn caption_menu_floats_pane() {
         }));
 }
 
+/// "Clear saved scrollback…" is the last pane menu row and only asks.
+#[cfg(feature = "test-support")]
+#[test]
+fn pane_menu_ends_with_clear_scrollback_that_asks_first() {
+    let (mut app, ctx, _dir) = fixture();
+    app.selected = Some("a".into());
+    app.state
+        .sessions
+        .push(session_fixture("one", SessionKind::Shell));
+    app.layouts.insert(
+        "a".into(),
+        Workspace::from_layout(DockState::new(vec![Tab::Terminal("one".into())])),
+    );
+    let secondary = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: egui::Modifiers::default(),
+    };
+    combined_frame(&mut app, &ctx, vec![]);
+    let caption = frame_center(&app, &ctx, "pane-caption:one");
+    combined_frame(&mut app, &ctx, vec![secondary(caption, true)]);
+    combined_frame(&mut app, &ctx, vec![secondary(caption, false)]);
+    combined_frame(&mut app, &ctx, vec![]);
+    let clear = frame_center(&app, &ctx, "Clear saved scrollback…");
+    for row in ["Search scrollback", Action::BroadcastInput.label()] {
+        assert!(frame_center(&app, &ctx, row).y < clear.y, "{row}");
+    }
+    combined_frame(&mut app, &ctx, vec![frame_press(clear, true)]);
+    combined_frame(&mut app, &ctx, vec![frame_press(clear, false)]);
+    assert_eq!(app.clear_scrollback.as_deref(), Some("one"));
+}
+
 #[test]
 fn gui_show_session_focuses_floated_terminal_without_main_duplicate() {
     let (mut app, ctx, _dir) = fixture();

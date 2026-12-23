@@ -145,6 +145,7 @@ fn copy_directory_uses_the_remote_root_for_ssh_sessions() {
         cwd: "/srv/project/sub".into(),
         editor_socket: None,
         agent: false,
+        transport: Default::default(),
     });
     assert_eq!(crate::app::session_directory(&local), "/a");
     assert_eq!(crate::app::session_directory(&remote), "/srv/project");

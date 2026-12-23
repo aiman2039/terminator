@@ -185,12 +185,7 @@ impl Index {
 
     fn add_notifications(&mut self, notifications: &[Notification], now: u64) {
         for notice in notifications {
-            if !notice.read && crate::sidebar_ui::notice_pending(notice, now) {
-                self.unread_count = self.unread_count.saturating_add(1);
-            }
-            if !notice.dismissed
-                && !notice.resolved
-                && notice.snoozed_until <= now
+            if crate::sidebar_ui::notice_pending(notice, now)
                 && self.sessions.contains_key(&notice.session_id)
             {
                 self.pending.push(notice.clone());
@@ -209,6 +204,11 @@ impl Index {
             .pending_groups
             .iter()
             .filter(|group| group.notices.iter().any(crate::sidebar_ui::notice_waiting))
+            .count();
+        self.unread_count = self
+            .pending_groups
+            .iter()
+            .filter(|group| group.notices.iter().any(|notice| !notice.read))
             .count();
     }
 

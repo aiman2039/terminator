@@ -217,6 +217,9 @@ impl RemoteProject {
 pub struct RemoteSession {
     #[serde(default)]
     pub agent: bool,
+    /// The agent terminal's transport. Other sessions keep the default.
+    #[serde(default, skip_serializing_if = "agent::Transport::is_mosh")]
+    pub transport: agent::Transport,
     pub ssh: SshOptions,
     pub root: String,
     pub cwd: String,

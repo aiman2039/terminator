@@ -46,7 +46,7 @@ Debian/Ubuntu desktop runtime libraries include `libxkbcommon-x11-0`, `libxkbcom
 - Use **+** in the top-level tab strip to create a terminal tab with its own split layout. Explorer hides Git-ignored entries by default; **Show ignored files** reveals them (including Git metadata). Ordinary dotfiles remain visible.
 - Right-click a terminal or its tab for **New tab**, **Split up**, **Split down**, **Split left**, and **Split right**. Each split stays inside its owning top-level tab.
 - Launch agents and manage worktrees in the terminal yourself. The app does not launch agents or perform Git writes.
-- Project arrows expand/collapse independently of selection and persist across restarts. The project-list header icons order visible projects by name A → Z (default), name Z → A, or latest activity, and restore a removed project; the choice persists in `ui-preferences.json`. Latest activity is the latest of session creation, agent updates, notice times, and restoring, adding, or creating a project. Selecting a visible project does not change its rank. The window header holds project tabs and the Explorer, Agents, Git, and Settings icons. Explorer, Agents, and Git switch the right sidebar; click the active tool to collapse it. The left Agents row stays compact (waiting/unread counts) until opened. Explorer, Git, and History do not list attention events. Agents lists undismissed, unsnoozed notifications for all projects, including retained events from ended sessions and terminal notices. Unresolved waiting events appear first. Waiting input and permission notices leave the inbox when the agent continues or a newer request replaces them; completed and failed notices remain until the session is focused or the notice is dismissed. The Agents header waiting badge uses that same list, not live agent sessions. Working agents without notifications do not create cards. Inbox triage: each card has Pin, Snooze and Dismiss buttons and a right-click menu; with the daemon capability `notice-triage-v1` the Moon button offers Snooze 15 minutes, 1 hour or until tomorrow (09:00 local), a read card offers Mark unread, and an Undo row above the inbox brings back the last dismissed or snoozed card. Older daemons keep the fixed 10-minute snooze and have no Mark unread or Undo. Pins are a GUI preference (`pinned_agent_sessions` in `ui-preferences.json`) and put the session first in the inbox, Unread and Live lists; Live rows pin and peek from their right-click menu. On a focused card or Live row, Space peeks, P pins and U toggles read. Peek shows a read-only snapshot of the session screen (`screen-v1`, else the saved scrollback) in a popup; no key reaches a terminal while it shows, and Esc closes it. Sidebar width persists globally. Settings → Place notifications at the side hides the top Attention strip (default); unchecking it restores the top strip.
+- Project arrows expand/collapse independently of selection and persist across restarts. The project-list header icons order visible projects by name A → Z (default), name Z → A, or latest activity, and restore a removed project; the choice persists in `ui-preferences.json`. Latest activity is the latest of session creation, agent updates, notice times, and restoring, adding, or creating a project. Selecting a visible project does not change its rank. The window header holds project tabs and the Explorer, Agents, Git, and Settings icons. Explorer, Agents, and Git switch the right sidebar; click the active tool to collapse it. The left Agents row stays compact (one count: waiting agents in amber, or unread sessions when no agent waits) until opened. Explorer, Git, and History do not list attention events. Agents lists undismissed, unsnoozed notifications for all projects, including retained events from ended sessions and terminal notices. Unresolved waiting events appear first. Waiting input and permission notices leave the inbox when the agent continues or a newer request replaces them; completed and failed notices remain until the session is focused or the notice is dismissed. The Agents header waiting badge uses that same list, not live agent sessions. Working agents without notifications do not create cards. Inbox triage: each card has Pin, Snooze and Dismiss buttons and a right-click menu; with the daemon capability `notice-triage-v1` the Moon button offers Snooze 15 minutes, 1 hour or until tomorrow (09:00 local), a read card offers Mark unread, and an Undo row above the inbox brings back the last dismissed or snoozed card. Older daemons keep the fixed 10-minute snooze and have no Mark unread or Undo. Pins are a GUI preference (`pinned_agent_sessions` in `ui-preferences.json`) and put the session first in the inbox, Unread and Live lists; Live rows pin and peek from their right-click menu. On a focused card or Live row, Space peeks, P pins and U toggles read. A card that waits for input also has Reply (button, R, right-click menu): it opens the prompt composer for that agent, and the present tab stays after the send. A permission prompt has no Reply. Peek shows a read-only snapshot of the session screen (`screen-v1`, else the saved scrollback) in a popup; no key reaches a terminal while it shows, and Esc closes it. Sidebar width persists globally. Settings → Place notifications at the side hides the top Attention strip (default); unchecking it restores the top strip.
 - Right-click a local project for **Init command…** (`project-init-v1`). The daemon types that one line and Enter into each new shell terminal of the project, for example `source .venv/bin/activate`. Editors, reviews and SSH terminals skip it. Blank removes it.
 - Select a project to restore its own layout. A terminal that changes directory stays under its owning project; the file/Git sidebar follows its effective directory.
 - Single-click anywhere on an Explorer file row to open a new editor tab. Right-click a file path to open the editor, a new editor split, or an external editor. The Explorer, Git, and Perforce file menus show no shortcut next to **Open file** or **Open in editor split**, because no shortcut does these actions. `command+O` uses the native file picker (Cmd+O on macOS, Ctrl+Shift+O on Linux). Change it in Settings → Keymap. Settings shortcuts and JetBrains keymap chords are consumed by the GUI and are not typed into the terminal; on Linux a focused terminal keeps Alt+letter and Alt+digit. Other Command/Ctrl chords go to the focused terminal as kitty CSI u (Command is Super, so Neovim `<D-u>` works); Ctrl+A–Z stay control characters, and Cmd/Ctrl+C/V copy and paste. Drag selects terminal text even in nvim or a full-screen agent. Scrolling during that drag extends the selection by the lines the viewport actually moved through local history, including when the terminal is not full screen; a scroll that cannot move leaves the selection where it is. On the alternate screen the wheel goes to the agent and the selection grows by that line count until the pointer moves. Holding the pointer outside the pane keeps scrolling. Then Cmd+C (macOS) or Ctrl+Shift+C (Linux) copies it. Empty copy does not clear the clipboard. A wheel that is not part of a selection still goes to the app when it enables mouse reporting. On the alternate screen, a wheel that is not a mouse report is sent as cursor keys.
@@ -528,7 +528,9 @@ each, like **New project**. A note names each folder; an item that is not a
 folder shows an error.
 
 **Agent counts.** The status bar shows waiting, unread, working and done
-agents as separate buttons. Waiting opens **Needs attention**, Unread opens
+agents as separate buttons. Waiting is amber. Unread counts sessions and shows
+only when no agent waits, so one agent is never counted two times; the Agents
+badge and header follow the same rule. Waiting opens **Needs attention**, Unread opens
 **Unread**, Working and Done open **All live** filtered to that state. The
 All-live filter menu also sets the state filter. The **Unread** tab has
 **Mark all read**: it marks every unread event read and keeps the agent
@@ -617,6 +619,46 @@ as disabled with its error. Contribution names are the file names.
   that you marked not trusted refuses them. The flow runner (`flow run
   --plugin ID`) reads the flow from the plugin only while it is enabled with
   the same content.
+
+### Agent and model in flows and swarms
+
+A flow step and each swarm role (lead, workers, reviewer) have an **Agent**
+list and a **Model** list. Both edit one command text, for example
+`claude --model opus`. That command is all that a flow file or a swarm board
+keeps: there is no `model` key, so older files, boards and versions read it.
+In the flow editor, **Runs as** shows the command.
+
+| Agent | Flag | Names in the list |
+| --- | --- | --- |
+| Claude Code | `--model` | `fable`, `opus`, `sonnet` (from `claude --help`) |
+| Codex | `--model` (reads `-m` too) | none of its own |
+| Cursor | `--model` | none of its own |
+| Others | not known | no Model list |
+
+- **Default** writes no flag: the agent uses its own settings. The list also
+  has the models that live agents of that kind reported in their hooks, and a
+  field for another name. Terminator does not look up or check model names.
+  A name cannot be empty, start with `-` or `=`, or have control characters.
+  Each name is one quoted shell word.
+- **Custom command** shows the command as text, for shell steps and other
+  programs. A command with shell syntax, a placeholder, a subcommand or an
+  unclear model flag is always custom, and nothing rewrites it.
+- A change of the agent writes only that agent's program: flags of the old
+  agent go away. A change of the model keeps the other flags.
+- A race with `count` uses the step's model for each racer. With `agents`,
+  each entry can have its own flags: `agents = ["claude --model opus",
+  "codex"]` with `command = "{{agent}}"`. Older versions quote such an entry
+  as one word, so that racer fails there.
+- A verified remote agent keeps the model that you select at Start
+  (`remote-agent-ssh-v1`). The Machine list of a step shows only remote
+  agents with the same agent and model. Default matches only an agent that
+  started with Default.
+- `terminator-hook swarm start` has `--lead-model`, `--worker-model` and
+  `--reviewer-model`. They set the model in the `--lead`, `--worker` and
+  `--reviewer` commands. `--reviewer-model` without `--reviewer` uses the
+  worker's agent. A model that cannot apply stops the start.
+- Swarm workers can also run on verified remote agents: see
+  [Remote agents as swarm workers](REMOTE_PROJECTS.md#remote-agents-as-swarm-workers).
 
 ## Native previews and explicit controls
 
@@ -872,6 +914,20 @@ parent's row when both are in the same project, and each parent row shows one
 line that counts its live children by hook state (`2 child sessions · 1
 waiting`). An older daemon keeps no link: the child still runs and the reply
 says `"parent_linked": false`.
+
+### Prompt composer drafts
+
+The composer keeps one draft for each session in GUI memory. Esc or a close
+keeps the draft, and the next open shows it again. Paste, Paste and send and
+queue clear it. When the agent ends, the window stays open with the draft:
+only Copy is available. A removed session loses its draft.
+
+### What's New
+
+After an update, the status bar shows "Updated to X · What's new". Click it to
+open the page, or X to close it. It shows once for each version and the page
+never opens by itself. When the changelog has no section for the version, the
+page shows the 10 newest entries and says so.
 
 ### Dictation in the prompt composer
 

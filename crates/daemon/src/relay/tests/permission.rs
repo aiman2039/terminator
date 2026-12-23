@@ -30,20 +30,20 @@ use terminator_relay_proto::keys;
 
 const ESC: &[u8] = b"\x1b";
 
-struct Agent<'a> {
+pub(super) struct Agent<'a> {
     f: &'a Fixture,
     kind: &'a str,
     next: u64,
 }
 
 impl<'a> Agent<'a> {
-    fn new(f: &'a Fixture, kind: &'a str) -> Self {
+    pub(super) fn new(f: &'a Fixture, kind: &'a str) -> Self {
         Self { f, kind, next: 0 }
     }
 
-    fn hook(&mut self, state: AgentState, prompt: Option<PromptSignal>) {
+    pub(super) fn event(&mut self, state: AgentState, prompt: Option<PromptSignal>) -> HookEvent {
         self.next = self.next.saturating_add(1);
-        let event = HookEvent {
+        HookEvent {
             protocol_version: PROTOCOL_VERSION,
             event_id: format!("{}-{}", self.kind, self.next),
             terminal_session_id: "s1".into(),
@@ -67,11 +67,15 @@ impl<'a> Agent<'a> {
             question_resolved: false,
             notification_only: false,
             subagent_start: false,
-        };
+        }
+    }
+
+    fn hook(&mut self, state: AgentState, prompt: Option<PromptSignal>) {
+        let event = self.event(state, prompt);
         self.f.shared.handle(Request::Hook(event)).unwrap();
     }
 
-    fn ask_permission(&mut self, key: &str) {
+    pub(super) fn ask_permission(&mut self, key: &str) {
         self.hook(AgentState::Running, None); // PreToolUse
         self.hook(AgentState::WaitingPermission, Some(open(key)));
     }
@@ -83,11 +87,13 @@ fn open(key: &str) -> PromptSignal {
         tool: "Bash".into(),
         summary: "cargo test".into(),
         truncated: Some(false),
+        complete: true,
+        details: Vec::new(),
     }
 }
 
 /// The notice the phone shows with Allow/Deny: `(notice, event_seq)`.
-fn shown(host: &SharedHost) -> Option<(String, u64)> {
+pub(super) fn shown(host: &SharedHost) -> Option<(String, u64)> {
     host.notices(false, false, None)
         .into_iter()
         .find_map(|n| Some((n.id, n.permission?.event_seq)))
@@ -108,7 +114,7 @@ fn answer(
     clippy::too_many_arguments,
     reason = "fixture helper carries fixture, host, decision, prompt and peer"
 )]
-fn answer_from_peer(
+pub(super) fn answer_from_peer(
     f: &Fixture,
     host: &SharedHost,
     allow: bool,
@@ -151,6 +157,7 @@ fn answer_signed(
             notice,
             event_seq,
             auth,
+            details: String::new(),
         }
     } else {
         PhoneOp::Deny {
@@ -233,6 +240,46 @@ fn deny_sends_exactly_escape() {
     assert_eq!(f.wait_typed(1), ESC);
     // A deny fires no hook: the daemon closed the notice itself.
     assert!(shown(&host).is_none());
+}
+
+#[test]
+fn a_menu_or_an_empty_summary_offers_deny_but_no_allow() {
+    for (tool, summary, complete) in [
+        ("Bash", "", true),
+        ("Bash", " \n", true),
+        ("ExitPlanMode", "1. Change the parser", true),
+        ("exit_plan_mode", "1. Change the parser", true),
+        ("AskUserQuestion", "Which database?", true),
+        ("request_user_input", "Which database?", true),
+        ("request_permissions", "{\"reason\":\"x\"}", true),
+        // An older helper: `truncated: false`, but fields can be hidden.
+        ("mcp__db__run", "select 1", false),
+        ("Bash", "ls", false),
+    ] {
+        let f = fixture();
+        let host = SharedHost(Arc::clone(&f.shared));
+        let signal = PromptSignal::Open {
+            key: "k1".into(),
+            tool: tool.into(),
+            summary: summary.into(),
+            truncated: Some(false),
+            complete,
+            details: Vec::new(),
+        };
+        Agent::new(&f, "claude").hook(AgentState::WaitingPermission, Some(signal));
+        let notices = host.notices(false, false, None);
+        let permission = notices.iter().find_map(|n| n.permission.as_ref());
+        assert!(
+            permission.is_some_and(|p| p.truncated),
+            "{tool}: every app version turns Allow off for `truncated`"
+        );
+        let prompt = shown(&host).unwrap();
+        let refused = answer(&f, &host, true, prompt.clone());
+        assert_eq!(refused.error.as_deref(), Some("truncated"), "{tool}");
+        assert!(f.typed().is_empty());
+        assert!(answer(&f, &host, false, prompt).ok, "{tool}: Deny stays");
+        assert_eq!(f.wait_typed(1), ESC);
+    }
 }
 
 #[test]
@@ -1044,6 +1091,8 @@ fn open_named(key: &str, summary: &str) -> PromptSignal {
         tool: "Bash".into(),
         summary: summary.into(),
         truncated: Some(false),
+        complete: true,
+        details: Vec::new(),
     }
 }
 
@@ -1359,6 +1408,8 @@ fn a_truncated_summary_refuses_allow_but_still_allows_deny() {
             tool: "Bash".into(),
             summary: "rm -rf …".into(),
             truncated: Some(true),
+            complete: true,
+            details: Vec::new(),
         }),
     );
     let prompt = shown(&host).expect("Deny is offered");
@@ -1382,6 +1433,7 @@ fn allow_needs_a_valid_device_signature_against_the_current_store() {
         notice: prompt.0,
         event_seq: prompt.1,
         auth: "bm90LWEtc2ln".into(),
+        details: String::new(),
     };
     let response = ops::answer(
         &host,
@@ -1442,6 +1494,8 @@ fn the_daemon_gate_sanitizes_and_bounds_prompt_fields() {
             tool: "Ba\u{202e}sh".into(),
             summary: format!("rm -rf {}", "x".repeat(400)),
             truncated: Some(false),
+            complete: true,
+            details: Vec::new(),
         }),
     );
     let prompt = shown(&host).expect("Deny remains available");
@@ -1489,6 +1543,7 @@ fn a_deferred_permission_answer_finishes_budget_and_audit_from_the_writer() {
         notice: prompt.0.clone(),
         event_seq: prompt.1,
         auth,
+        details: String::new(),
     };
     let c = ctx(&f, &host, 0);
     let reply = phone.ask(&mut relay, (&mut engine, &c), op);
@@ -1561,11 +1616,7 @@ fn a_deferred_reply_writer_failure_sends_stale_and_audits_final_result() {
         .collect();
     assert!(lines.len() >= 2, "{log}");
     let last: serde_json::Value = serde_json::from_str(lines.last().unwrap()).unwrap();
-    let detail = last["detail"].as_str().unwrap();
-    assert!(
-        detail.contains("bytes") && detail.contains("stale"),
-        "{last}"
-    );
+    assert_eq!(last["detail"], error_code::STALE, "{last}");
 }
 
 #[test]
@@ -1597,6 +1648,7 @@ fn a_deferred_permission_write_failure_audits_final_stale_result() {
         notice: prompt.0.clone(),
         event_seq: prompt.1,
         auth,
+        details: String::new(),
     };
     let c = ctx(&f, &host, 0);
     let immediate = phone.ask(&mut relay, (&mut engine, &c), op);
@@ -1616,11 +1668,7 @@ fn a_deferred_permission_write_failure_audits_final_stale_result() {
         .collect();
     assert!(lines.len() >= 2, "{log}");
     let last: serde_json::Value = serde_json::from_str(lines.last().unwrap()).unwrap();
-    let detail = last["detail"].as_str().unwrap();
-    assert!(
-        detail.contains("bytes") && detail.contains("stale"),
-        "{last}"
-    );
+    assert_eq!(last["detail"], error_code::STALE, "{last}");
 }
 
 #[test]

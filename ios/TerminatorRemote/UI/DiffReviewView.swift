@@ -60,7 +60,7 @@ struct DiffReviewView: View {
             }.joined(separator: "\n")
             return header + body
         }.joined(separator: "\n\n")
-        UIPasteboard.general.string = text
+        LocalPasteboard.string = text
         copied = true
         Announce.say("Diff copied.")
     }
@@ -112,7 +112,7 @@ struct DiffFileCard: View {
                     .textSelection(.enabled)
                 Spacer(minLength: 4)
                 Button {
-                    UIPasteboard.general.string = file.path
+                    LocalPasteboard.string = file.path
                     copied = true
                     Announce.say("File path copied.")
                 } label: {
@@ -176,7 +176,7 @@ private struct DiffLineRow: View {
         .background(background)
         .contextMenu {
             Button {
-                UIPasteboard.general.string = copyText
+                LocalPasteboard.string = copyText
                 Announce.say("Line copied.")
             } label: {
                 Label("Copy line", systemImage: "doc.on.doc")
@@ -285,7 +285,7 @@ struct DiffSummaryCard: View {
         .contextMenu {
             Button { showReview = true } label: { Label("Review", systemImage: "doc.text.magnifyingglass") }
             Button {
-                UIPasteboard.general.string = unified
+                LocalPasteboard.string = unified
                 Announce.say("Diff copied.")
             } label: {
                 Label("Copy diff", systemImage: "doc.on.doc")

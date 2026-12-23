@@ -84,7 +84,7 @@ struct ReviewFileScreen: View {
         ) { line in
             Button("Ask agent") { askAgent(line) }
             Button("Copy \(line.pathLine)") {
-                UIPasteboard.general.string = line.pathLine
+                LocalPasteboard.string = line.pathLine
                 links.showToast("Copied \(line.pathLine)")
             }
             if mode != .file {
@@ -142,12 +142,12 @@ struct ReviewFileScreen: View {
     private var toolbarMenu: some View {
         Menu {
             Button {
-                UIPasteboard.general.string = path
+                LocalPasteboard.string = path
                 links.showToast("Path copied.")
             } label: { Label("Copy Path", systemImage: "doc.on.doc") }
             if let line = highlightLine {
                 Button {
-                    UIPasteboard.general.string = "\(path):\(line)"
+                    LocalPasteboard.string = "\(path):\(line)"
                     links.showToast("Copied \(path):\(line)")
                 } label: { Label("Copy Path:Line", systemImage: "number") }
             }
@@ -378,7 +378,7 @@ struct ReviewFileScreen: View {
         if hosts.askAgent(host: host, projectID: project.id, prompt: prompt) {
             links.showToast("Prompt added to the agent composer.")
         } else {
-            UIPasteboard.general.string = prompt
+            LocalPasteboard.string = prompt
             links.showToast("Ask agent prompt copied.")
         }
     }
@@ -492,12 +492,12 @@ struct ReviewCommitScreen: View {
                 if hosts.askAgent(host: host, projectID: project.id, prompt: prompt) {
                     links.showToast("Prompt added to the agent composer.")
                 } else {
-                    UIPasteboard.general.string = prompt
+                    LocalPasteboard.string = prompt
                     links.showToast("Ask agent prompt copied.")
                 }
             }
             Button("Copy line") {
-                UIPasteboard.general.string = line.text
+                LocalPasteboard.string = line.text
                 links.showToast("Line copied.")
             }
             Button("Cancel", role: .cancel) {}
