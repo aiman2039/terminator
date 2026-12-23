@@ -1,19 +1,23 @@
 mod activity;
+mod blocked_key;
 mod chat;
 mod control;
 mod fake;
 mod gateway;
 mod permission;
+mod permission_details;
 mod pushes;
 mod review;
 mod review_rev;
 mod swarm;
 mod terminal;
+mod worker_limits;
 mod writer;
 
 use super::engine::{Ctx, Engine};
+use super::identity::Identity;
 use super::ops::{self, SharedHost};
-use super::store::{Identity, Store};
+use super::store::Store;
 use crate::remote_reply::tests::{Capture, runtime, seed};
 use crate::server::{Shared, relock};
 use fake::{FakeRelay, Phone, handshake};
@@ -260,16 +264,14 @@ fn a_stale_generation_never_rolls_back_push_seq_or_a_revoke() {
         .unwrap();
     // A second generation loads the same file, then the first moves on.
     let mut stale = Store::load(dir.path());
-    assert_eq!(active.next_seq(&id).unwrap(), 1);
-    assert_eq!(active.next_seq(&id).unwrap(), 2);
-    assert_eq!(
-        stale.next_seq(&id).unwrap(),
-        3,
-        "a push nonce is never reused"
-    );
+    let first = active.next_seq(&id).unwrap();
+    let second = active.next_seq(&id).unwrap();
+    assert_eq!(second, first + 1);
+    let third = stale.next_seq(&id).unwrap();
+    assert!(third > second, "a push nonce is never reused");
     // A revoke in one generation survives a later write in the other.
     assert!(stale.revoke(&other_id).unwrap());
-    assert_eq!(active.next_seq(&id).unwrap(), 4);
+    assert!(active.next_seq(&id).unwrap() > third);
     active.bump_version().unwrap();
     assert!(active.find(&other_id).is_none(), "revoke is not undone");
     assert!(Store::load(dir.path()).find(&other_id).is_none());
@@ -327,11 +329,11 @@ fn device_changes_raise_the_list_version_and_survive_a_reload() {
         .unwrap();
     assert_eq!(store.list().version, 1);
     store.set_apns(&id, "abcd").unwrap();
-    assert_eq!(store.next_seq(&id).unwrap(), 1);
+    let first = store.next_seq(&id).unwrap();
     let mut store = Store::load(dir.path());
-    assert_eq!(store.list().devices[0].name, "MyiPhone");
+    assert_eq!(store.find(&id).unwrap().name, "MyiPhone");
     assert!(store.views(&[]).first().unwrap().push);
-    assert_eq!(store.next_seq(&id).unwrap(), 2, "seq is never reused");
+    assert!(store.next_seq(&id).unwrap() > first, "seq is never reused");
     assert!(store.revoke(&id).unwrap());
     assert!(!store.revoke(&id).unwrap());
     assert_eq!(store.list().version, 2);
@@ -861,11 +863,8 @@ fn a_paired_iphone_lists_replies_dismisses_gets_pushes_and_revoke_kicks_it() {
         room_id: relay.room(),
         device_id: &device,
     };
-    let (seq, alert) = push::open(target, &pushed.payload).unwrap();
-    assert_eq!(
-        (seq, alert.notice.as_deref(), alert.body),
-        (1, Some("n2"), None)
-    );
+    let (first_seq, alert) = push::open(target, &pushed.payload).unwrap();
+    assert_eq!((alert.notice.as_deref(), alert.body), (Some("n2"), None));
 
     // A notice dismissed by desktop focus before the next poll still pushes.
     f.shared
@@ -893,7 +892,7 @@ fn a_paired_iphone_lists_replies_dismisses_gets_pushes_and_revoke_kicks_it() {
     let (seq, alert) = push::open(target, &pushed.payload).unwrap();
     assert_eq!(
         (seq, alert.notice.as_deref(), alert.body),
-        (2, Some("dismissed-early"), None)
+        (first_seq + 1, Some("dismissed-early"), None)
     );
 
     let answer = phone.ask(

@@ -4,6 +4,8 @@ import Foundation
 enum PairingProgress: Equatable {
     case connecting
     case confirm(code: String)
+    /// Paired: the user can name the computer now.
+    case name(roomId: String)
     case failed(String)
 }
 
@@ -45,12 +47,11 @@ struct PresentedSession: Identifiable {
 @MainActor
 final class HostsModel: ObservableObject {
     static let shared = HostsModel()
-    nonisolated static let goneNoticeMessage = "Notice is gone."
     /// Neutral fallback for a notification tap that does not identify a live
     /// notice (for example when the extension did not add the notice id).
     nonisolated static let fallbackNoticeMessage = "Open Now to find this notice."
-    nonisolated static let notificationTapTimeout: Duration = .seconds(5)
-    nonisolated static let connectForSessionMessage = "Connect to the computer to open the session."
+    /// The swarm screen shows its own connection state after this.
+    nonisolated static let swarmTapTimeout: Duration = .seconds(5)
 
     @Published private(set) var hosts: [HostClient] = []
     @Published private(set) var pairingProgress: PairingProgress?
@@ -70,23 +71,30 @@ final class HostsModel: ObservableObject {
 
     /// Cached derived lists, rebuilt only when notices or capabilities change.
     @Published private(set) var inbox: [InboxItem] = []
-    /// Number of notices answerable now (permission prompts) for the tab badge.
-    @Published private(set) var answerableCount = 0
+    /// Notices of agents that wait for the user, one per session.
+    @Published private(set) var needsYou: [InboxItem] = []
+    /// The first computer was just paired: its naming step still shows.
+    @Published private(set) var namingFirst = false
     /// Incremented only on host connection/block changes so views that show
     /// connection state redraw without watching every host property.
     @Published private(set) var hostRevision = 0
 
-    /// A notification tap or deep request to open one notice in the Inbox.
-    @Published var pendingRoute: NoticeRoute?
+    /// A notice, or a target that waits, for the root view to present on top.
+    @Published var pendingTap: TapTarget?
+    /// The target that waits for its computer; nil once it opened.
+    @Published var opening: TapTarget?
+    /// A session ready to present, after the open sheet or cover closed.
+    @Published var pendingSession: PresentedSession?
     /// A swarm push tap waiting for its board or task screen.
     @Published var pendingSwarmRoute: SwarmRoute?
-    /// Sets the app icon badge to `answerableCount`; the app delegate installs
-    /// it (only applied while the app is active), tests leave it nil.
+    /// True until the app is active and unlocked: taps and links wait.
+    var tapsHeld = false
+    var tapTask: Task<Void, Never>?
+    /// Sets the app icon badge to the Needs you count; the app delegate
+    /// installs it (only applied while the app is active), tests leave it nil.
     var applyBadge: (@MainActor (Int) -> Void)?
-    /// Shown as a banner on the Inbox after a tap that could not open a notice.
+    /// Shown as a banner on Now after a tap that could not open a notice.
     @Published var inboxNotice: String?
-    /// True while a notification tap waits for the computer and refreshes notices.
-    @Published private(set) var resolvingNotificationTap = false
 
     private let engine: RelayEngine
     private let store: HostStore
@@ -191,6 +199,7 @@ final class HostsModel: ObservableObject {
 
     func forget(_ host: HostClient) async {
         await host.forget()
+        if opening?.hostId == host.id { cancelOpening() }
         hosts.removeAll { $0.id == host.id }
         snapshots[host.id] = nil
         rewatch()
@@ -209,82 +218,9 @@ final class HostsModel: ObservableObject {
         )
     }
 
-    /// A notification tap: route by host and notice id only. Never reads the
-    /// alert title or body. A tap without a notice id (for example when the
-    /// extension did not decrypt it) or a missing notice opens the Inbox with
-    /// a neutral message. Face ID still gates every open and answer.
-    func handleNotificationTap(
-        userInfo: [AnyHashable: Any],
-        timeout: Duration = HostsModel.notificationTapTimeout
-    ) async {
-        if let push = PushTapRoute(userInfo: userInfo) {
-            await openPushTap(push, timeout: timeout)
-            return
-        }
-        resolvingNotificationTap = true
-        defer { resolvingNotificationTap = false }
-        inboxNotice = nil
-        let tap = NoticeTap(userInfo: userInfo)
-        if let tap, let target = host(tap.hostId), target.pairing.blocked == nil {
-            if target.status != .online {
-                target.connect()
-                _ = await target.waitUntilOnline(timeout: timeout)
-            }
-            if target.status == .online {
-                await target.refresh()
-            }
-        }
-        guard let tap else {
-            showInboxNotice(Self.fallbackNoticeMessage)
-            return
-        }
-        if let target = host(tap.hostId), target.pairing.blocked == nil, target.status != .online {
-            showInboxNotice("Connect to the computer to open the notice.")
-            return
-        }
-        switch openNotice(hostId: tap.hostId, noticeId: tap.noticeId) {
-        case .permission, .peek:
-            inboxNotice = nil
-            pendingRoute = NoticeRoute(hostId: tap.hostId, noticeId: tap.noticeId)
-        case .gone:
-            showInboxNotice(Self.fallbackNoticeMessage)
-        }
-    }
-
-    /// A swarm or session push tap: picks the computer, then opens the board,
-    /// task or session by id. The screens load their own data; Face ID still
-    /// gates every terminal open and the daemon checks scope.
-    func openPushTap(_ push: PushTapRoute, timeout: Duration = HostsModel.notificationTapTimeout) async {
-        let hostId: String
-        switch push {
-        case let .swarm(route): hostId = route.hostId
-        case let .session(id, _): hostId = id
-        }
-        guard let target = host(hostId) else {
-            routeError = "This notification is for a computer that is not paired with this iPhone."
-            return
-        }
-        selected = target.id
-        if target.pairing.blocked == nil, target.status != .online {
-            target.connect()
-            _ = await target.waitUntilOnline(timeout: timeout)
-        }
-        switch push {
-        case let .swarm(route):
-            pendingSwarmRoute = route
-        case let .session(_, sessionId):
-            // Like a notice tap: an unreachable computer asks to connect
-            // instead of saying the session is not open.
-            if target.pairing.blocked == nil, target.status != .online {
-                showInboxNotice(Self.connectForSessionMessage)
-                return
-            }
-            route(AppRoute(room: hostId, destination: .session(sessionId)))
-        }
-    }
-
     func showInboxNotice(_ message: String) {
-        pendingRoute = nil
+        pendingTap = nil
+        opening = nil
         inboxNotice = message
     }
 
@@ -319,11 +255,10 @@ final class HostsModel: ObservableObject {
             break
         case let .session(id):
             selectedTab = .projects
-            Task { await openSession(host: host, sessionID: id) }
+            open(TapTarget(hostId: host.id, kind: .session(id)))
         case let .notice(id):
             selectedTab = .now
-            inboxNotice = nil
-            pendingRoute = NoticeRoute(hostId: host.id, noticeId: id)
+            open(TapTarget(hostId: host.id, kind: .notice(id)))
         case let .project(id, tab, path, line):
             selectedTab = .projects
             pendingLinkRoute = AppRoute(
@@ -381,40 +316,12 @@ final class HostsModel: ObservableObject {
         ))
     }
 
-    /// A notification tap routes by room and notice, after a refresh.
-    func openNotification(room: String?, notice: String?) {
-        guard let notice, !notice.isEmpty else { return }
-        route(AppRoute(room: room, destination: .notice(notice)))
-    }
-
     private func hostForRoute(_ room: String?) -> HostClient? {
         if let room {
             return host(room)
         }
         if hosts.count == 1 { return hosts.first }
         return host(selected) ?? hosts.first
-    }
-
-    private func openSession(host: HostClient, sessionID: String) async {
-        func find() -> SessionInfo? {
-            host.hostsInfo?.sessions.first { $0.id == sessionID }
-        }
-        // The cached list can predate the session: reload before calling it missing.
-        if find() == nil, host.terminalAccess, host.status == .online {
-            try? await host.loadHosts()
-        }
-        guard let info = host.hostsInfo, let session = find() else {
-            if host.pairing.blocked == nil, host.status != .online {
-                showInboxNotice(Self.connectForSessionMessage)
-            } else {
-                routeError = "This session is not open on the computer."
-            }
-            return
-        }
-        presentedSession = PresentedSession(
-            host: host,
-            screen: OpenedScreen(session: session, control: info.canControl)
-        )
     }
 
     /// Ask agent pre-fills a live chat composer; it never sends.
@@ -435,28 +342,29 @@ final class HostsModel: ObservableObject {
     }
 
     /// A change in any computer redraws the views; notice changes rebuild the
-    /// cached inbox and answerable badge count.
+    /// cached inbox and Needs you.
     private func rewatch() {
         var all: [AnyCancellable] = []
         for host in hosts {
-            // Notices and capabilities feed the cached inbox and badge count.
+            // Notices, capabilities and session ids feed the cached inbox and Needs you.
             all.append(
-                Publishers.CombineLatest(host.$notices, host.$capabilities)
-                    .sink { [weak self, weak host] notices, capabilities in
+                Publishers.CombineLatest3(host.$notices, host.$capabilities, host.$hostsInfo)
+                    .sink { [weak self, weak host] notices, capabilities, info in
                         guard let self, let host else { return }
                         self.snapshots[host.id] = NoticeHostSnapshot(
                             id: host.id,
                             notices: notices,
-                            capabilities: capabilities
+                            capabilities: capabilities,
+                            sessionIds: Set(info?.sessions.map(\.id) ?? [])
                         )
                         self.rebuildInbox()
                     }
             )
-            // Only connection state, first load and blocks redraw list shells;
+            // Only connection state, first load, blocks and names redraw list shells;
             // rows observe their own HostClient for the rest.
             all.append(
-                Publishers.CombineLatest3(host.$status, host.$hasLoadedNotices, host.$pairing)
-                    .sink { [weak self] _, _, _ in
+                Publishers.CombineLatest4(host.$status, host.$hasLoadedNotices, host.$pairing, host.$customName)
+                    .sink { [weak self] _, _, _, _ in
                         self?.hostRevision &+= 1
                     }
             )
@@ -467,12 +375,9 @@ final class HostsModel: ObservableObject {
     private func rebuildInbox() {
         let live = hosts.compactMap { snapshots[$0.id] }
         let items = NoticeInbox.items(hosts: live)
-        let count = NoticeInbox.answerableCount(hosts: live)
+        let waiting = NoticeInbox.needsYou(items, hosts: live)
         if items != inbox { inbox = items }
-        if count != answerableCount {
-            answerableCount = count
-            applyBadge?(count)
-        }
+        if waiting != needsYou { needsYou = waiting }
     }
 
     // MARK: Pairing
@@ -485,6 +390,14 @@ final class HostsModel: ObservableObject {
         }
         pairingProgress = .connecting
         pairTask = Task { await pair(link, deviceName: deviceName) }
+    }
+
+    /// Ends the naming step after pairing. An empty name keeps the default.
+    func finishNaming(_ name: String?) {
+        guard case let .name(roomId) = pairingProgress else { return }
+        if let name { try? host(roomId)?.rename(name) }
+        pairingProgress = nil
+        namingFirst = false
     }
 
     func cancelPairing() {
@@ -524,15 +437,19 @@ final class HostsModel: ObservableObject {
                 keyBlob: created.blob,
                 pairedAt: Date()
             )
+            // Pairing the same computer again keeps its name.
+            let oldName = store.name(saved.roomId)
             if let old = host(saved.roomId) {
                 await old.forget()
             }
             try store.save(saved, pushKey: pushKey)
+            try? store.setName(oldName, for: saved.roomId)
             opened.close()
             channel = nil
+            namingFirst = hosts.isEmpty
             add(saved)
             selected = saved.roomId
-            pairingProgress = nil
+            pairingProgress = .name(roomId: saved.roomId)
             host(saved.roomId)?.connect()
         } catch is CancellationError {
             pairingProgress = nil

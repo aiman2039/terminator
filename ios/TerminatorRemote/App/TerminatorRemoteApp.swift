@@ -38,18 +38,19 @@ struct TerminatorRemoteApp: App {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
-                PrivacyCover.shared.hide()
                 // Replace the count a push left while in the background,
-                // even when the answerable count did not change since.
-                UNUserNotificationCenter.current().setBadgeCount(client.answerableCount)
+                // even when the Needs you count did not change since.
+                UNUserNotificationCenter.current().setBadgeCount(NowModel.shared.counts.needsYou)
                 client.startPolicyObservation()
-                client.connectAll()
+                // Uncovers and connects now, or after Face ID when a
+                // background phase locked the app.
+                AppLock.shared.becameActive { client.connectAll() }
             case .inactive:
                 // Not locked here: the Face ID sheet and Control Center make
-                // the app inactive too. disconnectAll locks it in the background.
-                PrivacyCover.shared.show()
+                // the app inactive too. The background phase locks it.
+                AppLock.shared.becameInactive()
             case .background:
-                PrivacyCover.shared.show()
+                AppLock.shared.enteredBackground(paired: !client.hosts.isEmpty)
                 client.stopPolicyObservation()
                 client.disconnectAll()
             @unknown default:

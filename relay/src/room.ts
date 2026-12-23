@@ -10,6 +10,7 @@ import {
   FRAMES_PER_WINDOW,
   HELLO_DEADLINE_MS,
   MAX_UNAUTH_PER_IP,
+  MAX_UNAUTH_PER_NET,
   MAX_UNAUTH_SOCKETS,
   budgetFor,
   KIND_DATA,
@@ -26,9 +27,11 @@ import {
   PEER_LEN,
   PUSHES_PER_IP_PER_DAY,
   PUSHES_PER_ROOM_PER_HOUR,
+  PUSHES_PER_TOKEN_PER_HOUR,
   ROOM_TTL_MS,
   ROOMS_PER_IP_PER_DAY,
   clientRateLimitKey,
+  networkKey,
   roomFromPath,
   storedRateLimitKey,
   type ErrorCode,
@@ -168,17 +171,7 @@ export class Room extends DurableObject<Env> {
     if (mine >= MAX_UNAUTH_PER_IP) {
       return new Response("rate_limited", { status: 429 });
     }
-    // A full room closes its oldest pending sockets instead of refusing new
-    // ones, so others cannot lock the daemon and phones out.
-    if (pending.length >= MAX_UNAUTH_SOCKETS) {
-      const openedAt = (ws: WebSocket) =>
-        (ws.deserializeAttachment() as Attachment).opened_at ?? 0;
-      pending.sort((a, b) => openedAt(a) - openedAt(b));
-      for (const old of pending.slice(0, pending.length - MAX_UNAUTH_SOCKETS + 1)) {
-        this.trySend(old, JSON.stringify({ t: "error", code: "bad_frame" }));
-        this.kick(old, 1008, "evicted");
-      }
-    }
+    this.makeRoom(pending, networkKey(ip));
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
     const now = Date.now();
@@ -199,6 +192,36 @@ export class Room extends DurableObject<Env> {
     server.send(JSON.stringify({ t: "challenge", nonce }));
     await this.armAlarm(now);
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** Closes pending sockets so one more from network `net` fits. A full room
+   * or /48 closes old sockets instead of refusing new ones, and always from
+   * the network that holds the most, so one /48 only evicts its own. */
+  private makeRoom(pending: WebSocket[], net: string): void {
+    const openedAt = (ws: WebSocket) => (ws.deserializeAttachment() as Attachment).opened_at ?? 0;
+    const nets = new Map<string, WebSocket[]>();
+    for (const ws of [...pending].sort((a, b) => openedAt(a) - openedAt(b))) {
+      const stored = (ws.deserializeAttachment() as Attachment).ip;
+      const key = networkKey(storedRateLimitKey(stored) ?? "legacy:unknown");
+      const list = nets.get(key);
+      if (list) list.push(ws);
+      else nets.set(key, [ws]);
+    }
+    let total = pending.length;
+    const evictOldest = (list: WebSocket[]) => {
+      const old = list.shift()!;
+      total -= 1;
+      this.trySend(old, JSON.stringify({ t: "error", code: "bad_frame" }));
+      this.kick(old, 1008, "evicted");
+    };
+    const own = nets.get(net) ?? [];
+    while (own.length >= MAX_UNAUTH_PER_NET) evictOldest(own);
+    while (total >= MAX_UNAUTH_SOCKETS) {
+      // On a tie, the network with the oldest socket (map order).
+      let most: WebSocket[] = [];
+      for (const list of nets.values()) if (list.length > most.length) most = list;
+      evictOldest(most);
+    }
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
@@ -261,7 +284,7 @@ export class Room extends DurableObject<Env> {
     this.gone(ws);
   }
 
-  /** Deletes the room when no hello came for 30 days, and sweeps
+  /** Deletes the room when no hello came for 30 days or none ever did, and sweeps
    * unauthenticated sockets past the hello deadline (alarm-based: no JS
    * timers that hibernation would lose). */
   async alarm(): Promise<void> {
@@ -304,8 +327,27 @@ export class Room extends DurableObject<Env> {
     if (nextDue !== undefined && nextDue > now) {
       await this.ctx.storage.setAlarm(nextDue);
     } else {
-      await this.ctx.storage.deleteAlarm();
+      await this.deleteUnused();
     }
+  }
+
+  /** Deletes the storage of a room that never had a hello. A hello can be in
+   * progress, so this waits for the lock and checks again. */
+  private async deleteUnused(): Promise<void> {
+    await this.locked(async () => {
+      const used = await this.ctx.storage.get([K_LAST_HELLO, K_DAEMON]);
+      // No await between this check and the deletes: a socket accepted later
+      // sets its alarm after them.
+      const open = this.ctx.getWebSockets().some((ws) => {
+        const a = ws.deserializeAttachment() as Attachment | null;
+        return a !== null && !a.ended;
+      });
+      if (used.size > 0 || open) {
+        await this.armAlarm(Date.now());
+        return;
+      }
+      await Promise.all([this.ctx.storage.deleteAlarm(), this.ctx.storage.deleteAll()]);
+    });
   }
 
   /** Schedules the earliest pending hello deadline or room expiry. */
@@ -642,8 +684,8 @@ export class Room extends DurableObject<Env> {
       return;
     }
     // The operator's APNs key is not an open relay: pushes are budgeted per
-    // room and per IP key. The reason is the relay's own, not from APNs.
-    if (!(await this.pushBudget(att.ip))) {
+    // room, IP key and device token. The reason is the relay's own, not from APNs.
+    if (!(await this.pushBudget(att.ip, apns_token))) {
       ws.send(
         JSON.stringify({ t: "error", code: "push_failed", seq, status: 429, reason: "rate_limited" }),
       );
@@ -656,15 +698,16 @@ export class Room extends DurableObject<Env> {
       status = 0;
     }
     if (status !== 200) {
-      // Only a coarse class: the APNs status and reason would tell an
-      // outsider which device tokens are valid.
+      // Only a coarse class, for the daemon's error text. A failure still
+      // tells the sender that this token was refused (docs/PHONE_RELAY.md).
       const coarse = status >= 500 ? 500 : status >= 400 ? 400 : 0;
       this.trySend(ws, JSON.stringify({ t: "error", code: "push_failed", seq, status: coarse }));
     }
   }
 
-  /** Counts one push against the room's hourly and the IP key's daily budget. */
-  private async pushBudget(ip: string): Promise<boolean> {
+  /** Counts one push against the room's hourly, the IP key's daily and the
+   * device token's hourly budget. */
+  private async pushBudget(ip: string, apnsToken: string): Promise<boolean> {
     const roomOk = await this.locked(async () => {
       const w = Math.floor(Date.now() / HOUR_MS);
       const rec = await this.ctx.storage.get<PushWindow>(K_PUSH_WINDOW);
@@ -676,7 +719,12 @@ export class Room extends DurableObject<Env> {
     });
     if (!roomOk) return false;
     const limiter = this.env.IP_LIMITER.get(this.env.IP_LIMITER.idFromName(ip));
-    return limiter.hit("push", PUSHES_PER_IP_PER_DAY, DAY_MS);
+    if (!(await limiter.hit("push", PUSHES_PER_IP_PER_DAY, DAY_MS))) return false;
+    // Keyed by hash: the token itself is never stored. Lower case, because the
+    // same token in another case is the same phone.
+    const hash = b64urlEncode(await sha256(enc.encode(apnsToken.toLowerCase())));
+    const phone = this.env.IP_LIMITER.get(this.env.IP_LIMITER.idFromName(`apns:${hash}`));
+    return phone.hit("push", PUSHES_PER_TOKEN_PER_HOUR, HOUR_MS);
   }
 
   // ---- data frames ----

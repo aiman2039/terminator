@@ -36,7 +36,7 @@ pub struct PushAlert {
     /// Terminal session id, for routing a tap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
-    /// Permission prompts answerable on this computer now (app icon badge).
+    /// Waiting agents of this computer, one per session (app icon badge).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub badge: Option<u32>,
 }

@@ -136,11 +136,15 @@ fn write(data: &Path, entries: &[Spooled]) -> io::Result<()> {
     fs::rename(temporary, path)
 }
 
-/// Appends one event the daemon did not take.
+/// Appends one event the daemon did not take. The full details of a
+/// permission prompt (file content, commands) are never written to disk.
 ///
 /// # Errors
 /// Fails when the spool cannot be locked, read or written.
-pub fn append(data: &Path, event: HookEvent, token: String, at: u64) -> io::Result<()> {
+pub fn append(data: &Path, mut event: HookEvent, token: String, at: u64) -> io::Result<()> {
+    if let Some(prompt) = &mut event.prompt {
+        prompt.drop_details();
+    }
     let _lock = lock(data)?;
     let mut entries = read(data)?;
     entries.push(Spooled { at, event, token });
@@ -206,6 +210,25 @@ mod tests {
         .unwrap();
         assert_eq!(again, [299]);
         assert!(!pending(data));
+    }
+
+    #[test]
+    fn permission_details_never_reach_the_spool_file() {
+        use crate::remote_relay::{PromptSignal, prompt};
+        let dir_ = tempfile::tempdir().unwrap();
+        let input = serde_json::json!({"file_path": "/a", "content": "secret-text"});
+        let mut hook = event(1);
+        hook.prompt = Some(PromptSignal::Open {
+            key: "k".into(),
+            tool: "Write".into(),
+            summary: "/a".into(),
+            truncated: Some(true),
+            complete: false,
+            details: prompt::tool_details("Write", &input, None),
+        });
+        append(dir_.path(), hook, "t".into(), 1_000).unwrap();
+        let text = fs::read_to_string(events_file(dir_.path())).unwrap();
+        assert!(text.contains("\"Write\"") && !text.contains("secret-text"));
     }
 
     #[test]

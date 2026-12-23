@@ -58,9 +58,24 @@ key id, team id and topic (= bundle id) are Worker secrets of the relay.
   pairing, Secure Enclave key, push key and connection per computer (keychain
   `pairing.<roomId>`, push `push.<roomId>`; an old single pairing moves on first start).
   The notification extension picks the computer by the push body's `r`.
+- `Shared/ComputerName.swift`: the name the user gives a computer (after pairing, or
+  Rename in Settings). It stays on this iPhone, in the shared keychain group
+  (`name.<roomId>`), so the extension shows it on an alert. Forget removes it.
+- `TerminatorRemote/Core/HostsModel+Taps.swift`, `UI/TapScreen.swift`: a notification tap
+  waits for the unlock, closes what is open, then opens its notice or session. While the
+  computer connects it shows "Opening the notice…" with Cancel.
 - `TerminatorRemote/Core/TermWire.swift`, `TerminalStream.swift`, `ChatStore.swift`,
   `TerminalModel.swift`: terminal and chat streams (`remote-terminal-v1`). Each open
   signs a fresh Face ID signature over `h` and a growing `open_ctr`.
+- `TerminatorRemote/Core/ChatDraft.swift`: the chat draft and reading place of a session,
+  in memory only. A successful send or Forget clears the draft.
+- `TerminatorRemote/Core/PermissionDetails.swift`, `UI/PermissionDetailsView.swift`: the
+  full request of a permission prompt (`permission-details-v1`, up to 8 KiB). The screen
+  asks for it when it opens and shows every field as plain text with line numbers. Allow
+  once turns on after the end was on the screen, and signs the shown value
+  (`signShownPermission`). The text is only in memory: it is cleared when the screen
+  closes, the app goes to the background or the request changes. Without the capability
+  the summary rule stays.
 - `TerminatorRemote/Core/ReviewModels.swift`, `HostClient+Review.swift`, `DiffParser.swift`:
   read-only project review (`remote-review-v1`): Changes, Files, Diff, History, Blame
   and commit views. The daemon enforces the computer switch and View scope.
@@ -76,7 +91,9 @@ key id, team id and topic (= bundle id) are Worker secrets of the relay.
   wraps SwiftTerm (Swift package, see `project.yml`).
 - `TerminatorRemote/UI/NowView.swift`, `Core/NowModel.swift`: the Now tab (Working,
   Needs you, Done today; notices, waiting and working sessions, swarm boards). Sessions
-  and boards are polled every 20 s while the app is active.
+  and boards are polled every 20 s while the app is active. Needs you has every waiting
+  agent, one row per session (`notice.session` is an id only if `hosts_info` has it:
+  older computers send a label); the tab badge and the app icon badge use the same count.
 - `ProgressActivity/`, `TerminatorRemoteWidgets/`: the opt-in Lock Screen Live Activity
   (counts only). The app starts, updates and ends it; there is no ActivityKit push.
 - `NotificationService/`: decrypts the `c` field of a push; anything wrong shows a local

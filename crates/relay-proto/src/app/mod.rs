@@ -35,6 +35,9 @@ pub mod error_code {
     pub const AUTH: &str = "auth";
     /// The prompt summary is truncated; Allow is refused until reviewed locally.
     pub const TRUNCATED: &str = "truncated";
+    /// The prompt has no full details, or the `details` hash of an Allow is
+    /// not the hash of the open prompt; nothing typed.
+    pub const DETAILS: &str = "details";
     /// Too many requests or bytes in the current budget.
     pub const LIMIT: &str = "limit";
     /// The response would exceed its byte cap.
@@ -137,11 +140,21 @@ pub enum PhoneOp {
     },
     /// Allow once: bound to the notice and the hook event the phone showed,
     /// with a fresh signature from the paired device key (`permission-reply-v2`).
+    /// With `details` (`permission-details-v1`), `auth` signs
+    /// [`DetailsAuth`](crate::permission::DetailsAuth) instead; an older
+    /// daemon then refuses it as `auth`.
     Allow {
         notice: String,
         event_seq: u64,
         #[serde(default)]
         auth: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        details: String,
+    },
+    /// The full details of one open prompt (`permission-details-v1`).
+    PermissionDetails {
+        notice: String,
+        event_seq: u64,
     },
     /// Deny: bound like `Allow`.
     Deny {
@@ -378,10 +391,22 @@ impl PhoneRequest {
     pub fn validated(mut self) -> Result<Self> {
         match &mut self.op {
             PhoneOp::List | PhoneOp::Ping => {}
-            PhoneOp::Peek { notice } | PhoneOp::Dismiss { notice } => {
+            PhoneOp::Peek { notice }
+            | PhoneOp::Dismiss { notice }
+            | PhoneOp::PermissionDetails { notice, .. } => {
                 check_field(notice, MAX_NOTICE_ID, "notice")?;
             }
-            PhoneOp::Allow { notice, auth, .. } | PhoneOp::Deny { notice, auth, .. } => {
+            PhoneOp::Allow {
+                notice,
+                auth,
+                details,
+                ..
+            } => {
+                check_field(notice, MAX_NOTICE_ID, "notice")?;
+                check_field(auth, 128, "auth")?;
+                crate::permission::check_hash(details)?;
+            }
+            PhoneOp::Deny { notice, auth, .. } => {
                 check_field(notice, MAX_NOTICE_ID, "notice")?;
                 check_field(auth, 128, "auth")?;
             }
@@ -449,7 +474,7 @@ pub struct NoticeItem {
     /// The one open permission prompt of this notice, from hook input only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<Permission>,
-    /// The terminal session, only with terminal access on.
+    /// The terminal session id, only with terminal access on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
 }
@@ -469,6 +494,10 @@ pub struct Permission {
     /// warns, and the daemon refuses Allow while this is true.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
+    /// `permission_details` can show the whole call, so an Allow with their
+    /// hash is possible even while `truncated` is true.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub details: bool,
 }
 
 /// `{"id":N,"ok":true,…}` or `{"id":N,"ok":false,"error":"stale"|…}`.
@@ -514,6 +543,9 @@ pub struct Response {
     /// `swarm_changes` result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swarm_changes: Option<Box<SwarmChanges>>,
+    /// `permission_details` result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Box<crate::permission::Details>>,
 }
 
 impl Response {
@@ -534,6 +566,7 @@ impl Response {
             swarm_board: None,
             swarm_thread: None,
             swarm_changes: None,
+            details: None,
         }
     }
 

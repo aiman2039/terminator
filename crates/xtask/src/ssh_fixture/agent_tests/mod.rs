@@ -1,6 +1,8 @@
 //! Run after building terminator-daemon and terminator-hook. Only
 //! loopback Mosh and disposable local Git worktrees, no SSH server or API.
 mod checks;
+mod ssh;
+mod swarm;
 
 use super::{add, remote_project, rpc};
 use crate::harness::{Harness, Process, git, id, wait_child};
@@ -9,9 +11,13 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Stdio, time::Du
 use terminator_core::{
     Paths, Request, Response, Session,
     flow::{self, machines::Assignments},
-    remote::agent::{self, Action, Phase, Provider, Report},
+    remote::agent::{self, Action, CreateRequest, Phase, Provider, Report, Transport},
     ssh::SshOptions,
 };
+
+/// The fake Codex refuses to run without this model, so every call of the
+/// conversation must carry it.
+const MODEL: &str = "gpt-test";
 
 const FIXTURE: &str = r#"#!/usr/bin/env python3
 import json, os, sys, subprocess, time
@@ -55,6 +61,8 @@ if os.environ.get("TERMINATOR_FLOW_JOB"):
     assert "x" * 4080 + "tail" in sys.argv[-1] and "tailextra" not in sys.argv[-1]
     print(json.dumps(dict(session_id="review",result="Both received",is_error=False)))
     sys.exit()
+at = sys.argv.index("--model") if "--model" in sys.argv else None
+assert (at and sys.argv[at + 1]) == ("gpt-test" if name == "codex" else None), sys.argv
 prompt = sys.stdin.read()
 thread = name + "-session"
 if "PONG" in prompt:
@@ -71,7 +79,7 @@ else:
     if prompt == "oversized":
         print("z" * 1048577)
         sys.exit()
-    if prompt == "hold":
+    if "hold" in prompt.splitlines():
         time.sleep(6)
     text = name + " result"
     if name == "codex":
@@ -90,7 +98,7 @@ const FLOW: &str = r#"version = 1
 name = "Two hosts"
 [[step]]
 id = "one"
-command = "codex"
+command = "codex --model gpt-test"
 prompt = "first"
 [[step]]
 id = "two"
@@ -136,25 +144,45 @@ fn connect(h: &Harness, root: &Path, host: &str, provider: Provider) -> Result<a
     project.shell_command = Some("exit 12".into());
     project.mosh_command = Some("exit 13".into());
     let project = add(h, &project)?;
-    let Response::Created(session) = rpc(h, Request::CreateRemoteAgent { project })? else {
+    start(h, project, (Transport::Mosh, provider))
+}
+
+/// Connects, starts and verifies one agent. Codex starts with [`MODEL`].
+fn start(h: &Harness, project: String, kind: (Transport, Provider)) -> Result<agent::Target> {
+    start_agent(h, project, kind, false)
+}
+
+/// `another`: one more agent on a host that has one.
+fn start_agent(
+    h: &Harness,
+    project: String,
+    (transport, provider): (Transport, Provider),
+    another: bool,
+) -> Result<agent::Target> {
+    let create = |project, another| {
+        Request::CreateRemoteAgent(CreateRequest {
+            project,
+            transport,
+            another,
+        })
+    };
+    let Response::Created(session) = rpc(h, create(project, another))? else {
         bail!("No session")
     };
     let paths = Paths::at(h.root.clone());
     let connected = wait_for(h, &session, Phase::Connected)?;
     assert!(agent::call(&paths, &session.id, Action::Preflight).is_err());
-    let Response::Created(again) = rpc(
-        h,
-        Request::CreateRemoteAgent {
-            project: session.project_id.clone(),
-        },
-    )?
-    else {
+    let Response::Created(again) = rpc(h, create(session.project_id.clone(), false))? else {
         bail!("No existing session")
     };
-    assert_eq!(session.id, again.id);
+    assert_eq!(session.id == again.id, !another);
     assert!(connected.target(&session).is_none());
     let call = |action| agent::call(&paths, &session.id, action).map_err(anyhow::Error::msg);
-    call(Action::Setup { provider })?;
+    let model = (provider == Provider::Codex).then(|| MODEL.to_owned());
+    call(Action::Setup {
+        provider,
+        model: model.clone(),
+    })?;
     let started = wait_for(h, &session, Phase::Started)?;
     assert!(started.target(&session).is_none());
     assert!(!Path::new(&started.folder).join("received").exists());
@@ -172,7 +200,9 @@ fn connect(h: &Harness, root: &Path, host: &str, provider: Provider) -> Result<a
     })?;
     let ready = wait_for(h, &session, Phase::Ready)?;
     assert_eq!(ready.reply, format!("PONG {challenge}"));
-    ready.target(&session).context("Unverified agent")
+    let target = ready.target(&session).context("Unverified agent")?;
+    assert_eq!((&target.model, target.transport), (&model, transport));
+    Ok(target)
 }
 
 #[test]

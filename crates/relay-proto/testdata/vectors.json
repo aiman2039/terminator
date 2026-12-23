@@ -163,5 +163,22 @@
   "term_open_hex": "7465726d696e61746f722d72656c61792f76312f7465726d0076474357474c5f6f43746a667a4934563332774877410055555555555555555555555555555555555555555555555555555555555555557465726d00732d3100636f6e74726f6c000000000000000001",
   "term_open_sig": "7kgabsq_SRVp-1PpKgrfAcJdPzsMTv6bSl7zhxJNdhmkRjVh5E9GIY133NNg146eFTFECWNq_vptwW6FqPN_UA",
   "term_output_hex": "0100000003000000000000000a016869",
-  "term_input_hex": "0200000003000000026c730d"
+  "term_input_hex": "0200000003000000026c730d",
+  "permission_fields": [
+    {
+      "name": "file_path",
+      "value": "/tmp/a.txt"
+    },
+    {
+      "name": "old_string",
+      "value": "one\n\ttwo"
+    },
+    {
+      "name": "new_string",
+      "value": "é"
+    }
+  ],
+  "permission_details": "HtfV_NNBHjTpav1tUFH_htxznAwZM-I_VUdM3FyPWTI",
+  "permission_details_hex": "7465726d696e61746f722d72656c61792f76312f7065726d697373696f6e2d64657461696c730076474357474c5f6f43746a667a4934563332774877410055555555555555555555555555555555555555555555555555555555555555556e2d310000000000000000071ed7d5fcd3411e34e96afd6d5051ff86dc739c0c1933e23f55474cdc5c8f5932",
+  "permission_details_sig": "XCv2Fsvi0e1e2DrleDurEoEAwSgUHccuLglLh_fKzUBBtuwbfGSL4rw5Qa1TIdkB5EZWL4v274iirvYM-BIpyQ"
 }

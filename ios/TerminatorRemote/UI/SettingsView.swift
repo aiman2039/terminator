@@ -202,7 +202,7 @@ struct SettingsView: View {
                     Label("Face ID protects the key of this iPhone", systemImage: "faceid")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Theme.textPrimary)
-                    Text("The app asks for Face ID once each time it opens, and again for each terminal, chat or review file you open. Face ID is also required for each Allow once or Deny answer. If you change Face ID, pair again.")
+                    Text("The app asks for Face ID once each time you open it or return to it, and stays locked until you approve. Terminals, chats and reviews use that approval until you leave the app. Each Allow once or Deny answer asks again. If you change Face ID, pair again.")
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
                 }
@@ -335,6 +335,9 @@ private struct HostSettingsRow: View {
     @ObservedObject var host: HostClient
     let onForget: () -> Void
     @State private var detailsExpanded = false
+    @State private var renaming = false
+    @State private var newName = ""
+    @State private var renameError: String?
 
     private var access: (text: String, icon: String, tone: Tone) {
         if let scope = host.hostsInfo?.scope {
@@ -384,11 +387,42 @@ private struct HostSettingsRow: View {
                     .frame(minHeight: Theme.tapTarget)
             }
             .accessibilityHint(detailsExpanded ? "Hides relay, room and key." : "Shows relay, room and key.")
+            if let renameError {
+                Text(renameError)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.danger)
+            }
+            Button {
+                newName = host.customName ?? ""
+                renaming = true
+            } label: {
+                Label("Rename", systemImage: "pencil").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SecondaryButtonStyle(fullWidth: true))
+            .accessibilityHint("Changes the name of this computer on this iPhone.")
+            .alert("Rename computer", isPresented: $renaming) {
+                TextField(host.pairing.computerName, text: $newName)
+                Button("Save") { rename() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The name stays on this iPhone. Leave it empty to use \(host.pairing.computerName).")
+            }
             Button("Forget pairing", role: .destructive) { onForget() }
                 .buttonStyle(DestructiveButtonStyle(fullWidth: true))
                 .accessibilityHint("Removes the pairing on this iPhone and its push secrets.")
         }
         .padding(.vertical, 2)
+    }
+
+    private func rename() {
+        do {
+            try host.rename(newName)
+            renameError = nil
+            Announce.say("Computer name is \(host.name).")
+        } catch {
+            renameError = "The name could not be saved."
+            Announce.say(renameError ?? "")
+        }
     }
 
     private var nameBlock: some View {

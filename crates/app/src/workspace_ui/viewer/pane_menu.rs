@@ -210,6 +210,16 @@ impl Viewer<'_> {
             self.app.open_scrollback_search(ui.ctx(), sid);
             ui.close();
         }
+        self.app.composer_menu_item(ui, sid);
+        self.app.transcript_menu_item(ui, sid);
+        self.app.last_turn_menu_item(ui, sid);
+        self.broadcast_item(ui);
+        self.clear_scrollback_item(ui, sid);
+    }
+
+    /// The last row, on its own: it asks before it deletes the output.
+    fn clear_scrollback_item(&mut self, ui: &mut egui::Ui, sid: &str) {
+        ui.separator();
         if appearance::menu_item(appearance::MenuItemInput {
             ui,
             label: Action::ClearScrollback.label(),
@@ -218,16 +228,9 @@ impl Viewer<'_> {
         })
         .clicked()
         {
-            self.app.send(Request::ClearHistory {
-                session: Some(sid.to_owned()),
-            });
-            self.app.texts.remove(&format!("history:{sid}"));
+            self.app.clear_scrollback = Some(sid.to_owned());
             ui.close();
         }
-        self.app.composer_menu_item(ui, sid);
-        self.app.transcript_menu_item(ui, sid);
-        self.app.last_turn_menu_item(ui, sid);
-        self.broadcast_item(ui);
     }
 
     /// Broadcast input on or off for this pane's workspace tab.

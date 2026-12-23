@@ -73,6 +73,8 @@ struct NoticeHostSnapshot: Equatable {
     let id: String
     let notices: [Notice]
     let capabilities: Set<String>
+    /// The sessions of `hosts_info`.
+    var sessionIds: Set<String> = []
 
     func canAnswer(_ notice: Notice) -> Bool {
         PermissionGate.offers(notice, capabilities: capabilities)
@@ -81,7 +83,10 @@ struct NoticeHostSnapshot: Equatable {
 
 extension HostClient {
     var noticeSnapshot: NoticeHostSnapshot {
-        NoticeHostSnapshot(id: id, notices: notices, capabilities: capabilities)
+        NoticeHostSnapshot(
+            id: id, notices: notices, capabilities: capabilities,
+            sessionIds: Set(hostsInfo?.sessions.map(\.id) ?? [])
+        )
     }
 }
 
@@ -104,12 +109,79 @@ enum NoticeRouteResolver {
     }
 }
 
-/// A notification tap destination inside the Inbox navigation stack.
-struct NoticeRoute: Identifiable, Hashable {
-    let hostId: String
-    let noticeId: String
+/// Where a notification tap, a link or Open chat goes. Ids only. Each tap has
+/// its own `id`, so a second tap on the same notice opens it again.
+struct TapTarget: Identifiable, Equatable {
+    enum Kind: Equatable {
+        case notice(String)
+        case session(String)
+        case swarm(SwarmRoute)
+    }
 
-    var id: String { hostId + "/" + noticeId }
+    let id = UUID()
+    let hostId: String
+    let kind: Kind
+
+    var opensNotice: Bool {
+        if case .notice = kind { return true }
+        return false
+    }
+}
+
+/// What the iPhone offers for a notice.
+enum NoticeRules {
+    /// The agent waits for the user: an input or a permission.
+    static func isWaiting(_ notice: Notice) -> Bool {
+        notice.state.hasPrefix("waiting_")
+    }
+
+    /// The computer types a reply only while the agent waits for input.
+    static func canReply(_ notice: Notice) -> Bool {
+        notice.state == "waiting_input"
+    }
+
+    /// The session id of a notice. An older computer sends the session label
+    /// in the same field: that is never an id.
+    static func sessionId(_ notice: Notice, known: Set<String>) -> String? {
+        notice.session.flatMap { known.contains($0) ? $0 : nil }
+    }
+
+    /// The waiting sessions that already show as a notice. An older computer
+    /// gives no ids: its sessions count as shown only when every waiting one
+    /// of the same agent, project and state has a notice, so none is hidden.
+    static func covered(_ sessions: [SessionInfo], by notices: [Notice]) -> Set<String> {
+        struct Group: Hashable {
+            let agent: String
+            let project: String
+            let state: String
+        }
+        let known = Set(sessions.map(\.id))
+        var covered: Set<String> = []
+        var labels: [Group: Set<String>] = [:]
+        for notice in notices where isWaiting(notice) {
+            if let id = sessionId(notice, known: known) {
+                covered.insert(id)
+            } else if let label = notice.session, let project = notice.projectId {
+                labels[Group(agent: notice.agent, project: project, state: notice.state), default: []]
+                    .insert(label)
+            }
+        }
+        guard !labels.isEmpty else { return covered }
+        let open = sessions.filter { $0.live && !covered.contains($0.id) }
+        for (group, names) in labels {
+            let same = open.filter {
+                $0.agent == group.agent && $0.project == group.project && $0.agentState == group.state
+            }
+            if same.count <= names.count { covered.formUnion(same.map(\.id)) }
+        }
+        return covered
+    }
+
+    /// The computer refuses a screen while its notice-text switch is off.
+    static func isScreenTextOff(_ error: Error) -> Bool {
+        if case RPCError.refused("unsupported") = error { return true }
+        return false
+    }
 }
 
 /// Derived inbox lists, built once per change instead of in every view body.
@@ -127,10 +199,18 @@ enum NoticeInbox {
         }
     }
 
-    /// Notices that offer Allow once / Deny on this iPhone now.
-    static func answerableCount(hosts: [NoticeHostSnapshot]) -> Int {
-        hosts.reduce(0) { total, host in
-            total + host.notices.filter(host.canAnswer).count
+    /// The notices of "Needs you": every waiting agent, one per session (an
+    /// answerable prompt first, else the newest). Answerable ones come first.
+    /// A notice without a known session id counts by itself.
+    static func needsYou(_ items: [InboxItem], hosts: [NoticeHostSnapshot]) -> [InboxItem] {
+        let byId = Dictionary(hosts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        func answerable(_ item: InboxItem) -> Bool { byId[item.host]?.canAnswer(item.notice) == true }
+        let waiting = items.filter { NoticeRules.isWaiting($0.notice) }
+        var sessions: Set<String> = []
+        return (waiting.filter(answerable) + waiting.filter { !answerable($0) }).filter { item in
+            guard let session = NoticeRules.sessionId(item.notice, known: byId[item.host]?.sessionIds ?? [])
+            else { return true }
+            return sessions.insert(item.host + "/" + session).inserted
         }
     }
 }

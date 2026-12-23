@@ -294,7 +294,7 @@ struct PermissionBanner: View {
                     .lineLimit(2)
                 Spacer(minLength: 4)
                 NavigationLink {
-                    PermissionView(notice: prompt).environmentObject(host)
+                    PermissionView(notice: prompt, offersChat: false).environmentObject(host)
                 } label: {
                     Text("Details")
                         .font(.subheadline.weight(.semibold))
@@ -325,11 +325,11 @@ struct PermissionBanner: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(tool.isEmpty ? summary : "\(tool): \(summary)")
             }
-            if truncated {
-                Text("Too long to show in full. Allow is off; Deny still works.")
+            if truncated && !host.offersDetails(prompt) {
+                Text(PermissionPrompt.hiddenDetailsText)
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
-            } else if !inlineAllow {
+            } else if truncated || !inlineAllow {
                 Text("Open Details to read the full request and allow it.")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
@@ -377,7 +377,7 @@ struct PermissionBanner: View {
     private func send(_ choice: PermissionChoice, _ target: Notice) {
         guard !sending else { return }
         guard let live = host.permissionPrompt(session: sessionId),
-              live.id == target.id, live.permission == target.permission
+              live.id == target.id, target.permission?.isSame(as: live.permission) == true
         else {
             outcome = .closed
             Announce.say(PermissionOutcome.closedText)

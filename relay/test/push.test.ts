@@ -11,7 +11,12 @@ import {
 } from "../src/apns";
 import { b64urlDecode, b64urlEncode } from "../src/b64";
 import { DAY_MS, HOUR_MS } from "../src/limiter";
-import { PUSHES_PER_IP_PER_DAY, PUSHES_PER_ROOM_PER_HOUR } from "../src/protocol";
+import { sha256 } from "../src/crypto";
+import {
+  PUSHES_PER_IP_PER_DAY,
+  PUSHES_PER_ROOM_PER_HOUR,
+  PUSHES_PER_TOKEN_PER_HOUR,
+} from "../src/protocol";
 import { control, deviceList, freshIp, hello, newKey, roomWithDevice, sync } from "./helpers";
 
 const TOKEN = "a1".repeat(32);
@@ -192,6 +197,38 @@ describe("push control frame", () => {
       reason: "rate_limited",
     });
     expect(calls).toHaveLength(0);
+  });
+
+  it("limits pushes per device token over all rooms, keyed by its hash", async () => {
+    const token = "c3".repeat(32);
+    const hash = b64urlEncode(await sha256(new TextEncoder().encode(token)));
+    const limiter = env.IP_LIMITER.get(env.IP_LIMITER.idFromName(`apns:${hash}`));
+    await runInDurableObject(limiter, async (_, s) => {
+      const w = Math.floor(Date.now() / HOUR_MS);
+      await s.storage.put("push", { w, n: PUSHES_PER_TOKEN_PER_HOUR - 1 });
+    });
+    const first = await roomWithDevice();
+    first.d.send(
+      await control(first.daemon, "push", { device: first.device.id, apns_token: token, payload: "AA", seq: 1 }),
+    );
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    // Another room, and the token in upper case: still the same phone.
+    const { daemon, device, d } = await roomWithDevice();
+    d.send(
+      await control(daemon, "push", { device: device.id, apns_token: token.toUpperCase(), payload: "AA", seq: 1 }),
+    );
+    expect(await d.json()).toEqual({
+      t: "error",
+      code: "push_failed",
+      seq: 1,
+      status: 429,
+      reason: "rate_limited",
+    });
+    // Another phone still gets its pushes.
+    d.send(await control(daemon, "push", { device: device.id, apns_token: "d4".repeat(32), payload: "AA", seq: 2 }));
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    const stored = await runInDurableObject(limiter, async (_, s) => [...(await s.storage.list()).keys()]);
+    expect(stored).toEqual(["push"]);
   });
 
   it("refuses unknown devices, big payloads and bad tokens", async () => {

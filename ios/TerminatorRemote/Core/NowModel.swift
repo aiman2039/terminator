@@ -47,7 +47,7 @@ final class NowModel: ObservableObject {
     /// How long a connecting computer holds the counts before it is skipped.
     nonisolated static let connectGrace: TimeInterval = 15
 
-    /// Sessions waiting for input that have no answerable notice of their own.
+    /// Waiting sessions that have no waiting notice (`HostsModel.needsYou`).
     @Published private(set) var waiting: [NowSession] = []
     /// Agent sessions whose state is `running`, newest first.
     @Published private(set) var working: [NowSession] = []
@@ -73,7 +73,7 @@ final class NowModel: ObservableObject {
         self.model = model
         modelWatchers = [
             model.$hosts.sink { [weak self] hosts in self?.rewatch(hosts) },
-            model.$answerableCount.sink { [weak self] _ in self?.scheduleRebuild() },
+            model.$needsYou.sink { [weak self] _ in self?.scheduleRebuild() },
         ]
     }
 
@@ -194,6 +194,7 @@ final class NowModel: ObservableObject {
             if host.terminalAccess {
                 if let info = host.hostsInfo {
                     let names = Dictionary(info.projects.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+                    let noticed = NoticeRules.covered(info.sessions, by: host.notices)
                     for session in info.sessions where session.live && !session.viewOnly {
                         let item = NowSession(
                             host: host.id,
@@ -201,8 +202,8 @@ final class NowModel: ObservableObject {
                             projectName: names[session.project] ?? session.project
                         )
                         if SessionStatePresentation.isWaiting(session) {
-                            // A permission prompt already shows as its notice.
-                            if host.permissionPrompt(session: session.id) == nil { waiting.append(item) }
+                            // Its notice already shows it: one row per session.
+                            if !noticed.contains(session.id) { waiting.append(item) }
                         } else if session.agentState == "running" {
                             working.append(item)
                         }
@@ -225,7 +226,7 @@ final class NowModel: ObservableObject {
         let running = boards.filter(\.board.isRunning)
         let counts = NowCounts(
             working: working.count,
-            needsYou: model.answerableCount + waiting.count,
+            needsYou: model.needsYou.count + waiting.count,
             doneToday: done,
             swarmDone: running.reduce(0) { $0 + $1.board.done },
             swarmTotal: running.reduce(0) { $0 + $1.total },
@@ -235,7 +236,11 @@ final class NowModel: ObservableObject {
         if waiting != self.waiting { self.waiting = waiting }
         if working != self.working { self.working = working }
         if boards != self.boards { self.boards = boards }
-        if counts != self.counts { self.counts = counts }
+        if counts != self.counts {
+            let badge = counts.needsYou != self.counts.needsYou
+            self.counts = counts
+            if badge { model.applyBadge?(counts.needsYou) }
+        }
     }
 
     nonisolated static func isConnecting(_ status: LinkStatus) -> Bool {

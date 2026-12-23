@@ -41,8 +41,12 @@ impl Shared {
             line,
             column,
         } = input;
-        if let Some(remote) = &target.remote_project {
-            if matches!(launch, Launch::RemoteAgent) {
+        if let Some(host) = &target.remote_project {
+            let agent = match launch {
+                Launch::RemoteAgent { transport, .. } => Some(transport),
+                _ => None,
+            };
+            if agent == Some(remote::agent::Transport::Mosh) {
                 ensure!(
                     find_executable("mosh-client").is_some(),
                     "Install mosh-client on this computer first"
@@ -54,9 +58,9 @@ impl Shared {
             );
             let (command, metadata, resolved) =
                 crate::remote::terminal::prepare(crate::remote::terminal::PrepareInput {
-                    project: remote,
-                    agent: matches!(launch, Launch::RemoteAgent),
-                    control: self.ssh_control(&remote.ssh).as_deref(),
+                    project: host,
+                    agent,
+                    control: self.ssh_control(&host.ssh).as_deref(),
                     helper: &self.helper.executable,
                     sid,
                     cwd: target.requested_cwd.as_deref(),
@@ -87,7 +91,7 @@ impl Shared {
                 column,
             })?,
             Launch::Shell => self.shell_command(&target.settings)?,
-            Launch::RemoteAgent => anyhow::bail!("Select a saved SSH host"),
+            Launch::RemoteAgent { .. } => anyhow::bail!("Select a saved SSH host"),
         };
         Ok(PreparedCommand {
             command,

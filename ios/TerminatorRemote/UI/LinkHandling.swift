@@ -104,7 +104,7 @@ final class LinkCoordinator: ObservableObject {
     }
 
     func copy(_ url: URL) {
-        UIPasteboard.general.string = url.absoluteString
+        LocalPasteboard.string = url.absoluteString
         showToast("Link copied.")
     }
 

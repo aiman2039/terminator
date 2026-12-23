@@ -23,6 +23,7 @@ mod keys;
 mod model;
 mod plan;
 mod quit;
+mod step_agent;
 mod style;
 mod tab;
 #[cfg(test)]

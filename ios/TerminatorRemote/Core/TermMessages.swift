@@ -260,6 +260,7 @@ enum TermErrorText {
         case "revoked": return "This iPhone was removed on the computer."
         case "scope": return "Terminal access was turned off on the computer."
         case "desktop_stop": return "Stopped on the computer."
+        case "policy": return "Your organization's policy does not allow this relay."
         case "closed": return "Closed."
         default: return "The stream ended."
         }

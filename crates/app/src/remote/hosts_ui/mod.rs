@@ -2,6 +2,7 @@
 //! groups with live connection dots; the SSH page in the main pane (like
 //! the VNC page) finds, adds, edits and imports hosts.
 mod agents;
+pub(crate) use agents::WorkerHost;
 mod page;
 mod rows;
 mod sidebar;

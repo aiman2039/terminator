@@ -519,7 +519,13 @@ impl Hub {
     }
 
     fn audit(&self, env: &Env<'_>, device: &str, (event, session, detail): (&str, &str, &str)) {
-        relock(&env.service.audit).record(audit::entry(device, event, session, detail));
+        let entry = audit::entry(device, event, session, detail);
+        let mut audit = relock(&env.service.audit);
+        if event == "refused" {
+            audit.refuse(entry);
+        } else {
+            audit.record(entry);
+        }
     }
 }
 
@@ -546,7 +552,7 @@ pub(crate) fn review_handle(
     (id, op): (u64, PhoneOp),
 ) -> Response {
     if let Err(code) = allowed(env, caller.device, Scope::View) {
-        relock(&env.service.audit).record(audit::entry(caller.device, "refused", "", code));
+        relock(&env.service.audit).refuse(audit::entry(caller.device, "refused", "", code));
         return Response::error(id, code);
     }
     super::review::handle(env.shared, id, &op, env.deadline_ms)

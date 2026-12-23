@@ -3,12 +3,11 @@
 //! steps: add a project, hooks for the agents found on PATH (Install is
 //! an explicit click; the page launches no agent), the keymap, SSH host
 //! import and a short inbox tour. What's New shows the bundled
-//! CHANGELOG.md section of this version; nothing is fetched.
+//! CHANGELOG.md section of this version; nothing is fetched. It never
+//! opens on its own: after an update the status bar shows a chip.
 #[cfg(test)]
 mod tests;
 mod whats_new;
-
-pub(crate) use whats_new::changelog_section;
 
 use crate::*;
 
@@ -18,31 +17,17 @@ pub(crate) struct Onboarding {
     /// The start-up check ran (once, after the state loaded).
     checked: bool,
     notes_cache: egui_commonmark::CommonMarkCache,
-    /// This version's changelog section, cut once.
-    notes: Option<String>,
+    /// This version's changelog notes, cut once.
+    notes: Option<whats_new::Notes>,
 }
 
 /// This build's version.
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// What the start-up check opens.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StartPage {
-    Welcome,
-    WhatsNew,
-    Nothing,
-}
-
-/// Welcome on a first run (no project, setup not done), What's New when
-/// the saved version differs from this build, else nothing.
-pub(crate) fn start_page(prefs: &crate::preferences::UiPreferences, projects: usize) -> StartPage {
-    if projects == 0 && !prefs.setup_completed && !prefs.welcome_seen {
-        return StartPage::Welcome;
-    }
-    match prefs.last_seen_version.as_deref() {
-        Some(seen) if seen != VERSION => StartPage::WhatsNew,
-        _ => StartPage::Nothing,
-    }
+/// A first run (no project, setup not done): the start-up check opens
+/// Welcome.
+pub(crate) fn first_run(prefs: &crate::preferences::UiPreferences, projects: usize) -> bool {
+    projects == 0 && !prefs.setup_completed && !prefs.welcome_seen
 }
 
 enum WelcomeAction {
@@ -57,19 +42,21 @@ enum WelcomeAction {
 
 impl App {
     /// Once per run, after the state loaded and only when preferences
-    /// save: open Welcome or What's New, and remember this version.
+    /// save: open Welcome on a first run. A new installation remembers this
+    /// version, so only a later update shows the What's New chip.
     pub(crate) fn onboarding_tick(&mut self) {
         // Unwritable preferences would show the page on every start.
         if self.onboarding.checked || !self.state_loaded || !self.preferences_writable {
             return;
         }
         self.onboarding.checked = true;
-        match start_page(&self.preferences, self.state.projects.len()) {
-            StartPage::Welcome => self.open_welcome(),
-            StartPage::WhatsNew => self.show_center(CenterPage::WhatsNew),
-            StartPage::Nothing => {}
+        let first = first_run(&self.preferences, self.state.projects.len());
+        if first {
+            self.open_welcome();
         }
-        self.preferences.last_seen_version = Some(VERSION.to_owned());
+        if first || self.preferences.last_seen_version.is_none() {
+            self.mark_version_seen();
+        }
     }
 
     pub(crate) fn open_welcome(&mut self) {
@@ -227,42 +214,6 @@ impl App {
             &[("JetBrains keys", true), ("Default keys", false)],
         ) {
             *action = WelcomeAction::Keymap(jetbrains);
-        }
-    }
-
-    /// The What's New page: this version's CHANGELOG.md section.
-    pub(crate) fn whats_new_center(&mut self, ui: &mut egui::Ui) {
-        let style = appearance::CenterCardStyle::new(&self.theme);
-        let Onboarding {
-            notes, notes_cache, ..
-        } = &mut self.onboarding;
-        let notes = notes.get_or_insert_with(|| changelog_section(whats_new::CHANGELOG, VERSION));
-        let cache = notes_cache;
-        let (close, dismissed) = appearance::center_card(ui, style, |ui| {
-            let mut close = false;
-            ui.horizontal(|ui| {
-                ui.heading(format!("What's New in {VERSION}"));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close = appearance::sidebar_action(ui, "X", "Close").clicked();
-                });
-            });
-            ui.add_space(6.0);
-            let footer = ui.spacing().interact_size.y + 12.0;
-            egui::ScrollArea::vertical()
-                .id_salt("whats-new-notes")
-                .max_height((ui.available_height() - footer).max(80.0))
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    egui_commonmark::CommonMarkViewer::new().show(ui, cache, notes);
-                });
-            ui.add_space(6.0);
-            appearance::footer_row(ui, |ui| {
-                close |= appearance::primary_button(ui, "Close").clicked();
-            });
-            close
-        });
-        if close || dismissed {
-            self.hide_center_overlay();
         }
     }
 }

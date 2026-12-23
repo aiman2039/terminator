@@ -4,6 +4,7 @@
 use crate::control::{self, DeviceEntry, DeviceList, PairingSlot, PushRequest};
 use crate::keys::{self, b64, ctx};
 use crate::pairing::{self, PairingSecret, PairingUrl};
+use crate::permission::{self, DetailsAuth, Field};
 use crate::push::{self, PushAlert};
 use crate::session::BindPayload;
 use crate::term::binary::{Input, Output};
@@ -95,7 +96,7 @@ struct Vectors {
     term: TermVectors,
 }
 
-/// `remote-terminal-v1` vectors.
+/// `remote-terminal-v1` and `permission-details-v1` vectors.
 #[derive(Serialize)]
 struct TermVectors {
     /// Open auth message (hex) and its device signature.
@@ -105,10 +106,36 @@ struct TermVectors {
     term_output_hex: String,
     /// An input frame: stream 3, seq 2, bytes "ls\r" (hex).
     term_input_hex: String,
+    /// `permission-details-v1`: tool "Edit" and these fields, notice "n-1",
+    /// event 7.
+    permission_fields: Vec<Field>,
+    permission_details: String,
+    permission_details_hex: String,
+    permission_details_sig: String,
 }
 
 fn term_vectors(device: &LocalSigner, room: &str) -> Result<TermVectors> {
+    let fields: Vec<Field> = [
+        ("file_path", "/tmp/a.txt"),
+        ("old_string", "one\n\ttwo"),
+        ("new_string", "é"),
+    ]
+    .map(|(name, value)| Field {
+        name: name.into(),
+        value: value.into(),
+    })
+    .into();
+    let details = permission::hash("Edit", &fields);
+    let answer = DetailsAuth {
+        notice: "n-1",
+        event_seq: 7,
+        details,
+    };
     Ok(TermVectors {
+        permission_fields: fields,
+        permission_details: permission::encode_hash(&details),
+        permission_details_hex: hex(&answer.message(room, &HANDSHAKE_HASH)),
+        permission_details_sig: answer.sign(device, room, &HANDSHAKE_HASH)?,
         term_open_hex: hex(&TERM_OPEN.message(room, &HANDSHAKE_HASH)),
         term_open_sig: TERM_OPEN.sign(device, room, &HANDSHAKE_HASH)?,
         term_output_hex: hex(&Output {

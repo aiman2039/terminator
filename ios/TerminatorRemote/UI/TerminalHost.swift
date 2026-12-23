@@ -66,6 +66,8 @@ struct TerminalHost: UIViewRepresentable {
     /// A tapped link: the target, and the visible text of an OSC 8 link
     /// (nil for a link found in the visible text itself).
     let openLink: (String, String?) -> Void
+    /// Pasted text: the screen applies the paste rules.
+    let askPaste: (String) -> Void
 
     static let background = UIColor(red: 0.043, green: 0.063, blue: 0.09, alpha: 1)
 
@@ -80,7 +82,8 @@ struct TerminalHost: UIViewRepresentable {
             onScaleChange: onScaleChange,
             onPinchPreview: onPinchPreview,
             onReaderText: onReaderText,
-            openLink: openLink
+            openLink: openLink,
+            askPaste: askPaste
         )
     }
 
@@ -192,6 +195,34 @@ struct TerminalHost: UIViewRepresentable {
         /// outer panning scroll view. Nil in reflow: the grid follows bounds.
         var forcedGrid: (rows: Int, cols: Int)?
 
+        /// Text that must follow the paste rules instead of typed-key input.
+        var onPaste: ((String) -> Void)?
+
+        /// The edit menu, Cmd+V and any other system paste. SwiftTerm's own
+        /// paste sends the clipboard as typed keys, line breaks included.
+        override func paste(_ sender: Any?) {
+            guard allowsInput, let text = LocalPasteboard.string else { return }
+            onPaste?(text)
+        }
+
+        /// SwiftTerm's copy would write to Universal Clipboard.
+        override func copy(_ sender: Any?) {
+            if let text = getSelection(), !text.isEmpty { LocalPasteboard.string = text }
+            selectNone()
+        }
+
+        /// Keyboard text. Return is a single "\n"; longer text with a line
+        /// break is a paste (clipboard suggestion, multi-line dictation).
+        override func insertText(_ text: String) {
+            guard PasteText.isPastedInput(text.utf8) else {
+                super.insertText(text)
+                return
+            }
+            // Drop composing text, which this text would have replaced.
+            if markedTextRange != nil { setMarkedText(nil, selectedRange: NSRange(location: 0, length: 0)) }
+            onPaste?(text)
+        }
+
         override var canBecomeFirstResponder: Bool { allowsInput }
 
         override func becomeFirstResponder() -> Bool {
@@ -228,6 +259,7 @@ struct TerminalHost: UIViewRepresentable {
         private var lastBell = Date.distantPast
         private let onReaderText: (ReaderContent) -> Void
         private let openLink: (String, String?) -> Void
+        private let askPaste: (String) -> Void
         private var pinchStart: Double?
         private var lastFit: (rows: Int, cols: Int)?
         /// True while SwiftTerm processes terminal output. Query replies it
@@ -248,7 +280,8 @@ struct TerminalHost: UIViewRepresentable {
             onScaleChange: @escaping (Double) -> Void,
             onPinchPreview: @escaping (Double?) -> Void,
             onReaderText: @escaping (ReaderContent) -> Void,
-            openLink: @escaping (String, String?) -> Void
+            openLink: @escaping (String, String?) -> Void,
+            askPaste: @escaping (String) -> Void
         ) {
             self.model = model
             self.bar = bar
@@ -260,12 +293,14 @@ struct TerminalHost: UIViewRepresentable {
             self.onPinchPreview = onPinchPreview
             self.onReaderText = onReaderText
             self.openLink = openLink
+            self.askPaste = askPaste
             terminal = ControlledTerminalView(
                 frame: .zero,
                 font: Self.font(model.reflow ? textScale : 1),
                 options: TerminalOptions(scrollback: 10_000)
             )
             super.init()
+            terminal.onPaste = askPaste
             terminal.nativeBackgroundColor = TerminalHost.background
             terminal.nativeForegroundColor = UIColor(red: 0.86, green: 0.91, blue: 0.96, alpha: 1)
             terminal.isScrollEnabled = false
@@ -318,19 +353,21 @@ struct TerminalHost: UIViewRepresentable {
         }
 
         /// SwiftTerm's own tap does not say which cells were tapped. Scans the
-        /// screen for OSC 8 runs with this target: nil when there are none (an
-        /// implicit link, whose text is the target), else a run's visible
-        /// text, preferring one that does not match the target.
+        /// screen for OSC 8 runs with this target and returns a run's visible
+        /// text, preferring one that does not match the target. Without a run
+        /// it is nil only when the target itself is visible (an implicit
+        /// link); else "" so the app asks before it opens the link.
         private func explicitText(forTarget target: String) -> String? {
             let term = terminal.getTerminal()
             var found: String?
+            var screen: [String] = []
             for row in 0..<term.rows {
                 guard let line = term.getLine(row: row) else { continue }
+                screen.append(line.translateToString(skipNullCellsFollowingWide: true))
                 var col = 0
                 while col < line.count {
                     guard let payload = line[col].getPayload() as? String,
-                          let split = payload.firstIndex(of: ";"),
-                          payload[payload.index(after: split)...] == target
+                          LinkRouter.payload(payload, reports: target)
                     else { col += 1; continue }
                     var end = col + 1
                     while end < line.count, line[end].getPayload() as? String == payload { end += 1 }
@@ -340,7 +377,7 @@ struct TerminalHost: UIViewRepresentable {
                     col = end
                 }
             }
-            return found
+            return found ?? LinkRouter.unexplainedText(target: target, screen: screen)
         }
 
         private static func font(_ scale: Double) -> UIFont {
@@ -620,6 +657,12 @@ struct TerminalHost: UIViewRepresentable {
         func send(source: TerminalView, data: ArraySlice<UInt8>) {
             // Query replies emitted while feeding output are not user input.
             guard source === terminal, !isFeeding, model.state.controls else { return }
+            // SwiftTerm's text replacement (suggestions, dictation) sends its
+            // text here without `insertText`.
+            if PasteText.isPastedInput(data) {
+                askPaste(String(decoding: data, as: UTF8.self))
+                return
+            }
             var bytes = Data(data)
             if bar.ctrlLatched {
                 bytes = ControlKey.apply(bytes)
@@ -650,10 +693,7 @@ struct TerminalHost: UIViewRepresentable {
                 fullControl: model.state.controls,
                 optedIn: TerminalClipboardPolicy.isOptedIn
             ) else { return }
-            UIPasteboard.general.setItems(
-                [[UIPasteboard.typeAutomatic: text]],
-                options: [UIPasteboard.OptionsKey.localOnly: true]
-            )
+            LocalPasteboard.string = text
         }
         func clipboardRead(source: TerminalView) -> Data? { nil }
         func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}

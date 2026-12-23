@@ -114,10 +114,7 @@ final class ReaderUITextView: UITextView {
     /// Copies stay on this iPhone, like every other terminal text copy.
     override func copy(_ sender: Any?) {
         guard let range = selectedTextRange, let text = text(in: range), !text.isEmpty else { return }
-        UIPasteboard.general.setItems(
-            [[UIPasteboard.typeAutomatic: text]],
-            options: [UIPasteboard.OptionsKey.localOnly: true]
-        )
+        LocalPasteboard.string = text
     }
 
     /// Actions that hand the selection to another app or a web service.

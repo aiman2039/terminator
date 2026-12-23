@@ -18,12 +18,16 @@ impl App {
             self.paint_swarm_header(ui, &mut act);
             ui.add_space(8.0);
             if self.swarm.new_form.open {
-                new_form::paint_new_form(
-                    ui,
-                    &mut self.swarm.new_form,
-                    self.swarm.starting.is_some(),
-                    &mut act,
-                );
+                let models = crate::agent_launch::reported_models(&self.state);
+                self.poll_remote_agents(ui.ctx());
+                let draft = &self.swarm.new_form;
+                let hosts = self.worker_hosts(&draft.worker, &draft.remote);
+                let input = new_form::FormInput {
+                    starting: self.swarm.starting.is_some(),
+                    models: &models,
+                    hosts: hosts.as_deref(),
+                };
+                new_form::paint_new_form(ui, &mut self.swarm.new_form, &input, &mut act);
                 ui.add_space(8.0);
             }
             self.paint_swarm_body(ui, &mut act);
@@ -118,12 +122,7 @@ impl App {
 
     fn paint_swarm_body(&mut self, ui: &mut egui::Ui, act: &mut Option<SwarmAct>) {
         let Some(board) = self.current_swarm().cloned() else {
-            ui.add_space(16.0);
-            ui.weak("No swarm boards yet for this project.");
-            ui.add_space(6.0);
-            if ui.button("Start your first Agent Swarm…").clicked() {
-                *act = Some(SwarmAct::OpenNewForm);
-            }
+            paint_no_boards(ui, act);
             return;
         };
 
@@ -196,6 +195,18 @@ impl App {
     }
 }
 
+fn paint_no_boards(ui: &mut egui::Ui, act: &mut Option<SwarmAct>) {
+    ui.add_space(16.0);
+    ui.weak("No swarm boards yet for this project.");
+    ui.add_space(6.0);
+    let start = ui.button("Start your first Agent Swarm…");
+    #[cfg(feature = "test-support")]
+    diagnostics::record(ui.ctx(), "swarm-first", start.rect);
+    if start.clicked() {
+        *act = Some(SwarmAct::OpenNewForm);
+    }
+}
+
 /// New swarm, the skill command, and removal. Remove lives here, away from
 /// Stop and Resume, so it is never one click from the main controls.
 fn paint_more_menu(ui: &mut egui::Ui, board: Option<&BoardSnapshot>, act: &mut Option<SwarmAct>) {
@@ -255,18 +266,17 @@ fn paint_board_controls(
     }
     if ui
         .add_enabled(!busy, egui::Button::new("Stop"))
-        .on_hover_text("Stop the lead and workers. Resume picks up where it left off.")
+        .on_hover_text(if board.remote_workers.is_empty() {
+            "Stop the lead and workers. Resume picks up where it left off."
+        } else {
+            "Stop the lead and the workers on this computer. Remote agents finish the task they have; Resume reads their results."
+        })
         .clicked()
     {
         *act = Some(SwarmAct::Stop(board.dir.clone()));
     }
     ui.add_space(8.0);
     let limit = board.config.max_workers;
-    let claimed = board
-        .tasks
-        .iter()
-        .filter(|t| t.state == TaskState::Claimed)
-        .count();
     // Right-to-left, so the stepper reads "Workers 1 active · − 3 +".
     if ui
         .add_enabled(limit < MAX_WORKERS, egui::Button::new("+").small())
@@ -290,7 +300,38 @@ fn paint_board_controls(
             limit.saturating_sub(1),
         ));
     }
-    ui.weak(format!("Workers {claimed} active · max"));
+    paint_active_workers(ui, board);
+}
+
+/// Right-to-left: the workers here, then the remote agents.
+fn paint_active_workers(ui: &mut egui::Ui, board: &BoardSnapshot) {
+    let (remote, local): (Vec<&Task>, Vec<&Task>) = board
+        .tasks
+        .iter()
+        .filter(|t| t.state == TaskState::Claimed)
+        .partition(|t| {
+            board
+                .placements
+                .get(&t.key)
+                .is_some_and(|p| p.run.is_some())
+        });
+    if board.remote_workers.is_empty() {
+        ui.weak(format!("Workers {} active · max", local.len()));
+        return;
+    }
+    ui.weak(format!("This computer {} active · max", local.len()));
+    let names: std::collections::BTreeSet<&str> = board
+        .remote_workers
+        .iter()
+        .map(|worker| worker.name.as_str())
+        .collect();
+    let names: Vec<&str> = names.into_iter().collect();
+    ui.weak(format!(
+        "Remote {} of {} active ·",
+        remote.len(),
+        board.remote_workers.len()
+    ))
+    .on_hover_text(names.join(", "));
 }
 
 fn paint_status_badge(ui: &mut egui::Ui, theme: &AppearanceConfig, status: RunnerStatus) {

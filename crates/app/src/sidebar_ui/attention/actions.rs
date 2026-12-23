@@ -6,15 +6,16 @@ use crate::App;
 use terminator_core::{Dismissal, Request};
 
 impl App {
-    /// One row acts as one unit: navigation, pin and peek need a single
-    /// target, while read/snooze/dismiss apply to every notice in the row.
+    /// One row acts as one unit: navigation, pin, peek and reply need a
+    /// single target, while read/snooze/dismiss apply to every notice in the row.
     pub(crate) fn apply_group_action(&mut self, group: &NoticeGroup, action: AttentionAction) {
         match action {
             AttentionAction::None => {}
             AttentionAction::Go
             | AttentionAction::Review
             | AttentionAction::Pin
-            | AttentionAction::Peek => {
+            | AttentionAction::Peek
+            | AttentionAction::Reply => {
                 if let Some(first) = group.notices.first() {
                     self.apply_notice_action(first.id.clone(), action);
                 }
@@ -128,6 +129,13 @@ impl App {
                 if let Some(session) = self.notice_session(&id) {
                     self.open_session_peek(&session);
                 }
+                false
+            }
+            AttentionAction::Reply => {
+                // The composer opens in this frame's dialog pass. It sends
+                // only on its own click.
+                self.composer.reply = self.notice_session(&id);
+                self.detail = None;
                 false
             }
         };

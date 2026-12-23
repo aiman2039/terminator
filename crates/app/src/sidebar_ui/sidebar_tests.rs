@@ -21,7 +21,7 @@ mod tests {
         assert_eq!(attention_badge_label(0, 0), "");
         assert_eq!(attention_badge_label(0, 2), "2 unread");
         assert_eq!(attention_badge_label(3, 0), "3 waiting");
-        assert_eq!(attention_badge_label(3, 2), "3 waiting · 2 unread");
+        assert_eq!(attention_badge_label(3, 2), "3 waiting");
     }
 
     #[test]

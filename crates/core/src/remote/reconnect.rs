@@ -57,6 +57,7 @@ mod tests {
                 cwd: "/srv".into(),
                 editor_socket: None,
                 agent: false,
+                transport: super::super::agent::Transport::default(),
             }),
             id: "s".into(),
             project_id: "host".into(),
@@ -102,5 +103,23 @@ mod tests {
         let mut live = ended(Some(255), SessionKind::Shell);
         live.lifecycle = Lifecycle::Running;
         assert!(!connection_lost(&live, &plain));
+    }
+
+    #[test]
+    fn a_lost_agent_terminal_offers_no_shell_and_only_ssh_keeps_it() {
+        use super::super::agent::{self, Transport};
+        let mut session = ended(Some(255), SessionKind::Shell);
+        assert!(!agent::connection_lost(&session));
+        let remote = session.remote.as_mut().unwrap();
+        remote.agent = true;
+        assert!(!agent::connection_lost(&session));
+        session.remote.as_mut().unwrap().transport = Transport::Ssh;
+        assert!(agent::connection_lost(&session));
+        assert!(!connection_lost(&session, &[host(false)]));
+        session.exit_code = Some(0);
+        assert!(!agent::connection_lost(&session));
+        session.exit_code = Some(255);
+        session.lifecycle = Lifecycle::Running;
+        assert!(!agent::connection_lost(&session));
     }
 }

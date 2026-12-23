@@ -3,7 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
-use terminator_core::swarm::{DB_FILE, SWARM_DIR};
+use terminator_core::{
+    remote::agent::Target,
+    swarm::{DB_FILE, SWARM_DIR},
+};
 
 const LOGS: &str = "swarm-logs";
 const START_WAIT: Duration = Duration::from_secs(15);
@@ -32,6 +35,7 @@ pub(crate) struct LaunchSpec<'a> {
     pub(crate) workers: u32,
     pub(crate) lease_secs: u64,
     pub(crate) auto_worktree: bool,
+    pub(crate) remote: &'a [Target],
 }
 
 /// Builds argv for `terminator-hook swarm start` without invoking any shell.
@@ -66,6 +70,11 @@ pub(crate) fn runner_args(spec: &LaunchSpec<'_>) -> Vec<String> {
     }
     if !spec.auto_worktree {
         args.push("--no-worktree".to_owned());
+    }
+    if !spec.remote.is_empty()
+        && let Ok(json) = serde_json::to_string(spec.remote)
+    {
+        args.push(format!("--remote={json}"));
     }
     args.push("--".to_owned());
     args.push(spec.project_id.to_owned());

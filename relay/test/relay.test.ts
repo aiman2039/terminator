@@ -2,7 +2,13 @@ import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare
 import { describe, expect, it } from "vitest";
 import { b64urlEncode } from "../src/b64";
 import { ctx, sha256 } from "../src/crypto";
-import { clientRateLimitKey, storedRateLimitKey } from "../src/protocol";
+import { MINUTE_MS } from "../src/limiter";
+import {
+  clientRateLimitKey,
+  networkKey,
+  SOCKETS_PER_NET_PER_MIN,
+  storedRateLimitKey,
+} from "../src/protocol";
 import {
   Client,
   connect,
@@ -608,6 +614,113 @@ describe("room expiry", () => {
     expect(await runInDurableObject(stub, async (_, s) => (await s.storage.list()).size)).toBe(0);
     const device = await newKey();
     expect((await hello("device", daemon.id, device)).reply.code).toBe("no_room");
+  });
+});
+
+describe("unused rooms", () => {
+  const stored = (id: string) =>
+    runInDurableObject(env.ROOM.get(env.ROOM.idFromName(id)), async (_, s) => ({
+      keys: [...(await s.storage.list()).keys()],
+      alarm: await s.storage.getAlarm(),
+    }));
+
+  it("deletes a room that never had a hello, but not while a socket is pending", async () => {
+    const daemon = await newKey();
+    const stub = env.ROOM.get(env.ROOM.idFromName(daemon.id));
+    const { c } = await connect(daemon.id);
+    // Stands for anything an unused room can hold.
+    await runInDurableObject(stub, (_, s) => s.storage.put("push_window", { w: 1, n: 1 }));
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect((await stored(daemon.id)).keys).toEqual(["push_window"]);
+    expect((await stored(daemon.id)).alarm).not.toBeNull();
+    c.close();
+    await sleep(50);
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect(await stored(daemon.id)).toEqual({ keys: [], alarm: null });
+    // The room still works for its real daemon.
+    expect((await hello("daemon", daemon.id, daemon)).reply.t).toBe("ok");
+  });
+
+  it("keeps a room with a daemon key when its hello time is missing", async () => {
+    const daemon = await newKey();
+    const { c } = await hello("daemon", daemon.id, daemon);
+    c.close();
+    await sleep(50);
+    const stub = env.ROOM.get(env.ROOM.idFromName(daemon.id));
+    await runInDurableObject(stub, (_, s) => s.storage.delete("last_hello"));
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect((await stored(daemon.id)).keys).toEqual(["daemon_pub"]);
+  });
+});
+
+describe("IPv6 networks", () => {
+  const group = () => Math.floor(Math.random() * 65535).toString(16);
+  const site = () => `2001:${group()}:${group()}`;
+
+  it("groups /64 keys by /48 and leaves other keys alone", () => {
+    const key = (ip: string) => networkKey(clientRateLimitKey(ip)!);
+    expect(key("2001:db8:1:2::1")).toBe("v6:2001:db8:1::/48");
+    expect(key("2001:db8:1:ffff::1")).toBe(key("2001:db8:1:2::1"));
+    expect(key("2001:db8:2:2::1")).not.toBe(key("2001:db8:1:2::1"));
+    expect(key("2001::1")).toBe("v6:2001:0:0::/48");
+    expect(key("192.0.2.1")).toBe("v4:192.0.2.1");
+    expect(networkKey("legacy:unknown")).toBe("legacy:unknown");
+  });
+
+  it("limits new sockets per /48 over many /64s", async () => {
+    const net = site();
+    const key = networkKey(clientRateLimitKey(`${net}:1::1`)!);
+    const limiter = env.IP_LIMITER.get(env.IP_LIMITER.idFromName(key));
+    await runInDurableObject(limiter, async (_, s) => {
+      const w = Math.floor(Date.now() / MINUTE_MS);
+      await s.storage.put("sock", { w, n: SOCKETS_PER_NET_PER_MIN });
+    });
+    const room = (await newKey()).id;
+    expect((await open(room, `${net}:1::1`)).status).toBe(429);
+    expect((await open(room, `${net}:2::1`)).status).toBe(429);
+    (await connect(room, `${site()}:1::1`)).c.close();
+    (await connect(room)).c.close();
+  });
+
+  it("a /48 with many /64s only evicts its own pending sockets", async () => {
+    const daemon = await newKey();
+    const room = daemon.id;
+    // The daemon connects first, so it is the oldest pending socket.
+    const { c: d, nonce } = await connect(room, `${site()}:1::1`);
+    const net = site();
+    const flood: Client[] = [];
+    for (let i = 1; i <= 40; i++) flood.push((await connect(room, `${net}:${i.toString(16)}::1`)).c);
+    expect((await flood[0].closed).code).toBe(1008);
+    const stub = env.ROOM.get(env.ROOM.idFromName(room));
+    const live = await runInDurableObject(stub, (_, s) =>
+      s.getWebSockets().filter((ws) => {
+        const att = ws.deserializeAttachment() as { role?: string; ended?: boolean };
+        return !att.role && !att.ended;
+      }).length,
+    );
+    expect(live).toBe(9);
+    const sig = await sign(daemon, ctx("auth", room, nonce));
+    d.send(JSON.stringify({ t: "hello", role: "daemon", pub: daemon.pubB64, sig: b64urlEncode(sig) }));
+    expect((await d.json()).t).toBe("ok");
+    for (const c of flood) c.close();
+    d.close();
+  });
+
+  it("a full room closes a socket of the network that holds the most", async () => {
+    const daemon = await newKey();
+    const room = daemon.id;
+    const { c: d, nonce } = await connect(room);
+    const flood: Client[] = [];
+    for (let n = 0; n < 5; n++) {
+      const net = site();
+      for (let i = 1; i <= 8; i++) flood.push((await connect(room, `${net}:${i}::1`)).c);
+    }
+    expect((await flood[0].closed).code).toBe(1008);
+    const sig = await sign(daemon, ctx("auth", room, nonce));
+    d.send(JSON.stringify({ t: "hello", role: "daemon", pub: daemon.pubB64, sig: b64urlEncode(sig) }));
+    expect((await d.json()).t).toBe("ok");
+    for (const c of flood) c.close();
+    d.close();
   });
 });
 

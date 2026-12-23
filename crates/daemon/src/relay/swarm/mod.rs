@@ -8,6 +8,7 @@
 //! message or answer text.
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use terminator_core::remote_relay::Scope;
 use terminator_core::swarm::{
     CHANNEL_DECISIONS, TaskFilter, TaskState, UnblockInput, db, events, tasks, transitions,
@@ -44,11 +45,11 @@ pub(super) fn handle(
         Scope::View
     };
     if !terminal_on || scope < needed {
-        record_audit(shared, device, ("swarm_refused", "", scope.wire()));
+        refuse(shared, device, scope.wire());
         return Some(Response::error(id, error_code::UNSUPPORTED));
     }
     if auth::check(shared, caller, op, counters).is_err() {
-        record_audit(shared, device, ("swarm_refused", "", error_code::AUTH));
+        refuse(shared, device, error_code::AUTH);
         return Some(Response::error(id, error_code::AUTH));
     }
     let data = swarm_data_dir(shared);
@@ -88,6 +89,10 @@ fn swarm_data_dir(shared: &Shared) -> &Path {
 
 fn record_audit(shared: &Shared, device: &str, (event, board, detail): (&str, &str, &str)) {
     relock(&shared.remote_relay.audit).record(audit::entry(device, event, board, detail));
+}
+
+fn refuse(shared: &Shared, device: &str, code: &str) {
+    relock(&shared.remote_relay.audit).refuse(audit::entry(device, "swarm_refused", "", code));
 }
 
 fn dispatch(
@@ -142,26 +147,37 @@ fn dispatch(
     }
 }
 
+/// Boards in one `swarm_list` answer: the ones that changed last.
+const LIST_BOARDS: usize = 64;
+/// `swarm_list` runs on the relay worker: it skips a board that stays busy,
+/// and it stops opening boards after `LIST_TOTAL`, so a locked database
+/// cannot hold up other phones.
+const LIST_BUSY: Duration = Duration::from_millis(100);
+const LIST_TOTAL: Duration = Duration::from_secs(1);
+
 fn list_boards(data: &Path, id: u64) -> Response {
-    let summaries = db::list_boards(data, None);
-    let mut out = Vec::with_capacity(summaries.len());
-    for item in summaries.into_iter().take(64) {
-        let decisions_waiting = db::board_dir(data, &item.id)
-            .ok()
-            .and_then(|dir| db::open_db(&dir).ok())
-            .and_then(|conn| {
-                tasks::list_tasks(
-                    &conn,
-                    &TaskFilter {
-                        channel: Some(CHANNEL_DECISIONS.to_owned()),
-                        state: Some(TaskState::Blocked),
-                        role: None,
-                        label: None,
-                    },
-                )
-                .ok()
-            })
-            .map_or(0, |v| v.len());
+    let started = Instant::now();
+    let mut out = Vec::new();
+    for dir in db::board_dirs_by_mtime(data).into_iter().take(LIST_BOARDS) {
+        if started.elapsed() >= LIST_TOTAL {
+            break;
+        }
+        let Ok(conn) = db::open_db_waiting(&dir, LIST_BUSY) else {
+            continue;
+        };
+        let Ok(item) = db::summarize_conn(&dir, &conn) else {
+            continue;
+        };
+        let decisions_waiting = tasks::list_tasks(
+            &conn,
+            &TaskFilter {
+                channel: Some(CHANNEL_DECISIONS.to_owned()),
+                state: Some(TaskState::Blocked),
+                role: None,
+                label: None,
+            },
+        )
+        .map_or(0, |v| v.len());
         out.push(SwarmBoardSummary {
             id: item.id,
             name: item.name,
@@ -182,6 +198,11 @@ fn list_boards(data: &Path, id: u64) -> Response {
                 .saturating_add(item.failed),
         });
     }
+    out.sort_by(|a, b| {
+        b.created_at
+            .cmp(&a.created_at)
+            .then_with(|| a.id.cmp(&b.id))
+    });
     let mut resp = Response::ok(id);
     resp.swarm_boards = Some(out);
     resp

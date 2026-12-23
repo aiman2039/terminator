@@ -144,6 +144,29 @@ struct VectorTests {
         #expect(hex(input) == Vectors.text("term_input_hex"))
     }
 
+    @Test func fullPermissionDetailsMatchTheRustCore() throws {
+        let fields = try JSONSerialization.data(withJSONObject: Vectors.json["permission_fields"] ?? [])
+        // Through the answer's own decoder: the value the screen shows.
+        let reply = Data(#"{"id":1,"ok":true,"details":{"tool":"Edit","event_seq":7,"fields":"#.utf8) + fields + Data("}}".utf8)
+        let details = try RPCChannel.decodeDetails(reply)
+        #expect(details.fields.count == 3 && details.isShowable)
+        let hash = PermissionDetailsMessage.hash(details)
+        #expect(Base64URL.encode(hash) == Vectors.text("permission_details"))
+        let room = Vectors.key("daemon", "id")
+        let message = PermissionDetailsMessage.bytes(
+            roomId: room, handshakeHash: Vectors.bytes("handshake_hash"),
+            shown: ShownPrompt(notice: "n-1", details: details)
+        )
+        #expect(hex(message) == Vectors.text("permission_details_hex"))
+        let key = try P256.Signing.PublicKey(compressedRepresentation: Base64URL.decode(Vectors.key("device", "pub")) ?? Data())
+        let signature = try P256.Signing.ECDSASignature(rawRepresentation: Vectors.bytes("permission_details_sig"))
+        #expect(key.isValidSignature(signature, for: message))
+        // The plain Allow signs other bytes.
+        #expect(!key.isValidSignature(signature, for: PermissionAuthMessage.bytes(
+            roomId: room, handshakeHash: Vectors.bytes("handshake_hash"), notice: "n-1", eventSeq: 7, allow: true
+        )))
+    }
+
     private func hex(_ data: Data) -> String {
         data.map { String(format: "%02x", $0) }.joined()
     }

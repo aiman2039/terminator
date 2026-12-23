@@ -11,7 +11,9 @@ use terminator_core::{
     Paths,
     swarm::{
         BlockInput, BlockKind, ClaimRequest, CreateTask, EscalateInput, EventQuery, SettleInput,
-        TaskFilter, TaskState, UnblockInput, db, events, tasks, transitions,
+        TaskFilter, TaskState, UnblockInput, db, events,
+        placement::{self, Placement},
+        tasks, transitions,
     },
 };
 
@@ -43,7 +45,7 @@ fn parse_label(raw: &str) -> Result<(String, String)> {
 pub(super) fn status(paths: &Paths, board: &str) -> Result<Value> {
     let dir = db::board_dir(&paths.data, board)?;
     let snap = events::snapshot(&dir)?;
-    Ok(json!({
+    let mut status = json!({
         "board": snap.config.id,
         "name": snap.config.name,
         "goal": snap.config.goal,
@@ -52,7 +54,50 @@ pub(super) fn status(paths: &Paths, board: &str) -> Result<Value> {
         "auto_worktree": snap.config.auto_worktree,
         "cursor": snap.cursor,
         "tasks": snap.tasks,
-    }))
+    });
+    if !snap.remote_workers.is_empty() {
+        let computers: Vec<&str> = snap
+            .remote_workers
+            .iter()
+            .map(|worker| worker.name.as_str())
+            .collect();
+        let places: BTreeMap<&String, Value> = snap
+            .placements
+            .iter()
+            .map(|(key, place)| (key, place_json(place)))
+            .collect();
+        add(
+            &mut status,
+            json!({"remote_workers": computers, "places": places}),
+        );
+    }
+    Ok(status)
+}
+
+/// Adds the fields of `more` to an object.
+fn add(object: &mut Value, more: Value) {
+    if let (Value::Object(object), Value::Object(more)) = (object, more) {
+        object.extend(more);
+    }
+}
+
+/// Where a task runs, without the IDs that prove the agent.
+fn place_json(place: &Placement) -> Value {
+    let mut out = json!({"waits_for_owner": place.held});
+    if let Some(run) = &place.run {
+        add(
+            &mut out,
+            json!({
+                "computer": run.worker.name,
+                "folder": run.worker.target.folder,
+                "branch": run.worker.target.branch(),
+                "commit": run.commit,
+                "uncommitted_changes": run.dirty,
+                "finished": run.finished,
+            }),
+        );
+    }
+    out
 }
 
 pub(super) fn tasks(paths: &Paths, args: TasksArgs) -> Result<Value> {
@@ -114,7 +159,12 @@ pub(super) fn read(paths: &Paths, board: &str, task_key: &str) -> Result<Value> 
     let task = tasks::get_task(&conn, task_key)?;
     let messages = transitions::read_thread(&conn, task_key)?;
     let cursor = events::latest_cursor(&conn)?;
-    Ok(json!({"task": task, "messages": messages, "cursor": cursor}))
+    let mut out = json!({"task": task, "messages": messages, "cursor": cursor});
+    let place = placement::read(&conn, task_key)?;
+    if place != Placement::default() {
+        add(&mut out, json!({"place": place_json(&place)}));
+    }
+    Ok(out)
 }
 
 pub(super) fn post(paths: &Paths, args: PostArgs) -> Result<Value> {
@@ -135,6 +185,7 @@ pub(super) fn claim(paths: &Paths, args: ClaimArgs) -> Result<Value> {
         actor,
         lease_secs: args.lease,
         worktree_name: None,
+        remote: None,
     };
     let claimed = tasks::claim_next(&mut conn, &req)?;
     Ok(json!({"claimed": claimed.is_some(), "task": claimed}))
@@ -152,6 +203,7 @@ pub(super) fn settle(paths: &Paths, args: SettleArgs, done: bool) -> Result<Valu
     let dir = db::board_dir(&paths.data, &args.board)?;
     let mut conn = db::open_db(&dir)?;
     let actor = default_actor(args.actor, "worker");
+    placement::check_agent(&conn, &args.task)?;
     let task = transitions::settle_task(
         &mut conn,
         &SettleInput {
@@ -169,6 +221,7 @@ pub(super) fn block(paths: &Paths, args: BlockArgs) -> Result<Value> {
     let mut conn = db::open_db(&dir)?;
     let actor = default_actor(args.actor, "worker");
     let kind = BlockKind::parse(&args.kind)?;
+    placement::check_agent(&conn, &args.task)?;
     let task = transitions::block_task(
         &mut conn,
         &BlockInput {
@@ -185,6 +238,7 @@ pub(super) fn unblock(paths: &Paths, args: UnblockArgs) -> Result<Value> {
     let dir = db::board_dir(&paths.data, &args.board)?;
     let mut conn = db::open_db(&dir)?;
     let actor = default_actor(args.actor, "lead");
+    placement::check_agent(&conn, &args.task)?;
     let task = transitions::unblock_or_reopen(
         &mut conn,
         &UnblockInput {

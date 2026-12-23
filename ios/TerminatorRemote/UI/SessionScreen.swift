@@ -217,10 +217,7 @@ struct SessionScreen: View {
             links.showToast("No text to copy.")
             return
         }
-        UIPasteboard.general.setItems(
-            [[UIPasteboard.typeAutomatic: text]],
-            options: [UIPasteboard.OptionsKey.localOnly: true]
-        )
+        LocalPasteboard.string = text
         Announce.say("Text copied.")
         links.showToast("Copied.")
     }

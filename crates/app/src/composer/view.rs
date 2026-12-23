@@ -24,6 +24,8 @@ pub(crate) enum ComposerAct {
     Mention(PathBuf),
     /// The mic button: start or stop dictation into the draft.
     Dictate,
+    /// Copies the draft of an ended agent.
+    Copy,
 }
 
 /// The text field's id, so tests and the caret code find it.
@@ -35,10 +37,11 @@ impl App {
     pub(crate) fn composer_dialog(&mut self, ctx: &egui::Context) {
         self.poll_dictation(ctx);
         self.dictation_escape(ctx);
+        self.open_requested_reply(ctx);
         let Some(mut open) = self.composer.open.take() else {
             return;
         };
-        if !self.ask_targets().iter().any(|(id, _)| *id == open.target) {
+        if open.text.trim().is_empty() && self.composer_ended(&open) {
             self.info = Some("The agent is no longer running. Nothing was sent.".into());
             return;
         }
@@ -49,10 +52,15 @@ impl App {
             .open(&mut shown)
             .collapsible(false)
             .show(ctx, |ui| act = self.composer_form(ui, &mut open));
-        let escape = ctx.memory(|m| m.has_focus(text_id()))
-            && ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        if self.apply_composer_act(ctx, &mut open, act) && shown && !escape {
+        let escape = open.focused && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        open.focused = ctx.memory(|m| m.has_focus(text_id()));
+        if !self.apply_composer_act(ctx, &mut open, act) {
+            return;
+        }
+        if shown && !escape {
             self.composer.open = Some(open);
+        } else {
+            self.keep_draft(open);
         }
     }
 
@@ -69,16 +77,21 @@ impl App {
             ComposerAct::Paste | ComposerAct::PasteSend => {
                 let enter = act == ComposerAct::PasteSend;
                 if self.composer_paste(&target, &open.text, enter) {
+                    self.show_pasted(open);
                     return false;
                 }
             }
             ComposerAct::Queue => {
-                self.queue_prompt(&target, &open.text);
-                open.text.clear();
+                if self.queue_prompt(&target, &open.text) {
+                    open.text.clear();
+                }
             }
             ComposerAct::SendNext => {
-                self.send_next_queued(&target);
+                if self.send_next_queued(&target) {
+                    self.show_pasted(open);
+                }
             }
+            ComposerAct::Copy => self.copy_with_note(ctx, open.text.clone(), "Draft"),
             ComposerAct::Unqueue(index) => {
                 if let Some(queue) = self.composer.queues.get_mut(&target) {
                     queue.remove(index);
@@ -89,6 +102,13 @@ impl App {
             ComposerAct::Dictate => self.toggle_dictation(ctx, &target, false),
         }
         true
+    }
+
+    /// Shows the terminal that got the prompt, except after an inbox Reply.
+    fn show_pasted(&mut self, open: &Composer) {
+        if !open.stay {
+            self.go_session(&open.target);
+        }
     }
 
     /// Replaces the `@word` at the caret by the picked file.
@@ -144,20 +164,15 @@ impl App {
 
     fn composer_form(&mut self, ui: &mut egui::Ui, open: &mut Composer) -> ComposerAct {
         self.refresh_file_index();
-        let label = self
-            .state
-            .sessions
-            .iter()
-            .find(|s| s.id == open.target)
-            .map(|s| s.label.clone())
-            .unwrap_or_default();
-        let state = self.hook_agent_state(&open.target);
-        ui.weak(format!(
-            "To {label} · {}",
-            state.map_or("state unknown", terminator_core::AgentState::label)
-        ));
+        let ended = self.composer_ended(open);
+        let block = self.composer_block(open);
+        let state = self.hook_agent_state(&open.target).filter(|_| !ended);
+        self.composer_header(ui, open, (ended, state));
         let matches = self.mention_matches(open);
-        let mut act = composer_keys(ui, open, &matches);
+        let mut act = composer_keys(ui, open, (&matches, block.is_none()));
+        if std::mem::take(&mut open.fresh) {
+            fresh_text_state(ui.ctx(), &open.text);
+        }
         let output = egui::TextEdit::multiline(&mut open.text)
             .id(text_id())
             .hint_text("Write a prompt… Type @ to add a file.")
@@ -180,10 +195,34 @@ impl App {
         if let Some(queued) = self.queue_rows(ui, &open.target, state) {
             act = queued;
         }
-        if let Some(footer) = self.composer_footer(ui, open) {
+        if ended {
+            ui.colored_label(
+                appearance::color(&self.theme.status_waiting),
+                "The agent is no longer running. Your draft is kept.",
+            );
+        }
+        if let Some(footer) = self.composer_footer(ui, open, (ended, block)) {
             act = footer;
         }
         act
+    }
+
+    /// "To Claude Code · Waiting for input", or "… · Ended".
+    fn composer_header(
+        &self,
+        ui: &mut egui::Ui,
+        open: &mut Composer,
+        (ended, state): (bool, Option<terminator_core::AgentState>),
+    ) {
+        if let Some(session) = self.state.sessions.iter().find(|s| s.id == open.target) {
+            open.label.clone_from(&session.label);
+        }
+        let state = if ended {
+            "Ended"
+        } else {
+            state.map_or("state unknown", terminator_core::AgentState::label)
+        };
+        ui.weak(format!("To {} · {state}", open.label));
     }
 
     /// The follow-up queue and its "Send next" button.
@@ -214,7 +253,14 @@ impl App {
         act
     }
 
-    fn composer_footer(&self, ui: &mut egui::Ui, open: &Composer) -> Option<ComposerAct> {
+    /// `block` says why no text can go to the agent now; an ended agent
+    /// also takes no queue and offers Copy.
+    fn composer_footer(
+        &self,
+        ui: &mut egui::Ui,
+        open: &Composer,
+        (ended, block): (bool, Option<&'static str>),
+    ) -> Option<ComposerAct> {
         let history = self
             .session_root(&open.target)
             .and_then(|root| self.preferences.prompt_history.get(&root).cloned())
@@ -222,15 +268,20 @@ impl App {
         let empty = open.text.trim().is_empty();
         let mut act = None;
         appearance::footer_row(ui, |ui| {
-            let why = empty.then_some("Write a prompt first");
+            let blank = empty.then_some("Write a prompt first");
+            let why = block.or(blank);
             if appearance::enabled_unless(ui, why, |ui| ui.button("Paste and send")).clicked() {
                 act = Some(ComposerAct::PasteSend);
             }
             if appearance::enabled_unless(ui, why, |ui| ui.button("Paste")).clicked() {
                 act = Some(ComposerAct::Paste);
             }
+            let why = block.filter(|_| ended).or(blank);
             if appearance::enabled_unless(ui, why, |ui| ui.button("Add to queue")).clicked() {
                 act = Some(ComposerAct::Queue);
+            }
+            if ended && ui.button("Copy").clicked() {
+                act = Some(ComposerAct::Copy);
             }
             let _ = appearance::icon_menu_button(ui, "History", |ui| {
                 if history.is_empty() {
@@ -249,15 +300,35 @@ impl App {
     }
 }
 
-/// Keys the composer takes before its text area: Cmd+Enter sends; with
-/// `@` matches shown, Tab takes the highlighted file and Up/Down move.
-fn composer_keys(ui: &mut egui::Ui, open: &mut Composer, matches: &[PathBuf]) -> ComposerAct {
+/// A text field state for a draft that just opened: the caret after the
+/// text, and no undo into the draft of another session.
+fn fresh_text_state(ctx: &egui::Context, text: &str) {
+    let mut state = egui::text_edit::TextEditState::default();
+    let end = egui::text::CCursor::new(text.chars().count());
+    state
+        .cursor
+        .set_char_range(Some(egui::text::CCursorRange::one(end)));
+    state.store(ctx, text_id());
+}
+
+/// Keys the composer takes before its text area: Cmd+Enter sends (only
+/// while the agent `can_send`, else it does nothing); with `@` matches
+/// shown, Tab takes the highlighted file and Up/Down move.
+fn composer_keys(
+    ui: &mut egui::Ui,
+    open: &mut Composer,
+    (matches, can_send): (&[PathBuf], bool),
+) -> ComposerAct {
     if !ui.memory(|m| m.has_focus(text_id())) {
         return ComposerAct::None;
     }
     let command = egui::Modifiers::COMMAND;
-    if ui.input_mut(|i| i.consume_key(command, egui::Key::Enter)) && !open.text.trim().is_empty() {
-        return ComposerAct::PasteSend;
+    if ui.input_mut(|i| i.consume_key(command, egui::Key::Enter)) {
+        return if can_send && !open.text.trim().is_empty() {
+            ComposerAct::PasteSend
+        } else {
+            ComposerAct::None
+        };
     }
     if matches.is_empty() {
         return ComposerAct::None;

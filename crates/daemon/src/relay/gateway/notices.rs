@@ -6,6 +6,7 @@ use terminator_core::remote_relay::GatewayCaller;
 use terminator_relay_proto::app::{
     NoticeItem, PERMISSION_REPLY_V2, PhoneOp, Response as PhoneResponse, error_code,
 };
+use terminator_relay_proto::permission;
 
 use super::{Target, base_call, call_target, live_targets, local_target, target_from_paths};
 use crate::relay::ops::Caller as OpsCaller;
@@ -128,11 +129,11 @@ pub(crate) fn notice_op(
         .map(|identity| identity.room_id.clone())
         .unwrap_or_default();
     let now = crate::relay::now_ms();
-    let permission_op = matches!(&op, PhoneOp::Allow { .. } | PhoneOp::Deny { .. });
+    let needs = needed_capability(&op);
     let mut unsupported = false;
     let mut not_found = None;
     for target in targets {
-        if permission_op && !target_proves_permission_v2(shared, &target, &room, now) {
+        if needs.is_some_and(|name| !target_proves(shared, &target, (&room, now), name)) {
             unsupported = true;
             continue;
         }
@@ -176,13 +177,22 @@ pub(crate) fn notice_op(
     not_found.ok_or(Refusal::NotFound)
 }
 
-/// An owner may receive Allow/Deny only when its advertised capabilities
-/// prove `permission-reply-v2`; an older generation ignores `auth`.
-fn target_proves_permission_v2(
+/// What an owner must advertise before it receives `op`: an older
+/// generation ignores `auth`, or the `details` hash of an Allow.
+fn needed_capability(op: &PhoneOp) -> Option<&'static str> {
+    match op {
+        PhoneOp::PermissionDetails { .. } => Some(permission::CAPABILITY),
+        PhoneOp::Allow { details, .. } if !details.is_empty() => Some(permission::CAPABILITY),
+        PhoneOp::Allow { .. } | PhoneOp::Deny { .. } => Some(PERMISSION_REPLY_V2),
+        _ => None,
+    }
+}
+
+fn target_proves(
     shared: &Arc<Shared>,
     target: &Target,
-    room: &str,
-    now: u64,
+    (room, now): (&str, u64),
+    capability: &str,
 ) -> bool {
     let mut call = base_call(terminator_core::remote_relay::GatewayOp::Phone {
         id: 0,
@@ -198,6 +208,6 @@ fn target_proves_permission_v2(
             && response
                 .capabilities
                 .as_ref()
-                .is_some_and(|caps| caps.iter().any(|c| c == PERMISSION_REPLY_V2))
+                .is_some_and(|caps| caps.iter().any(|c| c == capability))
     })
 }

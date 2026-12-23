@@ -853,7 +853,7 @@ fn notice_on_the_focused_terminal_is_cleared_once() {
 }
 
 #[test]
-fn attention_counts_share_waiting_and_unread_with_both_bells() {
+fn attention_counts_show_waiting_agents_else_unread_sessions() {
     let (mut app, _ctx, _dir) = fixture();
     app.state.sessions = vec![
         session_fixture("one", SessionKind::Shell),
@@ -874,8 +874,20 @@ fn attention_counts_share_waiting_and_unread_with_both_bells() {
             state: AgentState::Completed,
             created: now(),
         }),
+        // A second event of one session does not add to the count.
+        notice_fixture(NoticeFixtureInput {
+            id: "failed",
+            session: "two",
+            state: AgentState::Failed,
+            created: now(),
+        }),
     ];
-    assert_eq!(app.attention_counts(), (1, 1));
+    assert_eq!(app.attention_counts(), (1, 0), "a waiting agent wins");
+    assert_eq!(app.agent_bar_badge(), "1 waiting");
+    app.state.notifications.remove(0);
+    assert_eq!(app.attention_counts(), (0, 1));
+    assert_eq!(app.agent_bar_badge(), "1 unread");
+    assert_eq!(app.waiting_notice_count(), 0, "menu bar, tray and Dock");
 }
 
 #[test]

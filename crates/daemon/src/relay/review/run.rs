@@ -1,7 +1,8 @@
 //! Safe read-only Git execution for phone review.
 //!
 //! Every call runs with `GIT_OPTIONAL_LOCKS=0`, hooks off, external
-//! diff/textconv off, a shared deadline and an output limit. No command here
+//! diff/textconv off, configured filters off, signature checks off, no
+//! network transport, a shared deadline and an output limit. No command here
 //! writes to the repository.
 use anyhow::{Context, Result, bail};
 use std::cell::RefCell;
@@ -36,7 +37,7 @@ pub(super) const OVERALL_MS: u64 = 8_000;
 /// Longest time for one Git call; the overall deadline can make it shorter.
 const CALL_TIMEOUT: Duration = Duration::from_secs(4);
 const STDERR_LIMIT: usize = 8 * 1024;
-const GLOBAL: &[&str] = &[
+pub(super) const GLOBAL: &[&str] = &[
     "--no-pager",
     "--no-optional-locks",
     "--literal-pathspecs",
@@ -48,6 +49,8 @@ const GLOBAL: &[&str] = &[
     "diff.external=",
     "-c",
     "core.quotepath=false",
+    "-c",
+    "log.showSignature=false",
 ];
 
 /// Time left for one command under a wall-clock deadline.
@@ -74,6 +77,8 @@ pub(super) struct Repo {
     /// Canonical project folder.
     pub(super) project_root: PathBuf,
     pub(super) deadline_ms: u64,
+    /// Names of the configured filter drivers; none of them ever runs.
+    pub(super) filters: Vec<String>,
 }
 
 impl Repo {
@@ -90,11 +95,13 @@ impl Repo {
             reject_git_meta(&prefix)?;
         }
         let project_root = root.join(&prefix);
+        let filters = super::filters::configured(&root, deadline_ms)?;
         Ok(Self {
             root,
             prefix,
             project_root,
             deadline_ms,
+            filters,
         })
     }
 
@@ -158,7 +165,11 @@ impl Repo {
 
     /// Runs `git` in the repository with the review safety flags.
     pub(super) fn git(&self, args: &[&str], limit: usize) -> Result<Vec<u8>> {
-        git_at(&self.root, self.deadline_ms, args, limit)
+        let mut all: Vec<&str> = GLOBAL.to_vec();
+        all.extend_from_slice(args);
+        let mut command = terminator_core::git::command(&self.root, &all);
+        super::filters::disable(&mut command, &self.filters);
+        run(&self.root, command, limit, self.deadline_ms)
     }
 
     /// Runs `git` and returns text, or an empty string when the command fails.
@@ -365,7 +376,7 @@ fn run(root: &Path, command: Command, limit: usize, deadline_ms: u64) -> Result<
     Ok(run_checked(root, command, (limit, deadline_ms, &[0]), None)?.stdout)
 }
 
-fn run_checked(
+pub(super) fn run_checked(
     root: &Path,
     mut command: Command,
     (limit, deadline_ms, accepted): (usize, u64, &[i32]),
@@ -387,6 +398,10 @@ fn run_checked(
     command
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
+        // A partial clone fetches missing objects through commands the
+        // repository configures; older Git obeys only the protocol list.
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "none")
         .env("LC_ALL", "C");
     run_command(
         command,

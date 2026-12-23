@@ -20,6 +20,10 @@ use crate::server::{Runtime, Shared, relock};
 const QUEUE: usize = 256;
 /// A writer with no stream of its session exits after this idle time.
 const IDLE: Duration = Duration::from_millis(500);
+/// Longest wait of a permission key for a PTY with a full input buffer.
+const READY_WAIT: Duration = Duration::from_millis(250);
+#[cfg(unix)]
+const READY_POLL: Duration = Duration::from_millis(10);
 
 /// The writer thread of one session.
 pub(super) struct Writer {
@@ -238,9 +242,42 @@ fn write(shared: &Weak<Shared>, runtime: &Weak<Mutex<Runtime>>, job: Job) -> boo
     keep
 }
 
+/// Waits until the PTY takes input without blocking, for at most `wait`. The
+/// caller holds the PTY writer lock, so no other write can use the room up.
+#[cfg(unix)]
+fn takes_input(runtime: &Mutex<Runtime>, wait: Duration) -> bool {
+    let start = std::time::Instant::now();
+    loop {
+        let ready = {
+            let rt = relock(runtime);
+            if rt.ended || rt.closing {
+                return false;
+            }
+            rt.master
+                .as_raw_fd()
+                .is_some_and(terminator_sys::write_ready)
+        };
+        if ready {
+            return true;
+        }
+        if start.elapsed() >= wait {
+            return false;
+        }
+        std::thread::sleep(READY_POLL);
+    }
+}
+
+/// `ConPTY` has no readiness check: the key write can wait there.
+#[cfg(not(unix))]
+fn takes_input(_runtime: &Mutex<Runtime>, _wait: Duration) -> bool {
+    true
+}
+
 /// Rechecks a permission reservation with the PTY writer lock first, then
 /// the session and device commit locks, and writes its key before release.
-/// A blocked PTY lock stalls only that session and device.
+/// Hooks and Revoke wait on the last two, so a PTY that takes no input is
+/// given up before they are taken: nothing is typed and the prompt opens
+/// again. After a write error the prompt stays used.
 fn write_permission(shared: &Shared, runtime: &Arc<Mutex<Runtime>>, job: Job) -> bool {
     let Some(permission) = job.permission.as_ref() else {
         return false;
@@ -256,6 +293,12 @@ fn write_permission(shared: &Shared, runtime: &Arc<Mutex<Runtime>>, job: Job) ->
         Arc::clone(&rt.writer)
     };
     let mut writer = relock(&writer);
+    if !takes_input(runtime, READY_WAIT) {
+        drop(writer);
+        rollback_permission(shared, runtime, &job);
+        finish_permission(shared, &job, false);
+        return true;
+    }
     let session_lock = shared.remote_relay.session_lock(&job.session);
     let session = relock(&session_lock);
     let Ok(device_lock) = shared.remote_relay.lock_device_authorization(&job.device) else {
@@ -268,7 +311,7 @@ fn write_permission(shared: &Shared, runtime: &Arc<Mutex<Runtime>>, job: Job) ->
     let allowed = {
         let gate = relock(&shared.remote_relay.gate);
         may_write(shared, runtime, &job, Some(&gate))
-    };
+    } && takes_input(runtime, Duration::ZERO);
     if !allowed {
         drop(writer);
         drop(device_lock);

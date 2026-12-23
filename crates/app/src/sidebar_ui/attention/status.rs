@@ -1,6 +1,9 @@
 //! Notification list, resource status, and the status badge.
 use super::*;
 
+/// Room for the amber "N waiting" status segment.
+const WAITING_WIDTH: f32 = 160.0;
+
 impl App {
     pub(crate) fn notifications(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
@@ -103,19 +106,31 @@ impl App {
         }
     }
 
-    /// Agent counts as separate segments: waiting (always, as the bell),
-    /// then unread, working and done when there are any. Each opens the
-    /// Agents view that lists what it counts.
+    /// Agent counts as separate segments: waiting (always, as the bell,
+    /// amber when an agent waits), else unread, then working and done when
+    /// there are any. Each opens the Agents view that lists what it counts.
     pub(crate) fn notification_status_badge(&mut self, ui: &mut egui::Ui) {
         let (waiting, unread) = self.attention_counts();
         let (working, done) = self.activity_counts();
         for segment in status_segments([waiting, unread, working, done]) {
-            let response = appearance::icon_label_button(appearance::IconLabelButtonInput {
-                ui,
-                icon: segment.kind.icon(),
-                label: &segment.label,
-                height: appearance::TOOLBAR_BUTTON,
-            })
+            let amber = segment.kind == AgentSegment::Waiting && waiting > 0;
+            let response = if amber {
+                appearance::icon_label_chip(appearance::IconLabelChipInput {
+                    ui,
+                    icon: segment.kind.icon(),
+                    label: &segment.label,
+                    tint: appearance::color(&self.theme.status_waiting),
+                    height: appearance::TOOLBAR_BUTTON,
+                    max_width: WAITING_WIDTH,
+                })
+            } else {
+                appearance::icon_label_button(appearance::IconLabelButtonInput {
+                    ui,
+                    icon: segment.kind.icon(),
+                    label: &segment.label,
+                    height: appearance::TOOLBAR_BUTTON,
+                })
+            }
             .on_hover_text(segment.kind.tooltip());
             #[cfg(feature = "test-support")]
             diagnostics::record(ui.ctx(), segment.kind.target(), response.rect);
@@ -193,7 +208,7 @@ impl AgentSegment {
     fn tooltip(self) -> &'static str {
         match self {
             Self::Waiting => "Agents waiting for you. Click to open Needs attention.",
-            Self::Unread => "Unread agent events. Click to open Unread.",
+            Self::Unread => "Sessions with unread agent events. Click to open Unread.",
             Self::Working => "Working agents. Click to list them in All live.",
             Self::Done => "Agents that are done. Click to list them in All live.",
         }

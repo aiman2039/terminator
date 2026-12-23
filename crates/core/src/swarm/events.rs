@@ -1,7 +1,8 @@
 //! Cursor-based board events, runner lock/control files, and full board snapshots.
 use super::{
     BoardEvent, BoardSnapshot, CANCEL_FILE, EventQuery, LIMIT_FILE, MAX_WORKERS, NewEvent,
-    RUNNER_LOCK, RunnerStatus, SwarmError, TaskFilter, check_workers, db, tasks, transitions,
+    RUNNER_LOCK, RunnerStatus, SwarmError, TaskFilter, check_workers, db, placement, tasks,
+    transitions,
 };
 use fs2::FileExt;
 use rusqlite::{Connection, params};
@@ -140,6 +141,8 @@ pub fn snapshot(dir: &Path) -> Result<BoardSnapshot, SwarmError> {
         tasks: task_list,
         messages,
         recent_events: recent,
+        placements: placement::read_all(&conn)?,
+        remote_workers: placement::workers(&conn)?,
     })
 }
 

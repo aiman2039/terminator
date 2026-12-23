@@ -1,5 +1,6 @@
 //! Run-only routing. A saved flow, proposal or layout cannot select a host.
 use super::{Draft, Flow, StepKind};
+use crate::agents::command::AgentCommand;
 use crate::remote::agent::{Provider, Target};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,8 +21,50 @@ pub struct Turn {
     pub result: Option<std::path::PathBuf>,
 }
 
+/// The agent and the model that a step needs from a remote agent. The
+/// conversation starts with its model, so both must match exactly.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wanted {
+    pub provider: Provider,
+    /// `None`: the agent's own settings on that host.
+    pub model: Option<String>,
+}
+
+impl Wanted {
+    /// `None` for a command with a path or with flags other than the model.
+    #[must_use]
+    pub fn from_command(command: &str) -> Option<Self> {
+        let agent = AgentCommand::parse(command)?;
+        let bare = agent.with_model(None).ok()?;
+        Some(Self {
+            provider: Provider::from_command(&bare)?,
+            model: agent.model,
+        })
+    }
+
+    #[must_use]
+    pub fn accepts(&self, target: &Target) -> bool {
+        target.provider == self.provider && target.model == self.model
+    }
+
+    #[must_use]
+    pub fn label(&self) -> String {
+        let name = self.provider.command();
+        match &self.model {
+            Some(model) => format!("{name} · {model}"),
+            None => name.to_owned(),
+        }
+    }
+}
+
+/// What a step that can run on a remote agent needs.
 #[must_use]
-pub fn provider(kind: &StepKind) -> Option<Provider> {
+pub fn wanted(kind: &StepKind) -> Option<Wanted> {
+    remote_command(kind).and_then(Wanted::from_command)
+}
+
+/// The command of a step that has the form of a remote step.
+fn remote_command(kind: &StepKind) -> Option<&str> {
     let StepKind::Command {
         command,
         prompt: Some(prompt),
@@ -32,10 +75,7 @@ pub fn provider(kind: &StepKind) -> Option<Provider> {
     else {
         return None;
     };
-    if prompt.trim().is_empty() {
-        return None;
-    }
-    Provider::from_command(command)
+    (!prompt.trim().is_empty()).then_some(command)
 }
 
 /// A pick gate passes its local worktree to every downstream command.
@@ -62,8 +102,10 @@ impl Turn {
             |t| format!("Last report {}s ago", crate::now().saturating_sub(t)),
         );
         format!(
-            "{} · Mosh · {:.8} · {age}",
-            self.target.host, self.target.session
+            "{} · {} · {:.8} · {age}",
+            self.target.host,
+            self.target.transport.label(),
+            self.target.session
         )
     }
 }
@@ -86,10 +128,16 @@ impl Assignments {
                     "{id} must run locally to use the winning worktree."
                 ));
             }
-            let kind = flow.step(id).and_then(|step| provider(&step.kind));
-            if kind != Some(target.provider) {
+            let Some(wanted) = flow.step(id).and_then(|step| wanted(&step.kind)) else {
                 return Err(format!(
                     "{id} needs a plain codex or claude command with a prompt and no local folder, worktree or race."
+                ));
+            };
+            if !wanted.accepts(target) {
+                return Err(format!(
+                    "{id} needs {}. The agent on {} is different.",
+                    wanted.label(),
+                    target.host
                 ));
             }
             if head.is_empty() || target.head != head {
@@ -131,6 +179,8 @@ prompt = "Second"
             challenge: "challenge".into(),
             host: "host".into(),
             provider: Provider::Codex,
+            model: None,
+            transport: Default::default(),
             folder: "/work".into(),
             head: "commit".into(),
             thread: "thread".into(),
@@ -202,13 +252,38 @@ needs = ["a"]
     }
 
     #[test]
+    fn a_step_runs_only_on_an_agent_that_started_with_its_model() {
+        let (mut flow, mut machines) = fixture();
+        let target = |model: Option<&str>| Target {
+            model: model.map(str::to_owned),
+            ..fixture().1.targets["a"].clone()
+        };
+        machines.targets.insert("a".into(), target(Some("x")));
+        // A step without a model needs the host's own default.
+        assert!(machines.validate(&flow, "commit").is_err());
+        if let StepKind::Command { command, .. } = &mut flow.steps[0].kind {
+            *command = "codex -m x".into();
+        }
+        machines.digest = digest(&flow).unwrap();
+        assert!(machines.validate(&flow, "commit").is_ok());
+        for model in [None, Some("y")] {
+            machines.targets.insert("a".into(), target(model));
+            let error = machines.validate(&flow, "commit").unwrap_err();
+            assert!(error.contains("needs codex · x"), "{error}");
+        }
+        for command in ["codex --model x --full-auto", "/bin/codex", "cursor-agent"] {
+            assert_eq!(Wanted::from_command(command), None, "{command}");
+        }
+    }
+
+    #[test]
     fn no_arbitrary_commands_or_remote_retry_after_lost_contact() {
         let (flow, machines) = fixture();
         let mut kind = flow.steps[0].kind.clone();
         if let StepKind::Command { command, .. } = &mut kind {
             *command = "codex --some-flag".into();
         }
-        assert_eq!(provider(&kind), None);
+        assert_eq!(wanted(&kind), None);
         let step = StepRun {
             status: StepStatus::Cancelled,
             remote: Some(Turn {

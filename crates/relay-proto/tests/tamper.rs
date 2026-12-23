@@ -325,12 +325,23 @@ fn allow_and_deny_carry_the_notice_and_event_seq() {
             notice: "n".into(),
             event_seq: 7,
             auth: "c2ln".into(),
+            details: String::new(),
         },
     };
     assert_eq!(
         allow.encode().unwrap(),
-        br#"{"id":3,"op":"allow","notice":"n","event_seq":7,"auth":"c2ln"}"#
+        br#"{"id":3,"op":"allow","notice":"n","event_seq":7,"auth":"c2ln"}"#,
+        "an older daemon gets the same bytes as before"
     );
+    let hash = "A".repeat(43);
+    for (details, valid) in [(hash.as_str(), true), ("AAAA", false), ("*", false)] {
+        let json = format!(
+            r#"{{"id":3,"op":"allow","notice":"n","event_seq":7,"auth":"c2ln","details":"{details}"}}"#
+        );
+        assert_eq!(PhoneRequest::decode(json.as_bytes()).is_ok(), valid);
+    }
+    let ask = br#"{"id":5,"op":"permission_details","notice":"n","event_seq":7}"#;
+    assert_eq!(PhoneRequest::decode(ask).unwrap().encode().unwrap(), ask);
     let deny = br#"{"id":4,"op":"deny","notice":"n","event_seq":7,"auth":"c2ln"}"#;
     assert_eq!(
         PhoneRequest::decode(deny).unwrap().op,
@@ -359,6 +370,7 @@ fn allow_and_deny_carry_the_notice_and_event_seq() {
             summary: "ls".into(),
             event_seq: 7,
             truncated: true,
+            details: false,
         }),
         session: None,
     };

@@ -42,6 +42,7 @@ fn answer(phone: &mut Phone, allow: bool, notice: &str, event_seq: u64) -> Resul
             notice,
             event_seq,
             auth,
+            details: String::new(),
         }
     } else {
         PhoneOp::Deny {

@@ -57,7 +57,11 @@ impl App {
         let hidden: Vec<(Option<Instant>, String)> = self
             .backends
             .iter()
-            .filter(|(sid, _)| !self.visible_sessions.contains(*sid) && !broadcast.contains(*sid))
+            .filter(|(sid, _)| {
+                !self.visible_sessions.contains(*sid)
+                    && !broadcast.contains(*sid)
+                    && !self.composer_holds(sid)
+            })
             .map(|(sid, backend)| (backend.last_painted(), sid.clone()))
             .collect();
         for sid in hidden_backends_to_drop(hidden, KEEP_HIDDEN_BACKENDS) {

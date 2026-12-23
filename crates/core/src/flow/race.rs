@@ -207,7 +207,25 @@ pub fn fill_runtime(
     if let Some(ref p) = port_str {
         extras.push(("worktree.port", Some(p.as_str())));
     }
+    if shell
+        && let Some(agent) = agent
+        && let Some(rest) = racer_command(text, agent)
+    {
+        return Ok(agent.to_owned() + &inputs::fill_runtime(rest, &extras, true)?);
+    }
     inputs::fill_runtime(text, &extras, shell)
+}
+
+/// The text after a leading `{{agent}}` when the racer is an agent command
+/// with flags, for example `claude --model opus`: its words are then the
+/// program and its arguments. Any other value stays one quoted word.
+fn racer_command<'a>(text: &'a str, agent: &str) -> Option<&'a str> {
+    let rest = text.trim_start().strip_prefix(AGENT_PLACEHOLDER)?;
+    let alone = rest.is_empty() || rest.starts_with(char::is_whitespace);
+    (alone
+        && agent.contains(char::is_whitespace)
+        && crate::agents::command::AgentCommand::parse(agent).is_some())
+    .then_some(rest)
 }
 
 impl Flow {

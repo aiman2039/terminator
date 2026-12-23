@@ -91,4 +91,16 @@ enum PasteText {
     static func fits(_ text: String) -> Bool {
         !text.isEmpty && text.utf8.count <= maxBytes
     }
+
+    /// True for one chunk of keyboard input that no key makes, so it follows
+    /// the paste rules: text of more than one byte with a line break, ^C or
+    /// an escape in it (a clipboard suggestion, multi-line dictation). A
+    /// single key, Return, Option+Return (ESC CR) and escape sequences of
+    /// keys stay typed input.
+    static func isPastedInput(_ bytes: some Collection<UInt8>) -> Bool {
+        guard bytes.count > 1, let first = bytes.first else { return false }
+        let lineBreak = bytes.contains { $0 == 0x0A || $0 == 0x0D }
+        if first == 0x1B { return lineBreak && bytes.count > 2 }
+        return lineBreak || bytes.contains { $0 == 0x03 || $0 == 0x1B }
+    }
 }

@@ -143,7 +143,9 @@ fn permission_prompts_open_close_and_clear_from_hook_input_only() {
             key: key.clone(),
             tool: "Bash".into(),
             summary: "rm -rf build".into(),
-            truncated: Some(false)
+            truncated: Some(false),
+            complete: true,
+            details: prompt::tool_details("Bash", &input, None),
         })
     );
     for name in ["PostToolUse", "PostToolUseFailure"] {
@@ -817,6 +819,60 @@ fn truncated_permission_summary_sets_the_flag_and_bidi_is_stripped() {
         terminator_core::remote_relay::prompt::MAX_SUMMARY
     );
     assert_eq!(truncated, Some(true));
+}
+
+/// `(summary, permits Allow)` of a permission hook; both flags must agree.
+fn permission_of(tool: &str, input: &Value, cwd: Option<&str>) -> (String, bool) {
+    use terminator_core::remote_relay::PromptSignal;
+    let mut payload = json!({"hook_event_name": "PermissionRequest", "session_id": "a",
+        "tool_name": tool, "tool_input": input});
+    if let Some(cwd) = cwd {
+        payload["cwd"] = json!(cwd);
+    }
+    let (
+        _,
+        Some(PromptSignal::Open {
+            summary,
+            truncated,
+            complete,
+            ..
+        }),
+    ) = prompt_of(payload)
+    else {
+        panic!("expected open prompt");
+    };
+    assert_eq!(truncated, Some(!complete));
+    (summary, complete)
+}
+
+#[test]
+fn a_hidden_input_field_permits_no_phone_allow() {
+    let hidden = json!({"path": "/a", "body": "x".repeat(300)});
+    assert_eq!(
+        permission_of("mcp__github__create_file", &hidden, None),
+        ("/a".to_owned(), false)
+    );
+    let risky = json!({"command": "ls", "workdir": "/etc"});
+    assert_eq!(
+        permission_of("Bash", &risky, None),
+        ("ls".to_owned(), false)
+    );
+    let long_name = format!("mcp__{}", "x".repeat(80));
+    assert!(!permission_of(&long_name, &json!({}), None).1);
+}
+
+#[test]
+fn a_command_in_another_folder_shows_that_folder() {
+    let own = std::env::current_dir().unwrap();
+    let input = json!({"command": "ls", "description": "List", "timeout": 5});
+    assert_eq!(
+        permission_of("Bash", &input, own.to_str()),
+        ("ls".to_owned(), true)
+    );
+    assert_eq!(
+        permission_of("Bash", &input, Some("/no/such/folder")),
+        (r#"ls [cwd: "/no/such/folder"]"#.to_owned(), true)
+    );
 }
 
 #[test]

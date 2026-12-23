@@ -65,7 +65,7 @@ impl Shared {
             "Daemon is shutting down"
         );
         let target = self.resolve_target(&project, cwd)?;
-        if matches!(launch, Launch::RemoteAgent) {
+        if matches!(launch, Launch::RemoteAgent { another: false, .. }) {
             let state = relock(&self.state);
             if let Some(existing) = state.sessions.iter().find(|s| {
                 s.project_id == project

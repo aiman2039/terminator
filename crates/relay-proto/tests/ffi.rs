@@ -2,9 +2,12 @@
 //! for the Secure Enclave.
 #![cfg(feature = "uniffi")]
 
-use terminator_relay_proto::ffi::{NoiseError, NoisePairing, NoiseSession, NoiseSigner};
+use terminator_relay_proto::ffi::{
+    NoiseError, NoisePairing, NoiseSession, NoiseSigner, PermissionField, ShownPermission,
+};
 use terminator_relay_proto::keys;
 use terminator_relay_proto::pairing::{self, PairingSecret};
+use terminator_relay_proto::permission;
 use terminator_relay_proto::session::{DaemonHandshake, Expect};
 use terminator_relay_proto::{LocalSigner, Signer as _};
 
@@ -55,7 +58,46 @@ fn noise_session_pairs_and_exchanges_messages() {
     );
     let back = transport.encrypt(b"{}").unwrap();
     assert_eq!(session.open(back).unwrap(), b"{}");
+    signs_what_it_showed(&session, &device, (&room, &done.handshake_hash)).unwrap();
     assert!(matches!(session.start(), Err(NoiseError::State { .. })));
+}
+
+fn signs_what_it_showed(
+    session: &NoiseSession,
+    device: &LocalSigner,
+    at: (&str, &[u8]),
+) -> Result<(), NoiseError> {
+    let shown = |value: &str| ShownPermission {
+        notice: "n".into(),
+        event_seq: 7,
+        tool: "Write".into(),
+        fields: vec![PermissionField {
+            name: "content".into(),
+            value: value.into(),
+        }],
+    };
+    let signer = || Box::new(Enclave(device.clone()));
+    let answer = session.sign_shown_permission(signer(), shown("a\nb"))?;
+    let field = permission::Field {
+        name: "content".into(),
+        value: "a\nb".into(),
+    };
+    let details = permission::hash("Write", &[field]);
+    assert_eq!(answer.details, permission::encode_hash(&details));
+    let auth = permission::DetailsAuth {
+        notice: "n",
+        event_seq: 7,
+        details,
+    };
+    let public_key = device.public_key_bytes();
+    assert!(auth.verify(&public_key, at, &answer.auth).is_ok());
+    assert!(
+        session
+            .sign_shown_permission(signer(), shown("a\u{202e}b"))
+            .is_err(),
+        "hidden text is never signed"
+    );
+    Ok(())
 }
 
 #[test]

@@ -242,6 +242,23 @@ fn fuzzy_list_finds_settings_keywords_and_shortcut_actions() {
 }
 
 #[test]
+fn capital_letters_in_the_query_find_the_same_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut app = App::with_context(&ctx, Paths::at(dir.path().into()));
+    for query in ["what's new", "What's New", "WHAT'S NEW"] {
+        app.palette.query = query.into();
+        assert!(
+            matches!(
+                app.filtered_palette().first(),
+                Some(PaletteItem::Action(Action::ShowWhatsNew))
+            ),
+            "{query}"
+        );
+    }
+}
+
+#[test]
 fn waiting_agent_is_a_direct_result_and_resolved_notice_disappears() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::with_context(&egui::Context::default(), Paths::at(dir.path().into()));

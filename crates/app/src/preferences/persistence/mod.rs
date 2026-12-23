@@ -150,7 +150,8 @@ pub struct UiPreferences {
     pub setup_completed: bool,
     /// The first-run Welcome page was closed.
     pub welcome_seen: bool,
-    /// Version of the last run; another version opens What's New.
+    /// Version whose What's New chip was opened or closed; another version
+    /// shows the chip.
     pub last_seen_version: Option<String>,
     pub expanded: HashMap<String, bool>,
     pub history_expanded: HashMap<String, bool>,

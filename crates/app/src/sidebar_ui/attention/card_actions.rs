@@ -4,13 +4,31 @@ use super::*;
 /// One card button: icon, tip, test name, action.
 pub(super) type CardButton = (&'static str, &'static str, &'static str, AttentionAction);
 
-/// The labeled Peek slot's text.
-const PEEK_LABEL: &str = "Peek";
+/// Whether the card offers Reply: its live agent waits for input and no
+/// event of the card asks for a permission, which a text must not answer.
+fn can_reply(input: &AttentionCard<'_>) -> bool {
+    let asks = |notice: &Notification, state| !notice.resolved && notice.state == state;
+    asks(input.notice, AgentState::WaitingInput)
+        && !input
+            .group_extra
+            .iter()
+            .any(|notice| asks(notice, AgentState::WaitingPermission))
+        && input
+            .session
+            .is_some_and(|session| session.lifecycle.live())
+}
 
-/// The card's buttons, left to right: Go, Review, the labeled Peek and
-/// Dismiss. Pin, Read/Unread (keys P, U) and Snooze are in the card menu.
-pub(super) fn action_buttons() -> Vec<CardButton> {
-    vec![
+/// The card's buttons, left to right: the labeled Reply (only when the
+/// agent waits for input), Go, Review, the labeled Peek and Dismiss. Pin,
+/// Read/Unread (keys P, U) and Snooze are in the card menu.
+pub(super) fn action_buttons(input: &AttentionCard<'_>) -> Vec<CardButton> {
+    let reply = can_reply(input).then_some((
+        "Reply",
+        "Reply to the agent (R)",
+        "reply",
+        AttentionAction::Reply,
+    ));
+    let rest = [
         ("ArrowRight", "Go to context", "go", AttentionAction::Go),
         (
             "GitCompareArrows",
@@ -25,15 +43,20 @@ pub(super) fn action_buttons() -> Vec<CardButton> {
             AttentionAction::Peek,
         ),
         ("X", "Dismiss", "dismiss", AttentionAction::Dismiss),
-    ]
+    ];
+    reply.into_iter().chain(rest).collect()
 }
 
-/// Keys on a focused card: Space peeks, U toggles read, P pins.
+/// Keys on a focused card: Space peeks, U toggles read, P pins, and R
+/// replies to an agent that waits for input.
 pub(super) fn card_keys(ui: &egui::Ui, input: &AttentionCard<'_>) -> AttentionAction {
     let none = egui::Modifiers::NONE;
+    let reply = can_reply(input);
     ui.input_mut(|keys| {
         if keys.consume_key(none, egui::Key::Space) {
             AttentionAction::Peek
+        } else if reply && keys.consume_key(none, egui::Key::R) {
+            AttentionAction::Reply
         } else if keys.consume_key(none, egui::Key::P) {
             AttentionAction::Pin
         } else if keys.consume_key(none, egui::Key::U) {
@@ -66,6 +89,9 @@ pub(super) fn card_menu(card: &egui::Response, input: &AttentionCard<'_>) -> Att
                 ui.close();
             }
         };
+        if can_reply(input) {
+            item(ui, "Reply…", "Reply", "R", AttentionAction::Reply);
+        }
         item(ui, "Peek screen", "Eye", "Space", AttentionAction::Peek);
         let pin = if input.pinned { "Unpin" } else { "Pin to top" };
         item(ui, pin, "Pin", "P", AttentionAction::Pin);
@@ -102,7 +128,7 @@ pub(super) struct ActionsInput<'a> {
     pub buttons: Vec<CardButton>,
     /// Paint the buttons; hidden ones still take a click or the keyboard.
     pub show: bool,
-    /// Text beside the labeled buttons (Peek); off on a narrow card.
+    /// Text beside the labeled buttons (Reply, Peek); off on a narrow card.
     pub labels: bool,
 }
 
@@ -174,10 +200,14 @@ pub(super) fn attention_actions(ui: &egui::Ui, input: ActionsInput<'_>) -> Atten
     action
 }
 
-/// The text beside a slot's glyph: only Peek has one, and only while
-/// the card has room for `labels`.
+/// The text beside a slot's glyph: only Reply and Peek have one, and only
+/// while the card has room for `labels`.
 fn slot_label(name: &str, labels: bool) -> Option<&'static str> {
-    (labels && name == "peek").then_some(PEEK_LABEL)
+    match name {
+        "reply" if labels => Some("Reply"),
+        "peek" if labels => Some("Peek"),
+        _ => None,
+    }
 }
 
 /// A slot's width: the glyph square, plus its label and a margin.

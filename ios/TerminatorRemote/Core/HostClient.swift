@@ -33,6 +33,8 @@ struct HeartbeatTracker: Equatable {
 @MainActor
 final class HostClient: ObservableObject, Identifiable {
     @Published private(set) var pairing: Pairing
+    @Published private(set) var customName: String?
+    private var chatDrafts: [String: ChatDraft] = [:]
     @Published private(set) var status: LinkStatus = .idle
     @Published private(set) var notices: [Notice] = []
     /// True after the first `notices`/`list` answer; views show loading before it.
@@ -75,6 +77,7 @@ final class HostClient: ObservableObject, Identifiable {
     var unlock: DeviceUnlock { DeviceUnlock.app }
     private var runTask: Task<Void, Never>?
     private var runGeneration = 0
+    private var stoppedByPolicy = false
     private(set) var rpc: RPCChannel?
     /// `h` of the open Noise session; terminal opens sign over it.
     private(set) var handshakeHash: Data?
@@ -100,9 +103,39 @@ final class HostClient: ObservableObject, Identifiable {
         id = pairing.roomId
         self.engine = engine
         self.store = store
+        customName = store.name(pairing.roomId)
     }
 
-    var name: String { pairing.computerName }
+    /// The user's name for this computer, else a short name from its room id.
+    var name: String { customName ?? pairing.computerName }
+
+    /// Saves the name on this iPhone only; an empty one restores the default.
+    func rename(_ text: String) throws {
+        let clean = ComputerName.clean(text)
+        try store.setName(clean, for: id)
+        customName = clean
+    }
+
+    /// The unsent chat text and reading place of one session, in memory only.
+    func chatDraft(session id: String) -> ChatDraft {
+        if let draft = chatDrafts[id] { return draft }
+        let draft = ChatDraft()
+        chatDrafts[id] = draft
+        return draft
+    }
+
+    /// The session of a notice, when this iPhone may open it now (View or
+    /// Full control). Only a session that the computer lists now.
+    func openableSession(_ notice: Notice) -> String? {
+        guard terminalAccess, let info = hostsInfo, info.canView else { return nil }
+        return NoticeRules.sessionId(notice, known: Set(info.sessions.map(\.id)))
+    }
+
+    /// "Open chat", or "Open terminal" for a session known to have no chat.
+    func openTitle(session id: String) -> String {
+        let session = hostsInfo?.sessions.first { $0.id == id }
+        return session?.chat == false ? "Open terminal" : "Open chat"
+    }
 
     private func rebuildSessionCache() {
         guard let sessions = hostsInfo?.sessions else {
@@ -159,6 +192,31 @@ final class HostClient: ObservableObject, Identifiable {
 
     /// Called when the app leaves the foreground.
     func disconnect() {
+        // The next foreground connects again and checks the policy then.
+        stoppedByPolicy = false
+        dropConnection()
+        unlock.lock()
+        status = .idle
+    }
+
+    /// Managed policy refuses this relay now: ends every stream, closes the
+    /// connection and shows why. The Face ID approval stays: other computers
+    /// share it.
+    func stopForPolicy(_ problem: String) {
+        stoppedByPolicy = true
+        endStreams("policy")
+        dropConnection()
+        status = .offline(problem)
+    }
+
+    /// Managed policy allows the relay again after `stopForPolicy`.
+    func resumeAfterPolicy() {
+        guard stoppedByPolicy else { return }
+        stoppedByPolicy = false
+        connect()
+    }
+
+    private func dropConnection() {
         runTask?.cancel()
         runTask = nil
         let current = rpc
@@ -166,8 +224,6 @@ final class HostClient: ObservableObject, Identifiable {
         handshakeHash = nil
         sendChain = nil
         Task { await current?.shutdown() }
-        unlock.lock()
-        status = .idle
     }
 
     private func runLoop() async {
@@ -214,6 +270,8 @@ final class HostClient: ObservableObject, Identifiable {
         } onCancel: {
             channel.close()
         }
+        // Disconnected (background, policy) while the handshake finished.
+        try Task.checkCancellation()
         let rpc = RPCChannel(channel)
         self.rpc = rpc
         self.sendChain = nil
@@ -402,14 +460,34 @@ final class HostClient: ObservableObject, Identifiable {
         PermissionGate.offers(notice, capabilities: capabilities)
     }
 
+    /// The computer can send the full request of this prompt now.
+    func offersDetails(_ notice: Notice) -> Bool {
+        PermissionGate.offersDetails(notice, capabilities: capabilities)
+    }
+
+    /// The full request, for the open permission screen only.
+    func permissionDetails(_ notice: Notice) async throws -> PromptDetails {
+        guard let prompt = notice.permission else { throw RPCError.refused("stale") }
+        guard let rpc else { throw RPCError.closed }
+        return try await rpc.permissionDetails(notice: notice.id, eventSeq: prompt.eventSeq)
+    }
+
     /// Fresh Face ID key and signature, then Allow once or Deny. Throws
     /// `RPCError.refused("stale")` when the request closed on the computer;
-    /// nothing was sent then.
-    func answer(_ notice: Notice, _ choice: PermissionChoice) async throws {
+    /// nothing was sent then. `shown` is the full request on the screen: the
+    /// signature covers that value, and `stillShown` is checked after Face ID.
+    func answer(
+        _ notice: Notice, _ choice: PermissionChoice,
+        shown: PromptDetails? = nil, stillShown: () -> Bool = { true }
+    ) async throws {
         guard let prompt = notice.permission, currentMatches(notice) else {
             throw RPCError.refused("stale")
         }
-        if choice == .allowOnce && prompt.truncated {
+        let shown = choice == .allowOnce ? shown : nil
+        if let shown, shown.eventSeq != prompt.eventSeq || !shown.isShowable {
+            throw RPCError.refused("details")
+        }
+        if choice == .allowOnce && shown == nil && prompt.truncated {
             throw RPCError.refused("truncated")
         }
         let key: DeviceKey
@@ -428,6 +506,18 @@ final class HostClient: ObservableObject, Identifiable {
         guard currentMatches(notice) else {
             throw RPCError.refused("stale")
         }
+        if let shown {
+            let approval = try await current.signShownPermission(
+                signer: key, shown: ShownPrompt(notice: notice.id, details: shown)
+            )
+            let request = try Self.allowRequest(notice, shown: shown, approval: approval)
+            // The text left the screen, or the session ended, meanwhile.
+            guard self.rpc === current, stillShown() else { throw RPCError.closed }
+            guard currentMatches(notice) else { throw RPCError.refused("stale") }
+            defer { Task { await refresh() } }
+            _ = try await current.call(request)
+            return
+        }
         let message = PermissionAuthMessage.bytes(
             roomId: pairing.roomId,
             handshakeHash: hash,
@@ -443,10 +533,22 @@ final class HostClient: ObservableObject, Identifiable {
         _ = try await call(request)
     }
 
+    /// The Allow of a shown request; refuses a signature over another text.
+    nonisolated static func allowRequest(
+        _ notice: Notice, shown: PromptDetails, approval: PromptApproval
+    ) throws -> AppRequest {
+        guard approval.details == Base64URL.encode(PermissionDetailsMessage.hash(shown)) else {
+            throw RelayEngineError.protocolFailure("the signature is not for the shown request")
+        }
+        return .allow(
+            notice: notice.id, eventSeq: shown.eventSeq, auth: approval.auth, details: approval.details
+        )
+    }
+
     /// The live notice is still the exact permission prompt shown.
     private func currentMatches(_ notice: Notice) -> Bool {
         guard let live = notices.first(where: { $0.id == notice.id }) else { return false }
-        return canAnswer(notice) && live.permission == notice.permission && canAnswer(live)
+        return canAnswer(notice) && notice.permission?.isSame(as: live.permission) == true && canAnswer(live)
     }
 
     func peek(_ notice: Notice) async throws -> String {
@@ -551,6 +653,8 @@ final class HostClient: ObservableObject, Identifiable {
         createdSession = nil
         createdError = nil
         pendingComposerDraft = nil
+        chatDrafts.values.forEach { $0.text = "" }
+        chatDrafts = [:]
         store.forget(pairing.roomId)
         ProjectPins(host: pairing.roomId).clear()
         notices = []

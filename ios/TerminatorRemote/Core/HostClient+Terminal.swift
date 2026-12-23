@@ -43,6 +43,11 @@ extension HostClient {
             allowingTerminal: policy.allowsTerminal,
             allowingText: policy.allowsNoticeText
         )
+        if let problem = policy.relayProblem(pairing.relayURL) {
+            stopForPolicy(problem)
+        } else {
+            resumeAfterPolicy()
+        }
     }
 
     private func cancelReviewRequests() {

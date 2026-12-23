@@ -56,6 +56,8 @@ final class NotificationService: UNNotificationServiceExtension {
         // userInfo, so only decrypted fields and the checked room id are kept.
         let out = UNMutableNotificationContent()
         out.title = opened.alert.title
+        // The user's own name for the computer, saved only on this iPhone.
+        if let name = store.name(roomId: room) { out.subtitle = name }
         out.body = PushPresentation.genericBody(kind: opened.alert.kind)
         // No notice text without the notice-text opt-in and managed policy allow.
         // Managed policy is also enforced here in the extension process.

@@ -12,6 +12,8 @@ mod local_time;
 #[cfg(unix)]
 mod peer_uid;
 mod pressure;
+#[cfg(unix)]
+mod ready;
 mod session;
 mod shm;
 #[cfg(windows)]
@@ -30,6 +32,8 @@ pub use handle::socket_into_handle;
 #[cfg(unix)]
 pub use peer_uid::unix_peer_uid;
 pub use pressure::{MemoryPressure, PressureLevel, memory_pressure};
+#[cfg(unix)]
+pub use ready::write_ready;
 #[cfg(target_os = "linux")]
 pub use session::clear_cloexec_in_child;
 pub use session::{detach_session, double_fork_setsid};

@@ -96,6 +96,8 @@ pub(crate) struct Shared {
     pub(crate) ntfy_cooldown: Mutex<ntfy::Cooldown>,
     /// Active SSH port forwards. Lock after `state`, never before.
     pub(crate) forwards: Mutex<crate::remote::Forwards>,
+    /// Control sockets of hosts that refused a shared connection.
+    pub(crate) unshared_hosts: Mutex<std::collections::HashSet<std::path::PathBuf>>,
     /// Background SSH project file transfers. Lock after `state`, never
     /// before.
     pub(crate) remote_transfers: Mutex<crate::remote::Transfers>,

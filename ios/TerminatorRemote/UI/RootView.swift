@@ -18,10 +18,14 @@ struct RootView: View {
     /// The swarm push route on screen; `client.pendingSwarmRoute` is cleared
     /// once it moves here.
     @State private var swarmSheet: SwarmRoute?
+    /// The notice or the waiting target on screen (`client.pendingTap`).
+    @State private var tapSheet: TapTarget?
+    /// The newest reset; an older one that ends later changes nothing.
+    @State private var resets = 0
 
     var body: some View {
         Group {
-            if client.hosts.isEmpty {
+            if client.hosts.isEmpty || client.namingFirst {
                 PairView()
                     .environmentObject(links)
             } else {
@@ -44,6 +48,8 @@ struct RootView: View {
             routeToNowIfNeeded()
             if client.openedLink != nil, !client.hosts.isEmpty { linkSheet = true }
             presentSwarmRoute(client.pendingSwarmRoute)
+            presentTap(client.pendingTap)
+            presentSession(client.pendingSession)
         }
         // Sessions and swarm boards are polled only while the app is active.
         .task(id: scenePhase == .active) {
@@ -52,10 +58,21 @@ struct RootView: View {
         .onChange(of: now.counts) { _, _ in syncProgressActivity() }
         .onChange(of: progressActivity) { _, _ in syncProgressActivity() }
         .onChange(of: scenePhase) { _, _ in syncProgressActivity() }
-        .onChange(of: client.pendingRoute) { _, _ in routeToNowIfNeeded() }
+        .onChange(of: client.pendingTap) { _, target in presentTap(target) }
+        .onChange(of: client.pendingSession?.id) { _, _ in presentSession(client.pendingSession) }
         .onChange(of: client.pendingSwarmRoute) { _, route in presentSwarmRoute(route) }
-        .onChange(of: client.inboxNotice) { _, _ in routeToNowIfNeeded() }
-        .onChange(of: client.resolvingNotificationTap) { _, _ in routeToNowIfNeeded() }
+        .onChange(of: client.inboxNotice) { _, message in
+            routeToNowIfNeeded()
+            // The message shows on Now, behind any open sheet or cover.
+            if message != nil { Task { await closeAll() } }
+        }
+        .onChange(of: client.routeError) { _, message in
+            // One presentation at a time: close the others, then show it.
+            guard let message, tapSheet != nil || client.presentedSession != nil else { return }
+            Task {
+                if await closeAll() { client.routeError = message }
+            }
+        }
         .onChange(of: client.selectedTab) { _, selected in
             let wanted: Tab = selected == .projects ? .projects : .now
             if tab != wanted { tab = wanted }
@@ -78,6 +95,12 @@ struct RootView: View {
                     .environmentObject(client)
                     .environmentObject(links)
             }
+        }
+        // A notification tap, on top: the wait for its computer, then its notice.
+        .sheet(item: $tapSheet) { target in
+            TapScreen(target: target)
+                .environmentObject(client)
+                .environmentObject(links)
         }
         .overlay(alignment: .top) {
             if let toast = links.toast {
@@ -122,27 +145,58 @@ struct RootView: View {
         )
     }
 
-    /// A swarm push tap first closes whatever is presented (session, link,
-    /// error, Now sheets or deeper screens), then opens its board or task.
+    /// Closes whatever is presented (session, link, error, notice, Now sheets
+    /// or deeper screens). Returns false when a newer reset replaced this one.
+    @discardableResult
+    private func closeAll() async -> Bool {
+        resets += 1
+        let mine = resets
+        // UIKit dismisses nested presentations too; the state below is
+        // cleared after so nothing presents again on the next update.
+        await PresentationReset.dismissAll()
+        guard mine == resets else { return false }
+        linkSheet = false
+        links.prompt = nil
+        swarmSheet = nil
+        tapSheet = nil
+        client.presentedSession = nil
+        client.routeError = nil
+        // Let SwiftUI take the cleared state before something new presents.
+        try? await Task.sleep(for: .milliseconds(50))
+        return mine == resets
+    }
+
+    /// A swarm push tap closes everything, then opens its board or task.
     private func presentSwarmRoute(_ route: SwarmRoute?) {
         guard let route else { return }
         Task { @MainActor in
-            // UIKit dismisses nested presentations too; the state below is
-            // cleared after so nothing presents again on the next update.
-            await PresentationReset.dismissAll()
-            linkSheet = false
-            links.prompt = nil
-            client.presentedSession = nil
-            client.routeError = nil
-            // A newer tap replaced this one while dismissing.
-            guard client.pendingSwarmRoute == route else { return }
+            // A newer tap can replace this one while dismissing.
+            guard await closeAll(), client.pendingSwarmRoute == route else { return }
             client.pendingSwarmRoute = nil
             swarmSheet = route
         }
     }
 
+    private func presentTap(_ target: TapTarget?) {
+        guard let target else { return }
+        Task { @MainActor in
+            guard await closeAll(), client.pendingTap == target else { return }
+            client.pendingTap = nil
+            tapSheet = target
+        }
+    }
+
+    private func presentSession(_ session: PresentedSession?) {
+        guard let session else { return }
+        Task { @MainActor in
+            guard await closeAll(), client.pendingSession?.id == session.id else { return }
+            client.pendingSession = nil
+            client.presentedSession = session
+        }
+    }
+
     private func routeToNowIfNeeded() {
-        if client.pendingRoute != nil || client.inboxNotice != nil || client.resolvingNotificationTap {
+        if client.inboxNotice != nil {
             tab = .now
             client.selectedTab = .now
         }

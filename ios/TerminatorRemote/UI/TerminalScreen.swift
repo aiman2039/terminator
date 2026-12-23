@@ -42,7 +42,8 @@ struct TerminalScreen: View {
                     onScaleChange: setTextScale,
                     onPinchPreview: { pinchPreview = $0 },
                     onReaderText: { readerText = $0 },
-                    openLink: handleLink
+                    openLink: handleLink,
+                    askPaste: askPaste
                 )
                 .id(model.id)
                 .opacity(reader ? 0 : 1)
@@ -220,7 +221,7 @@ struct TerminalScreen: View {
     private var actionsMenu: some View {
         Menu {
             Group {
-                Button { askPaste() } label: { Label("Paste", systemImage: "doc.on.clipboard") }
+                Button { if let text = LocalPasteboard.string { askPaste(text) } } label: { Label("Paste", systemImage: "doc.on.clipboard") }
                     .disabled(!model.state.controls)
                 Button {
                     if let text = viewport.selectedText() {
@@ -295,8 +296,14 @@ struct TerminalScreen: View {
         model.type(bytes)
     }
 
-    private func askPaste() {
-        guard model.state.controls, let text = UIPasteboard.general.string, PasteText.fits(text) else { return }
+    /// Every paste path ends here: the menu item, the edit menu, Cmd+V and
+    /// keyboard text with a line break.
+    private func askPaste(_ text: String) {
+        guard model.state.controls, !text.isEmpty else { return }
+        guard PasteText.fits(text) else {
+            links.showToast("This text is too long to paste.")
+            return
+        }
         if PasteText.isMultiLine(text) { pasteText = text } else { paste(text) }
     }
 

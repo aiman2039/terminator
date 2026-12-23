@@ -42,6 +42,7 @@ pub(super) fn paint_columns(
                     paint_column(
                         ui,
                         &ColumnInput {
+                            board,
                             width: if collapsed { COLLAPSED_W } else { col_w },
                             title,
                             items: &items,
@@ -55,6 +56,7 @@ pub(super) fn paint_columns(
 }
 
 struct ColumnInput<'a> {
+    board: &'a BoardSnapshot,
     width: f32,
     title: &'a str,
     items: &'a [&'a Task],
@@ -87,7 +89,14 @@ fn paint_column(ui: &mut egui::Ui, col: &ColumnInput<'_>, act: &mut Option<Swarm
                             return;
                         }
                         for task in col.items {
-                            paint_task_card(ui, task, col.selected == Some(task.key.as_str()), act);
+                            let computer = col
+                                .board
+                                .placements
+                                .get(&task.key)
+                                .and_then(|place| place.run.as_ref())
+                                .map(|run| run.worker.name.as_str());
+                            let selected = col.selected == Some(task.key.as_str());
+                            paint_task_card(ui, (task, computer), selected, act);
                             ui.add_space(6.0);
                         }
                     });
@@ -95,7 +104,16 @@ fn paint_column(ui: &mut egui::Ui, col: &ColumnInput<'_>, act: &mut Option<Swarm
         });
 }
 
-fn paint_task_card(ui: &mut egui::Ui, task: &Task, is_selected: bool, act: &mut Option<SwarmAct>) {
+/// A task and the remote computer that has its files.
+type Card<'a> = (&'a Task, Option<&'a str>);
+
+fn paint_task_card(
+    ui: &mut egui::Ui,
+    card: Card<'_>,
+    is_selected: bool,
+    act: &mut Option<SwarmAct>,
+) {
+    let task = card.0;
     let stroke = if is_selected {
         egui::Stroke::new(1.5, ui.visuals().selection.bg_fill)
     } else {
@@ -103,17 +121,17 @@ fn paint_task_card(ui: &mut egui::Ui, task: &Task, is_selected: bool, act: &mut 
     };
     // The card senses clicks before its children, so the Terminal button
     // inside still gets its own.
-    let card = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
-        paint_card_body(ui, task, stroke, act);
+    let painted = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
+        paint_card_body(ui, card, stroke, act);
     });
-    if card.response.clicked() && act.is_none() {
+    if painted.response.clicked() && act.is_none() {
         *act = Some(SwarmAct::SelectTask(Some(task.key.clone())));
     }
 }
 
 fn paint_card_body(
     ui: &mut egui::Ui,
-    task: &Task,
+    (task, computer): Card<'_>,
     stroke: egui::Stroke,
     act: &mut Option<SwarmAct>,
 ) {
@@ -141,6 +159,9 @@ fn paint_card_body(
                     .map(|u| u.saturating_sub(terminator_core::now()))
                     .map_or_else(String::new, |s| format!(" · {s}s lease"));
                 ui.weak(format!("{actor}{lease}"));
+            }
+            if let Some(computer) = computer {
+                ui.weak(format!("on {computer}"));
             }
             if let Some(reason) = &task.block_reason {
                 let short: String = reason.chars().take(60).collect();
