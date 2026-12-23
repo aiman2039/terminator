@@ -1,17 +1,12 @@
-//! One submission per remote step. Lost replies cause read-only polls for
-//! the same turn, never another Run. Network I/O stays off the runner loop.
+//! Remote flow steps: one submission per step, through `remote_turn`.
+use super::super::remote_turn::{Call, DaemonLink, Event, Link};
 use super::{
     Ctl,
     progress::Phase,
     runner::{End, Runner},
 };
 use anyhow::{Context, Error, Result, ensure};
-use std::{
-    collections::BTreeMap,
-    sync::mpsc,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{collections::BTreeMap, sync::mpsc, thread, time::Duration};
 use terminator_core::{
     Paths, Project, atomic_write,
     flow::{
@@ -19,44 +14,14 @@ use terminator_core::{
         machines::{Assignments, Turn},
     },
     id, now,
-    remote::agent::{self, Action, CallError, Report, Target},
+    remote::agent::{self, CallError, Target},
     worktrees,
 };
-
-type Reply = Result<Report, CallError>;
-
-fn session_ended(state: &terminator_core::State, session: &str) -> bool {
-    match state.sessions.iter().find(|s| s.id == session) {
-        Some(s) => !s.lifecycle.live(),
-        None => state.generations.iter().all(|owner| owner.error.is_none()),
-    }
-}
 
 #[derive(Default)]
 pub(super) struct Machines {
     pub(super) assignments: Assignments,
-    requests: BTreeMap<String, mpsc::Receiver<Reply>>,
-    checked: BTreeMap<String, Instant>,
-}
-
-fn send(paths: &Paths, session: &str, action: Action) -> Result<mpsc::Receiver<Reply>> {
-    let (tx, rx) = mpsc::channel();
-    let paths = paths.clone();
-    let session = session.to_owned();
-    thread::Builder::new()
-        .name("flow-agent".into())
-        .spawn(move || {
-            let reply = match agent::request(&paths, &session, action) {
-                Err(CallError::Uncertain(_))
-                    if Ctl::snapshot(&paths).is_ok_and(|s| session_ended(&s, &session)) =>
-                {
-                    Err(CallError::Ended)
-                }
-                other => other,
-            };
-            let _ = tx.send(reply);
-        })?;
-    Ok(rx)
+    calls: BTreeMap<String, Call>,
 }
 
 pub(super) fn parse(json: Option<&str>) -> Result<Assignments> {
@@ -74,33 +39,15 @@ pub(super) fn parse(json: Option<&str>) -> Result<Assignments> {
 fn verify(paths: &Paths, project: &Project, flow: &Flow, assignments: &Assignments) -> Result<()> {
     let head = worktrees::resolve_start(&project.path, "HEAD")?;
     assignments.validate(flow, &head).map_err(Error::msg)?;
-    let ctl = Ctl::connect(paths)?;
-    ctl.capability(agent::CAPABILITY)?;
-    let mut checks = Vec::new();
-    for target in assignments.targets.values() {
-        let session = ctl
-            .state
-            .sessions
-            .iter()
-            .find(|s| {
-                s.id == target.session
-                    && s.lifecycle.live()
-                    && s.remote.as_ref().is_some_and(|r| r.agent)
-            })
-            .context("Remote session ended")?;
-        checks.push((
-            session,
-            target,
-            send(paths, &target.session, Action::Preflight)?,
-        ));
-    }
-    for (session, target, rx) in checks {
-        let report = rx.recv()??;
-        ensure!(
-            report.target(session).as_ref() == Some(target),
-            "Verify the agent on {} again",
-            target.host
-        );
+    Ctl::connect(paths)?.capability(agent::CAPABILITY)?;
+    let link = DaemonLink(paths.clone());
+    let checks = assignments
+        .targets
+        .values()
+        .map(|target| link.preflight(target))
+        .collect::<Result<Vec<_>>>()?;
+    for check in checks {
+        check.recv()??;
     }
     Ok(())
 }
@@ -172,7 +119,13 @@ impl Runner {
         let prompt = self
             .step_prompt(step, None)?
             .context("Missing remote agent prompt")?;
-        let turn = id();
+        let turn = Turn {
+            target: target.clone(),
+            id: id(),
+            last_report: None,
+            unknown: false,
+            result: None,
+        };
         let run = self
             .state
             .steps
@@ -182,25 +135,14 @@ impl Runner {
         run.started = Some(now());
         run.status = StepStatus::Running;
         run.waits_for = Some(format!("{} · Sending prompt", target.host));
-        run.remote = Some(Turn {
-            target: target.clone(),
-            id: turn.clone(),
-            last_report: None,
-            unknown: false,
-            result: None,
-        });
+        run.remote = Some(turn.clone());
         self.changed = true;
         self.save()?;
         if self.cancelled() {
             return Err(super::cancel::Cancelled.into());
         }
-        let request = Action::Run {
-            target: target.clone(),
-            turn,
-            prompt,
-        };
-        let rx = send(&self.paths, &target.session, request)?;
-        self.machines.requests.insert(step.id.clone(), rx);
+        let call = Call::run(&DaemonLink(self.paths.clone()), &turn, prompt)?;
+        self.machines.calls.insert(step.id.clone(), call);
         Ok(Phase::Remote)
     }
 
@@ -214,72 +156,41 @@ impl Runner {
         }
         let run = self.state.steps.get_mut(step)?;
         let turn = run.remote.as_mut()?;
-        let Some(rx) = self.machines.requests.get(step) else {
-            let delay = Duration::from_secs(3);
-            if self
-                .machines
-                .checked
-                .get(step)
-                .is_some_and(|at| at.elapsed() < delay)
-            {
+        let call = self
+            .machines
+            .calls
+            .entry(step.to_owned())
+            .or_insert_with(Call::resume);
+        let event = call.poll(&DaemonLink(self.paths.clone()), turn);
+        if matches!(event, Event::Waiting) {
+            return None;
+        }
+        self.changed = true;
+        let host = turn.target.host.clone();
+        let end = match event {
+            Event::Waiting => return None,
+            Event::Running => {
+                run.waits_for = Some(format!("{host} · Running"));
                 return None;
             }
-            let poll = Action::Poll {
-                turn: turn.id.clone(),
-            };
-            match send(&self.paths, &turn.target.session, poll) {
-                Ok(rx) => {
-                    self.machines.requests.insert(step.into(), rx);
-                }
-                Err(_) => return Some(Err("Unknown. Check the original agent.".into())),
-            }
-            return None;
-        };
-        let reply = match rx.try_recv() {
-            Ok(reply) => reply,
-            Err(mpsc::TryRecvError::Empty) => return None,
-            Err(_) => Err(CallError::Uncertain("No reply".into())),
-        };
-        self.machines.requests.remove(step);
-        self.machines.checked.insert(step.into(), Instant::now());
-        self.changed = true;
-        let host = &turn.target.host;
-        let report = match reply {
-            Ok(report) => report,
-            Err(CallError::Uncertain(_)) => {
-                turn.unknown = true;
+            Event::Unknown => {
                 run.waits_for = Some(format!(
                     "{host} · Checking the original turn. The agent may still be running."
                 ));
                 return None;
             }
-            Err(error) => {
-                turn.unknown = false;
-                run.exited = matches!(error, CallError::Ended);
-                return Some(Err(format!("{host} · {error}")));
+            Event::Done(report) => save_reply(&self.dir, run, &report.result)
+                .map_err(|error| format!("Could not save the reply: {error}")),
+            Event::Failed(report) => Err(report.error),
+            Event::Refused { reason, .. } => Err(format!("{host} · {reason}")),
+            Event::Ended => {
+                run.exited = true;
+                Err(format!("{host} · {}", CallError::Ended))
             }
+            Event::Wrong(problem) => Err(format!("{host} · {problem}")),
         };
-        if !matches_turn(&report, turn) {
-            return Some(Err(format!(
-                "{host} · Wrong agent or turn. Check the original session."
-            )));
-        }
-        turn.last_report = Some(now());
-        turn.unknown = false;
-        match report.phase {
-            agent::Phase::Running => {
-                run.waits_for = Some(format!("{host} · Running"));
-                None
-            }
-            agent::Phase::Done if !report.result.is_empty() => Some(
-                save_reply(&self.dir, run, &report.result)
-                    .map_err(|error| format!("Could not save the reply: {error}")),
-            ),
-            agent::Phase::Failed => Some(Err(report.error)),
-            _ => Some(Err(
-                "Unexpected agent state. Check the original session.".into()
-            )),
-        }
+        self.machines.calls.remove(step);
+        Some(end)
     }
 }
 
@@ -299,21 +210,11 @@ fn save_reply(
     Ok(())
 }
 
-fn matches_turn(report: &Report, turn: &Turn) -> bool {
-    report.verified()
-        && report.challenge == turn.target.challenge
-        && report.turn == turn.id
-        && report.session == turn.target.session
-        && report.thread == turn.target.thread
-        && report.provider == Some(turn.target.provider)
-        && report.head == turn.target.head
-        && report.folder == turn.target.folder
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::control::flow::{CANCEL, tests::runner_without_daemon};
+    use std::time::Instant;
     use terminator_core::flow::control;
 
     fn target() -> Target {
@@ -322,6 +223,8 @@ mod tests {
             host: "host".into(),
             folder: "/work".into(),
             provider: Default::default(),
+            model: None,
+            transport: Default::default(),
             challenge: "challenge".into(),
             head: "base".into(),
             thread: "conversation".into(),
@@ -347,7 +250,10 @@ mod tests {
             let ended = matches!(error, CallError::Ended);
             let (tx, rx) = mpsc::channel();
             tx.send(Err(error)).unwrap();
-            runner.machines.requests.insert("build".into(), rx);
+            runner
+                .machines
+                .calls
+                .insert("build".into(), Call::waiting(rx));
             runner.poll_running();
             let step = &runner.state.steps["build"];
             assert_eq!(step.remote.as_ref().unwrap().id, id);
@@ -385,7 +291,10 @@ mod tests {
             "Expected a prompt up to 128 KiB".into(),
         )))
         .unwrap();
-        runner.machines.requests.insert("build".into(), rx);
+        runner
+            .machines
+            .calls
+            .insert("build".into(), Call::waiting(rx));
         runner.poll_running();
         runner.poll_running();
         let step = &runner.state.steps["build"];
@@ -395,7 +304,7 @@ mod tests {
             Some("host · Expected a prompt up to 128 KiB")
         );
         assert!(!step.exited && !step.retryable());
-        assert!(runner.machines.requests.is_empty() && runner.phases.is_empty());
+        assert!(runner.machines.calls.is_empty() && runner.phases.is_empty());
     }
 
     #[test]

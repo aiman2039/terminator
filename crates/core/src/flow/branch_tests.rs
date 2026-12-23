@@ -324,6 +324,22 @@ max_rounds = 3
 }
 
 #[test]
+fn a_racer_can_name_its_model() {
+    let fill = |text, agent| race::fill_runtime(text, Some(agent), Some(4), true).unwrap();
+    assert_eq!(
+        fill("{{agent}} --port {{worktree.port}}", "claude --model opus"),
+        "claude --model opus --port '4'"
+    );
+    // Only an agent command in the program place gives more words.
+    assert_eq!(fill("{{agent}}", "claude; rm x"), "'claude; rm x'");
+    assert_eq!(
+        fill("echo {{agent}}", "claude --model opus"),
+        "echo 'claude --model opus'"
+    );
+    assert_eq!(fill("{{agent}}", "codex"), "'codex'");
+}
+
+#[test]
 fn race_and_pick_gate_validate_and_round_trip() {
     let text = r#"
 version = 1

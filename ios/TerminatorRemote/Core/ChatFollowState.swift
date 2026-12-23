@@ -60,6 +60,15 @@ struct ChatFollowState: Equatable {
         return true
     }
 
+    /// A pane return to an older turn: do not follow the newest one.
+    mutating func returned(turns: [ChatTurn]) {
+        lastIndex = turns.last?.index
+        lastCount = turns.count
+        unread = 0
+        isNearBottom = false
+        scrollTargetPending = false
+    }
+
     /// Applies a new revision of the visible turns. Returns true when the view
     /// must scroll to the newest turn. While reading older turns, new turns
     /// only increase `unread` when `countUnread` is true.

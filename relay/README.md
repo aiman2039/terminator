@@ -1,7 +1,7 @@
 # Terminator phone relay
 
 Cloudflare Worker with the `Room` Durable Object (one per daemon) and a small
-`IpLimiter` Durable Object (one per client IP). Protocol: `docs/PHONE_RELAY.md`,
+`IpLimiter` Durable Object (one per client IP key, IPv6 /48 or APNs token hash). Protocol: `docs/PHONE_RELAY.md`,
 section "Relay wire". The relay passes opaque bytes; it never logs or stores
 message content.
 
@@ -43,14 +43,17 @@ Without the APNs secrets the relay still works; push frames get
 
 ## Behavior notes
 
-- Socket limit per IP (20 per minute) answers the upgrade with HTTP 429.
+- Socket limit per IP (20 per minute; 240 per IPv6 /48) answers the upgrade with HTTP 429.
 - Rooms per IP (10 per day) answers the daemon hello with `rate_limited`.
 - A room holds at most 32 sockets without a hello, 4 per IP; a 5th from one IP gets
-  HTTP 429, and a 33rd in the room closes the oldest pending socket.
+  HTTP 429. A 9th from one IPv6 /48 closes the oldest of that /48, and a 33rd in the
+  room closes the oldest of the network that holds the most.
 - Wrong pairing tokens (10 per IP per minute, then `rate_limited`) never close the slot.
-- Pushes: 600 per room per hour and 5000 per daemon IP per UTC day, then
+- Pushes: 600 per room per hour, 5000 per daemon IP per UTC day and 1200 per device
+  token per hour (counted under its SHA-256), then
   `push_failed` with `"status":429,"reason":"rate_limited"`. APNs failures report only
   `status` 0, 400 or 500, never the APNs reason.
 - Data and control frames are limited per socket to 60 each per 10 s.
 - `IpLimiter` keeps only counters, and deletes them at the end of the UTC day.
-- A room is deleted 30 days after its last successful hello.
+- A room is deleted 30 days after its last successful hello. A room that never had one is
+  deleted when its last pending socket ends (at most about 30 s).

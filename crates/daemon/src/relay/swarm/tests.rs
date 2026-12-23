@@ -58,6 +58,29 @@ fn seed_board(root: &Path) -> Option<std::path::PathBuf> {
 }
 
 #[test]
+fn a_locked_board_does_not_hold_up_the_list() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = seed_board(temp.path()).unwrap();
+    let locked = db::open_db(&dir).unwrap();
+    let mut config = db::read_config(&locked).unwrap();
+    config.id = "swarm-two".into();
+    db::create_board(temp.path(), &config).unwrap();
+    locked
+        .execute_batch(
+            "PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; UPDATE tasks SET brief = brief;",
+        )
+        .unwrap();
+    let started = Instant::now();
+    let boards = list_boards(temp.path(), 1).swarm_boards.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(3));
+    let ids: Vec<&str> = boards.iter().map(|b| b.id.as_str()).collect();
+    assert_eq!(ids, ["swarm-two"], "only the busy board is left out");
+    drop(locked);
+    let boards = list_boards(temp.path(), 1).swarm_boards.unwrap();
+    assert_eq!(boards.len(), 2);
+}
+
+#[test]
 fn wire_conversion_and_truncation_respect_bounds() {
     let short = truncate(&"a".repeat(2000), 100);
     assert_eq!(short.chars().count(), 101);

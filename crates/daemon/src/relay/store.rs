@@ -1,68 +1,22 @@
-//! The daemon relay identity and the paired devices, both 0600 files in the
-//! shared data directory. Push keys and APNs tokens never leave these files
-//! except inside the encrypted session or a signed push frame.
+//! The paired devices, a 0600 file in the shared data directory. Push keys
+//! and APNs tokens never leave this file except inside the encrypted session
+//! or a signed push frame.
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use terminator_core::now;
 use terminator_core::remote_relay::{Device, Scope};
-use terminator_relay_proto::LocalSigner;
 use terminator_relay_proto::control::{DeviceEntry, DeviceList, clean_device_name};
-use terminator_relay_proto::keys::{self, b64};
+use terminator_relay_proto::keys::b64;
 use zeroize::Zeroizing;
 
-const IDENTITY_FILE: &str = "relay-identity.key";
 const DEVICES_FILE: &str = "relay-devices.json";
 /// Serializes device-file writes across daemon generations.
 const DEVICES_LOCK: &str = "relay-devices.lock";
 /// The relay refuses longer lists.
 const MAX_DEVICES: usize = 32;
-
-/// The daemon identity key and its room.
-pub(crate) struct Identity {
-    pub(crate) signer: LocalSigner,
-    pub(crate) public_key: Vec<u8>,
-    pub(crate) room_id: String,
-}
-
-impl Identity {
-    /// Reads `$data/relay-identity.key`, or makes a new key there (0600).
-    pub(super) fn load_or_create(data: &Path) -> Result<Self> {
-        let file = data.join(IDENTITY_FILE);
-        let signer = if let Some(bytes) = terminator_core::secret_file::read_secret(&file)
-            .context("Cannot read the relay identity key")?
-        {
-            let bytes = Zeroizing::new(bytes);
-            LocalSigner::from_secret_bytes(&bytes)
-                .map_err(|_| anyhow::anyhow!("The relay identity key file is damaged"))?
-        } else {
-            let signer = LocalSigner::generate();
-            let secret = signer.secret_bytes();
-            match terminator_core::secret_file::create_secret(&file, &secret[..]) {
-                Ok(()) => signer,
-                Err(error) if error.is_already_exists() => {
-                    let bytes = terminator_core::secret_file::read_secret(&file)
-                        .context("Cannot read the relay identity key")?
-                        .ok_or_else(|| anyhow::anyhow!("The relay identity key disappeared"))?;
-                    let bytes = Zeroizing::new(bytes);
-                    LocalSigner::from_secret_bytes(&bytes)
-                        .map_err(|_| anyhow::anyhow!("The relay identity key file is damaged"))?
-                }
-                Err(error) => {
-                    return Err(error).context("Cannot create the relay identity key");
-                }
-            }
-        };
-        let public_key = signer.public_key_bytes();
-        let room_id = keys::room_id(&public_key)?;
-        Ok(Self {
-            signer,
-            public_key,
-            room_id,
-        })
-    }
-}
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct StoredDevice {
@@ -76,7 +30,7 @@ pub(crate) struct StoredDevice {
     pub push_key: String,
     #[serde(default)]
     pub apns_token: Option<String>,
-    /// Last push `seq` used; the next push uses one more.
+    /// Last push `seq` used; the next push uses a higher one.
     #[serde(default)]
     pub push_seq: u64,
     /// What the device may do (`remote-terminal-v1`); Notices by default.
@@ -112,6 +66,10 @@ struct Devices {
     pairing_version: u64,
     #[serde(default)]
     devices: Vec<StoredDevice>,
+    /// Devices whose push `seq` this store moved up to the clock since it
+    /// loaded the file or another writer changed it (see `next_seq`).
+    #[serde(skip)]
+    seq_started: BTreeSet<String>,
 }
 
 fn sanitize_devices(data: &mut Devices) -> bool {
@@ -262,7 +220,9 @@ impl Store {
         }
     }
 
-    /// The list the daemon signs for the relay.
+    /// The list the daemon signs for the relay. The relay can read it and does
+    /// not use names, so they stay in the local file. The empty field stays
+    /// because the signed schema needs it.
     pub(super) fn list(&self) -> DeviceList {
         DeviceList {
             version: self.data.version,
@@ -273,7 +233,7 @@ impl Store {
                 .map(|d| DeviceEntry {
                     id: d.id.clone(),
                     public_key: d.public_key.clone(),
-                    name: d.name.clone(),
+                    name: String::new(),
                 })
                 .collect(),
         }
@@ -401,12 +361,30 @@ impl Store {
             .unwrap_or_default()
     }
 
-    /// The next push `seq` of a device, saved before it is used.
+    /// The next push `seq` of a device, saved before it is used. It is also
+    /// the push nonce, so a restored or copied device file must not count on
+    /// from an old value: the first `seq` after a load, or after another
+    /// writer changed the file, is at least the clock in milliseconds. Later
+    /// ones grow by one, so late pushes stay in the phone's replay window.
     pub(super) fn next_seq(&mut self, id: &str) -> Result<u64> {
+        self.next_seq_at(id, super::now_ms())
+    }
+
+    fn next_seq_at(&mut self, id: &str, now_ms: u64) -> Result<u64> {
         self.mutate(|data| {
+            let started = data.seq_started.contains(id);
             let device = find_mut(data, id)?;
-            device.push_seq = device.push_seq.checked_add(1).context("Push seq")?;
-            Ok(device.push_seq)
+            let next = device.push_seq.checked_add(1).context("Push seq")?;
+            // 0 is a new pairing: the relay can hold a higher `seq` of an
+            // earlier pairing of the same phone key.
+            device.push_seq = if started && device.push_seq != 0 {
+                next
+            } else {
+                next.max(now_ms)
+            };
+            let seq = device.push_seq;
+            data.seq_started.insert(id.to_owned());
+            Ok(seq)
         })
     }
 
@@ -447,6 +425,9 @@ impl Store {
     fn mutate<T>(&mut self, edit: impl FnOnce(&mut Devices) -> Result<T>) -> Result<T> {
         let _lock = self.lock()?;
         let mut data = self.read_fresh()?;
+        if self.stamp == Some(stamp_of(&self.file)) {
+            data.seq_started.clone_from(&self.data.seq_started);
+        }
         let value = edit(&mut data)?;
         let previous = std::mem::replace(&mut self.data, data);
         if let Err(error) = self.save() {
@@ -495,3 +476,7 @@ impl Store {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod tests;

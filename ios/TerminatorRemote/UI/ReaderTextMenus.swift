@@ -59,10 +59,7 @@ extension ReaderTextView.Coordinator {
             self?.open(url, terminal: terminal)
         }
         let copy = UIAction(title: "Copy Link", image: UIImage(systemName: "doc.on.doc")) { _ in
-            UIPasteboard.general.setItems(
-                [[UIPasteboard.typeAutomatic: url.absoluteString]],
-                options: [UIPasteboard.OptionsKey.localOnly: true]
-            )
+            LocalPasteboard.string = url.absoluteString
         }
         return UITextItem.MenuConfiguration(menu: UIMenu(children: [open, copy]))
     }

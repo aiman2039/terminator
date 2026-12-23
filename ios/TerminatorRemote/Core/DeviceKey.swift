@@ -91,6 +91,15 @@ final class DeviceUnlock {
         return try DeviceKey.load(blob: blob, context: context)
     }
 
+    /// True while an approval is held.
+    var isApproved: Bool { context != nil }
+
+    /// Gets the approval without loading a key (the lock screen); a held or
+    /// running approval is shared.
+    func approve(reason: String) async throws {
+        _ = try await evaluated(reason: reason)
+    }
+
     /// Call when the app leaves the foreground or the approval idles out.
     func lock() {
         epoch &+= 1

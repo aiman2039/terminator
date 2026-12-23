@@ -2,8 +2,13 @@
 //! on PATH. A launcher opens a new terminal tab in the current project and
 //! types the agent command there without Enter: the user starts the agent.
 //! Launchers run only on an explicit pick (menu, palette, New task form).
+mod choice;
+#[cfg(test)]
+mod choice_tests;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use choice::{AgentChoice, ReportedModels, reported_models};
 
 use crate::preferences::AgentPreset;
 use crate::*;

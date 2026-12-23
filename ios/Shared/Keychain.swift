@@ -250,8 +250,25 @@ struct PushSecretsStore {
         try? lock.withLock { deleteUnlocked(roomId: roomId) }
     }
 
+    /// The user's name for this computer (`ComputerName`), if there is one.
+    func name(roomId: String) -> String? {
+        keychain.read(Self.nameAccount(roomId))
+            .flatMap { String(data: $0, encoding: .utf8) }
+            .flatMap(ComputerName.clean)
+    }
+
+    /// Saves the cleaned name, or removes it when nothing is left.
+    func setName(_ name: String?, roomId: String) throws {
+        if let name = name.flatMap(ComputerName.clean) {
+            try keychain.write(Data(name.utf8), account: Self.nameAccount(roomId))
+        } else {
+            keychain.delete(Self.nameAccount(roomId))
+        }
+    }
+
     private func deleteUnlocked(roomId: String) {
         keychain.delete(Self.account(roomId))
+        keychain.delete(Self.nameAccount(roomId))
         if legacyUnlocked()?.roomId == roomId { keychain.delete(Self.legacyAccount) }
         let rooms = storedRoomsUnlocked().filter { $0 != roomId }
         try? keychain.write(JSONEncoder().encode(rooms), account: Self.indexAccount)

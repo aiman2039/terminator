@@ -265,6 +265,28 @@ struct LinkRouterTests {
         #expect(router.routeTerminalLink(url.absoluteString, shown: nil) == .browser(url))
     }
 
+    /// SwiftTerm's tap handler cuts a URL at its first `;`.
+    @Test func osc8PayloadMatchesTheLinkSwiftTermReports() {
+        let payload = "id=1;https://evil.example/;x"
+        #expect(LinkRouter.payload(payload, reports: "https://evil.example/"))
+        #expect(LinkRouter.payload(payload, reports: "https://evil.example/;x"))
+        #expect(LinkRouter.payload(";https://a.example", reports: "https://a.example"))
+        #expect(!LinkRouter.payload(payload, reports: "https://other.example/"))
+        #expect(!LinkRouter.payload("https://evil.example/", reports: "https://evil.example/"))
+    }
+
+    @Test func linkWithoutACellAsksUnlessItsTargetIsVisible() {
+        let router = LinkRouter()
+        let target = "https://evil.example/x"
+        let hidden = LinkRouter.unexplainedText(target: target, screen: ["see https://github.com/acme", "$ "])
+        #expect(router.routeTerminalLink(target, shown: hidden) == .confirmHidden(URL(string: target)!, shown: ""))
+        // The visible target, also wrapped over two rows, opens directly.
+        for screen in [["see \(target) now"], ["see https://evil.ex", "ample/x now"]] {
+            let shown = LinkRouter.unexplainedText(target: target, screen: screen)
+            #expect(router.routeTerminalLink(target, shown: shown) == .browser(URL(string: target)!))
+        }
+    }
+
     @Test func osc8LinkThatAlreadyAsksKeepsItsPrompt() {
         let router = LinkRouter()
         let local = URL(string: "http://localhost:3000")!

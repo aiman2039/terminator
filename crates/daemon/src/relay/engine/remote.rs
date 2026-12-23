@@ -1,13 +1,15 @@
 //! Terminal and chat routing (`remote-terminal-v1`): binary messages and
 //! terminal operations go to the hub; its plaintexts are encrypted for
 //! each peer here, in the order the hub made them.
-use terminator_relay_proto::app::{DaemonMessage, PhoneOp, PhoneRequest};
+use terminator_relay_proto::app::{DaemonMessage, PhoneOp, PhoneRequest, error_code};
 use terminator_relay_proto::session::Transport;
 use terminator_relay_proto::term::binary::{self, Kind};
 
 use super::{Ctx, Engine, Peer};
 use crate::relay::gateway;
+use crate::relay::limits::WorkerOp;
 use crate::relay::terminal::Caller;
+use crate::server::relock;
 
 /// One review operation or cancel frame decoded from a phone session.
 struct ReviewAsk {
@@ -52,6 +54,12 @@ impl Engine {
         let Ok(PhoneRequest { id, op }) = PhoneRequest::decode(&plain) else {
             return Some(plain);
         };
+        if let Some(kind) = WorkerOp::of(&op)
+            && !relock(&ctx.service.notice_limits).allow_worker(device, kind, ctx.now_ms)
+        {
+            self.refuse_request((peer, transport, device), ctx, (id, error_code::LIMIT));
+            return None;
+        }
         if crate::relay::review::is_review(&op) || matches!(op, PhoneOp::ReviewCancel { .. }) {
             let ask = ReviewAsk {
                 peer,
@@ -92,6 +100,19 @@ impl Engine {
         None
     }
 
+    /// Records one refused request and answers it with `code`.
+    fn refuse_request(
+        &mut self,
+        (peer, transport, device): ([u8; 16], &mut Transport, &str),
+        ctx: &Ctx<'_>,
+        (id, code): (u64, &str),
+    ) {
+        crate::relay::review::record_refusal(ctx.host.shared(), device, code);
+        let message =
+            DaemonMessage::Response(terminator_relay_proto::app::Response::error(id, code));
+        let _ = self.send_message(peer, transport, &message);
+    }
+
     /// Handles a review operation or cancel on the relay worker thread.
     fn review_request(&mut self, transport: &mut Transport, ctx: &Ctx<'_>, ask: ReviewAsk) {
         let ReviewAsk {
@@ -102,6 +123,10 @@ impl Engine {
             op,
         } = ask;
         if let PhoneOp::ReviewCancel { request } = &op {
+            if let Err(code) = crate::relay::review::access_scope(ctx.host.shared(), &device) {
+                self.refuse_request((peer, transport, &device), ctx, (id, code));
+                return;
+            }
             ctx.service.review.cancel(peer, &h, *request);
             gateway::review_cancel(ctx.host.shared(), peer, &h, *request);
             let message = DaemonMessage::Response(terminator_relay_proto::app::Response::ok(id));

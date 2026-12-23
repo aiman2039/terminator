@@ -1,5 +1,6 @@
 //! SSH project services. No remote path is passed to the local filesystem.
 mod agent;
+mod channel;
 mod files;
 mod forwards;
 mod git;
@@ -68,9 +69,17 @@ pub(super) fn execute_within(input: ExecuteInput<'_>, timeout: Duration) -> Resu
         limit,
     } = input;
     project.validate()?;
-    let mut command = command(&project.ssh, control)?;
+    let output = run_script(command(&project.ssh, control)?, script, (limit, timeout))?;
+    checked(output.status, &output.stderr)?;
+    Ok(output.stdout)
+}
+fn run_script(
+    mut command: Command,
+    script: &str,
+    (limit, timeout): (usize, Duration),
+) -> Result<std::process::Output> {
     command.arg(format!("exec sh -c {}", terminator_core::quote(script)));
-    let output = run_command(
+    Ok(run_command(
         command,
         CommandOptions {
             timeout,
@@ -79,9 +88,7 @@ pub(super) fn execute_within(input: ExecuteInput<'_>, timeout: Duration) -> Resu
             accepted_exit_codes: None,
             ..CommandOptions::default()
         },
-    )?;
-    checked(output.status, &output.stderr)?;
-    Ok(output.stdout)
+    )?)
 }
 pub(crate) const STDERR_LIMIT: usize = 16 * 1024;
 /// OpenSSH exits 255 for its own failures; those become a classified
@@ -383,13 +390,15 @@ impl Shared {
             "{script} && {{ {} true; }}",
             terminator_core::remote::host_check::script()
         );
-        let bytes = execute(ExecuteInput {
-            project,
-            control: self.ssh_control(&project.ssh).as_deref(),
-            script: &script,
-            limit: 8192,
-        })?;
-        let text = std::str::from_utf8(&bytes)?;
+        let limits = (8192, project.command_timeout());
+        let control = self.ssh_control(&project.ssh);
+        let shared = command(&project.ssh, control.as_deref())?;
+        let mut output = run_script(shared, &script, limits)?;
+        if channel::shared_connection_failed(&output) {
+            output = run_script(channel::unshared_command(&project.ssh)?, &script, limits)?;
+        }
+        checked(output.status, &output.stderr)?;
+        let text = std::str::from_utf8(&output.stdout)?;
         let (root, rest) = text.split_once('\n').unwrap_or((text, ""));
         ensure!(
             root.starts_with('/'),

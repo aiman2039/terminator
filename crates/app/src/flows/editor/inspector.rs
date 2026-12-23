@@ -103,6 +103,8 @@ pub(crate) fn error_place(error: &FlowError) -> (Option<String>, Field) {
 /// What the inspector shows with each card.
 pub(super) struct Show<'a> {
     pub(super) machines: &'a [terminator_core::remote::agent::Target],
+    /// Models that live agents reported.
+    pub(super) models: &'a crate::agent_launch::ReportedModels,
     pub(super) colors: Colors,
     pub(super) run: Option<&'a BTreeMap<String, StepRun>>,
     pub(super) error: Option<&'a CheckError>,
@@ -130,7 +132,7 @@ pub(super) fn field(
     ui.add_space(6.0);
 }
 
-fn error_line(ui: &mut egui::Ui, error: Option<&str>) {
+pub(super) fn error_line(ui: &mut egui::Ui, error: Option<&str>) {
     if let Some(error) = error {
         let color = ui.visuals().error_fg_color;
         ui.label(
@@ -219,39 +221,13 @@ fn node_fields(
         error(Field::Id),
     );
     let new_id = value.id().trim().to_owned();
-    node_kind_fields(ui, value, error);
-    if let Node::Step {
-        machine,
-        command,
-        prompt,
-        cwd,
-        worktree,
-        race_agents,
-        race_count,
-        ..
-    } = value
-        && !prompt.trim().is_empty()
-        && [cwd, worktree, race_agents, race_count]
-            .iter()
-            .all(|s| s.trim().is_empty())
-        && let Some(provider) =
-            terminator_core::remote::agent::Provider::from_command(command.trim())
-    {
-        if inherits_winner {
-            ui.weak("The winning worktree is local.");
-            if machine.is_some() && ui.link("Clear machine assignment").clicked() {
-                *machine = None;
-            }
-        } else {
-            *machine = super::super::prepare::machine_picker(
-                ui,
-                machine.as_deref(),
-                (&new_id, provider),
-                show.machines,
-            )
-            .map(Box::new);
-        }
+    if let Node::Step { command, .. } = value {
+        let salt = egui::Id::unique(("flow-step-agent", &editor.root, &editor.file, node));
+        let error = error(Field::Command);
+        super::step_agent::command_fields(ui, salt, command, (show, error));
     }
+    node_kind_fields(ui, value, error);
+    super::step_agent::machine_field(ui, value, (show, &new_id, inherits_winner));
     if !id.is_empty() && !new_id.is_empty() && new_id != id {
         rename_references(&mut editor.snarl, &id, &new_id);
     }
@@ -301,7 +277,6 @@ fn node_kind_fields<'a>(
 ) {
     match value {
         Node::Step {
-            command,
             prompt,
             cwd,
             worktree,
@@ -309,12 +284,6 @@ fn node_kind_fields<'a>(
             race_agents,
             ..
         } => {
-            field(
-                ui,
-                ("Command", "For example claude", 1),
-                command,
-                error(Field::Command),
-            );
             let hint = "The runner passes this text as the last command argument.";
             field(
                 ui,
@@ -334,10 +303,13 @@ fn node_kind_fields<'a>(
             );
             field(
                 ui,
-                ("Racer agents", "claude, codex (uses {{agent}})", 1),
+                ("Racer agents", "claude --model opus, codex", 1),
                 race_agents,
                 None,
             );
+            if !race_agents.trim().is_empty() {
+                ui.weak("Set the command to {{agent}}. Each racer can have its own model.");
+            }
         }
         Node::Gate { message, pick, .. } => {
             let hint = "The question of this gate";

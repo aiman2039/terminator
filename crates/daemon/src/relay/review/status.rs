@@ -6,6 +6,10 @@ use terminator_relay_proto::review::{
     Change, Chip, MAX_FILES, MAX_LINE, MAX_TEXT, Payload, Scope, Summary,
 };
 
+/// A dirty check would start `git status` in each submodule, which obeys the
+/// commands in that submodule's own configuration. A moved commit still shows.
+const SUBMODULES: &str = "--ignore-submodules=dirty";
+
 /// Builds the review summary: branch, counts and known chips.
 pub(super) fn summary(
     repo: &Repo,
@@ -58,6 +62,7 @@ fn changes_for(repo: &Repo, scope: Scope) -> Result<(Vec<Change>, bool)> {
                     "--porcelain=v1",
                     "-z",
                     "--untracked-files=all",
+                    SUBMODULES,
                     "--",
                     ".",
                 ],
@@ -69,7 +74,7 @@ fn changes_for(repo: &Repo, scope: Scope) -> Result<(Vec<Change>, bool)> {
                     status == "??" || status.as_bytes().get(1).is_some_and(|byte| *byte != b' ')
                 })
                 .collect();
-            let stats = numstat(repo, &["diff", "--numstat", "-z", "--"])?;
+            let stats = numstat(repo, &["diff", "--numstat", "-z", SUBMODULES, "--"])?;
             (parsed, stats)
         }
         Scope::Staged => {
@@ -332,6 +337,7 @@ fn raw_diff(repo: &Repo, scope: Scope, path: &str) -> Result<(String, bool)> {
             repo.git(
                 &[
                     "diff",
+                    SUBMODULES,
                     "--no-color",
                     "--no-ext-diff",
                     "--no-textconv",

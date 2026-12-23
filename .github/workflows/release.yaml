@@ -642,7 +642,8 @@ jobs:
           version="$(xcodebuild -version | tr '\n' '-' | tr -d ' ')"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/SwiftPM" "$HOME/Library/Caches/org.swift.swiftpm"
-      # Same RelayCore cache as the iOS PR workflow; a hit skips all Rust work.
+      # A hit skips all Rust work. Only release builds use this key; the iOS PR
+      # workflow saves its debug library under another one.
       - name: Restore RelayCore cache
         id: relay_core_cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -650,7 +651,7 @@ jobs:
           path: |
             ios/RelayCore.xcframework
             ios/RelayCoreGenerated
-          key: ios-relaycore-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '.cargo/config.toml', 'rust-toolchain.toml', 'crates/relay-proto/**', 'crates/xtask/Cargo.toml', 'crates/xtask/src/main.rs', 'crates/xtask/src/harness/**', 'crates/xtask/src/ios_core.rs', 'vendor/askama_derive/**') }}
+          key: ios-relaycore-release-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '.cargo/config.toml', 'rust-toolchain.toml', 'crates/relay-proto/**', 'crates/xtask/Cargo.toml', 'crates/xtask/src/main.rs', 'crates/xtask/src/harness/**', 'crates/xtask/src/ios_core.rs', 'vendor/askama_derive/**') }}
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         if: steps.relay_core_cache.outputs.cache-hit != 'true'
         with:

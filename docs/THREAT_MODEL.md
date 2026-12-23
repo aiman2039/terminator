@@ -22,15 +22,18 @@ The relay can see:
 - client IP addresses and connection times;
 - the room id (`base64url(SHA-256(daemon public key)[0..16])`);
 - the device ids in the signed device list and the online state of peers;
-- frame sizes, timing and APNs delivery requests.
+- frame sizes, timing and APNs delivery requests, with the APNs device token.
 
 The relay cannot see:
 
+- device names (daemons before this change sent them in the signed device list);
 - notice text, terminal output, typed keys, chat text or reply text;
 - the pairing secret, the daemon private key, the device private key or the push key;
 - the per-device scope and the `relay-audit.log` content.
 
 A room id is not a secret. A relay operator can learn that a room is active. Use a relay your organization trusts for availability and metadata policy. The default shipping relay URL is a placeholder (`wss://relay.example.invalid`).
+
+An outsider who knows a room id can hold only a few unauthenticated sockets in it: 4 per IPv4 address or IPv6 `/64` and 8 per IPv6 `/48`, and a full room closes sockets of the network that holds the most. Many separate networks together can still delay new connections to one room; open connections are not affected. Someone who already has a phone's APNs token can learn if it is still valid and can send it generic alerts, up to a budget per token. Using up that budget also delays real pushes to that phone.
 
 ## Pairing
 
@@ -56,7 +59,7 @@ Allow and Deny (`permission-reply-v1`) are narrow:
 
 ## Terminal input
 
-Terminal access is off by default and needs two opt-ins: the computer switch and a per-device scope (`Notices`, `View`, `Full control`). Every terminal or chat open needs a fresh device-key signature bound to the Noise session and a growing counter. The phone asks Face ID once per foreground session (first connect), reuses that approval for connects, opens, review reads and swarm writes, and drops it when the app goes to the background; permission answers still ask Face ID each time. Someone holding the unlocked phone with the app in the foreground can therefore open sessions without another prompt.
+Terminal access is off by default and needs two opt-ins: the computer switch and a per-device scope (`Notices`, `View`, `Full control`). Every terminal or chat open needs a fresh device-key signature bound to the Noise session and a growing counter. The phone asks Face ID once per foreground session (first connect), reuses that approval for connects, opens, review reads and swarm writes, and drops it when the app goes to the background; permission answers still ask Face ID each time. After the background, a paired app stays covered by a lock screen until a new Face ID approval. Someone holding the unlocked phone with the app in the foreground can therefore open sessions without another prompt.
 
 - View is read only.
 - Full control adds typed keys, paste, new terminals, resize and chat send.
@@ -70,7 +73,7 @@ A compromised iPhone with Full control can type into terminals of its paired com
 
 ## Push messages
 
-Push payloads are encrypted with a per-device ChaCha20-Poly1305 key. The key is sent inside the encrypted pairing session and kept in the app keychain group. The notification service extension decrypts the payload and rejects a replayed `seq`. The APNs body contains only a generic alert and the room id; notice text is in the encrypted payload and is sent only with the opt-in. The relay composes the APNs alert, so the extension never shows it: it builds the displayed content locally from the decrypted payload, or on any failure or timeout a fixed "Terminator" / "New notice" alert whose userInfo keeps only a paired room id (no notice id, so a tap opens the Inbox).
+Push payloads are encrypted with a per-device ChaCha20-Poly1305 key. The key is sent inside the encrypted pairing session and kept in the app keychain group. The notification service extension decrypts the payload and rejects a replayed `seq`. The `seq` is also the nonce: after a daemon start or a change of the device file by another writer it moves up to the clock, so a restored or copied data directory does not use one again. This does not cover a restore together with a clock set back, or a virtual machine whose memory is copied or restored while the daemon runs. The APNs body contains only a generic alert and the room id; notice text is in the encrypted payload and is sent only with the opt-in. The relay composes the APNs alert, so the extension never shows it: it builds the displayed content locally from the decrypted payload, or on any failure or timeout a fixed "Terminator" / "New notice" alert whose userInfo keeps only a paired room id (no notice id, so a tap opens the Inbox).
 
 ## Managed policy
 

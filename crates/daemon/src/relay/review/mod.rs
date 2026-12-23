@@ -5,6 +5,7 @@
 //! have a clean boundary here and answer `unsupported` until a remote
 //! backend is wired.
 mod chips;
+mod filters;
 mod fit;
 mod history;
 mod revision;
@@ -99,7 +100,7 @@ pub(crate) fn access_scope(shared: &Shared, device: &str) -> Result<(), &'static
 /// Records one refused review request in relay-audit.log.
 pub(crate) fn record_refusal(shared: &Shared, device: &str, code: &str) {
     relock(&shared.remote_relay.audit)
-        .record(crate::relay::audit::entry(device, "refused", "", code));
+        .refuse(crate::relay::audit::entry(device, "refused", "", code));
 }
 
 /// What one protected review read needs to verify.

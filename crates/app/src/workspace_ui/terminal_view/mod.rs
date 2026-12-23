@@ -5,6 +5,7 @@ use super::tabs::cached_terminal_theme;
 use super::viewer::Viewer;
 use egui_term::TerminalBackend;
 
+mod attach;
 mod broadcast;
 mod commands;
 mod key_mode_ui;
@@ -138,81 +139,22 @@ impl Viewer<'_> {
     /// Attach a backend for the session when it has none. False when the
     /// attach failed this frame (the error is shown).
     fn ensure_terminal_backend(&mut self, ui: &mut egui::Ui, session: &Session) -> bool {
-        let sid = &session.id;
-        if self.app.backends.contains_key(sid) {
+        if self.app.backends.contains_key(&session.id) {
             return true;
         }
-        let id = self.app.next_backend;
-        self.app.next_backend = self.app.next_backend.saturating_add(1);
-        let owner = self
-            .app
-            .state
-            .generations
-            .iter()
-            .find(|g| g.owner.id == session.generation);
-        let endpoint = owner
-            .map(|g| g.owner.paths())
-            .unwrap_or_else(|| self.app.paths.clone());
-        let helper_result = owner
-            .and_then(|g| g.helper.clone())
-            .map(Ok)
-            .unwrap_or_else(|| installation::attachment_helper(&self.app.state));
-        let helper = match helper_result {
-            Ok(p) => p,
-            Err(e) => {
-                let message = format!("Cannot load terminal helper: {e}");
-                self.record_attach_failure(sid, &message);
-                ui.label(message);
-                ui.ctx().request_repaint_after(Duration::from_secs(1));
-                return false;
-            }
-        };
         let font = egui_term::TerminalFont::new(egui_term::FontSettings {
             font_type: egui::FontId::monospace(self.app.state.settings.font_size),
         });
         let size =
             egui_term::TerminalSize::from_pane(ui.available_size(), font.font_measure(ui.ctx()));
-        match TerminalBackend::new(
-            id,
-            ui.ctx().clone(),
-            self.app.pty_tx.clone(),
-            egui_term::BackendSettings {
-                shell: helper.to_string_lossy().into(),
-                args: vec![
-                    "attach".into(),
-                    sid.clone(),
-                    endpoint.data.to_string_lossy().into(),
-                    endpoint.runtime.to_string_lossy().into(),
-                ],
-                working_directory: None,
-                size,
-            },
-        ) {
-            Ok(b) => {
-                self.app.attach_started.insert(sid.clone(), Instant::now());
-                self.app.backends.insert(sid.clone(), b);
-                self.app.backend_ids.insert(id, sid.clone());
-                true
-            }
-            Err(e) => {
-                let message = format!("Cannot attach terminal: {e}");
-                self.record_attach_failure(sid, &message);
+        match self.app.attach_terminal(ui.ctx(), session, size) {
+            Ok(()) => true,
+            Err(message) => {
                 ui.colored_label(appearance::color(&self.app.theme.status_failed), message);
                 ui.ctx().request_repaint_after(Duration::from_secs(1));
                 false
             }
         }
-    }
-
-    fn record_attach_failure(&mut self, sid: &str, message: &str) {
-        self.app
-            .attach_budget
-            .entry(sid.to_owned())
-            .or_default()
-            .record_failure(Instant::now());
-        self.app
-            .attach_error
-            .insert(sid.to_owned(), message.to_owned());
     }
 
     /// Find bar, copy, image paste, then the terminal widget itself.

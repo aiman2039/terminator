@@ -7,6 +7,14 @@ enum RPCError: Error, Equatable {
     case refusedMessage(code: String, message: String)
     case timeout
     case closed
+
+    /// The computer's error code, when it refused.
+    var code: String? {
+        switch self {
+        case let .refused(code), let .refusedMessage(code, _): return code
+        case .timeout, .closed: return nil
+        }
+    }
 }
 
 /// Where unsolicited daemon messages go.
@@ -79,6 +87,28 @@ actor RPCChannel {
             closeOnTimeout: closeOnTimeout,
             cancellable: request.isReview
         ) { try request.json(id: $0) }.message
+    }
+
+    /// The full request of one prompt. Decoded apart from `IncomingMessage`,
+    /// so a bad answer fails this call and not the session.
+    func permissionDetails(notice: String, eventSeq: UInt64) async throws -> PromptDetails {
+        let request = AppRequest.permissionDetails(notice: notice, eventSeq: eventSeq)
+        let result = try await exchange { try request.json(id: $0) }
+        return try Self.decodeDetails(result.raw)
+    }
+
+    nonisolated static func decodeDetails(_ raw: Data) throws -> PromptDetails {
+        struct Reply: Decodable { let details: PromptDetails }
+        guard let reply = try? JSONDecoder().decode(Reply.self, from: raw) else {
+            throw RPCError.refused("details")
+        }
+        return reply.details
+    }
+
+    /// Signs what the permission screen showed, with this Noise session.
+    func signShownPermission(signer: DeviceSigner, shown: ShownPrompt) async throws -> PromptApproval {
+        guard !closed else { throw RPCError.closed }
+        return try await channel.signShownPermission(signer: signer, shown: shown)
     }
 
     /// A terminal or chat request; returns its terminal fields.

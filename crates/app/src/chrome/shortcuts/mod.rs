@@ -78,7 +78,7 @@ actions! {
     CopyWorkingDirectory => "copy_working_directory", "Copy working directory", "Folder";
     RenameTerminal => "rename_terminal", "Rename terminal", "Pencil";
     CloseSession => "close_session", "Close session", "X";
-    ClearScrollback => "clear_scrollback", "Clear saved scrollback", "Eraser";
+    ClearScrollback => "clear_scrollback", "Clear saved scrollback…", "Eraser";
     EditorSave => "editor_save", "Save all", "Save";
     CompareDisk => "compare_disk", "Compare disk", "FileDiff";
     ToggleLeftSidebar => "toggle_left_sidebar", "Toggle left sidebar", "PanelLeft";

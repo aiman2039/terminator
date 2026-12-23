@@ -66,8 +66,14 @@ Permission prompts (`permission-reply-v1`, used by the iPhone app, see
 `docs/PHONE_RELAY.md`): the normalizer adds a `prompt` signal to hook events,
 made in the hook helper from the agent's own hook input. `PermissionRequest`
 opens a prompt with the tool name, a one-line summary of the tool input
-(command, file path, URL…, at most 160 characters) and a key (SHA-256 of tool
-name and input; the raw input never leaves the helper). Each open prompt is
+(command, file path, URL…, at most 160 characters), whether that line shows
+every field that changes what the call does (`complete`; without it the phone
+gets Deny but no Allow) and a key (SHA-256 of tool name and input). A
+short edit or MCP input can be in the summary in full. The signal also has every
+field of the call in full (`details`, at most 8 KiB; none when it is longer, has
+a hidden character or an unknown field). The daemon keeps `details` only in the
+memory of the open prompt, for `permission-details-v1`; they are never in the
+spool, SQLite, a push or a log. Each open prompt is
 tracked by its own key: `PostToolUse` and `PostToolUseFailure` close only the
 matching notice and phone request; other tool activity never resolves another
 request. `Stop`, `StopFailure`, `UserPromptSubmit`, `Interrupt` and `SessionEnd`

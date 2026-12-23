@@ -254,7 +254,17 @@ impl Shared {
         let mut deferred_error = None;
         {
             let mut state = relock(&self.state);
-            for (index, (event, fresh)) in events.into_iter().enumerate() {
+            let relay_enabled = state.settings.remote_relay.enabled;
+            for (index, (mut event, fresh)) in events.into_iter().enumerate() {
+                // Full details go to the memory of the gate only, and only
+                // while an iPhone can ask for them.
+                let mut prompt = event.prompt.clone();
+                if let Some(signal) = &mut event.prompt {
+                    signal.drop_details();
+                }
+                if !relay_enabled && let Some(signal) = &mut prompt {
+                    signal.drop_details();
+                }
                 let should_os = state.settings.os_events.contains(&event.state);
                 let ping = ntfy::Ping::from_event(&state.settings, &event);
                 let invocation = event.effective_invocation_id();
@@ -264,7 +274,6 @@ impl Shared {
                 let agent_state = event.state;
                 let request_id = event.request_id.clone();
                 let parent_invocation_id = event.parent_invocation_id.clone();
-                let prompt = event.prompt.clone();
                 let revision = state.revision;
                 let nid = match state.apply_hook(event) {
                     Ok(nid) => nid,

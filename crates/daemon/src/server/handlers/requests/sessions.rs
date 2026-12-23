@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use std::{
+    io::Write,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
@@ -12,6 +13,15 @@ use crate::{signals, storage};
 
 /// Delay before Stop repeats the hang-up to a session that is still live.
 const STOP_REPEAT: Duration = Duration::from_secs(1);
+/// Ends a paste, then sends the end of input to the remote agent worker.
+const AGENT_END: &[u8] = b"\x1b[201~\x04";
+
+fn ssh_agent(session: &Session) -> bool {
+    session
+        .remote
+        .as_ref()
+        .is_some_and(|r| r.agent && r.transport == remote::agent::Transport::Ssh)
+}
 
 impl Shared {
     pub(super) fn on_prune_history(&self, budget: u64) -> Result<Outcome> {
@@ -152,8 +162,20 @@ impl Shared {
             .iter_mut()
             .find(|r| r.id == session)
             .context("Unknown session")?;
-        if let Some(pid) = rec.pid {
+        if ssh_agent(rec) {
+            // Only its own end-of-input stops the worker on the host: a
+            // hang-up is a lost connection there, and the turn continues.
+            ensure!(relock(&rt).child_live(), "Session ended");
+            let writer = Arc::clone(&relock(&rt).writer);
+            std::thread::spawn(move || {
+                let _ = relock(&writer).write_all(AGENT_END);
+            });
+        } else if let Some(pid) = rec.pid {
             ensure!(Self::hang_up_if_live(&rt, pid)?, "Session ended");
+        } else {
+            ensure!(relock(&rt).child_live(), "Session ended");
+        }
+        if let Some(pid) = rec.pid {
             // A shell can catch the hang-up just before it `exec`s a command
             // and lose it, which leaves the session stopping forever. Send
             // it once more if the session is still live after a short wait.
@@ -162,8 +184,6 @@ impl Shared {
                 std::thread::sleep(STOP_REPEAT);
                 let _ = Self::hang_up_if_live(&rt, pid);
             });
-        } else {
-            ensure!(relock(&rt).child_live(), "Session ended");
         }
         rec.lifecycle = Lifecycle::Stopping;
         s.revision = s.revision.saturating_add(1);

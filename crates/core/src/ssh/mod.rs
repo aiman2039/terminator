@@ -109,7 +109,30 @@ pub fn arguments(
     terminal: bool,
     control: Option<&Path>,
 ) -> Result<Vec<OsString>, SshOptionsError> {
-    build(options, terminal, control.map(|path| (path, false)))
+    let mode = if terminal {
+        Mode::Terminal
+    } else {
+        Mode::Batch
+    };
+    build(options, mode, control.map(|path| (path, false)))
+}
+
+/// Batch arguments on a connection of their own: no shared master, not
+/// even one from the user's own configuration.
+pub fn unshared_arguments(options: &SshOptions) -> Result<Vec<OsString>, SshOptionsError> {
+    let mut args = build(options, Mode::Batch, None)?;
+    args.push("-oControlPath=none".into());
+    Ok(args)
+}
+
+/// A terminal for a program that Terminator starts and checks. It has a
+/// PTY but never prompts, trusts only known host keys, passes every typed
+/// byte (no `~.` escape), and does not share a connection, so its bytes and
+/// the batch calls that check it arrive on separate connections.
+pub fn agent_terminal_arguments(options: &SshOptions) -> Result<Vec<OsString>, SshOptionsError> {
+    let mut args = build(options, Mode::AgentTerminal, None)?;
+    args.extend(["-oControlPath=none".into(), "-oEscapeChar=none".into()]);
+    Ok(args)
 }
 
 /// Batch arguments for a dedicated multiplexing master that only carries
@@ -128,24 +151,32 @@ pub fn forward_master_arguments(
     options: &SshOptions,
     control: &Path,
 ) -> Result<Vec<OsString>, SshOptionsError> {
-    let mut args = build(options, false, Some((control, true)))?;
+    let mut args = build(options, Mode::Batch, Some((control, true)))?;
     args.extend(["-f".into(), "-N".into()]);
     Ok(args)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// OpenSSH may prompt here for sign-in and first-connect host keys.
+    Terminal,
+    /// See [`agent_terminal_arguments`].
+    AgentTerminal,
+    /// Never prompts; may reuse the master a terminal authenticated.
+    Batch,
+}
+
 fn build(
     options: &SshOptions,
-    terminal: bool,
+    mode: Mode,
     control: Option<(&Path, bool)>,
 ) -> Result<Vec<OsString>, SshOptionsError> {
     options.validate()?;
-    // A terminal has a PTY, so OpenSSH may prompt there for passwords,
-    // passphrases, 2FA and first-connect host keys. Batch calls never prompt;
-    // with `control` they reuse the master a terminal authenticated.
-    let (tty, strict) = if terminal {
-        ("-tt", "-oStrictHostKeyChecking=ask")
+    let tty = if mode == Mode::Batch { "-T" } else { "-tt" };
+    let strict = if mode == Mode::Terminal {
+        "-oStrictHostKeyChecking=ask"
     } else {
-        ("-T", "-oStrictHostKeyChecking=yes")
+        "-oStrictHostKeyChecking=yes"
     };
     let mut args: Vec<OsString> = [
         tty,
@@ -161,7 +192,7 @@ fn build(
     .collect();
     let tuning = tuning::current();
     args.extend(tuning.connect_args().map(OsString::from));
-    if !terminal {
+    if mode != Mode::Terminal {
         args.push("-oBatchMode=yes".into());
     }
     if let Some(port) = options.port {

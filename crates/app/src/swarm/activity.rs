@@ -225,6 +225,8 @@ mod tests {
                 .collect(),
             messages: Default::default(),
             recent_events: Vec::new(),
+            placements: Default::default(),
+            remote_workers: Vec::new(),
         }
     }
 

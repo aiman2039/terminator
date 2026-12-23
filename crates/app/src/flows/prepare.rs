@@ -6,9 +6,9 @@ use terminator_core::{
     agents,
     flow::{
         self, StepKind, job,
-        machines::{self, Assignments},
+        machines::{self, Assignments, Wanted},
     },
-    remote::agent::{Provider, Target},
+    remote::agent::Target,
 };
 
 type Values = Vec<(String, String)>;
@@ -22,7 +22,7 @@ struct Checked {
 }
 
 struct Row {
-    machine: Option<(String, Provider)>,
+    machine: Option<(String, Wanted)>,
     title: String,
     detail: String,
     warning: Option<String>,
@@ -101,9 +101,9 @@ impl Preparation {
         self.assignments.digest.clone_from(&checked.digest);
         for row in &checked.rows {
             ui.add_space(5.0);
-            if let Some((step, provider)) = &row.machine {
+            if let Some((step, wanted)) = &row.machine {
                 let current = self.assignments.targets.get(step);
-                if let Some(target) = machine_picker(ui, current, (step, *provider), &targets) {
+                if let Some(target) = machine_picker(ui, current, (step, wanted), &targets) {
                     self.assignments.targets.insert(step.clone(), target);
                     ui.label(&row.detail);
                     continue;
@@ -161,30 +161,38 @@ impl Preparation {
 pub(super) fn machine_picker(
     ui: &mut egui::Ui,
     current: Option<&Target>,
-    (step, provider): (&str, Provider),
+    (step, wanted): (&str, &Wanted),
     targets: &[Target],
 ) -> Option<Target> {
     let mut selected = current.cloned();
     let name = |t: &Target| format!("{} · {:.8}", t.host, t.session);
     ui.horizontal_wrapped(|ui| {
-        ui.strong(format!("{step} · {}", provider.command()));
+        ui.strong(format!("{step} · {}", wanted.label()));
         ui.label("Machine");
         egui::ComboBox::from_id_salt(("flow-machine", step))
             .selected_text(selected.as_ref().map_or_else(|| "Local".into(), name))
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut selected, None, "Local");
                 let mut any = false;
-                for target in targets.iter().filter(|t| t.provider == provider) {
+                for target in targets.iter().filter(|t| wanted.accepts(t)) {
                     any = true;
                     ui.selectable_value(&mut selected, Some(target.clone()), name(target));
                 }
                 if !any {
-                    ui.weak("Verify an agent in SSH Hosts first.");
+                    ui.weak(format!(
+                        "Start and verify {} in SSH Hosts first.",
+                        wanted.label()
+                    ));
                 }
             });
     });
     if let Some(t) = &selected {
-        ui.weak(format!("Mosh · {} · Base {:.10}", t.folder, t.head));
+        ui.weak(format!(
+            "{} · {} · Base {:.10}",
+            t.transport.label(),
+            t.folder,
+            t.head
+        ));
     }
     selected
 }
@@ -195,25 +203,15 @@ fn review(root: &Path, file: &str, values: &Values) -> Review {
     let flow = flow.with_values(&inputs).map_err(|e| e.to_string())?;
     let mut rows = Vec::new();
     if let Some(rules) = flow.rules.clone() {
-        rows.push(Row {
-            machine: None,
-            title: "Flow rules".into(),
-            detail: rules,
-            warning: None,
-            hook: None,
-        });
+        rows.push(text_row("Flow rules".into(), rules));
     }
     for step in flow.steps.clone() {
-        let provider =
-            machines::provider(&step.kind).filter(|_| !machines::inherits_winner(&flow, &step.id));
+        let wanted =
+            machines::wanted(&step.kind).filter(|_| !machines::inherits_winner(&flow, &step.id));
         match step.kind {
-            StepKind::Gate { message, .. } => rows.push(Row {
-                machine: None,
-                title: format!("{} · Approval", step.id),
-                detail: message,
-                warning: None,
-                hook: None,
-            }),
+            StepKind::Gate { message, .. } => {
+                rows.push(text_row(format!("{} · Approval", step.id), message));
+            }
             StepKind::Command {
                 command,
                 prompt,
@@ -236,7 +234,7 @@ fn review(root: &Path, file: &str, values: &Values) -> Review {
                     let port = name.as_deref().map(|wt| flow::worktree_port(root, wt));
                     let cmd = flow::race::fill_runtime(&command, agent.as_deref(), port, true)?;
                     let mut row = command_row(&step.id, &cmd, prompt.is_some());
-                    row.machine = provider.map(|p| (step.id.clone(), p));
+                    row.machine = wanted.clone().map(|w| (step.id.clone(), w));
                     if let Some(name) = name {
                         row.title.push_str(&format!(" · Worktree {name}"));
                     } else {
@@ -268,6 +266,16 @@ fn review(root: &Path, file: &str, values: &Values) -> Review {
         rows,
         digest,
     })
+}
+
+fn text_row(title: String, detail: String) -> Row {
+    Row {
+        machine: None,
+        title,
+        detail,
+        warning: None,
+        hook: None,
+    }
 }
 
 fn check_folder(row: &mut Row, root: &Path, cwd: Option<&str>) {
@@ -319,6 +327,27 @@ fn command_row(id: &str, command: &str, prompt: bool) -> Row {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_asks_for_a_machine_with_the_model_of_the_step() {
+        let project = super::super::tests::project_with_flows();
+        let file = flow::files::path_of(project.path(), "models").unwrap();
+        let step = |id: &str, command: &str| {
+            format!("[[step]]\nid = \"{id}\"\ncommand = \"{command}\"\nprompt = \"Do it\"\n")
+        };
+        let text = format!(
+            "version = 1\nname = \"Models\"\n{}{}",
+            step("plain", "codex"),
+            step("model", "codex --model x")
+        );
+        std::fs::write(file, text).unwrap();
+        let rows = review(project.path(), "models", &Vec::new()).unwrap().rows;
+        let label = |row: &Row| row.machine.as_ref().map(|(_, wanted)| wanted.label());
+        assert_eq!(label(&rows[0]).as_deref(), Some("codex"));
+        assert_eq!(label(&rows[1]).as_deref(), Some("codex · x"));
+        assert!(rows[1].detail.starts_with("codex --model x"));
+    }
+
     #[test]
     fn review_uses_the_saved_steps_and_the_runners_mode() {
         let project = super::super::tests::project_with_flows();

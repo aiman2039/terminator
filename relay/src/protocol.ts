@@ -7,6 +7,8 @@ export const KIND_DATA = 1;
 export const KIND_PEER_STATE = 2;
 
 export const SOCKETS_PER_IP_PER_MIN = 20;
+/** New sockets one IPv6 /48 may open per minute, over all its /64 keys. */
+export const SOCKETS_PER_NET_PER_MIN = 240;
 /** Control frames (daemon text frames) per window. */
 export const FRAMES_PER_WINDOW = 60;
 export const FRAME_WINDOW_MS = 10_000;
@@ -37,14 +39,20 @@ export const COLLAPSE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export const PUSHES_PER_ROOM_PER_HOUR = 600;
 /** APNs requests one IP key (the daemon's) may send per UTC day, over all its rooms. */
 export const PUSHES_PER_IP_PER_DAY = 5000;
+/** APNs requests for one device token per hour, over all rooms. It is above the
+ * room budget, so one room alone cannot use up a phone's pushes. */
+export const PUSHES_PER_TOKEN_PER_HOUR = 1200;
 export const MAX_DEVICES = 64;
 /** Unauthenticated sockets must send a valid hello within this time. */
 export const HELLO_DEADLINE_MS = 30_000;
 /** Most unauthenticated sockets one room keeps at the same time; a new one
- * past this closes the oldest. */
+ * past this closes the oldest of the network that holds the most. */
 export const MAX_UNAUTH_SOCKETS = 32;
 /** Most unauthenticated sockets one IP key may hold in one room. */
 export const MAX_UNAUTH_PER_IP = 4;
+/** Most unauthenticated sockets one IPv6 /48 keeps in one room; a new one past
+ * this closes the oldest of that /48 only. */
+export const MAX_UNAUTH_PER_NET = 8;
 /** Pairing sockets stay open this long after a close frame so an older
  * daemon's encrypted `paired` frame can arrive first. */
 export const PAIRING_CLOSE_GRACE_MS = 1500;
@@ -139,6 +147,15 @@ export function clientRateLimitKey(header: string | null): string | null {
     .map((g) => g.toString(16))
     .join(":");
   return `v6:${prefix}::/64`;
+}
+
+/**
+ * The wider network of a canonical rate-limit key: the /48 of an IPv6 /64 key
+ * (one site can hold 65536 /64s). Any other key is its own network.
+ */
+export function networkKey(key: string): string {
+  if (!key.startsWith("v6:") || !key.endsWith("::/64")) return key;
+  return `v6:${key.slice(3, -5).split(":").slice(0, 3).join(":")}::/48`;
 }
 
 /** Rate-limit key for a stored attachment ip; validates canonical keys too. */

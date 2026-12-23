@@ -256,7 +256,7 @@ impl App {
             Action::RunFlow => self.open_flow_picker(),
             Action::OpenSwarm => self.open_swarm_board(),
             Action::ShowWelcome => self.open_welcome(),
-            Action::ShowWhatsNew => self.show_center(CenterPage::WhatsNew),
+            Action::ShowWhatsNew => self.open_whats_new(),
             Action::SwitcherNext => self.step_switcher(false),
             Action::SwitcherBack => self.step_switcher(true),
             Action::ToolExplorer
@@ -452,16 +452,6 @@ impl App {
         if let Some(sid) = self.active_session.clone() {
             self.close_session = Some(sid);
         }
-    }
-
-    pub(crate) fn clear_active_scrollback(&mut self) {
-        let Some(sid) = self.active_session.clone() else {
-            return;
-        };
-        self.send(Request::ClearHistory {
-            session: Some(sid.clone()),
-        });
-        self.texts.remove(&format!("history:{sid}"));
     }
 
     pub(crate) fn save_active_editor(&mut self) {

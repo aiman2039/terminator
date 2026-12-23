@@ -1,7 +1,9 @@
-//! Atomic task creation, listing, dependency checks, lease expiry, claiming, and renewal.
+//! Atomic task creation, listing, and dependency checks. Claims and leases
+//! live in [`super::claims`].
+pub use super::claims::{claim_next, claimable, expire_leases, release_claims, renew_lease};
 use super::{
-    BlockKind, ClaimRequest, CreateTask, MAX_TASKS, NewEvent, RuntimeInfo, SwarmError, Task,
-    TaskFilter, TaskState, check_id, check_lease, check_text, events,
+    BlockKind, CreateTask, MAX_TASKS, NewEvent, RuntimeInfo, SwarmError, Task, TaskFilter,
+    TaskState, check_id, check_text, events,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::collections::{BTreeMap, BTreeSet};
@@ -181,173 +183,6 @@ fn insert_task_row(tx: &Transaction<'_>, item: &CreateTask, ts: u64) -> Result<(
     Ok(())
 }
 
-/// Expires claimed tasks whose leases passed `now`, returning them to `ready`.
-pub fn expire_leases(conn: &mut Connection) -> Result<Vec<String>, SwarmError> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let expired = expire_leases_tx(&tx, crate::now())?;
-    tx.commit()?;
-    Ok(expired)
-}
-
-/// Returns the named claimed tasks to the queue: claims a runner knows have
-/// no agent behind them.
-pub fn release_claims(conn: &mut Connection, keys: &[String]) -> Result<Vec<String>, SwarmError> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let released = return_claims_tx(&tx, Pick::Keys(keys), "Swarm runner stopped")?;
-    tx.commit()?;
-    Ok(released)
-}
-
-fn expire_leases_tx(tx: &Transaction<'_>, now: u64) -> Result<Vec<String>, SwarmError> {
-    return_claims_tx(tx, Pick::LeaseEndedBy(now), "Lease expired")
-}
-
-/// Which claimed tasks go back to `ready`.
-enum Pick<'a> {
-    LeaseEndedBy(u64),
-    Keys(&'a [String]),
-}
-
-fn return_claims_tx(
-    tx: &Transaction<'_>,
-    pick: Pick<'_>,
-    why: &str,
-) -> Result<Vec<String>, SwarmError> {
-    let now = crate::now();
-    let now_i = i64::try_from(now).unwrap_or(i64::MAX);
-    let mut stmt = tx.prepare(
-        "SELECT key, channel, claimed_by, lease_until FROM tasks WHERE state = 'claimed'",
-    )?;
-    type Claim = (String, String, Option<String>, Option<i64>);
-    let rows: Vec<Claim> = stmt
-        .query_map([], |row| -> rusqlite::Result<Claim> {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-        })?
-        .filter(|row| match (&pick, row) {
-            (_, Err(_)) => true,
-            (Pick::Keys(keys), Ok((key, ..))) => keys.contains(key),
-            (Pick::LeaseEndedBy(cutoff), Ok((.., until))) => {
-                until.is_some_and(|u| u <= i64::try_from(*cutoff).unwrap_or(i64::MAX))
-            }
-        })
-        .collect::<Result<_, _>>()?;
-    drop(stmt);
-
-    let mut expired = Vec::with_capacity(rows.len());
-    for (key, channel, prev_actor, _) in rows {
-        tx.execute(
-            "UPDATE tasks
-             SET state = 'ready', claimed_by = NULL, lease_until = NULL,
-                 session_id = NULL, updated_at = ?1
-             WHERE key = ?2",
-            params![now_i, key],
-        )?;
-        let who = prev_actor.as_deref().unwrap_or("worker");
-        let note = format!("{why} for {who}; task returned to queue");
-        tx.execute(
-            "INSERT INTO messages (task_key, channel, author, body, created_at)
-             VALUES (?1, ?2, 'system', ?3, ?4)",
-            params![key, channel, note, now_i],
-        )?;
-        events::record_event(
-            tx,
-            &NewEvent {
-                event_type: "task_expired",
-                channel: &channel,
-                task_key: Some(&key),
-                actor: "system",
-                summary: &note,
-            },
-        )?;
-        expired.push(key);
-    }
-    Ok(expired)
-}
-
-/// Atomically claims the oldest ready task whose `needs` are all `done`.
-pub fn claim_next(conn: &mut Connection, req: &ClaimRequest) -> Result<Option<Task>, SwarmError> {
-    let channel = check_id(&req.channel)?;
-    let actor = check_id(&req.actor)?;
-    let lease = check_lease(req.lease_secs)?;
-    let now = crate::now();
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    expire_leases_tx(&tx, now)?;
-
-    let done_keys = load_done_keys(&tx)?;
-    let candidates = load_ready_candidates(&tx, &channel, req.role.as_deref())?;
-    let chosen = candidates
-        .into_iter()
-        .find(|task| task.needs.iter().all(|need| done_keys.contains(need)));
-
-    let Some(task) = chosen else {
-        tx.commit()?;
-        return Ok(None);
-    };
-
-    let lease_until = now.saturating_add(lease);
-    let now_i = i64::try_from(now).unwrap_or(0);
-    let until_i = i64::try_from(lease_until).unwrap_or(i64::MAX);
-    let wt_name = req
-        .worktree_name
-        .as_deref()
-        .or(task.worktree_name.as_deref());
-    tx.execute(
-        "UPDATE tasks
-         SET state = 'claimed', claimed_by = ?1, lease_until = ?2,
-             worktree_name = ?3, updated_at = ?4, attempts = attempts + 1
-         WHERE key = ?5",
-        params![actor, until_i, wt_name, now_i, task.key],
-    )?;
-    events::record_event(
-        &tx,
-        &NewEvent {
-            event_type: "task_claimed",
-            channel: &task.channel,
-            task_key: Some(&task.key),
-            actor: &actor,
-            summary: &format!("{actor} claimed \"{}\"", task.key),
-        },
-    )?;
-    let updated = get_task_conn(&tx, &task.key)?;
-    tx.commit()?;
-    Ok(updated)
-}
-
-fn load_done_keys(tx: &Transaction<'_>) -> Result<BTreeSet<String>, SwarmError> {
-    let mut stmt = tx.prepare("SELECT key FROM tasks WHERE state = 'done'")?;
-    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-    let mut done = BTreeSet::new();
-    for row in rows {
-        done.insert(row?);
-    }
-    Ok(done)
-}
-
-fn load_ready_candidates(
-    tx: &Transaction<'_>,
-    channel: &str,
-    role: Option<&str>,
-) -> Result<Vec<Task>, SwarmError> {
-    let mut stmt = tx.prepare(
-        "SELECT key, channel, role, brief, state, labels_json, needs_json,
-                claimed_by, lease_until, block_kind, block_reason, result_note,
-                worktree_name, worktree_path, session_id, created_by,
-                created_at, updated_at, attempts
-         FROM tasks
-         WHERE channel = ?1 AND state = 'ready'
-         ORDER BY created_at ASC, key ASC",
-    )?;
-    let rows = stmt.query_map(params![channel], row_to_task)?;
-    let mut out = Vec::new();
-    for row in rows {
-        let task = row?;
-        if role.is_none_or(|wanted| task.role == wanted) {
-            out.push(task);
-        }
-    }
-    Ok(out)
-}
-
 /// Attaches runtime session ID and worktree info to a claimed task.
 pub fn attach_runtime(conn: &Connection, info: &RuntimeInfo<'_>) -> Result<(), SwarmError> {
     let now_i = i64::try_from(crate::now()).unwrap_or(0);
@@ -371,42 +206,6 @@ pub fn attach_runtime(conn: &Connection, info: &RuntimeInfo<'_>) -> Result<(), S
         return Err(SwarmError::TaskNotFound(info.task_key.to_owned()));
     }
     Ok(())
-}
-
-/// Extends the lease of a claimed task.
-pub fn renew_lease(
-    conn: &mut Connection,
-    task_key: &str,
-    actor: &str,
-    lease_secs: u64,
-) -> Result<Task, SwarmError> {
-    let actor = check_id(actor)?;
-    let lease = check_lease(lease_secs)?;
-    let now = crate::now();
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let task = get_task_conn(&tx, task_key)?
-        .ok_or_else(|| SwarmError::TaskNotFound(task_key.to_owned()))?;
-    if task.state != TaskState::Claimed {
-        return Err(SwarmError::InvalidTransition(format!(
-            "Task \"{task_key}\" is {}, not claimed",
-            task.state.as_str()
-        )));
-    }
-    if task.claimed_by.as_deref() != Some(actor.as_str()) {
-        return Err(SwarmError::InvalidTransition(format!(
-            "Task \"{task_key}\" is claimed by another actor"
-        )));
-    }
-    let until = i64::try_from(now.saturating_add(lease)).unwrap_or(i64::MAX);
-    let now_i = i64::try_from(now).unwrap_or(0);
-    tx.execute(
-        "UPDATE tasks SET lease_until = ?1, updated_at = ?2 WHERE key = ?3",
-        params![until, now_i, task_key],
-    )?;
-    let refreshed = get_task_conn(&tx, task_key)?
-        .ok_or_else(|| SwarmError::TaskNotFound(task_key.to_owned()))?;
-    tx.commit()?;
-    Ok(refreshed)
 }
 
 /// Lists tasks matching `filter`, ordered by creation time.

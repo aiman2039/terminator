@@ -8,8 +8,9 @@ import Foundation
 //
 //   protocol NoiseSigner { func publicKey() -> Data; func sign(message: Data) throws -> Data }
 //   class NoiseSession(roomId:daemonFingerprint:) with start(), finish(message2:signer:pairing:),
-//       seal(plaintext:), open(ciphertext:)
+//       seal(plaintext:), open(ciphertext:), signShownPermission(signer:shown:)
 //   struct NoisePairing(secret:deviceName:), struct NoiseHandshake(message3:handshakeHash:)
+//   struct ShownPermission(notice:eventSeq:tool:fields:), struct PermissionField(name:value:)
 //   enum NoiseError { Signer(reason:), WrongDaemon, BadSignature, Decrypt, TooLarge,
 //       State(reason:), Protocol(reason:) }
 //
@@ -58,6 +59,24 @@ private final class UniffiSession: RelaySession {
         try mapped { try inner.open(ciphertext: ciphertext) }
     }
 
+    func signShownPermission(signer: DeviceSigner, shown: ShownPrompt) throws -> PromptApproval {
+        let bridge = SignerBridge(signer)
+        let permission = ShownPermission(
+            notice: shown.notice,
+            eventSeq: shown.details.eventSeq,
+            tool: shown.details.tool,
+            fields: shown.details.fields.map { PermissionField(name: $0.name, value: $0.value) }
+        )
+        do {
+            let answer = try inner.signShownPermission(signer: bridge, shown: permission)
+            return PromptApproval(auth: answer.auth, details: answer.details)
+        } catch NoiseError.Signer {
+            throw bridge.failure ?? RelayEngineError.protocolFailure("signer")
+        } catch let error as NoiseError {
+            throw Self.map(error)
+        }
+    }
+
     private func mapped<T>(_ body: () throws -> T) throws -> T {
         do {
             return try body()
@@ -80,7 +99,7 @@ private final class UniffiSession: RelaySession {
 }
 
 /// Lets Rust call back into the Secure Enclave key. Rust calls it synchronously
-/// inside `finish`; the lock only guards `failure`.
+/// inside `finish` and `signShownPermission`; the lock only guards `failure`.
 private final class SignerBridge: NoiseSigner, @unchecked Sendable {
     private let signer: DeviceSigner
     private let lock = NSLock()

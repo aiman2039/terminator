@@ -91,6 +91,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/SwiftPM" "$HOME/Library/Caches/org.swift.swiftpm"
       # The exact source hash lets a hit skip the Rust toolchain and all Cargo
       # work. Pull requests only restore; master saves after a successful build.
+      # The key names the build profile: this job saves a debug library, and a
+      # release must never restore it. The release library of the same sources
+      # is fine for these tests, so it is the fallback (`cache-hit` is false
+      # then; the steps below test `cache-matched-key`).
       - name: Restore RelayCore cache
         id: relay_core_cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -98,29 +102,31 @@ jobs:
           path: |
             ios/RelayCore.xcframework
             ios/RelayCoreGenerated
-          key: ios-relaycore-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '.cargo/config.toml', 'rust-toolchain.toml', 'crates/relay-proto/**', 'crates/xtask/Cargo.toml', 'crates/xtask/src/main.rs', 'crates/xtask/src/harness/**', 'crates/xtask/src/ios_core.rs', 'vendor/askama_derive/**') }}
+          key: ios-relaycore-debug-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '.cargo/config.toml', 'rust-toolchain.toml', 'crates/relay-proto/**', 'crates/xtask/Cargo.toml', 'crates/xtask/src/main.rs', 'crates/xtask/src/harness/**', 'crates/xtask/src/ios_core.rs', 'vendor/askama_derive/**') }}
+          restore-keys: |
+            ios-relaycore-release-${{ runner.os }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '.cargo/config.toml', 'rust-toolchain.toml', 'crates/relay-proto/**', 'crates/xtask/Cargo.toml', 'crates/xtask/src/main.rs', 'crates/xtask/src/harness/**', 'crates/xtask/src/ios_core.rs', 'vendor/askama_derive/**') }}
       # Cache the Rust toolchain and iOS std targets on RelayCore misses so
       # rustup does not download them again on every runner.
       - name: Restore rustup toolchain cache
         id: rustup_cache
-        if: steps.relay_core_cache.outputs.cache-hit != 'true'
+        if: steps.relay_core_cache.outputs.cache-matched-key == ''
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.rustup/toolchains
           key: ios-rustup-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        if: steps.relay_core_cache.outputs.cache-hit != 'true' && steps.rustup_cache.outputs.cache-hit != 'true'
+        if: steps.relay_core_cache.outputs.cache-matched-key == '' && steps.rustup_cache.outputs.cache-hit != 'true'
         with:
           toolchain: '1.97.1'
           targets: aarch64-apple-ios, aarch64-apple-ios-sim
       - name: Verify restored Rust toolchain
-        if: steps.relay_core_cache.outputs.cache-hit != 'true' && steps.rustup_cache.outputs.cache-hit == 'true'
+        if: steps.relay_core_cache.outputs.cache-matched-key == '' && steps.rustup_cache.outputs.cache-hit == 'true'
         run: |
           set -euo pipefail
           rustup show active-toolchain
           cargo --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        if: steps.relay_core_cache.outputs.cache-hit != 'true'
+        if: steps.relay_core_cache.outputs.cache-matched-key == ''
         with:
           # Bump prefix-key to publish a fresh cache that includes workspace
           # crates (xtask, terminator-core and the relay core).
@@ -137,7 +143,7 @@ jobs:
       # IOS_* (recommended: a read-only key) or fall back to rust-cache.
       # Secrets are passed only to the kache steps, so forks stay empty.
       - name: Enable kache (iOS cache)
-        if: steps.relay_core_cache.outputs.cache-hit != 'true'
+        if: steps.relay_core_cache.outputs.cache-matched-key == ''
         uses: ./.github/actions/kache
         with:
           manifest-key: ios-ci
@@ -172,16 +178,16 @@ jobs:
             ios-swiftpm-${{ runner.os }}-${{ steps.xcode.outputs.version }}-
       # Swift bindings (ios/RelayCoreGenerated) and ios/RelayCore.xcframework.
       - name: Build RelayCore
-        if: steps.relay_core_cache.outputs.cache-hit != 'true'
+        if: steps.relay_core_cache.outputs.cache-matched-key == ''
         run: cargo xtask ios-core --debug
       - name: Save rustup toolchain cache
-        if: steps.relay_core_cache.outputs.cache-hit != 'true' && steps.rustup_cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/master'
+        if: steps.relay_core_cache.outputs.cache-matched-key == '' && steps.rustup_cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/master'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.rustup/toolchains
           key: ${{ steps.rustup_cache.outputs.cache-primary-key }}
       - name: Save kache cache
-        if: always() && steps.relay_core_cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        if: always() && steps.relay_core_cache.outputs.cache-matched-key == '' && github.event_name == 'push' && github.ref == 'refs/heads/master'
         uses: ./.github/actions/kache-save
         with:
           s3-prefix: ios-ci
@@ -191,7 +197,7 @@ jobs:
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID || secrets.IOS_R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY || secrets.IOS_R2_SECRET_ACCESS_KEY }}
       - name: Save RelayCore cache
-        if: steps.relay_core_cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/master'
+        if: steps.relay_core_cache.outputs.cache-matched-key == '' && github.ref == 'refs/heads/master'
         continue-on-error: true
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:

@@ -9,7 +9,7 @@ enum NowFilter: String, Hashable {
 }
 
 /// The Now tab: one home for every paired computer. Needs-you cards first
-/// (answerable notices, waiting sessions), then swarm boards, working
+/// (every waiting agent, one row each), then swarm boards, working
 /// sessions and the remaining notices under Earlier.
 struct NowView: View {
     @EnvironmentObject private var hosts: HostsModel
@@ -30,9 +30,9 @@ struct NowView: View {
 
     // MARK: Content
 
-    private var notices: [InboxItem] {
-        guard !trimmedQuery.isEmpty else { return hosts.inbox }
-        return hosts.inbox.filter { item in
+    private func matching(_ items: [InboxItem]) -> [InboxItem] {
+        guard !trimmedQuery.isEmpty else { return items }
+        return items.filter { item in
             let notice = item.notice
             return matches([
                 AgentName.display(notice.agent),
@@ -47,15 +47,16 @@ struct NowView: View {
         }
     }
 
-    private var answerable: [InboxItem] {
+    private var needsYou: [InboxItem] {
         guard filter == nil || filter == .needsYou else { return [] }
-        return notices.filter { hosts.host($0.host)?.canAnswer($0.notice) == true }
+        return matching(hosts.needsYou)
     }
 
     private var earlier: [InboxItem] {
         guard filter == nil || filter == .done else { return [] }
-        return notices.filter { item in
-            guard hosts.host(item.host)?.canAnswer(item.notice) != true else { return false }
+        let shown = Set(hosts.needsYou.map(\.id))
+        return matching(hosts.inbox).filter { item in
+            guard !shown.contains(item.id) else { return false }
             if filter == .done { return NoticeStateText.isDone(item.notice.state) }
             return true
         }
@@ -89,7 +90,7 @@ struct NowView: View {
     }
 
     private var isEmpty: Bool {
-        answerable.isEmpty && waiting.isEmpty && activeBoards.isEmpty
+        needsYou.isEmpty && waiting.isEmpty && activeBoards.isEmpty
             && working.isEmpty && earlier.isEmpty && earlierBoards.isEmpty
     }
 
@@ -126,9 +127,9 @@ struct NowView: View {
                         .listRowBackground(Color.clear)
                 }
                 .listSectionSpacing(.compact)
-                if !answerable.isEmpty || !waiting.isEmpty {
+                if !needsYou.isEmpty || !waiting.isEmpty {
                     Section {
-                        ForEach(answerable) { item in
+                        ForEach(needsYou) { item in
                             noticeRow(item)
                                 .listRowBackground(SeverityBackground(tone: .warning))
                         }
@@ -137,7 +138,7 @@ struct NowView: View {
                                 .listRowBackground(SeverityBackground(tone: .warning))
                         }
                     } header: {
-                        SectionHeader(title: "Needs you", count: answerable.count + waiting.count)
+                        SectionHeader(title: "Needs you", count: needsYou.count + waiting.count)
                     }
                 }
                 if !activeBoards.isEmpty {
@@ -194,9 +195,6 @@ struct NowView: View {
             .navigationDestination(for: InboxItem.self) { item in
                 InboxNoticeDestination(item: item)
             }
-            .navigationDestination(item: $hosts.pendingRoute) { route in
-                NotificationNoticeDestination(route: route)
-            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showSettings = true } label: {
@@ -239,18 +237,6 @@ struct NowView: View {
     }
 
     @ViewBuilder private var statusSections: some View {
-        if hosts.resolvingNotificationTap {
-            Section {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("Finding this notice…")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.textSecondary)
-                }
-                .padding(.vertical, 10)
-                .listRowBackground(Color.clear)
-            }
-        }
         if let message = hosts.inboxNotice {
             Section {
                 InlineBanner(
@@ -401,7 +387,7 @@ struct NowView: View {
             .buttonStyle(PressableButtonStyle())
             .contextMenu {
                 Button {
-                    UIPasteboard.general.string = item.session.label
+                    LocalPasteboard.string = item.session.label
                     Announce.say("Session label copied.")
                 } label: {
                     Label("Copy label", systemImage: "doc.on.doc")

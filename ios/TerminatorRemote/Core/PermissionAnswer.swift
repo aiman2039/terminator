@@ -36,7 +36,7 @@ enum PermissionOutcome: Equatable {
     static let closedText = "This request is closed. Nothing was sent."
 
     static func from(error: Error) -> PermissionOutcome {
-        if case let RPCError.refused(code) = error, code == "stale" || code == "not_found" {
+        if let code = (error as? RPCError)?.code, code == "stale" || code == "not_found" {
             return .closed
         }
         return .failed(RemoteError.describe(error))
@@ -49,6 +49,13 @@ enum PermissionGate {
         capabilities.contains(Capability.permissionReply)
             && notice.state == "waiting_permission"
             && notice.permission != nil
+    }
+
+    /// The computer can send the full request of this prompt.
+    static func offersDetails(_ notice: Notice, capabilities: Set<String>) -> Bool {
+        offers(notice, capabilities: capabilities)
+            && capabilities.contains(Capability.permissionDetails)
+            && notice.permission?.details == true
     }
 }
 

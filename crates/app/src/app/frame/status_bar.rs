@@ -33,6 +33,7 @@ impl App {
                 .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     self.status_right_end(ui);
                     self.status_log_button(ui);
+                    self.whats_new_chip(ui);
                 })
                 .response
                 .rect

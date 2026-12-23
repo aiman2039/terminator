@@ -507,6 +507,14 @@ the 4,096-character handoff, paste, output limits, cancellation during
 startup and session exit. It also checks refusal messages, a second task
 after a commit and Mosh checks while Git is busy. It needs no credentials.
 
+Run `cargo test -p xtask openssh_remote_agents_behind_proxies -- --ignored --nocapture`
+for agents over real OpenSSH in the Docker fixture, with agent stubs and a
+temporary SSH config (not `~/.ssh`). It checks `ProxyJump`, `ProxyCommand`,
+proxy errors, a changed host key, no shared master, dropped connections, lost
+replies and Stop. It also runs a swarm with two agents on one host through a
+dropped terminal, a stop and a resume, and checks that each task arrives once.
+It does not test Teleport.
+
 | Task | Command |
 | --- | --- |
 | Start/stop/remove the Docker SSH fixture | `bash scripts/ssh-project-fixture.sh start\|status\|stop\|down` |

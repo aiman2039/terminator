@@ -96,7 +96,8 @@ impl App {
             tint: appearance::icon_color(),
         });
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Agents"));
-        let count = waiting.saturating_add(unread);
+        // At most one of the two is not zero.
+        let count = waiting.max(unread);
         if count > 0 {
             paint_header_count(PaintHeaderCountInput {
                 ui,
@@ -415,11 +416,15 @@ impl App {
         self.sidebar_index().waiting_count
     }
 
-    /// Single source for the waiting/unread counts rendered as bells in
-    /// the left agent bar and the IDE status-bar mirror.
+    /// Single source for the `(waiting, unread)` count of the header bell,
+    /// the summaries, the status bar and the stripe dot. One count shows:
+    /// the waiting agents, or with none waiting the unread sessions.
     pub(crate) fn attention_counts(&self) -> (usize, usize) {
         let index = self.sidebar_index();
-        (index.waiting_count, index.unread_count)
+        match index.waiting_count {
+            0 => (0, index.unread_count),
+            waiting => (waiting, 0),
+        }
     }
 
     /// Live agents that work and live agents that are done, from hooks.

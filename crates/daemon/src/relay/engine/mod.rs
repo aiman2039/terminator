@@ -23,8 +23,8 @@ mod pairing;
 mod remote;
 mod swarm_push;
 
+use super::identity::Identity;
 use super::ops::{self, Host};
-use super::store::Identity;
 use super::{Command, Service};
 use crate::server::relock;
 
@@ -577,21 +577,11 @@ impl Engine {
                         .map_or(0, |b| b.len());
                     if let (Some(kind), Some(lease)) = (notice_op, lease) {
                         relock(&ctx.service.notice_limits).finish(lease, bytes);
-                        let notice = notice_id(&op);
-                        let detail = format!(
-                            "{bytes} bytes{}",
-                            if response.ok {
-                                String::new()
-                            } else {
-                                format!(" {}", response.error.as_deref().unwrap_or("error"))
-                            }
+                        record_notice(
+                            ctx.service,
+                            (device, kind, notice_id(&op)),
+                            (&response, bytes),
                         );
-                        relock(&ctx.service.audit).record(super::audit::entry(
-                            device,
-                            kind.name(),
-                            notice,
-                            &detail,
-                        ));
                     }
                 }
                 response
@@ -667,6 +657,7 @@ impl Engine {
         self.check_swarm(ctx);
         self.drain_pushes(ctx);
         self.persist_swarm(&ctx.service.data);
+        relock(&ctx.service.audit).flush(super::now_ms() / 1000);
         let review_switches = {
             let options = relock(&ctx.host.shared().state)
                 .settings
@@ -699,20 +690,11 @@ impl Engine {
         if let Some(lease) = pending.lease {
             relock(&service.notice_limits).finish(lease, bytes);
         }
-        let detail = format!(
-            "{bytes} bytes{}",
-            if response.ok {
-                String::new()
-            } else {
-                format!(" {}", response.error.as_deref().unwrap_or("error"))
-            }
+        record_notice(
+            service,
+            (&pending.device, pending.kind, &pending.notice),
+            (response, bytes),
         );
-        relock(&service.audit).record(super::audit::entry(
-            &pending.device,
-            pending.kind.name(),
-            &pending.notice,
-            &detail,
-        ));
     }
 
     /// A managed policy change ends active streams and replaces cached
@@ -727,6 +709,24 @@ impl Engine {
     /// Streams are open: the worker polls fast.
     pub(super) fn busy(&self) -> bool {
         self.busy
+    }
+}
+
+/// Records one answered notice operation. The app sends `list` and `ping`
+/// every few seconds: a good answer to them is no event.
+fn record_notice(
+    service: &Service,
+    (device, kind, notice): (&str, super::limits::NoticeOp, &str),
+    (response, bytes): (&Response, usize),
+) {
+    use super::limits::NoticeOp;
+    let mut audit = relock(&service.audit);
+    if !response.ok {
+        let code = response.error.as_deref().unwrap_or("error");
+        audit.refuse(super::audit::entry(device, kind.name(), notice, code));
+    } else if !matches!(kind, NoticeOp::List | NoticeOp::Ping) {
+        let detail = format!("{bytes} bytes");
+        audit.record(super::audit::entry(device, kind.name(), notice, &detail));
     }
 }
 
@@ -747,7 +747,8 @@ fn notice_id(op: &PhoneOp) -> &str {
         | PhoneOp::Dismiss { notice }
         | PhoneOp::Snooze { notice, .. }
         | PhoneOp::Allow { notice, .. }
-        | PhoneOp::Deny { notice, .. } => notice,
+        | PhoneOp::Deny { notice, .. }
+        | PhoneOp::PermissionDetails { notice, .. } => notice,
         PhoneOp::List | PhoneOp::Ping => "",
         _ => "",
     }

@@ -181,7 +181,7 @@ fn sidebar_notice_cache_updates_on_read_dismiss_and_snooze_expiry() {
             created: 1,
         }));
     app.reconcile_presentations();
-    assert_eq!(app.attention_counts(), (1, 1));
+    assert_eq!(app.attention_counts(), (1, 0), "one agent counts once");
     let unread = app.cached_unread_groups();
     app.apply_notice_action("notice".into(), AttentionAction::Read);
     assert_eq!(app.attention_counts(), (1, 0));

@@ -18,6 +18,9 @@ pub(crate) struct NoticeView {
     /// Used by the relay only; never serialized on the loopback phone page.
     #[serde(skip_serializing)]
     pub project_id: String,
+    /// Used by the relay only, like `project_id`; `session` is the label.
+    #[serde(skip_serializing)]
+    pub session_id: String,
     pub created: u64,
     pub snoozed: bool,
     /// A reply can be typed: the agent waits for input, not permission.
@@ -62,6 +65,7 @@ pub(crate) fn notices(state: &State, include_text: bool, now: u64) -> Vec<Notice
                 session: session.label.clone(),
                 project,
                 project_id: session.project_id.clone(),
+                session_id: session.id.clone(),
                 created: n.created,
                 snoozed: n.snoozed_until > now,
                 replyable: reply_session(state, &n.id, n.state).is_ok(),

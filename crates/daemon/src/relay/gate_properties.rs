@@ -203,6 +203,8 @@ impl Model {
                     tool: format!("tool-{key}"),
                     summary: format!("summary-{key}"),
                     truncated: Some(*truncated),
+                    complete: true,
+                    details: Vec::new(),
                 };
                 let hook = mark(
                     AgentState::WaitingPermission,
@@ -289,6 +291,7 @@ impl Model {
                     Err(Closed::Stale) => {
                         assert_eq!(view(&self.gate), before);
                     }
+                    Err(Closed::Details) => panic!("no hash was given"),
                 }
             }
             Op::Rollback => {
@@ -393,15 +396,21 @@ fn bounded_exhaustive_model_check_of_the_gate() {
     assert!(sequences > 4000);
 }
 
+fn bash(summary: &str) -> PromptSignal {
+    PromptSignal::Open {
+        key: "k".into(),
+        tool: "Bash".into(),
+        summary: summary.into(),
+        truncated: Some(false),
+        complete: true,
+        details: Vec::new(),
+    }
+}
+
 #[test]
 fn duplicate_open_and_conflict_withhold_until_cleared_or_closed() {
     let mut gate = Gate::default();
-    let signal = PromptSignal::Open {
-        key: "k".into(),
-        tool: "Bash".into(),
-        summary: "ls".into(),
-        truncated: Some(false),
-    };
+    let signal = bash("ls");
     gate.on_hook(&mark(
         AgentState::WaitingPermission,
         &signal,
@@ -420,12 +429,7 @@ fn duplicate_open_and_conflict_withhold_until_cleared_or_closed() {
     ));
     assert!(gate.permission("n", RUN, 0).is_some());
     // The same request ID with another summary conflicts and withholds.
-    let other = PromptSignal::Open {
-        key: "k".into(),
-        tool: "Bash".into(),
-        summary: "rm".into(),
-        truncated: Some(false),
-    };
+    let other = bash("rm");
     gate.on_hook(&mark(
         AgentState::WaitingPermission,
         &other,
@@ -451,12 +455,7 @@ fn duplicate_open_and_conflict_withhold_until_cleared_or_closed() {
 #[test]
 fn root_terminal_state_clears_every_run_of_the_session() {
     let mut gate = Gate::default();
-    let signal = PromptSignal::Open {
-        key: "k".into(),
-        tool: "Bash".into(),
-        summary: "ls".into(),
-        truncated: Some(false),
-    };
+    let signal = bash("ls");
     gate.on_hook(&mark(
         AgentState::WaitingPermission,
         &signal,

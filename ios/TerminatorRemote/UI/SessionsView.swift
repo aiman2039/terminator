@@ -263,7 +263,7 @@ private struct ProjectListView: View {
                             .buttonStyle(PressableButtonStyle())
                             .contextMenu {
                                 Button {
-                                    UIPasteboard.general.string = item.session.label
+                                    LocalPasteboard.string = item.session.label
                                     Announce.say("Session label copied.")
                                 } label: {
                                     Label("Copy label", systemImage: "doc.on.doc")
@@ -532,7 +532,7 @@ private struct ProjectListView: View {
                     Label(pinned.contains(project.id) ? "Unpin" : "Pin", systemImage: pinned.contains(project.id) ? "pin.slash" : "pin")
                 }
                 Button {
-                    UIPasteboard.general.string = project.name
+                    LocalPasteboard.string = project.name
                     Announce.say("Project name copied.")
                 } label: {
                     Label("Copy name", systemImage: "doc.on.doc")
@@ -719,7 +719,7 @@ private struct MissingProjectRow: View {
         }
         .contextMenu {
             Button {
-                UIPasteboard.general.string = project.name
+                LocalPasteboard.string = project.name
                 Announce.say("Project name copied.")
             } label: {
                 Label("Copy name", systemImage: "doc.on.doc")
@@ -1018,7 +1018,7 @@ private struct ProjectScreen: View {
         .contextMenu {
             Button { open(session) } label: { Label("Open", systemImage: "arrow.up.right.square") }
             Button {
-                UIPasteboard.general.string = session.label
+                LocalPasteboard.string = session.label
                 Announce.say("Session label copied.")
             } label: {
                 Label("Copy label", systemImage: "doc.on.doc")

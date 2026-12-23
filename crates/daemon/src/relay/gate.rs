@@ -8,10 +8,19 @@
 //! after it, no other run of the session (a subagent) has an open prompt
 //! that could be the one on screen, and the notice was not answered from a
 //! phone before.
+//!
+//! A prompt keeps its full details (`permission-details-v1`) only while the
+//! phone may still answer it: a newer event, an answer, later PTY input or
+//! the session's end removes them.
+#[path = "gate_clean.rs"]
+mod clean;
+
+use clean::sanitize_signal;
 use std::collections::{HashMap, VecDeque};
 use terminator_core::AgentState;
-use terminator_core::remote_relay::{PromptSignal, prompt};
+use terminator_core::remote_relay::PromptSignal;
 use terminator_relay_proto::app::Permission;
+use terminator_relay_proto::permission::{self, Details, Field};
 
 /// Notices answered from a phone, kept for the one-use rule.
 const USED: usize = 256;
@@ -23,8 +32,10 @@ const RUNS: usize = 512;
 pub(crate) enum Closed {
     /// Answered before, a newer event, input since, or not exactly one open.
     Stale,
-    /// Allow asked for a prompt whose displayed summary was truncated.
+    /// Allow asked for a prompt the phone cannot show in full, or for a menu.
     Truncated,
+    /// The prompt has no full details, or the phone showed other ones.
+    Details,
 }
 
 #[derive(Clone, Debug)]
@@ -33,6 +44,8 @@ struct Open {
     tool: String,
     summary: String,
     truncated: bool,
+    /// Every field in full, when the phone can show them.
+    details: Option<Vec<Field>>,
     seq: u64,
 }
 
@@ -135,12 +148,18 @@ impl Gate {
             .or_default();
         run.last = tick;
         run.reserved = None;
+        // The phone can never answer an older prompt of this run again.
+        for open in &mut run.open {
+            open.details = None;
+        }
         match signal.as_ref() {
             Some(PromptSignal::Open {
                 key,
                 tool,
                 summary,
                 truncated,
+                details,
+                ..
             }) => {
                 let duplicate = if let Some(request_id) = mark.request_id {
                     if let Some((old_key, old_summary)) = run.seen_requests.get(request_id) {
@@ -168,6 +187,7 @@ impl Gate {
                         tool: tool.clone(),
                         summary: summary.clone(),
                         truncated: truncated.unwrap_or(true),
+                        details: (!details.is_empty()).then(|| details.clone()),
                         seq: tick,
                     });
                 }
@@ -252,7 +272,60 @@ impl Gate {
             summary: open.summary.clone(),
             event_seq: open.seq,
             truncated: open.truncated,
+            details: open.details.is_some(),
         })
+    }
+
+    /// The prompt of `permission`, only while it is the one of `event_seq`.
+    fn current(
+        &self,
+        notice: &str,
+        run: (&str, &str),
+        (event_seq, last_input): (u64, u64),
+    ) -> Result<Permission, Closed> {
+        self.permission(notice, run, last_input)
+            .filter(|shown| shown.event_seq == event_seq)
+            .ok_or(Closed::Stale)
+    }
+
+    /// The full details of the prompt the phone may answer now.
+    pub(crate) fn details(
+        &self,
+        notice: &str,
+        run: (&str, &str),
+        seen: (u64, u64),
+    ) -> Result<Details, Closed> {
+        let shown = self.current(notice, run, seen)?;
+        let fields = self
+            .single(run.0, run.1)
+            .and_then(|(_, open)| open.details.clone())
+            .ok_or(Closed::Details)?;
+        Ok(Details {
+            tool: shown.tool,
+            event_seq: shown.event_seq,
+            fields,
+        })
+    }
+
+    /// Sessions with an open prompt that keeps details.
+    pub(crate) fn detailed_sessions(&self) -> Vec<String> {
+        self.runs
+            .iter()
+            .filter(|(_, run)| run.open.iter().any(|open| open.details.is_some()))
+            .map(|((session, _), _)| session.clone())
+            .collect()
+    }
+
+    /// Removes the details of prompts of `session` older than tick `before`
+    /// (later PTY input, or the end of the session).
+    pub(crate) fn forget_details(&mut self, session: &str, before: u64) {
+        for ((of, _), run) in &mut self.runs {
+            if of == session {
+                for open in run.open.iter_mut().filter(|open| open.seq < before) {
+                    open.details = None;
+                }
+            }
+        }
     }
 
     /// Checks every rule and, when they hold, uses the notice and closes the
@@ -265,15 +338,30 @@ impl Gate {
         run: (&str, &str),
         (event_seq, last_input, allow): (u64, u64, bool),
     ) -> Result<Ticket, Closed> {
-        let shown = self
-            .permission(notice, run, last_input)
-            .ok_or(Closed::Stale)?;
-        if shown.event_seq != event_seq {
-            return Err(Closed::Stale);
-        }
+        let shown = self.current(notice, run, (event_seq, last_input))?;
         if allow && shown.truncated {
             return Err(Closed::Truncated);
         }
+        self.close(notice, run)
+    }
+
+    /// `take` for an Allow of the full details with hash `shown`: they must
+    /// be exactly those of the open prompt. The summary may be cut.
+    pub(crate) fn take_details(
+        &mut self,
+        notice: &str,
+        run: (&str, &str),
+        (seen, shown): ((u64, u64), [u8; 32]),
+    ) -> Result<Ticket, Closed> {
+        let open = self.details(notice, run, seen)?;
+        if permission::hash(&open.tool, &open.fields) != shown {
+            return Err(Closed::Details);
+        }
+        self.close(notice, run)
+    }
+
+    /// Uses the notice and closes the prompt of a checked answer.
+    fn close(&mut self, notice: &str, run: (&str, &str)) -> Result<Ticket, Closed> {
         let Some(entry) = self.runs.get_mut(&(run.0.to_owned(), run.1.to_owned())) else {
             return Err(Closed::Stale);
         };
@@ -335,56 +423,6 @@ impl Gate {
             self.trim();
         }
     }
-}
-
-/// Cleans and bounds a prompt signal from any hook helper. Missing
-/// `truncated` means an older helper that did not prove sanitization or
-/// truncation: the summary is untrusted for Allow. Any change made here is
-/// also marked truncated.
-fn sanitize_signal(signal: &PromptSignal) -> PromptSignal {
-    match signal {
-        PromptSignal::Open {
-            key,
-            tool,
-            summary,
-            truncated,
-        } => {
-            let (clean_key, key_cut) = clean_key(key);
-            let key_changed = clean_key != *key;
-            let (clean_tool, tool_cut) = prompt::one_line(tool, prompt::MAX_TOOL);
-            let tool_changed = clean_tool != *tool;
-            let (clean_summary, summary_cut) = prompt::one_line(summary, prompt::MAX_SUMMARY);
-            let summary_changed = clean_summary != *summary;
-            let cut = truncated.unwrap_or(true)
-                || tool_cut
-                || summary_cut
-                || key_changed
-                || tool_changed
-                || summary_changed
-                || key_cut;
-            PromptSignal::Open {
-                key: clean_key,
-                tool: clean_tool,
-                summary: clean_summary,
-                truncated: Some(cut),
-            }
-        }
-        PromptSignal::Close { key } => PromptSignal::Close {
-            key: clean_key(key).0,
-        },
-        PromptSignal::ClearAll => PromptSignal::ClearAll,
-        PromptSignal::Reminder => PromptSignal::Reminder,
-    }
-}
-
-fn clean_key(key: &str) -> (String, bool) {
-    let clean: String = key
-        .chars()
-        .filter(|c| !c.is_control() && !terminator_relay_proto::text::is_invisible(*c))
-        .take(64)
-        .collect();
-    let cut = clean != key;
-    (clean, cut)
 }
 
 /// The fixed keys at the permission prompt: allow once, deny. Tested with

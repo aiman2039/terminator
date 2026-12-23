@@ -67,8 +67,9 @@ final class PushStatusModel: ObservableObject {
     }
 }
 
-/// One notice in a list: opens the review or snapshot, with Reply, Snooze and
-/// Dismiss as swipe actions and in the context menu.
+/// One notice in a list: opens the review or snapshot, with Open chat, Reply
+/// (only while the agent waits for input), Snooze and Dismiss as swipe actions
+/// and in the context menu.
 struct NoticeListRow: View {
     let item: InboxItem
     @ObservedObject var host: HostClient
@@ -80,13 +81,23 @@ struct NoticeListRow: View {
 
     var body: some View {
         let answerable = host.canAnswer(item.notice)
+        let session = host.openableSession(item.notice)
         NavigationLink(value: item) {
-            NoticeRow(
-                notice: item.notice,
-                answerable: answerable,
-                computer: computer,
-                room: host.id
-            )
+            VStack(alignment: .leading, spacing: 4) {
+                NoticeRow(
+                    notice: item.notice,
+                    answerable: answerable,
+                    computer: computer,
+                    room: host.id
+                )
+                // A permission row leads to its review first.
+                if let session, NoticeRules.isWaiting(item.notice), !answerable {
+                    OpenChatButton(host: host, session: session)
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: Theme.tapTarget)
+                        .buttonStyle(.borderless)
+                }
+            }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) {
@@ -102,22 +113,33 @@ struct NoticeListRow: View {
             .tint(Theme.warning)
         }
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
-            Button(action: reply) {
-                Label("Reply", systemImage: "arrowshape.turn.up.left")
+            if NoticeRules.canReply(item.notice) {
+                Button(action: reply) {
+                    Label("Reply", systemImage: "arrowshape.turn.up.left")
+                }
+                .tint(Theme.accent)
             }
-            .tint(Theme.accent)
+            if let session {
+                OpenChatButton(host: host, session: session)
+                    .tint(Theme.info)
+            }
         }
         .contextMenu {
             Button {
-                hosts.pendingRoute = NoticeRoute(hostId: item.host, noticeId: item.notice.id)
+                hosts.pendingTap = TapTarget(hostId: item.host, kind: .notice(item.notice.id))
             } label: {
                 Label(
                     answerable ? "Review permission" : "Review screen",
                     systemImage: answerable ? "hand.raised" : "rectangle.dashed"
                 )
             }
-            Button(action: reply) {
-                Label("Reply", systemImage: "arrowshape.turn.up.left")
+            if let session {
+                OpenChatButton(host: host, session: session)
+            }
+            if NoticeRules.canReply(item.notice) {
+                Button(action: reply) {
+                    Label("Reply", systemImage: "arrowshape.turn.up.left")
+                }
             }
             Button {
                 act { try await host.snooze(item.notice, minutes: 15) }
@@ -137,7 +159,7 @@ struct NoticeListRow: View {
             }
             Button {
                 let summary = "\(AgentName.display(item.notice.agent)) · \(item.notice.project) · \(NoticeStateText.text(item.notice.state))"
-                UIPasteboard.general.string = summary
+                LocalPasteboard.string = summary
                 Announce.say("Notice summary copied.")
             } label: {
                 Label("Copy summary", systemImage: "doc.on.doc")
@@ -216,13 +238,14 @@ struct InboxNoticeDestination: View {
 /// A notification tap destination: resolved by host and notice id only.
 struct NotificationNoticeDestination: View {
     @EnvironmentObject private var hosts: HostsModel
-    let route: NoticeRoute
+    let hostId: String
+    let noticeId: String
     @State private var snapshot: Notice?
     @State private var resolved = false
 
     var body: some View {
         Group {
-            if let snapshot, let host = hosts.host(route.hostId) {
+            if let snapshot, let host = hosts.host(hostId) {
                 if host.canAnswer(snapshot) {
                     PermissionView(notice: snapshot)
                         .environmentObject(host)
@@ -240,12 +263,12 @@ struct NotificationNoticeDestination: View {
                 LoadingStateView(title: "Opening notice…")
             }
         }
-        .task(id: route) {
-            guard let host = hosts.host(route.hostId) else {
+        .task {
+            guard let host = hosts.host(hostId) else {
                 resolved = true
                 return
             }
-            snapshot = host.notices.first { $0.id == route.noticeId }
+            snapshot = host.notices.first { $0.id == noticeId }
             resolved = true
         }
     }

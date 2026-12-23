@@ -310,6 +310,8 @@ pub(crate) enum AttentionAction {
     Pin,
     /// Show a read-only snapshot of the session's screen.
     Peek,
+    /// Open the prompt composer for an agent that waits for input.
+    Reply,
 }
 
 pub(crate) struct AttentionCard<'a> {
@@ -380,12 +382,12 @@ pub(crate) fn notice_pending(notice: &Notification, timestamp: u64) -> bool {
     !notice.dismissed && !notice.resolved && notice.snoozed_until <= timestamp
 }
 
+/// "2 waiting", else "3 unread": one count, never both.
 pub(super) fn attention_badge_label(waiting: usize, unread: usize) -> String {
     match (waiting, unread) {
         (0, 0) => String::new(),
         (0, unread) => format!("{unread} unread"),
-        (waiting, 0) => format!("{waiting} waiting"),
-        (waiting, unread) => format!("{waiting} waiting · {unread} unread"),
+        (waiting, _) => format!("{waiting} waiting"),
     }
 }
 

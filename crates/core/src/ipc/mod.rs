@@ -269,9 +269,7 @@ pub enum Request {
         project: String,
         command: Option<String>,
     },
-    CreateRemoteAgent {
-        project: String,
-    },
+    CreateRemoteAgent(crate::remote::agent::CreateRequest),
     RemoteAgent {
         session: String,
         action: Box<crate::remote::agent::Action>,

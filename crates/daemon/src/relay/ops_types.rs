@@ -2,6 +2,7 @@
 use std::sync::Arc;
 use terminator_core::AgentState;
 use terminator_relay_proto::app::{NoticeItem, PERMISSION_REPLY_V2, RELAY_PING};
+use terminator_relay_proto::permission::{self, Details};
 
 use crate::remote_reply::api::Refusal;
 use crate::server::Shared;
@@ -18,6 +19,10 @@ pub(super) enum PromptRefusal {
     Auth,
     /// Allow of a truncated summary needs local review; nothing was typed.
     Truncated,
+    /// No full details, or an Allow of other details; nothing was typed.
+    Details,
+    /// The owner of the notice cannot do this operation.
+    Unsupported,
 }
 
 impl From<Refusal> for PromptRefusal {
@@ -45,6 +50,9 @@ pub(super) struct Answer<'a> {
     /// The fresh device signature over room, handshake hash, notice, event
     /// sequence and allow (`permission-reply-v2`).
     pub auth: &'a str,
+    /// The hash of the full details the phone showed with this Allow
+    /// (`permission-details-v1`); `auth` then signs it.
+    pub details: Option<[u8; 32]>,
     /// The paired device id, for revoke cancellation.
     pub device_id: &'a str,
     /// The paired iPhone's name, for the inbox.
@@ -89,6 +97,13 @@ pub(super) trait Host {
         answer: &Answer<'_>,
         caller: &super::ops::Caller<'_>,
     ) -> Result<PermissionReply, PromptRefusal>;
+    /// Every field of the prompt the phone may answer now, on demand.
+    fn permission_details(
+        &self,
+        notice: &str,
+        event_seq: u64,
+        caller: &super::ops::Caller<'_>,
+    ) -> Result<Details, PromptRefusal>;
     /// The daemon, for terminal and chat streams (`remote-terminal-v1`).
     fn shared(&self) -> &Arc<Shared>;
 }
@@ -104,7 +119,11 @@ pub(super) fn state_name(state: AgentState) -> String {
 /// The capabilities the phone sees with the notices; terminal access
 /// only while the computer switch is on.
 pub(super) fn capabilities(terminal: bool) -> Vec<String> {
-    let mut out = vec![PERMISSION_REPLY_V2.to_owned(), RELAY_PING.to_owned()];
+    let mut out = vec![
+        PERMISSION_REPLY_V2.to_owned(),
+        RELAY_PING.to_owned(),
+        permission::CAPABILITY.to_owned(),
+    ];
     if terminal {
         out.push(terminator_relay_proto::term::CAPABILITY.to_owned());
         out.push(terminator_relay_proto::term::REFLOW_CAPABILITY.to_owned());

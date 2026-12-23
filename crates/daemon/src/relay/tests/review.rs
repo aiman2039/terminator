@@ -136,14 +136,21 @@ fn sign_review(r: &mut crate::relay::tests::terminal::Rig, op: PhoneOp) -> Phone
     }
 }
 
+/// Every review job ends at its own time limit; a busy computer can need
+/// that long, so the tests wait a little longer than one job.
+fn review_deadline() -> std::time::Instant {
+    let limit = crate::relay::review::worker::deadline_from(0).saturating_add(4_000);
+    std::time::Instant::now()
+        .checked_add(std::time::Duration::from_millis(limit))
+        .unwrap()
+}
+
 fn wait_review(
     r: &mut crate::relay::tests::terminal::Rig,
     mut msgs: Vec<Msg>,
     debug: &str,
 ) -> Vec<Msg> {
-    let deadline = std::time::Instant::now()
-        .checked_add(std::time::Duration::from_secs(5))
-        .unwrap();
+    let deadline = review_deadline();
     while !msgs
         .iter()
         .any(|m| matches!(m, Msg::Json(DaemonMessage::Response(_))))
@@ -215,9 +222,7 @@ fn review_holds_no_hub_mutex_while_running() {
     r.ask(PhoneOp::ReviewSummary {
         project: "p1".into(),
     });
-    let deadline = std::time::Instant::now()
-        .checked_add(std::time::Duration::from_secs(5))
-        .unwrap();
+    let deadline = review_deadline();
     let mut done = None;
     while std::time::Instant::now() < deadline {
         if let Some(item) = shared.remote_relay.review.take_done().into_iter().next() {
@@ -667,9 +672,7 @@ fn a_full_review_queue_is_refused_and_audited() {
         }
     }
     assert_eq!(error, Some("limit"), "queue did not fill");
-    let deadline = std::time::Instant::now()
-        .checked_add(std::time::Duration::from_secs(5))
-        .unwrap();
+    let deadline = review_deadline();
     let mut done = 0usize;
     while done < accepted && std::time::Instant::now() < deadline {
         done = done.saturating_add(r.f.shared.remote_relay.review.take_done().len());
@@ -753,9 +756,7 @@ fn review_jobs_are_queued_and_rate_limited_per_device() {
         "review must answer off the relay thread"
     );
     let mut waited = first;
-    let deadline = std::time::Instant::now()
-        .checked_add(std::time::Duration::from_secs(5))
-        .unwrap();
+    let deadline = review_deadline();
     while !waited
         .iter()
         .any(|m| matches!(m, Msg::Json(DaemonMessage::Response(_))))
@@ -1165,7 +1166,7 @@ fn review_file_reads_require_fresh_signature_and_reject_replay() {
             .status()
             .activity
             .iter()
-            .any(|entry| entry.event == "refused" && entry.detail == "auth"),
+            .any(|entry| entry.event == "refused" && entry.detail == "auth (repeated 5 times)"),
         "missing review auth was not audited"
     );
     let signed = sign_review(&mut r, preview_op("src/lib.rs".into(), ""));
@@ -1407,9 +1408,7 @@ fn review_auth_counter_is_scoped_to_the_noise_session() {
     assert!(worker.submit(make(901, b"session-1", 1), now).is_ok());
     assert_eq!(worker.submit(make(902, b"session-1", 1), now), Err("auth"));
     assert!(worker.submit(make(903, b"session-2", 1), now).is_ok());
-    let deadline = std::time::Instant::now()
-        .checked_add(std::time::Duration::from_secs(5))
-        .unwrap();
+    let deadline = review_deadline();
     let mut done = 0usize;
     while done < 2 && std::time::Instant::now() < deadline {
         done = done.saturating_add(worker.take_done().len());

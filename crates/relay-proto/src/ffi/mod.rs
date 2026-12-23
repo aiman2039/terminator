@@ -10,7 +10,7 @@ use crate::{Error, Result, Signer};
 use std::sync::{Arc, Mutex};
 
 mod term;
-pub use term::{OpenRequest, TermOutput};
+pub use term::{DetailsAnswer, OpenRequest, PermissionField, ShownPermission, TermOutput};
 
 /// Errors seen by Swift. A Swift signer throws `Signer { reason }`
 /// (for example Face ID cancelled).

@@ -13,9 +13,9 @@ struct ChatView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var showThinking = false
     @State private var selectText = false
-    @State private var draft = ""
+    /// The unsent text; the computer's client keeps it across panes.
+    @ObservedObject private var saved: ChatDraft
     @State private var error: String?
-    @State private var sending = false
     @State private var sentCount = 0
     @State private var follow = ChatFollowState()
     @State private var finding = false
@@ -29,6 +29,20 @@ struct ChatView: View {
     @StateObject private var dictation = DictationController()
     @State private var dictated = DictationDraft()
     @FocusState private var composerFocused: Bool
+
+    init(model: ChatModel, host: HostClient, canSend: Bool) {
+        self.model = model
+        self.host = host
+        self.canSend = canSend
+        saved = host.chatDraft(session: model.session.id)
+    }
+
+    private var draft: String {
+        get { saved.text }
+        nonmutating set { saved.text = newValue }
+    }
+
+    private var sending: Bool { saved.sending }
 
     private var visibleTurns: [ChatTurn] {
         model.store.visible(showThinking: showThinking)
@@ -70,7 +84,10 @@ struct ChatView: View {
         .background(Theme.groupedBackground)
         .environment(\.openURL, links.openURLAction(project: model.session.project, room: host.id))
         .onAppear { takePendingDraft() }
-        .onDisappear { stopDictation() }
+        .onDisappear {
+            stopDictation()
+            saved.hidden()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { stopDictation() }
         }
@@ -127,10 +144,7 @@ struct ChatView: View {
             links.showToast("No text to copy.")
             return
         }
-        UIPasteboard.general.setItems(
-            [[UIPasteboard.typeAutomatic: text]],
-            options: [UIPasteboard.OptionsKey.localOnly: true]
-        )
+        LocalPasteboard.string = text
         Announce.say("Chat copied.")
         links.showToast("Copied.")
     }
@@ -171,6 +185,8 @@ struct ChatView: View {
                                     )
                                     .equatable()
                                     .id(turn.index)
+                                    .onAppear { saved.turnShown(turn.index) }
+                                    .onDisappear { saved.turnHidden(turn.index) }
                                 }
                             }
                             if let ended = model.store.ended {
@@ -209,9 +225,14 @@ struct ChatView: View {
                             contentHeight: metrics.contentHeight,
                             offset: metrics.offset
                         )
+                        saved.scrolled(nearBottom: follow.isNearBottom)
                     }
                     .onAppear {
-                        if follow.appeared(turns: visibleTurns) {
+                        // Back from Terminal: stay at the turn the user was reading.
+                        if let turn = saved.returnTurn(in: visibleTurns) {
+                            follow.returned(turns: visibleTurns)
+                            DispatchQueue.main.async { proxy.scrollTo(turn, anchor: .top) }
+                        } else if follow.appeared(turns: visibleTurns) {
                             scrollToBottom(proxy: proxy)
                         }
                     }
@@ -300,7 +321,7 @@ struct ChatView: View {
                 )
             }
             HStack(alignment: .bottom, spacing: 6) {
-                TextField("Message", text: $draft, axis: .vertical)
+                TextField("Message", text: $saved.text, axis: .vertical)
                     .lineLimit(1...6)
                     .font(.body)
                     .focused($composerFocused)
@@ -416,7 +437,7 @@ struct ChatView: View {
     /// Ask agent pre-fills the draft; only Type or Type and press Enter sends it.
     private func takePendingDraft() {
         guard canSend, let pending = host.pendingComposerDraft else { return }
-        draft = pending
+        saved.add(pending)
         host.pendingComposerDraft = nil
     }
 
@@ -474,13 +495,9 @@ struct ChatView: View {
     private func send(submit: Bool) {
         guard !sending else { return }
         stopDictation()
-        sending = true
-        let text = draft
         Task {
             do {
-                try await model.send(text, submit: submit)
-                // Keep anything typed while the message was being sent.
-                if draft == text { draft = "" }
+                try await saved.send { try await model.send($0, submit: submit) }
                 error = nil
                 sentCount += 1
                 Announce.say(submit ? "Message typed and Enter pressed." : "Message typed without Enter.")
@@ -488,7 +505,6 @@ struct ChatView: View {
                 self.error = RemoteError.describe(error)
                 Announce.say(self.error ?? "")
             }
-            sending = false
         }
     }
 }
@@ -622,10 +638,7 @@ private struct TurnView: View, Equatable {
         } else {
             content.contextMenu {
                 Button {
-                    UIPasteboard.general.setItems(
-                        [[UIPasteboard.typeAutomatic: text]],
-                        options: [UIPasteboard.OptionsKey.localOnly: true]
-                    )
+                    LocalPasteboard.string = text
                     Announce.say("Copied.")
                 } label: {
                     Label("Copy", systemImage: "doc.on.doc")
@@ -714,10 +727,7 @@ private struct ToolTurnView: View {
                     .background(Theme.codeBackground)
                     .contextMenu {
                         Button {
-                            UIPasteboard.general.setItems(
-                                [[UIPasteboard.typeAutomatic: text]],
-                                options: [UIPasteboard.OptionsKey.localOnly: true]
-                            )
+                            LocalPasteboard.string = text
                             Announce.say("Copied.")
                         } label: {
                             Label("Copy details", systemImage: "doc.on.doc")

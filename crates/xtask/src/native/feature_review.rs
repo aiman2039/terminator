@@ -3,8 +3,9 @@
 //! fixture device and its scope picker), Settings → Plugins with a local
 //! fixture plugin that stays off until Enable, Settings → Dictation, the
 //! Devices tool window without devices, a PDF, a Browser tab with Pick
-//! element, the Transcript window of a hook-reported agent, and New task
-//! with an SSH host in the Where row.
+//! element, the Transcript window of a hook-reported agent, the update chip
+//! and What's New page, the inbox card with Reply, the clear scrollback
+//! question, and New task and New swarm with an SSH host.
 //! Nothing records audio, connects a phone or reaches a real host.
 use super::{
     CaptureInput, Harness, Options, Result, Value, fs, id, json, plain, prefs, save_prefs, waiting,
@@ -20,6 +21,10 @@ pub fn run(o: &Options) -> Result<()> {
     // The daemon reads paired devices once, at start.
     h.restart()?;
     h.setup()?;
+    // The focused terminal must not dismiss the notice of its agent.
+    h.update_settings(|settings| {
+        settings.insert("dismissal".into(), json!("Manual"));
+    })?;
     let project = h.project("feature-review")?;
     let root = Path::new(
         project
@@ -42,6 +47,7 @@ pub fn run(o: &Options) -> Result<()> {
     settings_shots(&h, o)?;
     // Before the views: their tabs cover Terminal 1's caption.
     agent_shots(&h, o)?;
+    attention_shots(&h, o, &agent)?;
     view_shots(&h, o)?;
     // Last: a new SSH host becomes the selected project, and the Devices
     // tool stays open in the saved sidebar choice.
@@ -58,13 +64,65 @@ pub fn run(o: &Options) -> Result<()> {
             {"target":"New task worktree…"}
         ]),
     )?;
-    let mut preferences = prefs(&h)?;
-    if let Some(object) = preferences.as_object_mut() {
-        object.insert("left_tool_pins".into(), json!(["Devices"]));
-    }
-    save_prefs(&h, &preferences)?;
+    swarm_shots(&h, o, &project)?;
+    set_pref(&h, "left_tool_pins", json!(["Devices"]))?;
     shot(&h, o, "devices", json!([{"target":"stripe-left-Devices"}]))?;
     Ok(())
+}
+
+fn set_pref(h: &Harness, name: &str, value: Value) -> Result<()> {
+    let mut preferences = prefs(h)?;
+    if let Some(object) = preferences.as_object_mut() {
+        object.insert(name.into(), value);
+    }
+    save_prefs(h, &preferences)
+}
+
+/// Runs an action by its name in Find Action.
+fn find_action(label: &str) -> [Value; 3] {
+    [
+        // Any target that always shows: the key does not click it.
+        json!({"target":"settings","key":"A","command":true,"shift":true}),
+        json!({"target":"palette-search","text":label.trim_end_matches('…').to_lowercase()}),
+        json!({"target":format!("palette-item:Action  {label}")}),
+    ]
+}
+
+/// The New swarm form with an SSH host, and the page that sets up its
+/// remote agents. No agent starts and no host is reached.
+fn swarm_shots(h: &Harness, o: &Options, project: &Value) -> Result<()> {
+    let mut actions = vec![json!({"target":format!("project-row:{}", id(project))})];
+    actions.extend(find_action("Agent swarm…"));
+    actions.push(json!({"target":"swarm-first"}));
+    shot(h, o, "new-swarm", Value::Array(actions.clone()))?;
+    actions.push(json!({"target":"swarm-remote-setup"}));
+    shot(h, o, "remote-agents", Value::Array(actions))?;
+    Ok(())
+}
+
+/// The update chip and its page, the inbox card with Reply, and the
+/// question before the saved scrollback is cleared.
+fn attention_shots(h: &Harness, o: &Options, agent: &str) -> Result<()> {
+    set_pref(h, "last_seen_version", json!("0.0.1"))?;
+    shot(h, o, "whats-new-chip", json!([]))?;
+    shot(h, o, "whats-new", json!([{"target":"status-whats-new"}]))?;
+    shot(
+        h,
+        o,
+        "clear-scrollback",
+        Value::Array(find_action("Clear saved scrollback…").to_vec()),
+    )?;
+    // Last: the open Agents inbox stays in the saved sidebar choice.
+    shot(
+        h,
+        o,
+        "inbox-reply",
+        json!([
+            {"target":"left-agent-bar"},
+            {"target":format!("agent-reply:{agent}"),"hover":true}
+        ]),
+    )?;
+    set_pref(h, "left_agents", json!(false))
 }
 
 fn shot(h: &Harness, o: &Options, name: &str, actions: Value) -> Result<String> {

@@ -194,17 +194,18 @@ impl Shared {
             Request::Snapshot => Ok(self.on_snapshot()),
             Request::SessionForPids { pids } => Ok(self.on_session_for_pids(&pids)),
             Request::Heartbeat { focused } => Ok(self.on_heartbeat(focused)),
-            Request::CreateRemoteAgent { project } => {
-                self.on_create(super::sessions::CreateInput {
-                    project,
-                    cwd: None,
-                    file: None,
-                    line: None,
-                    column: None,
-                    launch: Launch::RemoteAgent,
-                    seed: None,
-                })
-            }
+            Request::CreateRemoteAgent(agent) => self.on_create(super::sessions::CreateInput {
+                project: agent.project,
+                cwd: None,
+                file: None,
+                line: None,
+                column: None,
+                launch: Launch::RemoteAgent {
+                    transport: agent.transport,
+                    another: agent.another,
+                },
+                seed: None,
+            }),
             Request::RemoteAgent { session, action } => {
                 Ok(Outcome::Reply(self.remote_agent(&session, *action)?))
             }

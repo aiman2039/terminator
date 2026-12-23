@@ -124,3 +124,6 @@ and white-stroke adaptation, for the Browser Pick element (design mode) action.
 
 `mic.svg` comes from Lucide 0.468.0 with the same license and white-stroke
 adaptation, for the prompt composer's dictation button.
+
+`reply.svg` comes from Lucide 0.468.0 with the same license and white-stroke
+adaptation, for the Agents inbox Reply action.

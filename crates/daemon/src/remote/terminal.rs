@@ -1,7 +1,7 @@
 use super::*;
 use portable_pty::CommandBuilder;
 use std::path::{Path, PathBuf};
-use terminator_core::remote::RemoteSession;
+use terminator_core::remote::{RemoteSession, agent::Transport};
 
 fn resolve_cwd(project: &RemoteProject, cwd: Option<&Path>) -> Result<String> {
     if let Some(cwd) = cwd.filter(|p| *p != project.identity_path()) {
@@ -35,7 +35,8 @@ fn resolve_file(project: &RemoteProject, file: Option<&Path>) -> Result<Option<S
     .transpose()
 }
 pub(crate) struct PrepareInput<'a> {
-    pub agent: bool,
+    /// Runs the agent worker over this transport, not a shell or editor.
+    pub agent: Option<Transport>,
     pub project: &'a RemoteProject,
     pub control: Option<&'a Path>,
     /// `terminator-hook`, which starts Mosh sessions (`RemoteProject::mosh`).
@@ -106,8 +107,8 @@ pub(crate) fn prepare(
     let socket = file
         .as_ref()
         .map(|_| format!(".cache/terminator/e/{}.sock", sid.replace('-', "")));
-    let script = if agent {
-        super::agent::script(&cwd, sid)?
+    let script = if let Some(transport) = agent {
+        super::agent::script(&cwd, sid, transport)?
     } else {
         remote_script(
             &cwd,
@@ -116,17 +117,13 @@ pub(crate) fn prepare(
             project.shell_command.as_deref(),
         )?
     };
-    let mosh = agent || project.mosh;
+    let mosh = agent.map_or(project.mosh, |transport| transport == Transport::Mosh);
     let (program, remote) = if mosh {
         // The helper runs this over SSH, then becomes `mosh-client`.
         (
             helper.to_path_buf(),
             terminator_core::remote::mosh::server_command(
-                if agent {
-                    None
-                } else {
-                    project.mosh_command.as_deref()
-                },
+                project.mosh_command.as_deref().filter(|_| agent.is_none()),
                 &script,
             ),
         )
@@ -137,17 +134,17 @@ pub(crate) fn prepare(
         )
     };
     let mut command = CommandBuilder::new(program);
-    if agent {
-        command.env("MOSH_PREDICTION_DISPLAY", "never");
-    }
     if mosh {
         command.arg("mosh");
     }
-    command.args(terminator_core::ssh::arguments(
-        &project.ssh,
-        !agent,
-        control,
-    )?);
+    if agent == Some(Transport::Mosh) {
+        command.env("MOSH_PREDICTION_DISPLAY", "never");
+    }
+    command.args(match agent {
+        Some(Transport::Mosh) => terminator_core::ssh::arguments(&project.ssh, false, control)?,
+        Some(Transport::Ssh) => terminator_core::ssh::agent_terminal_arguments(&project.ssh)?,
+        None => terminator_core::ssh::arguments(&project.ssh, true, control)?,
+    });
     command.arg("--");
     command.arg(&project.ssh.host);
     command.arg(remote);
@@ -157,7 +154,8 @@ pub(crate) fn prepare(
     Ok((
         command,
         RemoteSession {
-            agent,
+            agent: agent.is_some(),
+            transport: agent.unwrap_or_default(),
             ssh: project.ssh.clone(),
             root: project.root.clone(),
             cwd,
@@ -231,7 +229,7 @@ mod tests {
     fn shell<'a>(project: &'a RemoteProject, cwd: Option<&'a Path>) -> PrepareInput<'a> {
         PrepareInput {
             project,
-            agent: false,
+            agent: None,
             control: None,
             helper: Path::new("/fixture/terminator-hook"),
             sid: "00000000-0000-0000-0000-000000000000",
@@ -286,26 +284,34 @@ mod tests {
     }
 
     #[test]
-    fn agent_requires_mosh_and_never_uses_saved_shell_or_server_overrides() {
-        let mut p = project("/workspace with spaces", false);
+    fn agents_check_the_host_and_never_use_saved_shell_or_server_overrides() {
+        // The host's own Mosh setting never changes the asked transport.
+        let mut p = project("/workspace with 'spaces'", true);
         p.shell_command = Some("unsafe-shell".into());
         p.mosh_command = Some("skip-mosh".into());
-        let mut input = shell(&p, None);
-        input.agent = true;
-        let (cmd, meta, _) = prepare(input).unwrap();
-        let args: Vec<_> = cmd
-            .get_argv()
-            .iter()
-            .map(|arg| arg.to_string_lossy())
-            .collect();
-        assert!(meta.agent);
-        assert_eq!(args[1], "mosh");
-        assert!(args.iter().any(|s| s == "-oBatchMode=yes"));
-        let script = args.last().unwrap();
-        assert!(script.contains("mosh-server new"));
-        assert!(script.contains("exec python3 -I"));
-        assert!(!script.contains("unsafe-shell"));
-        assert!(!script.contains("skip-mosh"));
+        for transport in [Transport::Mosh, Transport::Ssh] {
+            let mut input = shell(&p, None);
+            input.agent = Some(transport);
+            input.control = Some(Path::new("/fixture/ssh-0000abcd"));
+            let (cmd, meta, _) = prepare(input).unwrap();
+            let args: Vec<_> = cmd
+                .get_argv()
+                .iter()
+                .map(|arg| arg.to_string_lossy())
+                .collect();
+            assert!(meta.agent && meta.transport == transport);
+            let has = |text: &str| args.iter().any(|arg| arg == text);
+            let mosh = transport == Transport::Mosh;
+            assert_eq!(has("mosh"), mosh);
+            assert!(has("-oBatchMode=yes") && has("-oStrictHostKeyChecking=yes"));
+            // The SSH terminal never shares the structured channel's master.
+            assert_eq!(has("-tt") && has("-oControlPath=none"), !mosh);
+            let script = args.last().unwrap();
+            assert_eq!(script.contains("mosh-server new"), mosh);
+            assert!(script.contains("exec python3 -I"));
+            assert!(!script.contains("unsafe-shell"));
+            assert!(!script.contains("skip-mosh"));
+        }
     }
 
     #[test]

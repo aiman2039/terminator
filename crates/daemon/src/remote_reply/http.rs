@@ -143,9 +143,9 @@ fn authorized(
     clippy::too_many_arguments,
     reason = "audit line carries device, operation, notice id and detail"
 )]
-fn audit(shared: &Shared, device: &str, op: &str, notice: &str, detail: &str) {
+fn refuse(shared: &Shared, device: &str, op: &str, notice: &str, detail: &str) {
     relock(&shared.remote_relay.audit)
-        .record(crate::relay::audit::entry(device, op, notice, detail));
+        .refuse(crate::relay::audit::entry(device, op, notice, detail));
 }
 
 #[expect(
@@ -162,7 +162,7 @@ fn reserve(
     relock(&shared.remote_relay.notice_limits)
         .reserve(device, op, crate::relay::now_ms(), request_bytes)
         .ok_or_else(|| {
-            audit(shared, device, op.name(), notice, "limit");
+            refuse(shared, device, op.name(), notice, "limit");
             StatusCode::TOO_MANY_REQUESTS.into_response()
         })
 }
@@ -182,7 +182,17 @@ fn finish(
 ) {
     relock(&shared.remote_relay.notice_limits).finish(lease, response_bytes);
     let detail = format!("{response_bytes} bytes {status}");
-    audit(shared, device, op.name(), notice, &detail);
+    if !status.ends_with("ok") {
+        refuse(shared, device, op.name(), notice, &detail);
+    } else if op != crate::relay::limits::NoticeOp::List {
+        // The page polls the list: a good answer to it is no event.
+        relock(&shared.remote_relay.audit).record(crate::relay::audit::entry(
+            device,
+            op.name(),
+            notice,
+            &detail,
+        ));
+    }
 }
 
 #[derive(Deserialize)]

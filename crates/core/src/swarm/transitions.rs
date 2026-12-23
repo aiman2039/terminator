@@ -2,6 +2,7 @@
 use super::{
     BlockInput, BlockKind, CHANNEL_DECISIONS, CreateTask, EscalateInput, NewEvent, SettleInput,
     SwarmError, Task, TaskMessage, TaskState, UnblockInput, check_id, check_text, events,
+    placement::{self, Placement},
     tasks::{create_task, get_task_conn},
 };
 use rusqlite::{Connection, TransactionBehavior, params};
@@ -22,6 +23,18 @@ pub fn settle_task(conn: &mut Connection, input: &SettleInput<'_>) -> Result<Tas
         )));
     }
     check_claim_owner(&task, &actor)?;
+    let place = placement::read(&tx, input.task_key)?;
+    placement::check_actor(&place, &task, &actor)?;
+    if place.held {
+        placement::write(
+            &tx,
+            input.task_key,
+            &Placement {
+                held: false,
+                ..place
+            },
+        )?;
+    }
     let target = if input.done {
         TaskState::Done
     } else {
@@ -83,6 +96,17 @@ fn check_claim_owner(task: &Task, actor: &str) -> Result<(), SwarmError> {
 
 /// Blocks a task, releases its worker claim, and posts the question/reason.
 pub fn block_task(conn: &mut Connection, input: &BlockInput<'_>) -> Result<Task, SwarmError> {
+    block(conn, input, false)
+}
+
+/// Blocks a task that only the owner can continue: a remote agent may have
+/// changed files for it, or its files are on another computer. Its turn is
+/// not read again. When the owner unblocks it, it runs on this computer.
+pub fn hold_task(conn: &mut Connection, input: &BlockInput<'_>) -> Result<Task, SwarmError> {
+    block(conn, input, true)
+}
+
+fn block(conn: &mut Connection, input: &BlockInput<'_>, hold: bool) -> Result<Task, SwarmError> {
     let actor = check_id(input.actor)?;
     let reason = check_text("block reason", input.reason)?;
     let now_i = i64::try_from(crate::now()).unwrap_or(0);
@@ -94,6 +118,25 @@ pub fn block_task(conn: &mut Connection, input: &BlockInput<'_>) -> Result<Task,
             "Task \"{}\" is already done",
             input.task_key
         )));
+    }
+    let mut place = placement::read(&tx, input.task_key)?;
+    if hold {
+        // `task` is as the runner saw it, not claimed by another since.
+        let mine = task.claimed_by.as_deref() == Some(actor.as_str());
+        if !(task.state == TaskState::Ready || task.state == TaskState::Claimed && mine) {
+            return Err(SwarmError::InvalidTransition(format!(
+                "Task \"{}\" is {}",
+                input.task_key,
+                task.state.as_str()
+            )));
+        }
+        place.held = true;
+        if let Some(run) = &mut place.run {
+            run.finished = true;
+        }
+        placement::write(&tx, input.task_key, &place)?;
+    } else {
+        placement::check_actor(&place, &task, &actor)?;
     }
     tx.execute(
         "UPDATE tasks
@@ -150,6 +193,13 @@ pub fn unblock_or_reopen(
             input.task_key,
             task.state.as_str()
         )));
+    }
+    let mut place = placement::read(&tx, input.task_key)?;
+    placement::check_actor(&place, &task, &actor)?;
+    if place.held {
+        place.held = false;
+        place.local_only = !input.mark_done;
+        placement::write(&tx, input.task_key, &place)?;
     }
     let next = if input.mark_done {
         TaskState::Done

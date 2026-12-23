@@ -22,6 +22,7 @@ pub(crate) enum NoticeOp {
     Deny,
     Dismiss,
     Snooze,
+    PermissionDetails,
 }
 
 impl NoticeOp {
@@ -35,6 +36,7 @@ impl NoticeOp {
             PhoneOp::Deny { .. } => Some(Self::Deny),
             PhoneOp::Dismiss { .. } => Some(Self::Dismiss),
             PhoneOp::Snooze { .. } => Some(Self::Snooze),
+            PhoneOp::PermissionDetails { .. } => Some(Self::PermissionDetails),
             _ => None,
         }
     }
@@ -49,6 +51,7 @@ impl NoticeOp {
             Self::Deny => "deny",
             Self::Dismiss => "dismiss",
             Self::Snooze => "snooze",
+            Self::PermissionDetails => "permission_details",
         }
     }
 
@@ -61,6 +64,7 @@ impl NoticeOp {
             Self::Reply => (20, 128 * 1024),
             Self::Allow | Self::Deny => (6, 64 * 1024),
             Self::Dismiss | Self::Snooze => (30, 64 * 1024),
+            Self::PermissionDetails => (12, 512 * 1024),
         }
     }
 
@@ -69,7 +73,43 @@ impl NoticeOp {
         match self {
             Self::Peek => MAX_SCREEN_BYTES.saturating_add(1024),
             Self::List => MAX_RESPONSE_BYTES,
+            // JSON escapes at most double 8 KiB of showable text.
+            Self::PermissionDetails => 24 * 1024,
             _ => 2048,
+        }
+    }
+}
+
+/// Other operations that the relay worker runs itself: only their number is
+/// limited. The limits are far above what the iPhone app sends (`hosts_info`
+/// every 20 s and after events, `swarm_list` every 4 s at most, `apns` once
+/// per connection, one `review_cancel` per closed review page).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum WorkerOp {
+    Apns,
+    HostsInfo,
+    SwarmList,
+    ReviewCancel,
+}
+
+impl WorkerOp {
+    pub(crate) fn of(op: &PhoneOp) -> Option<Self> {
+        match op {
+            PhoneOp::Apns { .. } => Some(Self::Apns),
+            PhoneOp::HostsInfo => Some(Self::HostsInfo),
+            PhoneOp::SwarmList => Some(Self::SwarmList),
+            PhoneOp::ReviewCancel { .. } => Some(Self::ReviewCancel),
+            _ => None,
+        }
+    }
+
+    /// Max requests per device per 10 s.
+    fn limit(self) -> usize {
+        match self {
+            Self::Apns => 6,
+            Self::HostsInfo => 30,
+            Self::SwarmList => 15,
+            Self::ReviewCancel => 60,
         }
     }
 }
@@ -155,9 +195,24 @@ pub(crate) struct NoticeLease {
 #[derive(Default)]
 pub(crate) struct NoticeLimits {
     devices: HashMap<String, DeviceBudget>,
+    worker: HashMap<(String, WorkerOp), VecDeque<u64>>,
 }
 
 impl NoticeLimits {
+    /// Counts one worker operation; `false` when the device is over its limit.
+    pub(crate) fn allow_worker(&mut self, device: &str, op: WorkerOp, now: u64) -> bool {
+        self.worker.retain(|_, hits| {
+            hits.retain(|at| now.saturating_sub(*at) < WINDOW_MS);
+            !hits.is_empty()
+        });
+        let hits = self.worker.entry((device.to_owned(), op)).or_default();
+        if hits.len() >= op.limit() {
+            return false;
+        }
+        hits.push_back(now);
+        true
+    }
+
     fn prune_devices(&mut self, now: u64) {
         self.devices.retain(|_, device| {
             device.total.prune(now);
@@ -251,6 +306,24 @@ mod tests {
             .reserve("d", NoticeOp::List, now + WINDOW_MS, 20)
             .unwrap();
         limits.finish(lease, 100);
+    }
+
+    #[test]
+    fn worker_operations_have_a_limit_per_device_and_operation() {
+        let mut limits = NoticeLimits::default();
+        for op in [
+            WorkerOp::Apns,
+            WorkerOp::HostsInfo,
+            WorkerOp::SwarmList,
+            WorkerOp::ReviewCancel,
+        ] {
+            for _ in 0..op.limit() {
+                assert!(limits.allow_worker("d", op, 1_000));
+            }
+            assert!(!limits.allow_worker("d", op, 1_000), "{op:?}");
+            assert!(limits.allow_worker("other", op, 1_000));
+            assert!(limits.allow_worker("d", op, 1_000 + WINDOW_MS));
+        }
     }
 
     #[test]

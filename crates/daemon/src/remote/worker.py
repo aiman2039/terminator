@@ -1,9 +1,10 @@
-"""Inline Mosh foreground process. No remote installation or TCP listener."""
+"""Inline foreground process of a Mosh or SSH terminal. No installation or listener."""
 import collections
 import json
 import os
 import re
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -14,9 +15,11 @@ import tty
 import uuid
 
 session = sys.argv[1]
+over_ssh = sys.argv[2] == "ssh"
+link = "SSH" if over_ssh else "Mosh"
 directory = "/tmp/terminator-agent-" + session
 folder = os.path.join(os.path.dirname(os.getcwd()), "terminator-" + session)
-state = dict(session=session, provider=None, thread="", folder=folder, head="", current_head="",
+state = dict(session=session, provider=None, model=None, thread="", folder=folder, head="", current_head="", dirty=None,
              phase="Connected", challenge="", reply="", turn="", result="", error="")
 condition = threading.Condition()
 clients = threading.BoundedSemaphore(8)
@@ -25,6 +28,13 @@ turns = collections.OrderedDict()
 busy = ("SettingUp", "Verifying", "Running")
 worktree = None
 MAX_RECORD = 1024 * 1024
+# Mosh keeps this process while the network is away. An SSH terminal cannot,
+# so after a drop the process finishes the turn that runs and keeps its
+# result for a read-only Poll. It accepts no new work and then exits.
+TURN_AFTER_DROP = 2 * 60 * 60
+KEEP_RESULT = 60 * 60
+lost = threading.Event()
+children = set()
 
 
 def require(ok, message):
@@ -33,8 +43,11 @@ def require(ok, message):
 
 
 def display(text):
-    print("\n" + "".join(c for c in text if c.isprintable() or c == "\n"))
-    print("› ", end="", flush=True)
+    try:
+        print("\n" + "".join(c for c in text if c.isprintable() or c == "\n"))
+        print("› ", end="", flush=True)
+    except OSError:
+        pass  # The terminal is gone. The state stays correct.
 
 
 def read_record(stream):
@@ -78,6 +91,19 @@ def check_worktree(expected, allow_commits=False):
         except subprocess.CalledProcessError:
             raise ValueError("Worktree history changed. Check the worktree before starting a new agent.")
     return current
+
+
+def uncommitted():
+    """None when Git cannot say."""
+    try:
+        return bool(command(["git", "status", "--porcelain"], folder).strip())
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return None
+
+
+def check_model(model):
+    require(model is None or (isinstance(model, str) and 0 < len(model) <= 128
+                              and model.isprintable() and model[0] not in "-="), "Invalid model name.")
 
 
 def setup(provider):
@@ -135,7 +161,9 @@ def write_prompt(pipe, prompt):
 def capture(args, cwd, read, prompt=None, timeout=None):
     stdin = subprocess.PIPE if prompt is not None else subprocess.DEVNULL
     with subprocess.Popen(args, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL) as child:
+                          stderr=subprocess.DEVNULL, start_new_session=over_ssh) as child:
+        # Its own session: the hangup of a dropped terminal must not reach it.
+        children.add(child)
         expired = threading.Event()
 
         def stop():
@@ -155,6 +183,7 @@ def capture(args, cwd, read, prompt=None, timeout=None):
                 raise subprocess.CalledProcessError(child.returncode, args)
             return result
         finally:
+            children.discard(child)
             if timer:
                 timer.cancel()
             if child.poll() is None:
@@ -168,13 +197,14 @@ def capture(args, cwd, read, prompt=None, timeout=None):
 def invoke(prompt, verify):
     previous = state["thread"]
     codex = state["provider"] == "codex"
+    model = ["--model", state["model"]] if state["model"] else []
     if codex:
         args = ["codex", "exec"]
         if previous:
             args.extend(["resume", previous])
-        args.extend(["--json", "-"])
+        args.extend([*model, "--json", "-"])
     else:
-        args = ["claude", "-p", "--output-format", "json"]
+        args = ["claude", "-p", "--output-format", "json", *model]
         if previous:
             args.extend(["--resume", previous])
     # Only the active turn can advance the tip. The setup base stays pinned
@@ -191,7 +221,7 @@ def invoke(prompt, verify):
     if verify:
         require(result == "PONG " + state["challenge"], "Reply code did not match. Try Verify again.")
         return dict(thread=thread, reply=result, phase="Ready")
-    return dict(result=result, current_head=current, phase="Done")
+    return dict(result=result, current_head=current, dirty=uncommitted(), phase="Done")
 
 
 def work(request):
@@ -210,6 +240,7 @@ def work(request):
     with condition:
         state.update(update)
         remember()
+        condition.notify_all()
         message = state["error"] or state["result"] or state["reply"] or "Started in " + folder
     display(message)
 
@@ -223,11 +254,13 @@ def remember():
 
 def start(request):
     op = request["op"]
+    require(not lost.is_set(), "The SSH terminal ended. Connect a new agent.")
     require(state["phase"] not in busy, "An agent command is already running.")
     if op == "Setup":
         require(not state["provider"] and request["provider"] in ("codex", "claude"),
                 "Agent already set up or unsupported.")
-        state.update(phase="SettingUp", turn="")
+        check_model(request.get("model"))
+        state.update(phase="SettingUp", turn="", model=request.get("model"))
     elif op == "Verify":
         require(state["provider"], "Start the agent first.")
         key = str(uuid.UUID(request["challenge"]))
@@ -237,7 +270,8 @@ def start(request):
         require(op == "Run" and state["phase"] in ("Ready", "Done") and state["thread"]
                 and state["reply"] == "PONG " + state["challenge"], "Verify this agent first.")
         require(all(request["target"][k] == state[k] for k in
-                    ("provider", "session", "folder", "head", "thread", "challenge")), "Agent assignment changed.")
+                    ("provider", "session", "folder", "head", "thread", "challenge"))
+                and request["target"].get("model") == state["model"], "Agent assignment changed.")
         turn = str(uuid.UUID(request["turn"]))
         require(turn not in turns and request["prompt"].strip(), "Duplicate or empty turn.")
         # Reserve this turn before any blocking work. The worker checks
@@ -260,10 +294,23 @@ def preflight():
     return snapshot
 
 
+def poll(request):
+    report = turns.get(request["turn"])
+    if not report:
+        report = dict(state, phase="Failed", turn=request["turn"], result="",
+                      error="Unknown turn. Check the original session before sending more work.")
+    return report
+
+
 def dispatch(probe, request):
+    # The daemon sends no probe when its SSH terminal ended. Only a read of
+    # one known turn is possible then: nothing can start without the terminal.
+    if not probe and over_ssh and request["op"] == "Poll":
+        with condition:
+            return probe, poll(request), ""
     with condition:
         if not condition.wait_for(lambda: probe in probes, timeout=4):
-            return "", None, "Mosh did not reply."
+            return "", None, link + " did not reply."
         probes.remove(probe)
     try:
         if request["op"] == "Preflight":
@@ -272,10 +319,7 @@ def dispatch(probe, request):
             if request["op"] == "Check":
                 report = state.copy()
             elif request["op"] == "Poll":
-                report = turns.get(request["turn"])
-                if not report:
-                    report = dict(state, phase="Failed", turn=request["turn"], result="",
-                                  error="Unknown turn. Check the original session before sending more work.")
+                report = poll(request)
             else:
                 report = start(request)
             return probe, report, ""
@@ -296,7 +340,7 @@ def handle(client):
 
 
 def serve(server):
-    # A slow Git check must not block a Mosh probe or another turn's poll.
+    # A slow Git check must not block a probe or another turn's poll.
     while True:
         client, _ = server.accept()
         clients.acquire()
@@ -314,12 +358,15 @@ def followup(line):
 
 
 def terminal():
+    """True when the user ends the agent, False when the terminal is gone."""
     line, probe, escape, pasting = "", None, "", False
-    display("Mosh connected. Use Start and Verify in SSH Hosts. Then type a message here.")
+    display(link + " connected. Use Start and Verify in SSH Hosts. Then type a message here.")
     while True:
         char = sys.stdin.read(1)
-        if not char or (char == "\x04" and not pasting):
-            return
+        if not char:
+            return False
+        if char == "\x04" and not pasting:
+            return True
         if char == "\x02":
             probe = ""
         elif probe is not None:
@@ -350,8 +397,34 @@ def terminal():
             print(char, end="", flush=True)
 
 
+def attached():
+    try:
+        return terminal()
+    except OSError:
+        return False
+
+
+def finish_turn():
+    with condition:
+        lost.set()
+        if turns:
+            condition.wait_for(lambda: state["phase"] not in busy, timeout=TURN_AFTER_DROP)
+            condition.wait_for(lambda: False, timeout=KEEP_RESULT)
+
+
+def stop_children():
+    # A child has its own session, so the end of this process does not stop it.
+    for child in list(children):
+        try:
+            os.killpg(child.pid, signal.SIGTERM)
+        except OSError:
+            pass
+
+
 if __name__ == "__main__":
     original = termios.tcgetattr(0)
+    if over_ssh:
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
     os.mkdir(directory, 0o700)
     try:
         tty.setcbreak(0)
@@ -360,8 +433,14 @@ if __name__ == "__main__":
             server.bind(directory + "/control")
             server.listen(8)
             threading.Thread(target=serve, args=(server,), daemon=True).start()
-            terminal()
+            if not attached() and over_ssh:
+                finish_turn()
     finally:
-        termios.tcsetattr(0, termios.TCSANOW, original)
+        if over_ssh:
+            stop_children()
         shutil.rmtree(directory, ignore_errors=True)
-        print("\x1b[?2004l", end="", flush=True)
+        try:
+            termios.tcsetattr(0, termios.TCSANOW, original)
+            print("\x1b[?2004l", end="", flush=True)
+        except (OSError, termios.error):
+            pass

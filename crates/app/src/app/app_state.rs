@@ -295,6 +295,8 @@ pub struct App {
     pub(crate) plugins: crate::plugins::PluginsState,
     pub(crate) detail: Option<String>,
     pub(crate) close_session: Option<String>,
+    /// Session of the open "Clear saved scrollback" confirmation.
+    pub(crate) clear_scrollback: Option<String>,
     pub(crate) popups: popup::Popups,
     /// Dialog shown when user picks "Save layout" from the palette.
     /// `Some(name)` = dialog open with pre-filled name.

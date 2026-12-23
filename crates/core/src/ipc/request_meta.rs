@@ -116,7 +116,7 @@ impl Request {
             Self::SelectProject { .. } => "SelectProject",
             Self::SetInitCommand { .. } => "SetInitCommand",
             Self::Create { .. } => "Create",
-            Self::CreateRemoteAgent { .. } => "CreateRemoteAgent",
+            Self::CreateRemoteAgent(_) => "CreateRemoteAgent",
             Self::RemoteAgent { .. } => "RemoteAgent",
             Self::Stop { .. } => "Stop",
             Self::Rename { .. } => "Rename",

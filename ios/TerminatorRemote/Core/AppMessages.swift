@@ -14,6 +14,8 @@ struct Notice: Decodable, Identifiable, Hashable {
     /// The one open permission prompt, when the computer lets this iPhone answer it.
     let permission: PermissionPrompt?
     /// The terminal session, only while terminal access is on (`remote-terminal-v1`).
+    /// Older computers send its label here: use it as an id only when
+    /// `hosts_info` has it (`NoticeRules.sessionId`).
     let session: String?
 
     var created: Date? {
@@ -68,17 +70,30 @@ struct PermissionPrompt: Decodable, Hashable {
     let eventSeq: UInt64
     /// The tool name or command summary was cut at its display limit.
     let truncated: Bool
+    /// The computer can send the full request (`permission-details-v1`).
+    let details: Bool
+
+    /// Shown while Allow is off because the request is not shown in full.
+    static let hiddenDetailsText = "Cannot show all details. Answer on the computer."
 
     private enum Keys: String, CodingKey {
-        case tool, summary, truncated
+        case tool, summary, truncated, details
         case eventSeq = "event_seq"
     }
 
-    init(tool: String, summary: String, eventSeq: UInt64, truncated: Bool = false) {
+    init(tool: String, summary: String, eventSeq: UInt64, truncated: Bool = false, details: Bool = false) {
         self.tool = tool
         self.summary = summary
         self.eventSeq = eventSeq
         self.truncated = truncated
+        self.details = details
+    }
+
+    /// The same request. `details` can go away while the prompt stays open.
+    func isSame(as other: PermissionPrompt?) -> Bool {
+        guard let other else { return false }
+        return eventSeq == other.eventSeq && tool == other.tool
+            && summary == other.summary && truncated == other.truncated
     }
 
     init(from decoder: Decoder) throws {
@@ -87,6 +102,7 @@ struct PermissionPrompt: Decodable, Hashable {
         summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
         eventSeq = try c.decode(UInt64.self, forKey: .eventSeq)
         truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
+        details = try c.decodeIfPresent(Bool.self, forKey: .details) ?? false
     }
 }
 
@@ -96,6 +112,8 @@ enum Capability {
     /// v2 requires a fresh Face ID signature bound to the room, session `h`,
     /// notice and hook event; the unsigned v1 answer is never offered.
     static let permissionReply = "permission-reply-v2"
+    /// The computer sends the full request, and takes an Allow that signs it.
+    static let permissionDetails = "permission-details-v1"
     /// Old unsigned capability, kept only to prove it is not offered.
     static let legacyPermissionReply = "permission-reply-v1"
     /// The computer answers the lightweight `ping` heartbeat op.
@@ -132,7 +150,10 @@ enum AppRequest: Equatable {
     /// Hex APNs token. An empty token asks the daemon to stop pushing to this device.
     case apns(token: String)
     /// Allow once: the computer presses the agent's allow-once key (never Enter).
-    case allow(notice: String, eventSeq: UInt64, auth: String)
+    /// `details` is the hash of the full request the screen showed, or empty.
+    case allow(notice: String, eventSeq: UInt64, auth: String, details: String = "")
+    /// The full request of one open prompt (`permission-details-v1`).
+    case permissionDetails(notice: String, eventSeq: UInt64)
     /// Deny: the computer presses Esc.
     case deny(notice: String, eventSeq: UInt64, auth: String)
     /// Read-only project review (`remote-review-v1`).
@@ -185,11 +206,16 @@ enum AppRequest: Equatable {
         case let .apns(token):
             object["op"] = "apns"
             object["token"] = token
-        case let .allow(notice, eventSeq, auth):
+        case let .allow(notice, eventSeq, auth, details):
             object["op"] = "allow"
             object["notice"] = notice
             object["event_seq"] = eventSeq
             object["auth"] = auth
+            if !details.isEmpty { object["details"] = details }
+        case let .permissionDetails(notice, eventSeq):
+            object["op"] = "permission_details"
+            object["notice"] = notice
+            object["event_seq"] = eventSeq
         case let .deny(notice, eventSeq, auth):
             object["op"] = "deny"
             object["notice"] = notice
@@ -286,7 +312,8 @@ enum RemoteErrorText {
         case "stale": return "The notice changed on the computer. Nothing was typed."
         case "not_found": return "The notice is gone."
         case "unsupported_agent": return "This agent cannot be answered from the iPhone. Nothing was sent."
-        case "truncated": return "This command is too long to review here. Answer it on the computer. Nothing was sent."
+        case "truncated": return PermissionPrompt.hiddenDetailsText + " Nothing was sent."
+        case "details": return "The full request changed or is not available now. Nothing was sent."
         case "limit": return "Too many requests. Wait a moment and try again."
         case "unsupported": return ReviewErrorText.text("unsupported") ?? "Not supported."
         case "forbidden": return ReviewErrorText.text("forbidden") ?? "Not allowed."

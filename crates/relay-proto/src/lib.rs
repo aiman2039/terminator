@@ -11,6 +11,7 @@ mod error;
 pub mod frame;
 pub mod keys;
 pub mod pairing;
+pub mod permission;
 pub mod push;
 pub mod review;
 pub mod session;

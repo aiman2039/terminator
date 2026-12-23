@@ -58,6 +58,7 @@ impl Shared {
             let _ = self.history_clear(Some(sid.clone()), true);
         }
         relock(&self.sessions).remove(&sid);
+        relock(&self.remote_relay.gate).forget_details(&sid, u64::MAX);
         drop(review_files);
     }
 
@@ -81,7 +82,8 @@ impl Shared {
             rec.exit_code = exit_code;
             rec.pid = None;
             dropped = running
-                && terminator_core::remote::reconnect::connection_lost(rec, &state.remote_projects);
+                && (remote::reconnect::connection_lost(rec, &state.remote_projects)
+                    || remote::agent::connection_lost(rec));
         }
         s.terminal_titles.remove(sid);
         s.program_status.remove(sid);
@@ -96,7 +98,8 @@ impl Shared {
         // file editors) are not worth keeping: reopening them
         // restores nothing actionable. An SSH terminal that lost its
         // connection stays until its tab closes or the daemon restarts, so
-        // its pane can offer Reconnect.
+        // its pane can offer Reconnect; a remote agent stays the same way, so
+        // a flow can read the result of the turn that ran.
         if !dropped && !s.session_has_resume(sid) {
             s.sessions.retain(|r| r.id != sid);
             s.agents.retain(|a| a.session_id != sid);

@@ -2,7 +2,10 @@
 use super::SwarmAct;
 use crate::appearance;
 use eframe::egui;
-use terminator_core::swarm::{BoardSnapshot, Task, TaskMessage, TaskState};
+use terminator_core::{
+    remote::agent::clean_text,
+    swarm::{BoardSnapshot, Task, TaskMessage, TaskState, placement::RemoteRun},
+};
 
 pub(super) struct InspectorInput<'a> {
     pub(super) board: &'a BoardSnapshot,
@@ -38,6 +41,10 @@ pub(super) fn paint_inspector(
     if let Some(wt) = &task.worktree_path {
         ui.weak(format!("Worktree: {}", wt.display()));
     }
+    let place = board.placements.get(&task.key);
+    if let Some(run) = place.and_then(|place| place.run.as_ref()) {
+        paint_remote_files(ui, run);
+    }
     if let Some(note) = &task.result_note {
         ui.add_space(4.0);
         ui.weak(format!("Result: {note}"));
@@ -67,13 +74,39 @@ pub(super) fn paint_inspector(
     );
     ui.add_space(4.0);
     appearance::footer_row(ui, |ui| {
-        if task.state == TaskState::Blocked && ui.button("Answer & Unblock").clicked() {
-            *act = Some(SwarmAct::UnblockTask(board.dir.clone(), task.key.clone()));
+        if task.state == TaskState::Blocked {
+            let unblock = if place.is_some_and(|place| place.held) {
+                ui.button("Run on this computer").on_hover_text(
+                    "The task starts again here, without the files on the other computer. Check that computer first.",
+                )
+            } else {
+                ui.button("Answer & Unblock")
+            };
+            if unblock.clicked() {
+                *act = Some(SwarmAct::UnblockTask(board.dir.clone(), task.key.clone()));
+            }
         }
         if ui.button("Post").clicked() {
             *act = Some(SwarmAct::PostComment(board.dir.clone(), task.key.clone()));
         }
     });
+}
+
+/// Where the work of a remote agent is. Nothing is fetched or merged.
+fn paint_remote_files(ui: &mut egui::Ui, run: &RemoteRun) {
+    let target = &run.worker.target;
+    ui.weak(format!("Computer: {}", run.worker.name));
+    ui.weak(format!("Folder: {}", clean_text(&target.folder, 512).0));
+    ui.weak(format!("Branch: {}", target.branch()));
+    if !run.commit.is_empty() {
+        ui.weak(format!("Commit: {:.12}", run.commit));
+    }
+    if run.dirty == Some(true) {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            "The agent left changes that are not in a commit.",
+        );
+    }
 }
 
 fn paint_task_actions(

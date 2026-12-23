@@ -13,7 +13,7 @@ const PAD: egui::Vec2 = egui::vec2(6.0, 3.0);
 const BRAND_SIZE: f32 = 12.0;
 /// Height of the "This event has resolved." line.
 const RESOLVED_LINE: f32 = 18.0;
-/// The title width that the Peek label never takes.
+/// The title width that the button labels never take.
 const MIN_TITLE: f32 = 32.0;
 
 /// The glyph at the start of line 1, with its hover text.
@@ -148,7 +148,7 @@ pub(crate) fn attention_card_in(
             target: "agent",
         };
         let verbs = CardVerbs {
-            buttons: action_buttons(),
+            buttons: action_buttons(&input),
             keys: |ui: &egui::Ui| card_keys(ui, &input),
             menu: |card: &egui::Response| card_menu(card, &input),
         };
@@ -311,7 +311,7 @@ fn paint_title_row(ui: &egui::Ui, row: TitleRow<'_>) -> AttentionAction {
         show,
         buttons,
     } = row;
-    // Peek keeps its label while the title still has room beside it.
+    // The labels stay while the title still has room beside them.
     let labels = line1.right() - buttons_width(ui, &buttons, true) - title_left >= MIN_TITLE;
     let actions_rect = egui::Rect::from_min_max(
         egui::pos2(
