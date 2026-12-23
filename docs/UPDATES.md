@@ -59,10 +59,18 @@ immediately once Sparkle reports it can check, then every 60 seconds using
 checks default on when unset. Sparkle is not asked for update-check permission.
 The existing automatic-check choice is migrated once to
 `TerminatorAutomaticUpdateChecks` before disabling Sparkle's separate timer.
-Polling pauses during GUI exit and active Sparkle sessions, with no catch-up burst
-after sleep. A successful probe hands each new version to Sparkle's background
+Polling pauses during GUI exit and active Sparkle sessions (`sessionInProgress`,
+not only `canCheckForUpdates`, which is also true while the update window shows),
+with no catch-up burst after sleep; a probe Sparkle ignores does not stop later
+probes. A successful probe hands each new version to Sparkle's background
 update flow once per GUI launch; manual checks remain available after a failure
-or deferral. Background downloading retains its existing Sparkle preference.
+or deferral. Sparkle ignores checks while its update window is open, so Install
+there would install the build found when it opened. While that window shows, the
+GUI reads the feed itself on a background thread (on first sight, then every 5
+minutes); a higher `sparkle:version` closes the window through its own Remind Me
+Later and probes at once, so the newest build is offered. A build Sparkle already
+downloaded is never closed this way. Background downloading retains its existing
+Sparkle preference.
 Native Later, Skip, Install and
 Relaunch, and install-on-quit behavior remain under Sparkle's control.
 `SUShowReleaseNotes=false` disables embedded release notes; Settings links to
