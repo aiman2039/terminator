@@ -12,6 +12,9 @@ final class SessionLoader: ObservableObject {
     @Published private(set) var terminal: TerminalModel?
     /// The open chat's agent state, republished so the title badge follows it.
     @Published private(set) var chatAgentState: String?
+    /// The session has an agent chat. Stays true once seen, so an open chat
+    /// never loses its tab.
+    @Published private(set) var hasChat: Bool
     private var chatStateWatch: AnyCancellable?
     private var chatEndWatch: AnyCancellable?
     private var terminalEndWatch: AnyCancellable?
@@ -28,6 +31,7 @@ final class SessionLoader: ObservableObject {
         self.host = host
         session = opened.session
         control = opened.control
+        hasChat = opened.session.chat
     }
 
     var canControl: Bool {
@@ -36,6 +40,27 @@ final class SessionLoader: ObservableObject {
 
     var fullControl: Bool {
         canControl && !session.viewOnly
+    }
+
+    /// Follows the computer's session list until an agent started in this
+    /// terminal has a chat. Runs until then or until cancelled.
+    func watchForChat() async {
+        guard !session.viewOnly else { return }
+        var watch = ChatWatch()
+        while !hasChat, !Task.isCancelled {
+            if host.status == .online,
+               watch.shouldCheck(offset: terminal?.state.nextOff, now: Date()) {
+                // A late answer to this check must not end the session.
+                try? await host.loadHosts(closeOnTimeout: false)
+            }
+            guard !Task.isCancelled else { return }
+            // Also sees a list that another screen or the slow poll loaded.
+            if host.hostsInfo?.sessions.first(where: { $0.id == session.id })?.chat == true {
+                hasChat = true
+                return
+            }
+            try? await Task.sleep(for: ChatWatch.interval)
+        }
     }
 
     func ensureChat(force: Bool = false) {

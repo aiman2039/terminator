@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Assistant markdown in a chat bubble: headings, lists, quotes, rules and
-/// fenced code (monospaced, on a subtle background, diff lines tinted).
+/// Assistant markdown in a chat bubble: headings, lists, quotes, rules, tables
+/// and fenced code (monospaced, on a subtle background, diff lines tinted).
 /// Inline bold, italic, code and visible links come from `LinkText`.
 struct ChatProseView: View {
     let text: String
@@ -47,6 +47,8 @@ struct ChatProseView: View {
             .fixedSize(horizontal: false, vertical: true)
         case let .code(language, lines):
             ChatCodeBlock(language: language, lines: lines)
+        case let .table(table):
+            ChatTableView(table: table, project: project, room: room)
         case .rule:
             Divider().padding(.vertical, 2)
         }

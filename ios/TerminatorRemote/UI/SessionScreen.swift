@@ -16,6 +16,7 @@ struct SessionScreen: View {
     let opened: OpenedScreen
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var links: LinkCoordinator
     @StateObject private var loader: SessionLoader
     @StateObject private var readerController = ReaderController()
@@ -32,8 +33,11 @@ struct SessionScreen: View {
     }
 
     /// Chat has its own find, copy and text size, so an agent session needs
-    /// no Reader.
-    private var panes: [Pane] { opened.session.chat ? [.chat, .terminal] : [.terminal, .reader] }
+    /// no Reader. A Reader in use when the chat appears stays until left.
+    private var panes: [Pane] {
+        guard loader.hasChat else { return [.terminal, .reader] }
+        return pane == .reader ? [.chat, .terminal, .reader] : [.chat, .terminal]
+    }
     /// Color scheme of the picker and nav bar: dark over the terminal, the
     /// reader palette's own scheme in Reader, else the system's.
     private var chromeScheme: ColorScheme {
@@ -68,7 +72,7 @@ struct SessionScreen: View {
                     .pickerStyle(.segmented)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .accessibilityHint(opened.session.chat
+                    .accessibilityHint(loader.hasChat
                         ? "Chat shows the agent conversation. Terminal shows the live terminal."
                         : "Terminal shows the live terminal. Reader shows the text to read, select and search.")
                     statusLine
@@ -107,6 +111,12 @@ struct SessionScreen: View {
             case .chat: loader.ensureChat()
             case .terminal, .reader: loader.ensureTerminal()
             }
+        }
+        .task(id: scenePhase == .active) {
+            if scenePhase == .active { await loader.watchForChat() }
+        }
+        .onChange(of: loader.hasChat) { _, hasChat in
+            if hasChat { Announce.say("Chat is available.") }
         }
         .onChange(of: readerStyle) { _, style in style.save() }
         .onDisappear { loader.close() }

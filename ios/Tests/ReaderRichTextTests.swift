@@ -186,3 +186,46 @@ struct MarkdownBlocksTests {
         #expect(MarkdownBlocks.parse(text) == [.paragraph("**You**\nhi"), .heading(level: 2, text: "Done")])
     }
 }
+
+struct MarkdownTableTests {
+    private func table(_ text: String) -> MarkdownTable? {
+        guard case let .table(table)? = MarkdownBlocks.parse(text).first else { return nil }
+        return table
+    }
+
+    @Test func parsesATableBetweenParagraphs() throws {
+        let blocks = MarkdownBlocks.parse("Intro\n| A | B | C |\n|---|:-:|--:|\n| 1 | **2** | 3 |\nAfter")
+        #expect(blocks.count == 3)
+        #expect(blocks.first == .paragraph("Intro"))
+        #expect(blocks.last == .paragraph("After"))
+        guard case let .table(table) = blocks[1] else {
+            Issue.record("expected a table")
+            return
+        }
+        #expect(table.header == ["A", "B", "C"])
+        #expect(table.alignments == [.leading, .center, .trailing])
+        #expect(table.rows == [["1", "**2**", "3"]])
+    }
+
+    @Test func rowsMatchTheHeaderWidth() {
+        let found = table("a | b\n--- | ---\nx\\|y |\n1 | 2 | 3\n| | z |\nl1<br>l2 | m")
+        #expect(found?.rows == [["x|y", ""], ["1", "2"], ["", "z"], ["l1\nl2", "m"]])
+    }
+
+    @Test func breaksInCodeSpansStayText() {
+        let found = table("a | b\n--- | ---\n`<br>` | x<br>`` ` <BR/> `` <br/> y\n\\`p<br>q\\` | `open<br>z")
+        #expect(found?.rows == [["`<br>`", "x\n`` ` <BR/> ``\ny"], ["\\`p\nq\\`", "`open\nz"]])
+    }
+
+    @Test func pipesWithoutADelimiterRowStayText() {
+        #expect(MarkdownBlocks.parse("a | b\nc | d") == [.paragraph("a | b\nc | d")])
+        #expect(MarkdownBlocks.parse("a | b\n|---|") == [.paragraph("a | b\n|---|")])
+        #expect(MarkdownBlocks.parse("```\n| a |\n|---|\n```") == [.code(language: "", lines: ["| a |", "|---|"])])
+    }
+
+    @Test func anotherBlockEndsTheTable() {
+        let blocks = MarkdownBlocks.parse("| a |\n|---|\n| 1 |\n- item | x\n# Head")
+        #expect(blocks.count == 3)
+        #expect(blocks.dropFirst().first == .listItem(marker: "•", depth: 0, text: "item | x"))
+    }
+}

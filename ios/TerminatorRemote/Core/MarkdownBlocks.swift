@@ -9,7 +9,87 @@ enum MarkdownBlock: Equatable {
     case listItem(marker: String, depth: Int, text: String)
     case quote(String)
     case code(language: String, lines: [String])
+    case table(MarkdownTable)
     case rule
+}
+
+/// A pipe table. Every row has as many cells as the header.
+struct MarkdownTable: Equatable {
+    enum Alignment: Equatable {
+        case leading, center, trailing
+    }
+
+    let header: [String]
+    let alignments: [Alignment]
+    var rows: [[String]] = []
+
+    /// A table starts when `delimiter` (`|---|:-:|`) follows a `header` line
+    /// with the same number of cells.
+    init?(header: String, delimiter: String) {
+        guard header.contains("|"), delimiter.contains("|") else { return nil }
+        var alignments: [Alignment] = []
+        for cell in Self.cells(delimiter) {
+            let dashes = cell.drop { $0 == ":" }.prefix { $0 == "-" }
+            let left = cell.hasPrefix(":")
+            let right = cell.hasSuffix(":")
+            guard !dashes.isEmpty, cell == (left ? ":" : "") + dashes + (right ? ":" : "") else { return nil }
+            alignments.append(right ? (left ? .center : .trailing) : .leading)
+        }
+        let names = Self.cells(header)
+        guard names.count == alignments.count else { return nil }
+        self.header = names
+        self.alignments = alignments
+    }
+
+    /// Adds a body row: missing cells are empty, extra cells are dropped.
+    mutating func append(_ line: String) {
+        let cells = Self.cells(line).prefix(header.count)
+        rows.append(cells + Array(repeating: "", count: header.count - cells.count))
+    }
+
+    /// The cells of one trimmed line; `\|` is a literal pipe and `<br>` a
+    /// line break, except in a code span.
+    private static func cells(_ line: String) -> [String] {
+        var cells = [""]
+        var escaped = false
+        var closed = false
+        for character in line.hasPrefix("|") ? line.dropFirst() : line[...] {
+            closed = false
+            if character == "|" {
+                if escaped {
+                    cells[cells.count - 1].removeLast()
+                    cells[cells.count - 1].append("|")
+                } else {
+                    cells.append("")
+                    closed = true
+                }
+                escaped = false
+            } else {
+                cells[cells.count - 1].append(character)
+                escaped = character == "\\" && !escaped
+            }
+        }
+        if closed { cells.removeLast() }
+        return cells.map { breakLines($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    /// Matches a whole code span (group 1 is its backticks) or a `<br>`.
+    private static let codeOrBreak = try? NSRegularExpression(
+        pattern: #"(?<![`\\])(`+)(?!`).*?(?<!`)\1(?!`)|\s*<br\s*/?>\s*"#,
+        options: .caseInsensitive
+    )
+
+    /// Turns each `<br>` outside code spans into a line break.
+    private static func breakLines(_ cell: String) -> String {
+        guard let codeOrBreak else { return cell }
+        var result = cell
+        let matches = codeOrBreak.matches(in: cell, range: NSRange(cell.startIndex..., in: cell))
+        for match in matches.reversed() where match.range(at: 1).location == NSNotFound {
+            guard let range = Range(match.range, in: result) else { continue }
+            result.replaceSubrange(range, with: "\n")
+        }
+        return result
+    }
 }
 
 /// How a line of a diff-like code block is tinted.
@@ -18,12 +98,13 @@ enum MarkdownDiffKind: Equatable {
 }
 
 /// A small, safe block parser for agent chat: headings, lists, quotes,
-/// fenced code and rules. Anything else is a paragraph.
+/// fenced code, tables and rules. Anything else is a paragraph.
 enum MarkdownBlocks {
     static func parse(_ text: String) -> [MarkdownBlock] {
         var blocks: [MarkdownBlock] = []
         var paragraph: [String] = []
         var quote: [String] = []
+        var table: MarkdownTable?
         var code: (fence: String, language: String, lines: [String])?
 
         func flushParagraph() {
@@ -33,6 +114,10 @@ enum MarkdownBlocks {
         func flushQuote() {
             if !quote.isEmpty { blocks.append(.quote(quote.joined(separator: "\n"))) }
             quote = []
+        }
+        func flushTable() {
+            if let open = table { blocks.append(.table(open)) }
+            table = nil
         }
 
         for raw in text.components(separatedBy: "\n") {
@@ -46,6 +131,19 @@ enum MarkdownBlocks {
                     open.lines.append(line)
                     code = open
                 }
+                continue
+            }
+            if table != nil {
+                if isTableRow(line, trimmed) {
+                    table?.append(trimmed)
+                    continue
+                }
+                flushTable()
+            }
+            if let last = paragraph.last, let open = MarkdownTable(header: last, delimiter: trimmed) {
+                paragraph.removeLast()
+                flushParagraph()
+                table = open
                 continue
             }
             if let fence = fence(trimmed) {
@@ -81,6 +179,7 @@ enum MarkdownBlocks {
             }
         }
         if let open = code { blocks.append(.code(language: open.language, lines: open.lines)) }
+        flushTable()
         flushParagraph()
         flushQuote()
         return blocks
@@ -114,6 +213,12 @@ enum MarkdownBlocks {
             }
         }
         return added && removed
+    }
+
+    /// A line that continues an open table, not one that starts another block.
+    private static func isTableRow(_ line: String, _ trimmed: String) -> Bool {
+        trimmed.contains("|") && !trimmed.hasPrefix(">") && fence(trimmed) == nil
+            && heading(trimmed) == nil && listItem(line) == nil
     }
 
     private static func fence(_ trimmed: String) -> String? {

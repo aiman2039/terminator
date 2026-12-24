@@ -112,8 +112,8 @@ actor RPCChannel {
     }
 
     /// A terminal or chat request; returns its terminal fields.
-    func call(term request: TermRequest) async throws -> TermMessage {
-        let result = try await exchange { id in
+    func call(term request: TermRequest, closeOnTimeout: Bool = true) async throws -> TermMessage {
+        let result = try await exchange(closeOnTimeout: closeOnTimeout) { id in
             var object = request.object()
             object["id"] = id
             return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])

@@ -103,3 +103,35 @@ struct PaneLoadTrackerTests {
         #expect(terminal.phase == .failed("busy"))
     }
 }
+
+struct ChatWatchTests {
+    /// Runs the watch every 2 s and returns the seconds at which it checks.
+    private func checks(until end: Int, offset: (Int) -> UInt64?) -> [Int] {
+        var watch = ChatWatch()
+        let start = Date(timeIntervalSince1970: 1_000)
+        return stride(from: 0, through: end, by: 2).filter {
+            watch.shouldCheck(offset: offset($0), now: start.addingTimeInterval(TimeInterval($0)))
+        }
+    }
+
+    @Test func idleTerminalStopsChecking() {
+        let found = checks(until: 120) { _ in 10 }
+        #expect(found == Array(stride(from: 0, through: 16, by: 2)), "a late agent hook is still seen")
+    }
+
+    @Test func newOutputStartsCheckingAgain() {
+        let found = checks(until: 120) { $0 < 60 ? 10 : 11 }
+        #expect(found.filter { $0 > 16 } == Array(stride(from: 60, through: 76, by: 2)))
+    }
+
+    @Test func constantOutputIsCheckedSlowly() {
+        let found = checks(until: 100) { UInt64($0) }
+        #expect(found == Array(stride(from: 0, through: 28, by: 2)) + [48, 68, 88])
+    }
+
+    @Test func slowChecksEndAfterTheOutputSettles() {
+        // Output stops at 50 s, just after the slow check at 48 s.
+        let found = checks(until: 200) { UInt64(min($0, 50)) }
+        #expect(found.filter { $0 > 28 } == [48, 68], "one check follows the settle time")
+    }
+}

@@ -114,10 +114,11 @@ extension HostClient {
     /// Refreshes `hosts_info`. The old data stays visible while this runs and
     /// when it fails; a failure is thrown so the view can show a retry banner.
     /// Concurrent callers share the one in-flight result instead of returning
-    /// early while it is still loading.
-    func loadHosts() async throws {
+    /// early while it is still loading. Background checks pass
+    /// `closeOnTimeout: false`, so one late answer does not end the session.
+    func loadHosts(closeOnTimeout: Bool = true) async throws {
         try await loadHosts { [self] in
-            guard let info = try await termCall(.hostsInfo).hosts else {
+            guard let info = try await termCall(.hostsInfo, closeOnTimeout: closeOnTimeout).hosts else {
                 throw RPCError.refused("invalid")
             }
             return info
@@ -277,11 +278,11 @@ extension HostClient {
         createTimeout = nil
     }
 
-    func termCall(_ request: TermRequest) async throws -> TermMessage {
+    func termCall(_ request: TermRequest, closeOnTimeout: Bool = true) async throws -> TermMessage {
         guard let current = rpc else { throw RPCError.closed }
         await awaitOutbound()
         guard self.rpc === current else { throw RPCError.closed }
-        return try await current.call(term: request)
+        return try await current.call(term: request, closeOnTimeout: closeOnTimeout)
     }
 
     func post(_ request: TermRequest) {

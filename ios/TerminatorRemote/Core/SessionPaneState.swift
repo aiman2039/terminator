@@ -86,3 +86,41 @@ struct PaneLoadTracker: Equatable {
         phase = .idle
     }
 }
+
+/// When a terminal without a chat asks the computer whether an agent chat
+/// started. An agent start always prints, so an idle shell sends nothing;
+/// the checks go on for a while because the agent's hook reports later.
+/// Output that does not stop (a log, a build) is checked only slowly.
+struct ChatWatch: Equatable {
+    static let interval: Duration = .seconds(2)
+    /// The checks go on for this long after the last output. Output after a
+    /// longer pause is a new burst.
+    static let settle: TimeInterval = 15
+    /// The start of a burst is checked at every `interval`, the rest of it
+    /// only every `slowInterval`.
+    static let fastPeriod: TimeInterval = 30
+    static let slowInterval: TimeInterval = 20
+
+    private var lastOffset: UInt64?
+    private var burstStart: Date?
+    private var lastOutput: Date?
+    private var lastCheck: Date?
+
+    /// `offset` is the terminal's output offset, nil while it is not open.
+    mutating func shouldCheck(offset: UInt64?, now: Date) -> Bool {
+        if lastOutput == nil || offset != lastOffset {
+            if lastOutput.map({ now.timeIntervalSince($0) >= Self.settle }) ?? true { burstStart = now }
+            lastOutput = now
+        }
+        lastOffset = offset
+        guard let burstStart, let lastOutput else { return false }
+        if let lastCheck {
+            // The last check comes after `settle`, also at the slow pace.
+            if lastCheck.timeIntervalSince(lastOutput) >= Self.settle { return false }
+            let fast = now.timeIntervalSince(burstStart) < Self.fastPeriod
+            if !fast, now.timeIntervalSince(lastCheck) < Self.slowInterval { return false }
+        }
+        lastCheck = now
+        return true
+    }
+}
