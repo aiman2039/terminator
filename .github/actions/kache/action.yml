@@ -51,7 +51,7 @@ runs:
     - if: inputs.s3-bucket != '' && inputs.s3-access-key-id != '' && inputs.s3-secret-access-key != ''
       uses: kunobi-ninja/kache-action@66f8e9fa2c4dc1d4e3e1b2018a2cd8161ae41288 # v1
       with:
-        version: v2.5.1
+        version: v2.6.0
         github-cache: false
         save-cache: false
         cache-executables: true
