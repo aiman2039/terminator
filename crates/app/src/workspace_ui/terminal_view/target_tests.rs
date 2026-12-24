@@ -50,7 +50,8 @@ impl Pane {
             _dir: dir,
         };
         let started = Instant::now();
-        while pane.app.backends[SID].word_at(ON_LINK.x, ON_LINK.y) != text {
+        let expected = text.trim_matches(['(', ')']);
+        while pane.app.backends[SID].word_at(ON_LINK.x, ON_LINK.y) != expected {
             assert!(
                 started.elapsed() < Duration::from_secs(10),
                 "text never arrived"
@@ -157,6 +158,22 @@ fn a_shell_opens_the_file_menu_on_a_plain_click_or_a_modifier() {
     pane.resolve(file());
     pane.modifier(link_modifier());
     assert!(pane.menu_open());
+}
+
+#[test]
+fn plain_click_opens_web_menu_in_mouse_mode() {
+    let url = "https://example.com/group/project/-/merge_requests/357";
+    for delayed in [false, true] {
+        let mut pane = Pane::new(&format!("({url})"), true);
+        if delayed {
+            pane.click();
+        }
+        pane.resolve(Some(services::Target::Url(url.into())));
+        if !delayed {
+            pane.click();
+        }
+        assert!(pane.menu_open());
+    }
 }
 
 #[test]

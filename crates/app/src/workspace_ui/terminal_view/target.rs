@@ -114,27 +114,34 @@ impl Viewer<'_> {
     ) -> bool {
         let response = &frame.response;
         let pending = response.id.with("pending-file-menu");
-        // A plain click or a bare modifier belongs to an app that reads the
-        // mouse: only a Cmd/Ctrl click is for the terminal.
-        let activate = if hover.mouse_reporting {
-            response.clicked() && ui.input(|i| i.modifiers.command)
-        } else {
-            response.clicked() || frame.modifier_pressed
-        };
+        // Keep plain clicks in mouse mode limited to resolved web links.
+        let web_only = hover.mouse_reporting && !ui.input(|i| i.modifiers.command);
+        let activate = response.clicked() || (!hover.mouse_reporting && frame.modifier_pressed);
         let cancelled = link_menu_cancelled(ui.ctx()) || ui.input(|i| i.pointer.any_down());
         let previous = ui
             .ctx()
-            .data_mut(|data| data.remove_temp::<String>(pending));
+            .data_mut(|data| data.remove_temp::<(String, bool)>(pending));
+        let web_only = if activate {
+            web_only
+        } else if let Some((_, web_only)) = previous.filter(|(key, _)| key == &hover.key) {
+            web_only
+        } else {
+            return false;
+        };
         let requested = !cancelled
             && hover.target.is_some()
             && self.app.hover_popup.is_none()
-            && !self.app.text_input_focused(ui.ctx())
-            && (activate || previous.as_ref() == Some(&hover.key));
+            && !self.app.text_input_focused(ui.ctx());
         if requested && self.app.loading.contains(&hover.key) {
             ui.ctx()
-                .data_mut(|data| data.insert_temp(pending, hover.key.clone()));
+                .data_mut(|data| data.insert_temp(pending, (hover.key.clone(), web_only)));
         }
         requested
+            && (!web_only
+                || matches!(
+                    self.app.targets.get(&hover.key),
+                    Some(Some(services::Target::Url(_)))
+                ))
     }
 
     /// A Cmd/Ctrl click in a mouse-mode app on a link that is no file or web
