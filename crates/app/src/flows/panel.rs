@@ -438,31 +438,6 @@ impl App {
         }
     }
 
-    fn verify_flow_objective(&mut self, dir: PathBuf, index: usize, manual_pass: Option<bool>) {
-        let root = self
-            .flows
-            .runs
-            .iter()
-            .find(|run| run.dir == dir)
-            .and_then(|run| {
-                self.state
-                    .projects
-                    .iter()
-                    .find(|project| project.id == run.state.project)
-                    .map(|project| project.path.clone())
-            })
-            .or_else(|| self.selected_project().map(|project| project.path.clone()));
-        let Some(root) = root else {
-            self.error
-                .set("Flow: project folder unavailable for objective verification");
-            return;
-        };
-        self.flow_act(move || {
-            terminator_core::flow::objectives::verify_objective(&dir, &root, index, manual_pass)
-                .map(|_| ())
-        });
-    }
-
     /// Export an ended run's Markdown report off the GUI thread.
     fn export_flow_run_report(&mut self, dir: PathBuf) {
         let (tx, rx) = channel();

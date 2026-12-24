@@ -3,11 +3,14 @@
 //! and never alter `RunStatus` or `StepStatus`.
 use super::{
     FlowError, STATE_FILE,
-    control::{RunError, read_state},
+    control::{RunError, alive, read_state},
     text_ok,
 };
 use serde::{Deserialize, Serialize};
 use std::{path::Path, process::Command, time::Duration};
+
+/// File in a run folder locked around objective state updates.
+const OBJECTIVES_LOCK: &str = "objectives.lock";
 
 /// Most objectives in one flow.
 pub const MAX_OBJECTIVES: usize = 32;
@@ -150,36 +153,36 @@ pub fn verify_objective(
     index: usize,
     manual_pass: Option<bool>,
 ) -> Result<ObjectiveRun, RunError> {
-    let mut state = read_state(run_dir)?;
+    if alive(run_dir) {
+        return Err(RunError::Active);
+    }
+    let state = read_state(run_dir)?;
     let obj = state
         .objectives
-        .get_mut(index)
+        .get(index)
         .ok_or(RunError::UnknownObjective(index))?;
-    if obj.manual {
+    let (status, note, checked_at) = if obj.manual {
         match manual_pass {
-            Some(true) => {
-                obj.status = ObjectiveStatus::Passed;
-                obj.note = None;
-                obj.checked_at = Some(crate::now());
-            }
-            Some(false) => {
-                obj.status = ObjectiveStatus::Failed;
-                obj.note = None;
-                obj.checked_at = Some(crate::now());
-            }
-            None => {
-                obj.status = ObjectiveStatus::Pending;
-                obj.note = None;
-                obj.checked_at = None;
-            }
+            Some(true) => (ObjectiveStatus::Passed, None, Some(crate::now())),
+            Some(false) => (ObjectiveStatus::Failed, None, Some(crate::now())),
+            None => (ObjectiveStatus::Pending, None, None),
         }
-        let updated = obj.clone();
-        write_state(run_dir, &state)?;
-        return Ok(updated);
+    } else {
+        let command = obj.command.as_deref().map(str::trim).unwrap_or("");
+        let (status, note) = if command.is_empty() {
+            (
+                ObjectiveStatus::Failed,
+                Some("empty objective command".into()),
+            )
+        } else {
+            run_shell_objective(project_root, command)
+        };
+        (status, note, Some(crate::now()))
+    };
+    let _lock = lock_objectives(run_dir)?;
+    if alive(run_dir) {
+        return Err(RunError::Active);
     }
-    let command = obj.command.clone().unwrap_or_default();
-    let (status, note) = run_shell_objective(project_root, &command);
-    // Re-read state so concurrent writes are preserved.
     let mut state = read_state(run_dir)?;
     let obj = state
         .objectives
@@ -187,10 +190,20 @@ pub fn verify_objective(
         .ok_or(RunError::UnknownObjective(index))?;
     obj.status = status;
     obj.note = note;
-    obj.checked_at = Some(crate::now());
+    obj.checked_at = checked_at;
     let updated = obj.clone();
     write_state(run_dir, &state)?;
     Ok(updated)
+}
+
+fn lock_objectives(run_dir: &Path) -> Result<std::fs::File, RunError> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(run_dir.join(OBJECTIVES_LOCK))?;
+    file.lock()?;
+    Ok(file)
 }
 
 fn write_state(run_dir: &Path, state: &super::RunState) -> Result<(), RunError> {

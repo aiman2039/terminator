@@ -860,27 +860,41 @@ fn peek_hover_dwell_triggers_after_threshold_and_resets_on_leave() {
     let t0 = Instant::now();
     // First hover starts the timer without firing.
     assert_eq!(poll_peek_hover(&mut state, Some("s1"), None, t0), None);
-    assert!(state.is_some());
+    assert!(state.as_ref().is_some_and(|hover| !hover.fired));
     // Before threshold does not fire.
     let before = t0 + PEEK_HOVER_DWELL.saturating_sub(Duration::from_millis(10));
     assert_eq!(poll_peek_hover(&mut state, Some("s1"), None, before), None);
-    // At threshold fires once and clears timer.
+    // At threshold fires once and marks fired.
     let at = t0 + PEEK_HOVER_DWELL;
     assert_eq!(
         poll_peek_hover(&mut state, Some("s1"), None, at),
         Some("s1".into())
     );
-    assert!(state.is_none());
+    assert!(state.as_ref().is_some_and(|hover| hover.fired));
     // While already peeking that session, hover does not re-trigger.
     assert_eq!(
         poll_peek_hover(&mut state, Some("s1"), Some("s1"), at),
         None
     );
+    // Pressing Esc closes Peek (active_peek = None), but staying hovered
+    // on the same button does NOT re-open Peek in a loop.
+    let after_esc = at + PEEK_HOVER_DWELL + Duration::from_secs(1);
+    assert_eq!(
+        poll_peek_hover(&mut state, Some("s1"), None, after_esc),
+        None
+    );
+    assert!(state.as_ref().is_some_and(|hover| hover.fired));
+    // Leaving resets the dwell state, so hovering again can trigger.
+    assert_eq!(poll_peek_hover(&mut state, None, None, after_esc), None);
     assert!(state.is_none());
-    // Leaving resets the dwell timer.
-    assert_eq!(poll_peek_hover(&mut state, Some("s2"), None, at), None);
-    assert_eq!(poll_peek_hover(&mut state, None, None, at), None);
-    assert!(state.is_none());
+    assert_eq!(
+        poll_peek_hover(&mut state, Some("s1"), None, after_esc),
+        None
+    );
+    assert_eq!(
+        poll_peek_hover(&mut state, Some("s1"), None, after_esc + PEEK_HOVER_DWELL),
+        Some("s1".into())
+    );
 }
 
 #[test]
@@ -922,17 +936,53 @@ fn objectives_ui_shows_counts_and_verifies_off_gui_thread() {
         "{text:?}"
     );
     assert!(text.iter().any(|line| line == "Verify"), "{text:?}");
-    // Explicit manual check and shell verification run off GUI thread.
+    // Explicit manual check, uncheck back to Pending, and shell verification run off GUI thread.
     app.apply_flow_act(panel::Act::VerifyObjective(dir.clone(), 1, Some(true)));
     settle(&mut app);
     let updated = flow::control::read_state(&dir).expect("state");
     assert_eq!(updated.objectives[1].status, ObjectiveStatus::Passed);
+    app.apply_flow_act(panel::Act::VerifyObjective(dir.clone(), 1, None));
+    settle(&mut app);
+    let updated = flow::control::read_state(&dir).expect("state");
+    assert_eq!(updated.objectives[1].status, ObjectiveStatus::Pending);
+    app.apply_flow_act(panel::Act::VerifyObjective(dir.clone(), 1, Some(true)));
+    settle(&mut app);
     app.apply_flow_act(panel::Act::VerifyObjective(dir.clone(), 0, None));
     settle(&mut app);
     let updated = flow::control::read_state(&dir).expect("state");
     assert_eq!(updated.objectives[0].status, ObjectiveStatus::Passed);
     assert_eq!(objectives_ui::verified_counts(&updated.objectives), (2, 2));
     assert!(received.try_recv().is_err(), "no terminal opened");
+}
+
+#[test]
+fn verify_objective_refuses_missing_project_without_falling_back_to_selected() {
+    use terminator_core::flow::{ObjectiveRun, ObjectiveStatus};
+    let project = project_with_flows();
+    let (mut app, _received, data) = app_with_project(project.path());
+    let dir = data.path().join("flows").join("build-other-project");
+    let mut run = run_of(data.path(), "build-other-project", Some(2));
+    run.state.project = "other".into();
+    run.state.objectives = vec![ObjectiveRun {
+        label: "Tests pass".into(),
+        command: Some("true".into()),
+        manual: false,
+        status: ObjectiveStatus::Pending,
+        note: None,
+        checked_at: None,
+    }];
+    save(&run);
+    app.flows.set_runs(vec![run]);
+    app.apply_flow_act(panel::Act::VerifyObjective(dir.clone(), 0, None));
+    assert!(
+        app.flows.acting.is_empty(),
+        "no fallback to selected project"
+    );
+    assert!(app.error.text().is_some());
+    assert_eq!(
+        flow::control::read_state(&dir).unwrap().objectives[0].status,
+        ObjectiveStatus::Pending
+    );
 }
 
 #[test]

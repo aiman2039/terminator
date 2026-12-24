@@ -246,7 +246,7 @@ impl App {
         }
         if act.is_none()
             && let Some(session) = super::step_view::poll_peek_hover(
-                &mut self.flows.peek_hover,
+                &mut self.flows.peek_hover_sidebar,
                 hovered_peek.as_deref(),
                 self.triage.peek.as_deref(),
                 Instant::now(),
@@ -254,7 +254,13 @@ impl App {
         {
             *act = Some(Act::Peek(session));
         }
-        if hovered_peek.is_some() && self.flows.peek_hover.is_some() {
+        if hovered_peek.is_some()
+            && self
+                .flows
+                .peek_hover_sidebar
+                .as_ref()
+                .is_some_and(|hover| !hover.fired)
+        {
             ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
     }

@@ -245,54 +245,15 @@ fn review_with(
     if let Some(rules) = flow.rules.clone() {
         rows.push(text_row("Flow rules".into(), rules));
     }
-    for step in flow.steps.clone() {
-        let wanted =
-            machines::wanted(&step.kind).filter(|_| !machines::inherits_winner(&flow, &step.id));
-        match step.kind {
-            StepKind::Gate { message, .. } => {
-                rows.push(text_row(format!("{} · Approval", step.id), message));
-            }
-            StepKind::Command {
-                command,
-                prompt,
-                cwd,
-                worktree,
-                race,
-            } => {
-                let entries = race
-                    .as_ref()
-                    .map_or_else(|| vec![None], flow::Race::entries);
-                for (i, agent) in entries.iter().enumerate() {
-                    let num = u32::try_from(i.saturating_add(1)).unwrap_or(1);
-                    let name = worktree.as_ref().map(|base| {
-                        if race.is_some() {
-                            flow::Race::worktree_name(base, num)
-                        } else {
-                            base.clone()
-                        }
-                    });
-                    let port = name.as_deref().map(|wt| flow::worktree_port(root, wt));
-                    let cmd = flow::race::fill_runtime(&command, agent.as_deref(), port, true)?;
-                    let mut row = command_row(&step.id, &cmd, prompt.is_some());
-                    row.machine = wanted.clone().map(|w| (step.id.clone(), w));
-                    if let Some(name) = name {
-                        row.title.push_str(&format!(" · Worktree {name}"));
-                    } else {
-                        check_folder(&mut row, root, cwd.as_deref());
-                    }
-                    if let Some(prompt) = &prompt {
-                        row.detail.push('\n');
-                        row.detail.push_str(&flow::race::fill_runtime(
-                            prompt,
-                            agent.as_deref(),
-                            port,
-                            false,
-                        )?);
-                    }
-                    rows.push(row);
-                }
-            }
-        }
+    for step in &flow.steps {
+        push_step_rows(root, &flow, step, &mut rows)?;
+    }
+    for obj in &flow.objectives {
+        let detail = obj
+            .command
+            .clone()
+            .unwrap_or_else(|| "manual check".to_owned());
+        rows.push(text_row(format!("Objective · {}", obj.label), detail));
     }
     let digest = machines::digest(&flow)?;
     let head = rows
@@ -306,6 +267,62 @@ fn review_with(
         rows,
         digest,
     })
+}
+
+fn push_step_rows(
+    root: &Path,
+    flow: &flow::Flow,
+    step: &flow::Step,
+    rows: &mut Vec<Row>,
+) -> Result<(), String> {
+    let wanted =
+        machines::wanted(&step.kind).filter(|_| !machines::inherits_winner(flow, &step.id));
+    match &step.kind {
+        StepKind::Gate { message, .. } => {
+            rows.push(text_row(format!("{} · Approval", step.id), message.clone()));
+        }
+        StepKind::Command {
+            command,
+            prompt,
+            cwd,
+            worktree,
+            race,
+        } => {
+            let entries = race
+                .as_ref()
+                .map_or_else(|| vec![None], flow::Race::entries);
+            for (i, agent) in entries.iter().enumerate() {
+                let num = u32::try_from(i.saturating_add(1)).unwrap_or(1);
+                let name = worktree.as_ref().map(|base| {
+                    if race.is_some() {
+                        flow::Race::worktree_name(base, num)
+                    } else {
+                        base.clone()
+                    }
+                });
+                let port = name.as_deref().map(|wt| flow::worktree_port(root, wt));
+                let cmd = flow::race::fill_runtime(command, agent.as_deref(), port, true)?;
+                let mut row = command_row(&step.id, &cmd, prompt.is_some());
+                row.machine = wanted.clone().map(|w| (step.id.clone(), w));
+                if let Some(name) = name {
+                    row.title.push_str(&format!(" · Worktree {name}"));
+                } else {
+                    check_folder(&mut row, root, cwd.as_deref());
+                }
+                if let Some(prompt) = prompt {
+                    row.detail.push('\n');
+                    row.detail.push_str(&flow::race::fill_runtime(
+                        prompt,
+                        agent.as_deref(),
+                        port,
+                        false,
+                    )?);
+                }
+                rows.push(row);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn text_row(title: String, detail: String) -> Row {
@@ -410,5 +427,24 @@ mod tests {
             assert!(row.hook.is_none());
         }
         assert_eq!(command_row("two", "codex", true).hook, Some("codex"));
+    }
+
+    #[test]
+    fn review_lists_declared_objectives() {
+        let project = super::super::tests::project_with_flows();
+        let file = flow::files::path_of(project.path(), "checked").unwrap();
+        let text = concat!(
+            "version = 1\nname = \"Checked\"\n",
+            "[[step]]\nid = \"s\"\ncommand = \"claude\"\n",
+            "[[objectives]]\nlabel = \"Tests pass\"\ncommand = \"cargo test\"\n",
+            "[[objectives]]\nlabel = \"QA sign-off\"\nmanual = true\n",
+        );
+        std::fs::write(file, text).unwrap();
+        let rows = review(project.path(), "checked", &Vec::new()).unwrap().rows;
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1].title, "Objective · Tests pass");
+        assert_eq!(rows[1].detail, "cargo test");
+        assert_eq!(rows[2].title, "Objective · QA sign-off");
+        assert_eq!(rows[2].detail, "manual check");
     }
 }

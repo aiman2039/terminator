@@ -132,7 +132,9 @@ pub(super) fn paint_decisions_banner(
         .show(ui, |ui| {
             ui.colored_label(warn, format!("Owner decisions waiting ({})", open.len()));
             for task in open {
-                paint_decision_row(ui, (theme, board, task), drafts, act);
+                ui.push_id(&task.key, |ui| {
+                    paint_decision_row(ui, (theme, board, task), drafts, act);
+                });
             }
         });
     ui.add_space(8.0);

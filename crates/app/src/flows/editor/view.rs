@@ -206,17 +206,24 @@ impl App {
             self.go_session(&session);
         }
         if let Some(session) = out.peek {
-            self.flows.peek_hover = None;
+            self.flows.peek_hover_editor =
+                Some(crate::flows::step_view::PeekHover::fired(session.clone()));
             self.open_session_peek(&session);
         } else if let Some(session) = crate::flows::step_view::poll_peek_hover(
-            &mut self.flows.peek_hover,
+            &mut self.flows.peek_hover_editor,
             out.peek_hover.as_deref(),
             self.triage.peek.as_deref(),
             Instant::now(),
         ) {
             self.open_session_peek(&session);
         }
-        if out.peek_hover.is_some() && self.flows.peek_hover.is_some() {
+        if out.peek_hover.is_some()
+            && self
+                .flows
+                .peek_hover_editor
+                .as_ref()
+                .is_some_and(|h| !h.fired)
+        {
             ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
         if let Some(path) = out.open_diff {

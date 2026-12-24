@@ -10,11 +10,31 @@ use terminator_core::flow::{StepRun, StepStatus};
 /// Hover dwell duration before Hover-to-Peek opens the read-only screen peek.
 pub(in crate::flows) const PEEK_HOVER_DWELL: Duration = Duration::from_millis(350);
 
+/// Hover-to-Peek dwell state for one view (Flows sidebar or Flow Editor).
+#[derive(Clone, Debug)]
+pub(in crate::flows) struct PeekHover {
+    pub(in crate::flows) session: String,
+    pub(in crate::flows) since: Instant,
+    pub(in crate::flows) fired: bool,
+}
+
+impl PeekHover {
+    pub(in crate::flows) fn fired(session: String) -> Self {
+        Self {
+            session,
+            since: Instant::now(),
+            fired: true,
+        }
+    }
+}
+
 /// Updates hover-dwell state for a Peek control. Returns `Some(session)` when
-/// the pointer has hovered `session` for at least [`PEEK_HOVER_DWELL`] and
-/// `active_peek` is not already showing that session.
+/// the pointer has hovered `session` for at least [`PEEK_HOVER_DWELL`],
+/// `active_peek` is not already showing that session, and this hover has not
+/// already fired (so pressing Esc while hovering does not re-open Peek until
+/// the pointer leaves).
 pub(in crate::flows) fn poll_peek_hover(
-    state: &mut Option<(String, Instant)>,
+    state: &mut Option<PeekHover>,
     hovered_session: Option<&str>,
     active_peek: Option<&str>,
     now: Instant,
@@ -24,20 +44,36 @@ pub(in crate::flows) fn poll_peek_hover(
         return None;
     };
     if active_peek == Some(session) {
-        *state = None;
+        if let Some(prev) = state
+            && prev.session == session
+        {
+            prev.fired = true;
+        } else {
+            *state = Some(PeekHover {
+                session: session.to_owned(),
+                since: now,
+                fired: true,
+            });
+        }
         return None;
     }
     match state {
-        Some((prev, started)) if prev == session => {
-            if now.duration_since(*started) >= PEEK_HOVER_DWELL {
-                *state = None;
+        Some(prev) if prev.session == session => {
+            if prev.fired {
+                None
+            } else if now.duration_since(prev.since) >= PEEK_HOVER_DWELL {
+                prev.fired = true;
                 Some(session.to_owned())
             } else {
                 None
             }
         }
         _ => {
-            *state = Some((session.to_owned(), now));
+            *state = Some(PeekHover {
+                session: session.to_owned(),
+                since: now,
+                fired: false,
+            });
             None
         }
     }

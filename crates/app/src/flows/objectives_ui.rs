@@ -106,10 +106,15 @@ fn objective_row(
                 .tint(color)
                 .fit_to_exact_size(size),
         );
+        let ended = run.ended();
         if obj.manual {
             let mut checked = obj.status == ObjectiveStatus::Passed;
-            if ui.checkbox(&mut checked, &obj.label).changed() {
-                *act = Some(Act::VerifyObjective(run.dir.clone(), index, Some(checked)));
+            let response = ui
+                .add_enabled(ended, egui::Checkbox::new(&mut checked, &obj.label))
+                .on_disabled_hover_text("Available after the run ends");
+            if response.changed() {
+                let manual_pass = checked.then_some(true);
+                *act = Some(Act::VerifyObjective(run.dir.clone(), index, manual_pass));
             }
         } else {
             ui.label(&obj.label);
@@ -119,11 +124,11 @@ fn objective_row(
                 } else {
                     "Re-verify"
                 };
-                if ui
-                    .small_button(button_label)
+                let response = ui
+                    .add_enabled(ended, egui::Button::new(button_label).small())
                     .on_hover_text("Run this verification command in the project folder")
-                    .clicked()
-                {
+                    .on_disabled_hover_text("Available after the run ends");
+                if response.clicked() {
                     *act = Some(Act::VerifyObjective(run.dir.clone(), index, None));
                 }
             }
@@ -161,6 +166,51 @@ fn objective_row(
                 .truncate(),
             )
             .on_hover_text(note);
+        });
+    }
+}
+
+impl crate::App {
+    pub(super) fn verify_flow_objective(
+        &mut self,
+        dir: std::path::PathBuf,
+        index: usize,
+        manual_pass: Option<bool>,
+    ) {
+        let Some(run) = self.flows.runs.iter().find(|run| run.dir == dir) else {
+            self.error
+                .set("Flow: project folder unavailable for objective verification");
+            return;
+        };
+        let is_manual = run
+            .state
+            .objectives
+            .get(index)
+            .is_some_and(|obj| obj.manual);
+        let root = self
+            .state
+            .projects
+            .iter()
+            .find(|project| project.id == run.state.project)
+            .map(|project| project.path.clone());
+        let root = if is_manual {
+            root.unwrap_or_default()
+        } else {
+            let Some(root) = root else {
+                self.error
+                    .set("Flow: project folder unavailable for objective verification");
+                return;
+            };
+            if self.lsp.trust_answer(&root) == Some(false) {
+                self.error
+                    .set("Project is marked not trusted; objective command not run.");
+                return;
+            }
+            root
+        };
+        self.flow_act(move || {
+            terminator_core::flow::objectives::verify_objective(&dir, &root, index, manual_pass)
+                .map(|_| ())
         });
     }
 }

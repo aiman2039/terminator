@@ -863,3 +863,30 @@ fn editor_keeps_inputs_and_save_refuses_a_name_used_two_times() {
         editor.error
     );
 }
+
+#[test]
+fn editor_preserves_objectives_across_round_trip() {
+    let text = r#"
+version = 1
+name = "Release"
+
+[[step]]
+id = "build"
+command = "claude"
+
+[[objectives]]
+label = "Tests pass"
+command = "cargo test"
+
+[[objectives]]
+label = "Manual sign-off"
+manual = true
+"#;
+    let flow = flow::parse(text).unwrap();
+    assert_eq!(flow.objectives.len(), 2);
+    let editor = FlowEditor::of_flow("/p".into(), "release", &flow, None);
+    assert!(!editor.dirty());
+    let toml = editor.draft().to_toml().unwrap();
+    let reparsed = flow::parse(&toml).unwrap();
+    assert_eq!(reparsed.objectives, flow.objectives);
+}

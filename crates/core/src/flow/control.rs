@@ -98,6 +98,8 @@ pub enum RunError {
     UnpickableRacer(u32),
     #[error("Unknown objective #{0}")]
     UnknownObjective(usize),
+    #[error("This run is still active; wait until its runner ends it")]
+    Active,
     #[error("Unknown step")]
     UnknownStep,
     #[error("This step has no open question")]

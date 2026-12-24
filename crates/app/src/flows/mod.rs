@@ -147,8 +147,10 @@ pub(crate) struct FlowsState {
     mail_drafts: HashMap<(PathBuf, String), String>,
     /// Running steps whose inline mailbox composer is toggled open (GUI memory only).
     mail_open: std::collections::HashSet<(PathBuf, String)>,
-    /// Hover-to-Peek dwell timer: `(session_id, hover_started_at)`.
-    peek_hover: Option<(String, Instant)>,
+    /// Hover-to-Peek dwell timers, kept separate per view so a non-hovered
+    /// view never clears the hovered view's timer.
+    peek_hover_sidebar: Option<step_view::PeekHover>,
+    peek_hover_editor: Option<step_view::PeekHover>,
     /// The run whose Cancel waits for confirmation.
     confirm_cancel: Option<PathBuf>,
     /// Clear ended runs waits for confirmation.

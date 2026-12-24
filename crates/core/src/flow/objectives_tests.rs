@@ -160,6 +160,59 @@ fn verify_objective_manual_toggle_and_never_changes_run_status() {
 }
 
 #[test]
+fn verify_objective_refuses_active_runner() {
+    let tmp = tempfile::tempdir().unwrap();
+    let run_dir = tmp.path().join("run");
+    std::fs::create_dir_all(&run_dir).unwrap();
+    let flow = parse(FLOW_WITH_OBJECTIVES).unwrap();
+    let state = RunState::new(&flow, "verify", "proj");
+    std::fs::write(
+        run_dir.join(STATE_FILE),
+        serde_json::to_vec(&state).unwrap(),
+    )
+    .unwrap();
+
+    let _lock = hold_runner(&run_dir).unwrap();
+    assert!(matches!(
+        verify_objective(&run_dir, tmp.path(), 0, None),
+        Err(RunError::Active)
+    ));
+    assert!(matches!(
+        verify_objective(&run_dir, tmp.path(), 1, Some(true)),
+        Err(RunError::Active)
+    ));
+}
+
+#[test]
+fn verify_objective_rejects_empty_non_manual_command_and_resets_manual_to_pending() {
+    let tmp = tempfile::tempdir().unwrap();
+    let run_dir = tmp.path().join("run");
+    std::fs::create_dir_all(&run_dir).unwrap();
+    let flow = parse(FLOW_WITH_OBJECTIVES).unwrap();
+    let mut state = RunState::new(&flow, "verify", "proj");
+    state.ended = true;
+    state.objectives[0].command = Some("   ".into());
+    state.objectives[1].status = ObjectiveStatus::Failed;
+    state.objectives[1].note = Some("old note".into());
+    state.objectives[1].checked_at = Some(123);
+    std::fs::write(
+        run_dir.join(STATE_FILE),
+        serde_json::to_vec(&state).unwrap(),
+    )
+    .unwrap();
+
+    let empty = verify_objective(&run_dir, tmp.path(), 0, None).unwrap();
+    assert_eq!(empty.status, ObjectiveStatus::Failed);
+    assert_eq!(empty.note.as_deref(), Some("empty objective command"));
+    assert!(empty.checked_at.is_some());
+
+    let reset = verify_objective(&run_dir, tmp.path(), 1, None).unwrap();
+    assert_eq!(reset.status, ObjectiveStatus::Pending);
+    assert_eq!(reset.note, None);
+    assert_eq!(reset.checked_at, None);
+}
+
+#[test]
 fn proposed_step_substitutes_inputs_and_sets_agent_kind() {
     let text = r#"
 version = 1
