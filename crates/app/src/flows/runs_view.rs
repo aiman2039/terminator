@@ -9,7 +9,7 @@ use super::panel::{Act, ROW_HEIGHT, run_status, section_title};
 use super::status::{self, Tone};
 use crate::*;
 use std::sync::Arc;
-use terminator_core::flow::{StepRun, StepStatus};
+use terminator_core::flow::StepRun;
 
 /// Most text rows of a note under a step; the full text is on hover.
 const NOTE_ROWS: usize = 2;
@@ -97,7 +97,7 @@ pub(super) fn note_galley(ui: &egui::Ui, text: &str, width: f32) -> Arc<egui::Ga
 
 /// A short note under a step row: clipped, with the full text on hover
 /// when clipped.
-fn clipped_note(ui: &mut egui::Ui, text: &str) {
+pub(super) fn clipped_note(ui: &mut egui::Ui, text: &str) {
     ui.horizontal(|ui| {
         ui.add_space(26.0);
         let galley = note_galley(ui, text, ui.available_width().max(0.0));
@@ -218,6 +218,7 @@ impl App {
             return;
         }
         let now = terminator_core::now();
+        let mut hovered_peek = None;
         for (index, run) in runs.iter().enumerate() {
             let open = self.run_expanded(index, run);
             self.flow_run_header(ui, (run, open, now), act);
@@ -225,7 +226,7 @@ impl App {
                 let line = super::inputs_form::inputs_line(&run.state.inputs);
                 clipped_note(ui, &line);
             }
-            status::progress_bar(ui, run, &self.theme);
+            status::progress_bar(ui, run, &self.theme, 26.0);
             if let Some(wt) = run_worktree(run) {
                 self.flow_checks_ui(ui, &wt);
             }
@@ -235,12 +236,26 @@ impl App {
                 }
                 for id in &run.state.order {
                     if let Some(step) = run.state.steps.get(id) {
-                        self.flow_step_row(ui, (run, id, step), act);
+                        self.flow_step_row(ui, (run, id, step), (act, &mut hovered_peek));
                     }
                 }
+                super::objectives_ui::objectives_sidebar(ui, run, &self.theme, act);
                 self.flow_review_checklist(ui, run, act);
             }
             ui.add_space(4.0);
+        }
+        if act.is_none()
+            && let Some(session) = super::step_view::poll_peek_hover(
+                &mut self.flows.peek_hover,
+                hovered_peek.as_deref(),
+                self.triage.peek.as_deref(),
+                Instant::now(),
+            )
+        {
+            *act = Some(Act::Peek(session));
+        }
+        if hovered_peek.is_some() && self.flows.peek_hover.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
     }
 
@@ -305,193 +320,5 @@ impl App {
                 }
             });
         });
-    }
-
-    /// One step: its colored state icon (the loader turns), its ID, what it
-    /// waits for and its attempt, and Retry for a failed step of a live
-    /// run. A click shows its terminal. Under it, the stall badge.
-    fn flow_step_row(
-        &mut self,
-        ui: &mut egui::Ui,
-        (run, id, step): (&Run, &String, &StepRun),
-        act: &mut Option<Act>,
-    ) {
-        let style = status::step_style(step);
-        // A step that waits shows what it waits for; the others their state.
-        let mut state = match step.status {
-            StepStatus::Waiting if !step.needs.is_empty() => {
-                format!("after {}", step.needs.join(", "))
-            }
-            _ => style.label.to_lowercase(),
-        };
-        if let Some(attempt) = status::attempt_label(step) {
-            state.push_str(&format!(" · {attempt}"));
-        }
-        let minutes = self.preferences.flow_stall_minutes;
-        let stall = status::stall(step, &self.state, terminator_core::now(), minutes);
-        if status::can_retry(run, step) || step.session.is_some() {
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if status::can_retry(run, step) {
-                        let tip = "Retry: start this step again in a new terminal";
-                        if appearance::sidebar_action(ui, "RotateCw", tip).clicked() {
-                            *act = Some(Act::Retry(run.dir.clone(), id.clone()));
-                        }
-                    }
-                    if let Some(session) = &step.session {
-                        let tip = "Peek screen (read-only)";
-                        if appearance::sidebar_action(ui, "Eye", tip).clicked() {
-                            *act = Some(Act::Peek(session.clone()));
-                        }
-                    }
-                    self.flow_step_line(ui, (id, step, &state), act);
-                });
-            });
-        } else {
-            self.flow_step_line(ui, (id, step, &state), act);
-        }
-        // The choice, the condition and the round, under the row: the
-        // row's trailing text stays short.
-        let labels = super::gates::branch_labels(step);
-        if !labels.is_empty() {
-            clipped_note(ui, &labels.join(" · "));
-        }
-        if let Some(stall) = stall {
-            clipped_note(ui, &stall);
-        }
-        // What a running step waits for, and the note of a failed one.
-        if matches!(step.status, StepStatus::Running | StepStatus::Failed) {
-            for text in [&step.waits_for, &step.note].into_iter().flatten() {
-                clipped_note(ui, text);
-            }
-        }
-        if let Some(by) = &step.proposed_by {
-            clipped_note(ui, &format!("Proposed by {by}"));
-        }
-        if let Some(port) = step.port {
-            clipped_note(ui, &format!("Port: {port}"));
-        }
-        if !step.outputs.is_empty() {
-            clipped_note(ui, &format!("Outputs: {}", step.outputs.join(", ")));
-        }
-        Self::flow_step_racers(ui, step, act);
-        self.flow_step_mailbox(ui, (run, id, step), act);
-    }
-
-    fn flow_step_racers(ui: &mut egui::Ui, step: &StepRun, act: &mut Option<Act>) {
-        for racer in &step.racers {
-            let label = match &racer.agent {
-                Some(agent) => format!("#{} ({agent})", racer.index),
-                None => format!("#{}", racer.index),
-            };
-            let diffstat = match (racer.added, racer.deleted) {
-                (Some(a), Some(d)) => format!(" +{a} −{d}"),
-                _ => String::new(),
-            };
-            ui.horizontal(|ui| {
-                ui.add_space(20.0);
-                ui.weak(format!("{label}: {:?}{diffstat}", racer.status));
-                if let Some(session) = &racer.session
-                    && appearance::link(
-                        ui,
-                        egui::RichText::new("Terminal").size(appearance::FONT_CAPTION),
-                    )
-                    .clicked()
-                {
-                    *act = Some(Act::Go(session.clone()));
-                }
-                if let Some(path) = &racer.worktree_path
-                    && appearance::link(
-                        ui,
-                        egui::RichText::new("Diff").size(appearance::FONT_CAPTION),
-                    )
-                    .clicked()
-                {
-                    *act = Some(Act::OpenDiff(path.clone()));
-                }
-            });
-        }
-    }
-
-    pub(super) fn flow_step_mailbox(
-        &mut self,
-        ui: &mut egui::Ui,
-        (run, id, step): (&Run, &String, &StepRun),
-        act: &mut Option<Act>,
-    ) {
-        if run.ended()
-            || step.status != StepStatus::Running
-            || step.remote.is_some()
-            || step.gate.is_some()
-            || step.question.is_some()
-        {
-            return;
-        }
-        if step.inbox > 0 {
-            clipped_note(
-                ui,
-                &format!(
-                    "Mailbox: {}",
-                    appearance::count_noun(step.inbox as usize, "note")
-                ),
-            );
-        }
-        let key = (run.dir.clone(), id.clone());
-        let draft = self.flows.mail_drafts.entry(key).or_default();
-        let mut send = false;
-        ui.horizontal(|ui| {
-            ui.add_space(20.0);
-            let filled = !draft.trim().is_empty();
-            let width = (ui.available_width() - 56.0).max(60.0);
-            let field = ui.add(
-                appearance::singleline(draft)
-                    .hint_text("Send note to inbox…")
-                    .desired_width(width),
-            );
-            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let clicked = ui
-                .add_enabled(filled, egui::Button::new("Send"))
-                .on_hover_text("Store a note in this step's mailbox")
-                .clicked();
-            send = (clicked || entered) && filled;
-        });
-        if send {
-            *act = Some(Act::SendMail(run.dir.clone(), id.clone()));
-        }
-    }
-
-    /// The row of one step: icon, ID and `state`. A click shows its
-    /// terminal.
-    fn flow_step_line(
-        &self,
-        ui: &mut egui::Ui,
-        (id, step, state): (&String, &StepRun, &str),
-        act: &mut Option<Act>,
-    ) {
-        let style = status::step_style(step);
-        let hover = if step.session.is_some() {
-            format!("{}. Click to show the terminal of this step.", style.label)
-        } else {
-            style.label.to_owned()
-        };
-        let row = appearance::status_row(appearance::StatusRowInput {
-            row: appearance::RowInput {
-                ui,
-                label: id,
-                icon: style.icon,
-                selected: false,
-                height: ROW_HEIGHT,
-                trailing: state,
-                tint: appearance::color(&self.theme.text),
-            },
-            icon_tint: style.color(&self.theme),
-            spin: style.spin,
-        })
-        .on_hover_text(hover);
-        if row.clicked()
-            && let Some(session) = &step.session
-        {
-            *act = Some(Act::Go(session.clone()));
-        }
     }
 }

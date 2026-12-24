@@ -34,6 +34,13 @@ impl InboxFilter {
             Self::Updates => matches!(event, S::Completed | S::Stopped | S::Running | S::Unknown),
         }
     }
+
+    pub(crate) fn matches_terminal(self, title: &str) -> bool {
+        match super::terminal_notice_kind(title).state {
+            Some(state) => self.matches_event(state),
+            None => matches!(self, Self::All | Self::Problems | Self::Updates),
+        }
+    }
 }
 
 /// GUI-only triage state. Nothing here is sent to a PTY.
@@ -224,6 +231,53 @@ impl App {
         peek
     }
 
+    pub(crate) fn inbox_filter_pills(
+        &mut self,
+        ui: &mut eframe::egui::Ui,
+        notices: &[&super::NoticeGroup],
+        terminal: &[terminator_core::TerminalNotice],
+    ) {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = eframe::egui::vec2(4.0, 4.0);
+            ui.spacing_mut().button_padding = eframe::egui::vec2(6.0, 2.0);
+            for filter in InboxFilter::ALL {
+                let count = notices
+                    .iter()
+                    .filter(|g| {
+                        g.notices
+                            .first()
+                            .is_some_and(|n| filter.matches_event(n.state))
+                    })
+                    .count()
+                    .saturating_add(
+                        terminal
+                            .iter()
+                            .filter(|n| filter.matches_terminal(&n.title))
+                            .count(),
+                    );
+                let tint = match filter {
+                    InboxFilter::NeedsYou if count > 0 => {
+                        Some(crate::appearance::color(&self.theme.status_waiting))
+                    }
+                    InboxFilter::Problems if count > 0 => {
+                        Some(crate::appearance::color(&self.theme.status_failed))
+                    }
+                    _ => None,
+                };
+                if filter_pill(
+                    ui,
+                    (filter.label(), count),
+                    self.triage.filter == filter,
+                    tint,
+                )
+                .clicked()
+                {
+                    self.triage.filter = filter;
+                }
+            }
+        });
+    }
+
     /// Pinned items first, the rest in their order.
     pub(crate) fn pinned_first<'a, T>(
         &self,
@@ -235,4 +289,44 @@ impl App {
         first.extend(rest);
         first
     }
+}
+
+fn filter_pill(
+    ui: &mut eframe::egui::Ui,
+    (label, count): (&str, usize),
+    selected: bool,
+    tint: Option<eframe::egui::Color32>,
+) -> eframe::egui::Response {
+    use eframe::egui;
+    let (fill, stroke, text_color) = match (selected, tint) {
+        (true, Some(color)) => (
+            color.gamma_multiply(0.24),
+            egui::Stroke::new(1.0, color.gamma_multiply(0.65)),
+            color,
+        ),
+        (true, None) => (
+            ui.visuals().selection.bg_fill,
+            egui::Stroke::new(1.0, ui.visuals().selection.stroke.color),
+            ui.visuals().text_color(),
+        ),
+        (false, Some(color)) => (
+            color.gamma_multiply(0.12),
+            egui::Stroke::new(1.0, color.gamma_multiply(0.30)),
+            color,
+        ),
+        (false, None) => (
+            egui::Color32::TRANSPARENT,
+            egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
+            ui.visuals().weak_text_color(),
+        ),
+    };
+    let text = egui::RichText::new(format!("{label} {count}"))
+        .font(egui::FontId::proportional(crate::appearance::FONT_CAPTION))
+        .color(text_color);
+    ui.add(
+        egui::Button::new(text)
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(crate::appearance::RADIUS_SMALL),
+    )
 }

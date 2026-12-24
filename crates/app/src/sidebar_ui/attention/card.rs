@@ -5,16 +5,16 @@
 //! notices share this painter through [`CardFace`].
 use super::*;
 
-/// Height of the notice line under the title row.
-const NOTICE_LINE: f32 = 16.0;
+/// Height of the notice line under the title row (matches the action buttons).
+const NOTICE_LINE: f32 = ATTENTION_ACTION_SIZE;
 /// Card padding: horizontal, vertical.
 const PAD: egui::Vec2 = egui::vec2(6.0, 3.0);
 /// The brand glyph on the notice line.
 const BRAND_SIZE: f32 = 12.0;
 /// Height of the "This event has resolved." line.
 const RESOLVED_LINE: f32 = 18.0;
-/// The title width that the button labels never take.
-const MIN_TITLE: f32 = 32.0;
+/// Minimum notice preview width kept beside labeled action buttons.
+const MIN_NOTICE: f32 = 80.0;
 
 /// The glyph at the start of line 1, with its hover text.
 #[derive(Clone, Copy)]
@@ -45,6 +45,7 @@ pub(super) struct CardFace<'a> {
     pub project: Option<&'a str>,
     pub selected: bool,
     pub highlight: bool,
+    pub state: Option<AgentState>,
     pub glyph: CardGlyph,
     /// When the event happened; no age shows without it.
     pub created: Option<u64>,
@@ -135,6 +136,7 @@ pub(crate) fn attention_card_in(
             project,
             selected: input.selected,
             highlight: input.highlight,
+            state: (!notice.resolved).then_some(notice.state),
             glyph: CardGlyph::state(notice.state, input.theme),
             created: Some(notice.created),
             text: notice_preview(&notice.summary),
@@ -179,6 +181,17 @@ fn paint_card_frame(ui: &egui::Ui, face: &CardFace<'_>, rect: egui::Rect, hovere
         stroke,
         egui::StrokeKind::Inside,
     );
+    if matches!(
+        face.state,
+        Some(AgentState::WaitingInput | AgentState::WaitingPermission | AgentState::Failed)
+    ) {
+        let bar = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 1.0, rect.top() + 3.0),
+            egui::pos2(rect.left() + 3.0, rect.bottom() - 3.0),
+        );
+        ui.painter()
+            .rect_filled(bar, appearance::RADIUS_XSMALL, face.glyph.tint);
+    }
 }
 
 fn paint_resolved_line(ui: &egui::Ui, left: f32, line1_bottom: f32) {
@@ -233,18 +246,17 @@ where
     let line1 =
         egui::Rect::from_min_size(inner.min, egui::vec2(inner.width(), ATTENTION_ACTION_SIZE));
     let glyph = paint_glyph(ui, face, line1);
-    let action = paint_title_row(
+    paint_title_row(ui, face, line1, glyph.rect.right() + 4.0);
+    let action = paint_notice_line(
         ui,
-        TitleRow {
+        NoticeLine {
             face,
             card: card.id,
             line1,
-            title_left: glyph.rect.right() + 4.0,
             show: hovered || keyboard_inside,
             buttons,
         },
     );
-    paint_notice_line(ui, face, line1);
     if face.resolved {
         paint_resolved_line(ui, inner.left(), line1.bottom());
     }
@@ -291,35 +303,8 @@ fn paint_glyph(ui: &mut egui::Ui, face: &CardFace<'_>, line1: egui::Rect) -> egu
     glyph
 }
 
-struct TitleRow<'a> {
-    face: &'a CardFace<'a>,
-    card: egui::Id,
-    line1: egui::Rect,
-    title_left: f32,
-    /// Buttons in place of the age.
-    show: bool,
-    buttons: Vec<CardButton>,
-}
-
-/// Session label, project and age (or the buttons) on line 1.
-fn paint_title_row(ui: &egui::Ui, row: TitleRow<'_>) -> AttentionAction {
-    let TitleRow {
-        face,
-        card,
-        line1,
-        title_left,
-        show,
-        buttons,
-    } = row;
-    // The labels stay while the title still has room beside them.
-    let labels = line1.right() - buttons_width(ui, &buttons, true) - title_left >= MIN_TITLE;
-    let actions_rect = egui::Rect::from_min_max(
-        egui::pos2(
-            line1.right() - buttons_width(ui, &buttons, labels),
-            line1.top(),
-        ),
-        line1.max,
-    );
+/// Session label, project and age on line 1 (never crushed by hover buttons).
+fn paint_title_row(ui: &egui::Ui, face: &CardFace<'_>, line1: egui::Rect, title_left: f32) {
     let tint = face.glyph.tint;
     let age = face
         .created
@@ -335,32 +320,18 @@ fn paint_title_row(ui: &egui::Ui, row: TitleRow<'_>) -> AttentionAction {
             .x
             + 6.0
     });
-    let title_right = if show {
-        actions_rect.left() - 4.0
-    } else {
-        line1.right() - age_width
-    };
-    paint_title_text(
-        ui,
-        face,
-        egui::Rect::from_min_max(
-            egui::pos2(title_left, line1.top()),
-            egui::pos2(title_right, line1.bottom()),
-        ),
-    );
-    // The title's place before the buttons, also while the age shows.
     let title_rect = egui::Rect::from_min_max(
         egui::pos2(title_left, line1.top()),
-        egui::pos2((actions_rect.left() - 4.0).max(title_left), line1.bottom()),
+        egui::pos2((line1.right() - age_width).max(title_left), line1.bottom()),
     );
+    paint_title_text(ui, face, title_rect);
     #[cfg(feature = "test-support")]
     diagnostics::record(
         ui.ctx(),
         &format!("{}-row:{}", face.target, face.session_id),
         title_rect,
     );
-    let _ = title_rect;
-    if !show && let Some(age) = age {
+    if let Some(age) = age {
         ui.painter().text(
             egui::pos2(line1.right(), line1.center().y),
             egui::Align2::RIGHT_CENTER,
@@ -369,18 +340,6 @@ fn paint_title_row(ui: &egui::Ui, row: TitleRow<'_>) -> AttentionAction {
             tint,
         );
     }
-    attention_actions(
-        ui,
-        ActionsInput {
-            card,
-            rect: actions_rect,
-            target: face.target,
-            session_id: face.session_id,
-            buttons,
-            show,
-            labels,
-        },
-    )
 }
 
 /// "label · project · N events" in `rect`, cut with an ellipsis.
@@ -418,8 +377,24 @@ fn paint_title_text(ui: &egui::Ui, face: &CardFace<'_>, rect: egui::Rect) {
     );
 }
 
-/// Line 2: the brand glyph, then the notice text cut with an ellipsis.
-fn paint_notice_line(ui: &egui::Ui, face: &CardFace<'_>, line1: egui::Rect) {
+struct NoticeLine<'a> {
+    face: &'a CardFace<'a>,
+    card: egui::Id,
+    line1: egui::Rect,
+    show: bool,
+    buttons: Vec<CardButton>,
+}
+
+/// Line 2: the brand glyph, tinted waiting lead-in, notice text, and
+/// right-aligned hover/focus action buttons (or usage chips at rest).
+fn paint_notice_line(ui: &egui::Ui, row: NoticeLine<'_>) -> AttentionAction {
+    let NoticeLine {
+        face,
+        card,
+        line1,
+        show,
+        buttons,
+    } = row;
     let line = egui::Rect::from_min_size(
         egui::pos2(line1.left(), line1.bottom()),
         egui::vec2(line1.width(), NOTICE_LINE),
@@ -438,18 +413,54 @@ fn paint_notice_line(ui: &egui::Ui, face: &CardFace<'_>, line1: egui::Rect) {
         });
         left += BRAND_SIZE + 4.0;
     }
-    let right = appearance::paint_usage_chips(ui, line, line.right(), face.usage);
-    let weak = ui.visuals().weak_text_color();
-    let galley = one_line(
-        ui,
-        &[(&face.text, appearance::FONT_CAPTION, weak)],
-        right - 4.0 - left,
+    let labels = line.right() - buttons_width(ui, &buttons, true) - left >= MIN_NOTICE;
+    let actions_rect = egui::Rect::from_min_max(
+        egui::pos2(
+            line.right() - buttons_width(ui, &buttons, labels),
+            line.top(),
+        ),
+        line.max,
     );
+    let right = if show {
+        actions_rect.left() - 4.0
+    } else {
+        appearance::paint_usage_chips(ui, line, line.right(), face.usage) - 4.0
+    };
+    let weak = ui.visuals().weak_text_color();
+    let caption = appearance::FONT_CAPTION;
+    let lead_in = match face.state {
+        Some(AgentState::WaitingPermission) => Some("Approve: "),
+        Some(AgentState::WaitingInput) => Some("Waiting on: "),
+        _ => None,
+    };
+    let galley = match lead_in {
+        Some(prefix) => one_line(
+            ui,
+            &[
+                (prefix, caption, face.glyph.tint),
+                (&face.text, caption, weak),
+            ],
+            right - left,
+        ),
+        None => one_line(ui, &[(&face.text, caption, weak)], right - left),
+    };
     ui.painter().galley(
         egui::pos2(left, line.center().y - galley.size().y * 0.5),
         galley,
         weak,
     );
+    attention_actions(
+        ui,
+        ActionsInput {
+            card,
+            rect: actions_rect,
+            target: face.target,
+            session_id: face.session_id,
+            buttons,
+            show,
+            labels,
+        },
+    )
 }
 
 /// The card tooltip: where the session runs, and each folded notice.

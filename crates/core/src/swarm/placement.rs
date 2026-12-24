@@ -319,7 +319,30 @@ pub fn read_all(conn: &Connection) -> Result<BTreeMap<String, Placement>, SwarmE
 }
 
 pub fn read(conn: &Connection, key: &str) -> Result<Placement, SwarmError> {
-    Ok(read_all(conn)?.remove(key).unwrap_or_default())
+    if !has_tables(conn)? {
+        return Ok(Placement::default());
+    }
+    let row = conn
+        .query_row(
+            "SELECT run_json, held, local_only FROM placements WHERE task_key = ?1",
+            params![key],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, bool>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((run, held, local_only)) = row else {
+        return Ok(Placement::default());
+    };
+    Ok(Placement {
+        run: run.as_deref().map(decode).transpose()?,
+        held,
+        local_only,
+    })
 }
 
 pub(super) fn write(conn: &Connection, key: &str, place: &Placement) -> Result<(), SwarmError> {

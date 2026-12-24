@@ -431,3 +431,81 @@ fn propose_adds_dynamic_step_and_mcp_exposes_flow_propose() {
         ]
     );
 }
+
+#[test]
+fn start_job_step_flushes_running_state_immediately() {
+    let text = r#"
+version = 1
+name = "Job"
+[[step]]
+id = "work"
+command = "true"
+prompt = "do work"
+"#;
+    let (_data, dir, mut runner, _interrupted) = runner_of(text);
+    // Flush initial state so runner.changed starts false.
+    runner.save().unwrap();
+    assert!(!runner.changed);
+    let step = runner.flow.step("work").unwrap().clone();
+    let project = runner.project.clone();
+    runner
+        .start_job_step(&step, (&project, None), "true")
+        .unwrap();
+    runner.stop_jobs(None);
+    let persisted = control::read_state(&dir).unwrap();
+    assert_eq!(persisted.status("work"), StepStatus::Running);
+    assert!(persisted.steps["work"].job.is_some());
+}
+
+#[test]
+fn run_done_verifies_shell_objectives_and_keeps_manual_pending() {
+    let text = r#"
+version = 1
+name = "Objectives"
+[[step]]
+id = "review"
+gate = "Approve?"
+[[objectives]]
+label = "Passing check"
+command = "printf 'ok'"
+[[objectives]]
+label = "Failing check"
+command = "echo 'nope' >&2; exit 2"
+[[objectives]]
+label = "Manual check"
+manual = true
+"#;
+    let (_data, dir, runner, _interrupted) = runner_of(text);
+    let answer_dir = dir.clone();
+    let responder = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            if let Ok(state) = control::read_state(&answer_dir)
+                && state.status("review") == StepStatus::Running
+            {
+                control::answer_gate(&answer_dir, "review", GateAnswer::Approve).unwrap();
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("gate never reached Running");
+    });
+    let outcome = runner.run().unwrap();
+    responder.join().unwrap();
+    // Even with a failing objective, run outcome stays Done.
+    assert_eq!(outcome, Outcome::Done);
+    let state = control::read_state(&dir).unwrap();
+    assert_eq!(
+        control::RunStatus::of(&state, false),
+        control::RunStatus::Done
+    );
+    assert_eq!(state.objectives.len(), 3);
+    assert_eq!(state.objectives[0].status, flow::ObjectiveStatus::Passed);
+    assert_eq!(state.objectives[0].note.as_deref(), Some("ok"));
+    assert!(state.objectives[0].checked_at.is_some());
+    assert_eq!(state.objectives[1].status, flow::ObjectiveStatus::Failed);
+    assert_eq!(state.objectives[1].note.as_deref(), Some("nope"));
+    assert!(state.objectives[1].checked_at.is_some());
+    assert_eq!(state.objectives[2].status, flow::ObjectiveStatus::Pending);
+    assert_eq!(state.objectives[2].checked_at, None);
+}

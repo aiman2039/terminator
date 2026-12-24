@@ -214,6 +214,9 @@ fn create_pr_shows_only_for_a_pushed_branch_ahead_of_the_default_without_a_pr() 
         has(&texts, "PR #12") && !has(&texts, "Create PR"),
         "{texts:?}"
     );
+    let outcome = click(&ctx, &context, "git-known-pr");
+    assert_eq!(outcome.tab, Some(GitTab::PullRequest));
+    assert!(outcome.open_url.is_none());
     let other = self::context(Path::new("/other"), &[]);
     let (_, texts) = paint_with(&ctx, &other, Some(&compare), vec![]);
     assert!(!has(&texts, "PR #12"), "{texts:?}");

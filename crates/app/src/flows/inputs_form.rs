@@ -133,8 +133,18 @@ impl App {
 
 /// The fields and the footer. Gives (Run, Cancel).
 fn inputs_body(ui: &mut egui::Ui, form: &mut InputsForm, cancel: bool, app: &App) -> (bool, bool) {
+    let subtitle = form
+        .loaded
+        .files
+        .iter()
+        .find(|candidate| candidate.file == form.file)
+        .and_then(|candidate| candidate.plugin.as_ref())
+        .map_or_else(
+            || format!("{}.toml", form.file),
+            |(id, name)| format!("Plugin {id} · {name}"),
+        );
     ui.label(
-        egui::RichText::new(format!("{}.toml", form.file))
+        egui::RichText::new(subtitle)
             .size(appearance::FONT_CAPTION)
             .weak(),
     );
@@ -175,7 +185,7 @@ fn inputs_body(ui: &mut egui::Ui, form: &mut InputsForm, cancel: bool, app: &App
                 let values = form.values();
                 problem = form
                     .preparation
-                    .show(ui, app, (&form.loaded.root, &form.file, values));
+                    .show(ui, app, (&form.loaded, &form.file, values));
             }
         });
     let text = problem

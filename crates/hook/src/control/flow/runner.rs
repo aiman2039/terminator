@@ -143,9 +143,12 @@ impl Runner {
                 .abort(&format!("The flow runner stopped: {error:#}"));
         }
         self.state.ended = true;
+        let outcome = self.flow.outcome(&self.state);
+        if outcome == Outcome::Done {
+            self.verify_shell_objectives();
+        }
         self.changed = true;
         let saved = self.save();
-        let outcome = self.flow.outcome(&self.state);
         terminator_core::flow::report::append_event(
             &self.dir,
             "run_ended",
@@ -482,7 +485,9 @@ impl Runner {
         self.phases.remove(id);
         if let Some(run) = self.state.steps.get_mut(id) {
             run.waits_for = None;
-            run.finished = Some(now());
+            if run.status != StepStatus::Waiting {
+                run.finished = Some(now());
+            }
         }
     }
 }

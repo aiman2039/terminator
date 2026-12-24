@@ -25,14 +25,13 @@ impl App {
             } else {
                 pending.to_string()
             };
-            let button = egui::Button::image_and_text(
-                egui::Image::new(icons::source("Bell")).fit_to_exact_size(egui::vec2(16.0, 16.0)),
-                label,
-            )
-            .frame(false);
-            let response = ui
-                .add(button)
-                .on_hover_text(format!("{pending} pending notifications"));
+            let response = appearance::icon_label_button(appearance::IconLabelButtonInput {
+                ui,
+                icon: "Bell",
+                label: &label,
+                height: appearance::TOOLBAR_BUTTON,
+            })
+            .on_hover_text(format!("{pending} pending notifications"));
             if response.clicked() {
                 self.preferences.agents_tab = AgentsTab::NeedsAttention;
             }

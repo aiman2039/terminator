@@ -23,6 +23,10 @@
 
 ## Features
 
+<p align="center">
+  <img src="docs/demo.gif" width="960" alt="Terminator walkthrough: Persistent Agent Terminals, Agents Inbox, Visual Flows, Agent Swarm Board, and Git Diff with PR Quick Tasks">
+</p>
+
 <table>
 <tr>
 <td width="50%" valign="middle">
@@ -60,6 +64,19 @@ Edit Markdown beside its preview. Open images, HTML, audio, CSV and PDF files in
 - **Files and editing** — browse project files and edit them in Neovim or your preferred editor, with a native editor fallback.
 - **Remote work** — connect to hosts over SSH, run with Mosh, and open VNC sessions from the same window.
 - **Make it yours** — themes, fonts, keybindings, and a command palette for everything.
+
+## How Terminator compares
+
+| Capability | Terminator | Terminal multiplexers (`tmux` / `Zellij`) | AI IDEs (`Cursor` / `VS Code`) | Agent wrappers (`Conductor` / `Termic`) |
+| --- | --- | --- | --- | --- |
+| Native Rust GUI (no Electron) | Yes | TUI only | Electron | Varies (Electron / native) |
+| Persistent daemon PTYs | Yes | Yes | No (tied to window) | Limited |
+| Hook-based Agent Inbox & Alerts | Yes | No | IDE-only agents | Partial |
+| Visual Flows + Objectives & Verification | Yes | No | No | No |
+| Multi-Agent Swarm Board | Yes | No | No | No |
+| Built-in SSH / Mosh / VNC | Yes | Manual CLI | Remote SSH extension | No |
+| Native Git Diff & Local History | Yes | External tools | Yes | Diff only |
+| iPhone E2E-encrypted Remote Relay | Yes | No | No | No |
 
 ## Install
 

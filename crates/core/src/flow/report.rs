@@ -95,7 +95,7 @@ pub fn run_report_markdown(dir: &Path, state: &RunState, status: RunStatus) -> S
 }
 
 fn write_step_section(out: &mut String, id: &str, step: &StepRun) {
-    let _ = writeln!(out, "### `{id}` — {:?}\n", step.status);
+    let _ = writeln!(out, "### `{id}` — {}\n", step.status.label());
     let mut meta = vec![format!("attempt {}", step.attempt())];
     if let Some(round) = step.round_label() {
         meta.push(round);
@@ -132,8 +132,10 @@ fn write_step_section(out: &mut String, id: &str, step: &StepRun) {
                 .unwrap_or_default();
             let _ = writeln!(
                 out,
-                "  - `#{} ({agent})` `{}`: {:?}{diff}{note}",
-                r.index, r.worktree, r.status
+                "  - `#{} ({agent})` `{}`: {}{diff}{note}",
+                r.index,
+                r.worktree,
+                r.status.label()
             );
         }
     }

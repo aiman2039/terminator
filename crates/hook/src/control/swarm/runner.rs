@@ -24,7 +24,10 @@ use terminator_core::{
 };
 
 const POLL: Duration = Duration::from_millis(500);
-const RENEW_INTERVAL: Duration = Duration::from_mins(1);
+
+fn renew_interval(lease_secs: u64) -> Duration {
+    Duration::from_secs((lease_secs / 3).clamp(5, 60))
+}
 
 /// Registers SIGINT, SIGTERM, and SIGHUP handlers that cancel the swarm runner.
 pub(super) fn interrupt_flag() -> Result<Arc<AtomicBool>> {
@@ -298,7 +301,7 @@ impl SwarmRunner {
         let Some(active) = self.workers.get_mut(key) else {
             return true;
         };
-        if active.last_renew.elapsed() >= RENEW_INTERVAL {
+        if active.last_renew.elapsed() >= renew_interval(self.config.lease_secs) {
             let _ = tasks::renew_lease(&mut conn, key, &active.actor, self.config.lease_secs);
             active.last_renew = Instant::now();
         }
@@ -399,5 +402,19 @@ impl SwarmRunner {
             // An agent the user already closed answers "Session ended".
             let _ = rpc(&self.paths, Request::Stop { session });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::renew_interval;
+    use std::time::Duration;
+
+    #[test]
+    fn renewal_interval_scales_with_lease_and_clamps() {
+        assert_eq!(renew_interval(30), Duration::from_secs(10));
+        assert_eq!(renew_interval(300), Duration::from_mins(1));
+        assert_eq!(renew_interval(9), Duration::from_secs(5));
+        assert_eq!(renew_interval(14400), Duration::from_mins(1));
     }
 }

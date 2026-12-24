@@ -3,9 +3,9 @@ use super::{
     BlockInput, BlockKind, CHANNEL_DECISIONS, CreateTask, EscalateInput, NewEvent, SettleInput,
     SwarmError, Task, TaskMessage, TaskState, UnblockInput, check_id, check_text, events,
     placement::{self, Placement},
-    tasks::{create_task, get_task_conn},
+    tasks::{create_task_in_tx, get_task_conn},
 };
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use std::collections::BTreeMap;
 
 /// Marks a task `done` or `failed`, appending any result note to its thread.
@@ -136,44 +136,68 @@ fn block(conn: &mut Connection, input: &BlockInput<'_>, hold: bool) -> Result<Ta
         }
         placement::write(&tx, input.task_key, &place)?;
     } else {
+        check_claim_owner(&task, &actor)?;
         placement::check_actor(&place, &task, &actor)?;
     }
+    let updated = apply_block(
+        &tx,
+        BlockWrite {
+            task: &task,
+            actor: &actor,
+            reason: &reason,
+            kind: input.kind,
+            now_i,
+        },
+    )?;
+    tx.commit()?;
+    Ok(updated)
+}
+
+struct BlockWrite<'a> {
+    task: &'a Task,
+    actor: &'a str,
+    reason: &'a str,
+    kind: BlockKind,
+    now_i: i64,
+}
+
+fn apply_block(tx: &Transaction<'_>, write: BlockWrite<'_>) -> Result<Task, SwarmError> {
+    let BlockWrite {
+        task,
+        actor,
+        reason,
+        kind,
+        now_i,
+    } = write;
     tx.execute(
         "UPDATE tasks
          SET state = 'blocked', claimed_by = NULL, lease_until = NULL,
              block_kind = ?1, block_reason = ?2, updated_at = ?3
          WHERE key = ?4",
-        params![input.kind.as_str(), reason, now_i, input.task_key],
+        params![kind.as_str(), reason, now_i, task.key],
     )?;
     tx.execute(
         "INSERT INTO messages (task_key, channel, author, body, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
-            input.task_key,
+            task.key,
             task.channel,
             actor,
-            format!("[{}] {reason}", input.kind.as_str()),
+            format!("[{}] {reason}", kind.as_str()),
             now_i
         ],
     )?;
     events::record_event(
-        &tx,
+        tx,
         &NewEvent {
             event_type: "task_blocked",
             channel: &task.channel,
-            task_key: Some(input.task_key),
-            actor: &actor,
-            summary: &format!(
-                "\"{}\" blocked ({}): {reason}",
-                input.task_key,
-                input.kind.as_str()
-            ),
+            task_key: Some(&task.key),
+            actor,
+            summary: &format!("\"{}\" blocked ({}): {reason}", task.key, kind.as_str()),
         },
     )?;
-    let updated = get_task_conn(&tx, input.task_key)?
-        .ok_or_else(|| SwarmError::TaskNotFound(input.task_key.to_owned()))?;
-    tx.commit()?;
-    Ok(updated)
+    get_task_conn(tx, &task.key)?.ok_or_else(|| SwarmError::TaskNotFound(task.key.clone()))
 }
 
 /// Unblocks a blocked task (returning it to `ready`), answers a decision, or reopens a failed task.
@@ -258,31 +282,40 @@ pub fn escalate_decision(
     conn: &mut Connection,
     input: &EscalateInput<'_>,
 ) -> Result<Task, SwarmError> {
-    let brief = match input.recommendation {
+    let key = check_id(input.key)?;
+    let actor = check_id(input.actor)?;
+    let question = check_text("question", input.question)?;
+    let raw_brief = match input.recommendation {
         Some(rec) if !rec.trim().is_empty() => {
-            format!("{}\n\nRecommendation: {}", input.question, rec.trim())
+            format!("{question}\n\nRecommendation: {}", rec.trim())
         }
-        _ => input.question.to_owned(),
+        _ => question.clone(),
     };
+    let brief = check_text("task brief", &raw_brief)?;
     let task_spec = CreateTask {
-        key: input.key.to_owned(),
+        key,
         channel: CHANNEL_DECISIONS.to_owned(),
         role: "decision".to_owned(),
         brief,
         labels: BTreeMap::from([("kind".to_owned(), "decision".to_owned())]),
         needs: Vec::new(),
-        created_by: input.actor.to_owned(),
+        created_by: actor.clone(),
     };
-    create_task(conn, &task_spec)?;
-    block_task(
-        conn,
-        &BlockInput {
-            task_key: &task_spec.key,
-            actor: input.actor,
-            reason: input.question,
+    let now_i = i64::try_from(crate::now()).unwrap_or(0);
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let task = create_task_in_tx(&tx, &task_spec)?;
+    let updated = apply_block(
+        &tx,
+        BlockWrite {
+            task: &task,
+            actor: &actor,
+            reason: &question,
             kind: BlockKind::AwaitingApproval,
+            now_i,
         },
-    )
+    )?;
+    tx.commit()?;
+    Ok(updated)
 }
 
 /// Appends a message to a task thread.

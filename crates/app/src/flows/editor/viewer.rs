@@ -27,6 +27,8 @@ pub(super) struct Out {
     pub(super) go: Option<String>,
     /// The session of the step whose screen the user asked to peek (read-only).
     pub(super) peek: Option<String>,
+    /// The session of the step whose Peek link is currently hovered.
+    pub(super) peek_hover: Option<String>,
     /// The racer worktree path whose diff the user asked to open.
     pub(super) open_diff: Option<std::path::PathBuf>,
     /// The gate that the user answered, with the answer.
@@ -62,6 +64,8 @@ pub(super) struct Viewer<'a> {
     pub(super) drafts: &'a mut HashMap<String, String>,
     /// Typed mailbox messages of the shown run's running steps, by step ID.
     pub(super) mail_drafts: &'a mut HashMap<String, String>,
+    /// Running steps whose inline mailbox composer is toggled open.
+    pub(super) mail_open: &'a mut std::collections::HashSet<String>,
     pub(super) selected: Option<NodeId>,
     /// The first check error of the graph, on the card it concerns.
     pub(super) error: Option<&'a CheckError>,

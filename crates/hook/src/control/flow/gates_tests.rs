@@ -137,6 +137,7 @@ fn loop_runs_a_second_round_and_then_goes_on() {
         let run = &runner.state().steps[id];
         assert_eq!((run.status, run.round()), (StepStatus::Waiting, 2), "{id}");
         assert_eq!(run.session, None, "{id}: a new terminal");
+        assert_eq!(run.finished, None, "{id}: loop_back clears finished");
     }
     assert_eq!(runner.state().status("release"), StepStatus::Waiting);
     assert!(!dir.join(ANSWERS).join("review").exists());
@@ -149,6 +150,7 @@ fn loop_runs_a_second_round_and_then_goes_on() {
     report_done(&mut runner, &dir, "fix", "still failing");
     let fix = &runner.state().steps["fix"];
     assert_eq!((fix.status, fix.round()), (StepStatus::Done, 2));
+    assert!(fix.finished.is_some());
     assert_eq!(fix.round_label().as_deref(), Some("round 2 of 2"));
     let flow = flow::parse(REVIEW).unwrap();
     assert_eq!(flow.outcome(runner.state()), Outcome::Done);
@@ -281,4 +283,13 @@ needs = ["choose"]
     let verify = runner.flow.step("verify").unwrap();
     let picked = runner.picked_worktree_for(verify).unwrap();
     assert_eq!(picked.path, wt2);
+
+    // Runner gate_answer also rejects picking a failed or worktreeless racer.
+    runner.state.steps.get_mut("solve").unwrap().racers[0].status = StepStatus::Failed;
+    runner.state.steps.get_mut("solve").unwrap().racers[1].worktree_path = None;
+    runner.state.steps.get_mut("choose").unwrap().picked = None;
+    control::write(&dir, ANSWERS, "choose", b"pick:1").unwrap();
+    assert!(runner.gate_answer("choose").is_none());
+    control::write(&dir, ANSWERS, "choose", b"pick:2").unwrap();
+    assert!(runner.gate_answer("choose").is_none());
 }

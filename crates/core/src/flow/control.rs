@@ -94,6 +94,10 @@ pub enum RunError {
     NoPick,
     #[error("Invalid racer pick {0}; expected 1 to {1}")]
     InvalidPick(u32, usize),
+    #[error("Racer {0} cannot be picked (must be done with a worktree)")]
+    UnpickableRacer(u32),
+    #[error("Unknown objective #{0}")]
+    UnknownObjective(usize),
     #[error("Unknown step")]
     UnknownStep,
     #[error("This step has no open question")]
@@ -395,7 +399,11 @@ pub fn answer_gate(dir: &Path, step: &str, answer: GateAnswer<'_>) -> Result<(),
             .map_or(0, |race_step| race_step.racers.len());
         match answer {
             GateAnswer::Reject => {}
-            GateAnswer::Pick(index) if index >= 1 && (index as usize) <= count => {}
+            GateAnswer::Pick(index) if index >= 1 && (index as usize) <= count => {
+                if !super::race::pickable_racer(&state, target, index) {
+                    return Err(RunError::UnpickableRacer(index));
+                }
+            }
             GateAnswer::Pick(index) => return Err(RunError::InvalidPick(index, count)),
             GateAnswer::Approve | GateAnswer::Choose(_) => return Err(RunError::NeedsPick(count)),
         }
