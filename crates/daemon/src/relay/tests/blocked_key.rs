@@ -1,16 +1,21 @@
 //! A permission key for a terminal that takes no input must not stall
 //! hooks, other terminals, Revoke, a scope change or Stop.
+#[cfg(unix)]
 use super::permission::{Agent, answer_from_peer, shown};
 use super::{Fixture, fixture};
 use crate::relay::Command;
+#[cfg(unix)]
 use crate::relay::ops::SharedHost;
+#[cfg(unix)]
 use crate::remote_reply::tests::{Capture, runtime};
 use crate::server::relock;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
+#[cfg(unix)]
 use terminator_core::AgentState;
 use terminator_core::remote_relay::{Control, Scope};
 use terminator_relay_proto::LocalSigner;
+#[cfg(unix)]
 use terminator_relay_proto::app::{DaemonMessage, error_code};
 use terminator_relay_proto::control::DeviceEntry;
 

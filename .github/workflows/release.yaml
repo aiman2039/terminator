@@ -660,10 +660,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: steps.relay_core_cache.outputs.cache-hit != 'true'
         with:
-          prefix-key: v1-rust-ios
+          # Let kache manage compiled artifacts, including host proc macros.
+          prefix-key: v2-rust-ios
           shared-key: ios
           cache-bin: false
-          cache-workspace-crates: true
+          cache-targets: false
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/master' }}
       # Trusted release job: compiled Rust outputs use the main release cache
