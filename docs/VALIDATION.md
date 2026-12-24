@@ -1,5 +1,23 @@
 # Validation evidence — 2026-09-08
 
+## Terminal link clicks and rust-analyzer tests — 2026-12-24
+
+- Workspace on macOS arm64: format, `sarah`, Clippy with both feature sets,
+  4,264 workspace tests and 131 `egui_term` tests passed. With the old
+  behavior put back, the new regression tests failed.
+- `cargo xtask gui hover-menu` passed.
+- Computer use on an isolated app with real Neovim (`mouse=a`): a plain click
+  on a path opened no menu; Cmd+click opened the file menu for
+  `src/main.rs:2`; Cmd+click on a Markdown web link opened the menu for its
+  URL; Ctrl+C with the pointer on a path reached Neovim.
+- The native editor showed a Rust type error on its line and in the status bar.
+- `live_rust_analyzer_diagnostics` and
+  `live_rust_analyzer_checks_again_after_a_save` failed because a user-level
+  `rust-analyzer.toml` replaced the check command with a program that was not
+  installed. The tests now ignore that file, and both pass.
+- Not tested: Linux, a real agent TUI, and a real click on a `mailto:` link
+  (a unit test covers it).
+
 ## Linux packages in releases — 2026-12-23
 
 - Built `.deb` and `.rpm` files with the package builder from the published

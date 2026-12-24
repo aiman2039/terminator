@@ -2,6 +2,8 @@ Vendored from https://github.com/kemokempo/egui_term at 31bbc7ab8503c9518fcee571
 
 Local integration changes: expose a path token lookup for the context menu; allow keyboard input to the focused terminal when the pointer is elsewhere while preserving pointer hit testing.
 
+External link handling reserves Cmd/Ctrl primary clicks even in mouse mode so the widget does not also open the link. `TerminalBackend::url_at` gives the embedding app the URL under the pointer, so it can open links that it does not resolve itself.
+
 ## Ctrl digit control characters (2026-11-06)
 
 Plain Ctrl-6 sends `0x1e` (Ctrl-^, the vim alternate file), Ctrl-2 and

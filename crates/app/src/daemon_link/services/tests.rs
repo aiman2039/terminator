@@ -251,7 +251,23 @@ fn compiler_and_url_locations_resolve_to_files() {
     );
     let target = resolve_target(&url, tmp.path()).unwrap();
     assert!(matches!(target, Target::File(_, Some(7), None)));
+    let target = resolve_target(&format!("{url}-L12"), tmp.path()).unwrap();
+    assert!(matches!(target, Target::File(_, Some(7), None)));
+    let target = resolve_target(&format!("{url}C3"), tmp.path()).unwrap();
+    assert!(matches!(target, Target::File(_, Some(7), Some(3))));
     assert!(resolve_target("missing.rs:3", tmp.path()).is_err());
+}
+
+#[test]
+fn markdown_web_links_resolve_to_their_destination() {
+    for text in [
+        "docs](https://example.com/a)",
+        "docs](https://example.com/a",
+    ] {
+        let target = resolve_target(text, Path::new("/")).unwrap();
+        assert!(matches!(target, Target::Url(url) if url == "https://example.com/a"));
+    }
+    assert!(resolve_target("mailto:a@example.com", Path::new("/")).is_err());
 }
 
 #[test]

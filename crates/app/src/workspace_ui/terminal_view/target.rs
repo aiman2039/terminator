@@ -1,4 +1,5 @@
 use super::super::super::*;
+use super::super::hover::link_menu_cancelled;
 use super::super::viewer::Viewer;
 use super::TerminalFrame;
 use egui_term::TerminalBackend;
@@ -39,10 +40,6 @@ impl Viewer<'_> {
             backend,
             focused: frame.focused,
         });
-        let mouse_reporting = backend
-            .last_content()
-            .terminal_mode
-            .intersects(egui_term::TerminalMode::MOUSE_MODE);
         let target = if !frame.input_enabled || dragging || self.app.hover_popup.is_some() {
             None
         } else {
@@ -52,6 +49,10 @@ impl Viewer<'_> {
         };
         let token = target.as_ref().map(|t| t.text.clone()).unwrap_or_default();
         let key = format!("target:{}:{}:{}", sid, session.cwd.display(), token);
+        let mouse_reporting = backend
+            .last_content()
+            .terminal_mode
+            .intersects(egui_term::TerminalMode::MOUSE_MODE);
         Some(HoverTarget {
             target,
             token,
@@ -102,6 +103,60 @@ impl Viewer<'_> {
         }
     }
 
+    /// Whether the user asked for the target's file menu, now or while the
+    /// target was still resolving. Typing, Esc, a pointer press or a lost
+    /// window focus drops a request that still waits.
+    fn file_menu_requested(
+        &self,
+        ui: &egui::Ui,
+        frame: &TerminalFrame<'_>,
+        hover: &HoverTarget,
+    ) -> bool {
+        let response = &frame.response;
+        let pending = response.id.with("pending-file-menu");
+        // A plain click or a bare modifier belongs to an app that reads the
+        // mouse: only a Cmd/Ctrl click is for the terminal.
+        let activate = if hover.mouse_reporting {
+            response.clicked() && ui.input(|i| i.modifiers.command)
+        } else {
+            response.clicked() || frame.modifier_pressed
+        };
+        let cancelled = link_menu_cancelled(ui.ctx()) || ui.input(|i| i.pointer.any_down());
+        let previous = ui
+            .ctx()
+            .data_mut(|data| data.remove_temp::<String>(pending));
+        let requested = !cancelled
+            && hover.target.is_some()
+            && self.app.hover_popup.is_none()
+            && !self.app.text_input_focused(ui.ctx())
+            && (activate || previous.as_ref() == Some(&hover.key));
+        if requested && self.app.loading.contains(&hover.key) {
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(pending, hover.key.clone()));
+        }
+        requested
+    }
+
+    /// A Cmd/Ctrl click in a mouse-mode app on a link that is no file or web
+    /// page (`mailto:`, or a URL inside a longer token): open it in the
+    /// system's app, because the widget leaves that click to us.
+    fn open_unresolved_link(&mut self, frame: &TerminalFrame<'_>) {
+        let response = &frame.response;
+        let Some(pos) = response.hover_pos() else {
+            return;
+        };
+        let url = self
+            .app
+            .backends
+            .get_mut(&frame.session.id)
+            .and_then(|backend| {
+                backend.url_at(pos.x - response.rect.left(), pos.y - response.rect.top())
+            });
+        if let Some(url) = url {
+            let _ = self.app.jobs.send(Job::Browser(url));
+        }
+    }
+
     /// Underline a resolved hover target, remember it for copy, and open
     /// its file menu on click or the link modifier.
     pub(super) fn show_resolved_target(
@@ -112,11 +167,15 @@ impl Viewer<'_> {
     ) {
         let sid = &frame.session.id;
         let response = &frame.response;
-        let resolved = self.app.targets.get(&hover.key).cloned().flatten();
-        let (Some(target), Some(resolved)) = (&hover.target, &resolved) else {
+        let requested = self.file_menu_requested(ui, frame, hover);
+        let resolved = self.app.targets.get(&hover.key).cloned();
+        if requested && hover.mouse_reporting && matches!(resolved, Some(None)) {
+            self.open_unresolved_link(frame);
+        }
+        let (Some(target), Some(resolved)) = (&hover.target, &resolved.flatten()) else {
             return;
         };
-        if ui.input(|i| i.pointer.any_down()) || hover.mouse_reporting {
+        if ui.input(|i| i.pointer.any_down()) {
             return;
         }
         self.app
@@ -145,10 +204,7 @@ impl Viewer<'_> {
                 .clone()
                 .on_hover_text_at_pointer(resolved.display());
         }
-        if self.app.hover_popup.is_none()
-            && !self.app.text_input_focused(ui.ctx())
-            && (response.clicked() || frame.modifier_pressed)
-        {
+        if requested {
             let rect = target
                 .rects
                 .first()
@@ -203,3 +259,7 @@ impl Viewer<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "target_tests.rs"]
+mod target_tests;

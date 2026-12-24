@@ -509,6 +509,20 @@ impl TerminalBackend {
         target_at_content(self.last_content(), x, y)
     }
 
+    /// The OSC 8 or plain-text URL under a pointer, for an embedding app that
+    /// handles link clicks itself. Unlike [`Self::target_at`], this finds a
+    /// URL inside a longer token.
+    pub fn url_at(&mut self, x: f32, y: f32) -> Option<String> {
+        let size = self.last_content.terminal_size;
+        if size.cell_width == 0 || size.cell_height == 0 || x < 0.0 || y < 0.0 {
+            return None;
+        }
+        let term = self.term.clone();
+        let term = term.lock();
+        let point = Self::selection_point(x, y, &size, term.grid().display_offset());
+        self.link_at(&term, point)
+    }
+
     pub fn word_at(&self, x: f32, y: f32) -> String {
         self.target_at(x, y).map(|t| t.text).unwrap_or_default()
     }

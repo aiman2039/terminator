@@ -326,9 +326,11 @@ pub(crate) fn compact_path_under(path: &Path, home: Option<&Path>) -> String {
 }
 
 pub fn resolve_target(text: &str, cwd: &Path) -> Result<Target> {
-    if (text.starts_with("https://") || text.starts_with("http://"))
-        && !text.chars().any(char::is_whitespace)
-    {
+    let web = |text: &str| text.starts_with("https://") || text.starts_with("http://");
+    let text = links::markdown_destination(text)
+        .filter(|destination| web(destination))
+        .unwrap_or(text);
+    if web(text) && !text.chars().any(char::is_whitespace) {
         ensure!(
             text.split_once("://")
                 .is_some_and(|(_, host)| !host.is_empty()),
