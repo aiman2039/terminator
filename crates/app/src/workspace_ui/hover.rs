@@ -5,14 +5,13 @@ struct MenuModifier {
     frame: u64,
     held: bool,
     pressed: bool,
+    /// The user typed or left the window: drop a file menu that still waits.
+    cancelled: bool,
 }
 
-/// A fresh modifier press opens the menu. Holding a modifier while moving onto
-/// a link, or using a keyboard chord, does not open it.
-pub(super) fn advance_menu_modifier(held: bool, events: &[egui::Event]) -> (bool, bool) {
-    let mut held = held;
-    let mut pressed = false;
-    let chord = events.iter().any(|event| {
+/// Typed keys, text and clipboard events.
+fn typed(events: &[egui::Event]) -> bool {
+    events.iter().any(|event| {
         matches!(
             event,
             egui::Event::Key { pressed: true, .. }
@@ -21,7 +20,14 @@ pub(super) fn advance_menu_modifier(held: bool, events: &[egui::Event]) -> (bool
                 | egui::Event::Cut
                 | egui::Event::Paste(_)
         )
-    });
+    })
+}
+
+/// A fresh modifier press opens the menu. Holding a modifier while moving onto
+/// a link, or using a keyboard chord, does not open it.
+pub(super) fn advance_menu_modifier(held: bool, events: &[egui::Event]) -> (bool, bool) {
+    let mut held = held;
+    let mut pressed = false;
     for event in events {
         if matches!(event, egui::Event::WindowFocused(false)) {
             held = false;
@@ -33,33 +39,44 @@ pub(super) fn advance_menu_modifier(held: bool, events: &[egui::Event]) -> (bool
             held = next;
         }
     }
-    (held, pressed && !chord)
+    (held, pressed && !typed(events))
 }
 
 pub(crate) fn link_menu_modifier_pressed(ctx: &egui::Context) -> bool {
+    menu_modifier(ctx).pressed
+}
+
+/// The user typed or left the window in this frame. The start of the frame
+/// records it, before shortcuts and panes consume the events.
+pub(super) fn link_menu_cancelled(ctx: &egui::Context) -> bool {
+    menu_modifier(ctx).cancelled
+}
+
+fn menu_modifier(ctx: &egui::Context) -> MenuModifier {
     let key = egui::Id::unique(("terminal-link-menu-modifier", ctx.viewport_id()));
     let frame = ctx.cumulative_frame_nr();
     let previous = ctx.data(|data| data.get_temp::<MenuModifier>(key));
     if let Some(previous) = previous.filter(|previous| previous.frame == frame) {
-        return previous.pressed;
+        return previous;
     }
-    let (held, pressed) = ctx.input(|input| {
-        advance_menu_modifier(
+    let state = ctx.input(|input| {
+        let (held, pressed) = advance_menu_modifier(
             previous.is_some_and(|previous| previous.held),
             &input.events,
-        )
+        );
+        MenuModifier {
+            frame,
+            held,
+            pressed,
+            cancelled: typed(&input.events)
+                || input
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::WindowFocused(false))),
+        }
     });
-    ctx.data_mut(|data| {
-        data.insert_temp(
-            key,
-            MenuModifier {
-                frame,
-                held,
-                pressed,
-            },
-        )
-    });
-    pressed
+    ctx.data_mut(|data| data.insert_temp(key, state));
+    state
 }
 
 #[derive(Clone)]

@@ -167,6 +167,26 @@ impl ServerPipes {
     }
 }
 
+/// Give a test's rust-analyzer a config home that does not exist: the
+/// user's own `rust-analyzer.toml` can replace the check command, and then
+/// no diagnostics arrive. Cargo and rustup keep their real homes. A compiler
+/// wrapper is off, because it can keep its cache in the home folder.
+fn ignore_user_rust_config(command: &mut tokio::process::Command, root: &Path) {
+    let Some(home) = std::env::home_dir() else {
+        return;
+    };
+    for (name, folder) in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")] {
+        if std::env::var_os(name).is_none() {
+            command.env(name, home.join(folder));
+        }
+    }
+    let isolated = root.join("no-user-config");
+    command
+        .env("HOME", &isolated)
+        .env("XDG_CONFIG_HOME", &isolated)
+        .env("RUSTC_WRAPPER", "");
+}
+
 /// Spawn one server with piped stdio in `root`, handshake it, and pump
 /// both directions on background tasks. Needs a running tokio runtime;
 /// only the no-services test path uses this (tests use `#[tokio::test]`).
@@ -176,7 +196,11 @@ pub(super) fn spawn_server_direct(
     binary: &Path,
     pump: tokio::sync::mpsc::UnboundedSender<PumpEvent>,
 ) -> Result<Server, String> {
-    let mut child = tokio::process::Command::new(binary)
+    let mut command = tokio::process::Command::new(binary);
+    if key.language == "rust" {
+        ignore_user_rust_config(&mut command, &key.root);
+    }
+    let mut child = command
         .args(L::family_args(key.language))
         .current_dir(&key.root)
         // This path is only for tests. A release launched with `cargo run`

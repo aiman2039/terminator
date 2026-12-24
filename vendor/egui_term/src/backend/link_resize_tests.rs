@@ -93,6 +93,22 @@ fn link_open_returns_the_whole_url_under_the_click() {
 }
 
 #[test]
+fn url_at_finds_a_url_inside_a_longer_token() {
+    let (mut backend, _events) = spawn("printf 'to=mailto:a@example.com\\r\\n'; sleep 30");
+    backend.process_command(BackendCommand::Resize(
+        Size::new(80.0 * 8.0, 10.0 * 16.0),
+        FONT,
+    ));
+    wait_text(&backend, "mailto:");
+    backend.sync();
+    assert_eq!(
+        backend.url_at(8.0 * 6.0, 8.0).as_deref(),
+        Some("mailto:a@example.com")
+    );
+    assert_eq!(backend.url_at(4.0, 8.0), None);
+}
+
+#[test]
 fn pane_smaller_than_one_cell_is_not_a_resize_on_every_frame() {
     let (mut backend, _events) = spawn("sleep 30");
     let tiny = Size::new(3.0, 5.0);

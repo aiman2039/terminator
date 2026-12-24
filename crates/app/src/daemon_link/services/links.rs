@@ -25,7 +25,40 @@ type Filter = fn(&str) -> Option<Candidate>;
 
 /// Filters in priority order. The whole token is tried first, so a file
 /// whose name really ends in `:12` still opens.
-const FILTERS: [Filter; 4] = [whole, colon_location, paren_location, file_url];
+const FILTERS: [Filter; 5] = [
+    whole,
+    colon_location,
+    paren_location,
+    file_url,
+    agent_location,
+];
+
+fn agent_location(token: &str) -> Option<Candidate> {
+    if let Some((path, suffix)) = token.rsplit_once("#L") {
+        let (line, column) = line_fragment(suffix)?;
+        return Candidate::new(path, Some(line), column);
+    }
+    let (start, end) = token.rsplit_once('-')?;
+    number(end)?;
+    colon_location(start)
+}
+
+/// The start of a `#L` fragment, without its `#L`: `7`, `7C3`, `7-L12`,
+/// `7C3-L12C1` or `7-12`.
+fn line_fragment(suffix: &str) -> Option<(u32, Option<u32>)> {
+    let start = suffix.split_once('-').map_or(suffix, |(start, _)| start);
+    match start.split_once('C') {
+        Some((line, column)) => Some((number(line)?, Some(number(column)?))),
+        None => Some((number(start)?, None)),
+    }
+}
+
+/// The destination of a Markdown link token, such as `docs](src/lib.rs#L7)`.
+/// The terminal trims the outer brackets, so the last `)` can be missing.
+pub(super) fn markdown_destination(token: &str) -> Option<&str> {
+    let (_, destination) = trim(token).split_once("](")?;
+    Some(destination.strip_suffix(')').unwrap_or(destination))
+}
 
 fn number(text: &str) -> Option<u32> {
     (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
@@ -68,18 +101,18 @@ fn paren_location(token: &str) -> Option<Candidate> {
 }
 
 /// `file:///abs/path` with percent-encoded bytes, plus an optional
-/// `#L12` or `:12` line.
+/// `#L12`, `#L12C3`, `#L12-L20` or `:12` location.
 fn file_url(token: &str) -> Option<Candidate> {
     let rest = token.strip_prefix("file://")?;
     // `file://host/path`: only the local host is a local file.
     let rest = rest.strip_prefix("localhost").unwrap_or(rest);
-    let (path, line) = match rest.rsplit_once("#L") {
-        Some((path, line)) => (path, number(line)),
+    let (path, location) = match rest.rsplit_once("#L") {
+        Some((path, suffix)) => (path, line_fragment(suffix)),
         None => (rest, None),
     };
     let decoded = percent_decode(path)?;
-    if line.is_some() {
-        return Candidate::new(&decoded, line, None);
+    if let Some((line, column)) = location {
+        return Candidate::new(&decoded, Some(line), column);
     }
     colon_location(&decoded).or_else(|| Candidate::new(&decoded, None, None))
 }
@@ -123,11 +156,13 @@ fn trim(token: &str) -> &str {
 pub(crate) fn candidates(token: &str) -> Vec<Candidate> {
     let token = trim(token);
     let mut found: Vec<Candidate> = Vec::new();
-    for filter in FILTERS {
-        if let Some(candidate) = filter(token)
-            && !found.contains(&candidate)
-        {
-            found.push(candidate);
+    for token in std::iter::once(token).chain(markdown_destination(token)) {
+        for filter in FILTERS {
+            if let Some(candidate) = filter(token)
+                && !found.contains(&candidate)
+            {
+                found.push(candidate);
+            }
         }
     }
     found
@@ -183,6 +218,38 @@ mod tests {
     fn surrounding_quotes_and_punctuation_are_ignored() {
         assert!(candidates("'lib.rs:3',").contains(&at("lib.rs", Some(3), None)));
         assert_eq!(candidates("\"notes.md\".")[0], at("notes.md", None, None));
+    }
+
+    #[test]
+    fn agent_file_references() {
+        for text in [
+            "src/lib.rs#L7-L12",
+            "src/lib.rs:7-12",
+            "lib](src/lib.rs#L7)",
+        ] {
+            assert!(candidates(text).contains(&at("src/lib.rs", Some(7), None)));
+        }
+        assert!(candidates("lib.rs#L7C3").contains(&at("lib.rs", Some(7), Some(3))));
+        // The terminal can trim the last bracket.
+        assert!(candidates("lib](lib.rs").contains(&at("lib.rs", None, None)));
+    }
+
+    #[test]
+    fn file_url_fragments_keep_ranges_and_columns() {
+        for (fragment, column) in [
+            ("#L7-L12", None),
+            ("#L7-12", None),
+            ("#L7C3", Some(3)),
+            ("#L7C3-L12C1", Some(3)),
+        ] {
+            let found = candidates(&format!("file:///tmp/my%20file.rs{fragment}"));
+            let first = found.iter().find(|c| c.path == "/tmp/my file.rs");
+            assert_eq!(
+                first,
+                Some(&at("/tmp/my file.rs", Some(7), column)),
+                "{fragment}"
+            );
+        }
     }
 
     #[test]

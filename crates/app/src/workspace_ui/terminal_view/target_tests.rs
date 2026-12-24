@@ -1,0 +1,224 @@
+// The tests run `/bin/sh` in a real PTY.
+#![cfg(unix)]
+use super::*;
+use crate::app::tests::support::session_fixture;
+use std::sync::mpsc::{self, Receiver};
+
+const SID: &str = "target-shell";
+const ON_LINK: egui::Pos2 = egui::pos2(60.0, 8.0);
+
+/// One terminal pane that shows `text` in its first row.
+struct Pane {
+    app: App,
+    ctx: egui::Context,
+    session: Session,
+    jobs: Receiver<Job>,
+    modifiers: egui::Modifiers,
+    _dir: tempfile::TempDir,
+}
+
+impl Pane {
+    fn new(text: &str, mouse_mode: bool) -> Self {
+        let (mut app, ctx, dir) = crate::app::fixture();
+        let session = session_fixture(SID, SessionKind::Shell);
+        let mut state = app.state.clone();
+        state.sessions = vec![session.clone()];
+        state.revision = state.revision.saturating_add(1);
+        app.apply_state(state);
+        let (sender, jobs) = mpsc::channel();
+        app.jobs = sender.into();
+        let mode = if mouse_mode { "\\033[?1000h" } else { "" };
+        let backend = egui_term::TerminalBackend::new(
+            902,
+            ctx.clone(),
+            app.pty_tx.clone(),
+            egui_term::BackendSettings {
+                shell: "/bin/sh".into(),
+                args: vec!["-c".into(), format!("printf '{mode}{text}'; sleep 30")],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        app.backends.insert(SID.into(), backend);
+        app.focus_terminal(SID.into());
+        let mut pane = Self {
+            app,
+            ctx,
+            session,
+            jobs,
+            modifiers: egui::Modifiers::NONE,
+            _dir: dir,
+        };
+        let started = Instant::now();
+        while pane.app.backends[SID].word_at(ON_LINK.x, ON_LINK.y) != text {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "text never arrived"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+            pane.frame(vec![]);
+        }
+        // Two frames: egui hit-tests against the widgets of the last frame.
+        pane.frame(vec![egui::Event::PointerMoved(ON_LINK)]);
+        pane.frame(vec![]);
+        assert!(pane.app.loading.contains(&pane.key()), "hover resolves");
+        pane
+    }
+
+    fn key(&self) -> String {
+        let text = self.app.backends[SID].word_at(ON_LINK.x, ON_LINK.y);
+        format!("target:{SID}:{}:{text}", self.session.cwd.display())
+    }
+
+    fn frame(&mut self, events: Vec<egui::Event>) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut output = self.ctx.run_ui(input, |ui| {
+            Viewer {
+                app: &mut self.app,
+                strip: false,
+                project: Some("a".into()),
+                tab: None,
+                window: None,
+                render_path: None,
+                render_tab: None,
+            }
+            .terminal_view(ui, &self.session);
+        });
+        output.textures_delta.clear();
+    }
+
+    fn resolve(&mut self, target: Option<services::Target>) {
+        let key = self.key();
+        self.app.loading.remove(&key);
+        self.app.targets.insert(key, target);
+        self.frame(vec![]);
+    }
+
+    fn modifier(&mut self, modifiers: egui::Modifiers) {
+        self.modifiers = modifiers;
+        self.frame(vec![egui::Event::ModifiersChanged(modifiers)]);
+    }
+
+    fn click(&mut self) {
+        for pressed in [true, false] {
+            self.frame(vec![egui::Event::PointerButton {
+                pos: ON_LINK,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: self.modifiers,
+            }]);
+        }
+    }
+
+    fn menu_open(&self) -> bool {
+        self.app.hover_popup.is_some()
+    }
+
+    fn opened_urls(&self) -> Vec<String> {
+        self.jobs
+            .try_iter()
+            .filter_map(|job| match job {
+                Job::Browser(url) => Some(url),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// Cmd on macOS, Ctrl elsewhere.
+fn link_modifier() -> egui::Modifiers {
+    if cfg!(target_os = "macos") {
+        egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND
+    } else {
+        egui::Modifiers::CTRL | egui::Modifiers::COMMAND
+    }
+}
+
+fn file() -> Option<services::Target> {
+    Some(services::Target::File("/a/src/main.rs".into(), None, None))
+}
+
+#[test]
+fn a_shell_opens_the_file_menu_on_a_plain_click_or_a_modifier() {
+    let mut pane = Pane::new("src/main.rs", false);
+    pane.resolve(file());
+    assert!(!pane.menu_open(), "hover alone opens nothing");
+    pane.click();
+    assert!(pane.menu_open());
+
+    let mut pane = Pane::new("src/main.rs", false);
+    pane.resolve(file());
+    pane.modifier(link_modifier());
+    assert!(pane.menu_open());
+}
+
+#[test]
+fn a_mouse_mode_app_needs_a_modified_click_for_the_file_menu() {
+    let mut pane = Pane::new("src/main.rs", true);
+    pane.resolve(file());
+    pane.click();
+    assert!(!pane.menu_open(), "a plain click belongs to the app");
+    pane.modifier(link_modifier());
+    assert!(!pane.menu_open(), "a bare modifier can start Ctrl+C");
+    assert!(pane.app.terminal_input_enabled(SID));
+    pane.click();
+    assert!(pane.menu_open());
+}
+
+#[test]
+fn a_click_on_a_slow_target_opens_its_menu_when_it_resolves() {
+    let mut pane = Pane::new("src/main.rs", false);
+    pane.click();
+    assert!(!pane.menu_open());
+    pane.resolve(file());
+    assert!(pane.menu_open());
+}
+
+#[test]
+fn typing_or_leaving_the_window_drops_a_waiting_file_menu() {
+    let key = egui::Event::Key {
+        key: egui::Key::K,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    for event in [
+        key,
+        egui::Event::Text("k".into()),
+        egui::Event::Copy,
+        egui::Event::Paste("k".into()),
+        egui::Event::WindowFocused(false),
+    ] {
+        let mut pane = Pane::new("src/main.rs", false);
+        pane.click();
+        pane.frame(vec![event.clone()]);
+        pane.resolve(file());
+        assert!(!pane.menu_open(), "{event:?} must drop the request");
+    }
+}
+
+#[test]
+fn a_modified_click_in_a_mouse_mode_app_opens_links_that_are_no_file() {
+    for (text, url) in [
+        ("mailto:a@example.com", "mailto:a@example.com"),
+        ("to=https://example.com/a", "https://example.com/a"),
+    ] {
+        let mut pane = Pane::new(text, true);
+        pane.resolve(None);
+        pane.click();
+        assert!(pane.opened_urls().is_empty(), "a plain click opens nothing");
+        pane.modifier(link_modifier());
+        pane.click();
+        assert_eq!(pane.opened_urls(), [url]);
+        pane.frame(vec![]);
+        assert!(pane.opened_urls().is_empty(), "the link opens once");
+    }
+}

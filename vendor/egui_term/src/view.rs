@@ -209,11 +209,6 @@ impl<'a> TerminalView<'a> {
             }
             if self.external_links
                 && matches!(&event, egui::Event::PointerButton {button: PointerButton::Primary, modifiers, ..} if if cfg!(target_os = "macos") { modifiers.mac_cmd } else {modifiers.ctrl})
-                && !self
-                    .backend
-                    .last_content()
-                    .terminal_mode
-                    .intersects(TermMode::MOUSE_MODE)
             {
                 continue;
             }
