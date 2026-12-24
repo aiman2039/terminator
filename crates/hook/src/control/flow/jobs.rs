@@ -58,6 +58,7 @@ impl Runner {
         }
         // The step's own `flow` commands find it as a running step.
         self.state.set(&step.id, StepStatus::Running);
+        self.changed = true;
         self.save()?;
         Ok(Phase::Command(Wait::Job))
     }
@@ -261,6 +262,35 @@ impl Runner {
         for child in &mut stopped {
             let _ = signal_group(child.id(), ProcSignal::Kill);
             let _ = child.wait();
+        }
+    }
+
+    /// Runs pending shell objectives once after a run finishes with `Outcome::Done`.
+    /// Manual objectives remain `Pending`. Never alters step or run status.
+    pub(super) fn verify_shell_objectives(&mut self) {
+        for index in 0..self.state.objectives.len() {
+            if self.cancelled() {
+                break;
+            }
+            let Some(obj) = self.state.objectives.get(index) else {
+                continue;
+            };
+            if obj.manual || obj.status != terminator_core::flow::ObjectiveStatus::Pending {
+                continue;
+            }
+            let Some(command) = obj.command.clone() else {
+                continue;
+            };
+            let (status, note) = terminator_core::flow::objectives::run_shell_objective(
+                &self.project.path,
+                &command,
+            );
+            if let Some(obj) = self.state.objectives.get_mut(index) {
+                obj.status = status;
+                obj.note = note;
+                obj.checked_at = Some(now());
+                self.changed = true;
+            }
         }
     }
 }

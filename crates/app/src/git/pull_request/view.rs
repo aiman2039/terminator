@@ -74,11 +74,25 @@ fn ready(ui: &mut egui::Ui, info: &PrInfo, theme: &AppearanceConfig) -> Option<P
         pick = Some(Pick::Open(info.url.clone()));
     }
     appearance::context_menu(&title, |ui| {
-        if ui.button("Open in Browser tab").clicked() {
+        if appearance::menu_item(appearance::MenuItemInput {
+            ui,
+            label: "Open in Browser tab",
+            icon: "Globe",
+            shortcut: "",
+        })
+        .clicked()
+        {
             pick = Some(Pick::OpenInTab(info.url.clone()));
             ui.close();
         }
-        if ui.button("Copy link").clicked() {
+        if appearance::menu_item(appearance::MenuItemInput {
+            ui,
+            label: "Copy link",
+            icon: "Copy",
+            shortcut: "",
+        })
+        .clicked()
+        {
             pick = Some(Pick::Copy(info.url.clone()));
             ui.close();
         }
@@ -108,8 +122,7 @@ fn ready(ui: &mut egui::Ui, info: &PrInfo, theme: &AppearanceConfig) -> Option<P
                 ),
             ];
             for (label, prompt) in tasks {
-                if ui
-                    .small_button(label)
+                if appearance::secondary_button(ui, label)
                     .on_hover_text(
                         "Open Ask agent with this prompt (Paste and send stays explicit)",
                     )

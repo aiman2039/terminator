@@ -50,18 +50,21 @@ impl Runner {
     /// one without takes only Approve.
     pub(super) fn gate_answer(&mut self, id: &str) -> End {
         let text = std::fs::read_to_string(self.dir.join(ANSWERS).join(id)).ok()?;
-        let pick_count = self
-            .state
-            .steps
-            .get(id)
-            .and_then(|run| run.pick.as_deref())
-            .and_then(|target| self.state.steps.get(target))
-            .map(|race| race.racers.len());
+        let answer = GateAnswer::parse(&text)?;
+        let valid_pick = match answer {
+            GateAnswer::Pick(index) => self
+                .state
+                .steps
+                .get(id)
+                .and_then(|run| run.pick.as_deref())
+                .is_some_and(|target| {
+                    terminator_core::flow::race::pickable_racer(&self.state, target, index)
+                }),
+            _ => false,
+        };
         let run = self.state.steps.get_mut(id)?;
-        match GateAnswer::parse(&text)? {
-            GateAnswer::Pick(index)
-                if pick_count.is_some_and(|count| index >= 1 && (index as usize) <= count) =>
-            {
+        match answer {
+            GateAnswer::Pick(index) if valid_pick => {
                 run.picked = Some(index);
                 run.choice = Some(format!("#{index}"));
                 Some(Ok(()))

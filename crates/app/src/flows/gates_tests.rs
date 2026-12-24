@@ -122,3 +122,43 @@ fn panel_rows_show_skipped_and_round_words() {
         assert!(text.iter().any(|line| line == label), "{label}: {text:?}");
     }
 }
+
+#[test]
+fn pick_gate_refuses_incomplete_or_missing_worktree_racers() {
+    use terminator_core::flow::RacerRun;
+    let base = RacerRun {
+        index: 1,
+        worktree: "race-1".into(),
+        status: StepStatus::Done,
+        worktree_path: Some(PathBuf::from("/tmp/race-1")),
+        ..RacerRun::default()
+    };
+    assert_eq!(gates::pick_refusal(&base), None);
+
+    let running = RacerRun {
+        status: StepStatus::Running,
+        ..base.clone()
+    };
+    assert!(
+        gates::pick_refusal(&running).is_some_and(|why| why.contains("running")),
+        "running racer must be disabled"
+    );
+
+    let failed = RacerRun {
+        status: StepStatus::Failed,
+        ..base.clone()
+    };
+    assert!(
+        gates::pick_refusal(&failed).is_some_and(|why| why.contains("failed")),
+        "failed racer must be disabled"
+    );
+
+    let no_wt = RacerRun {
+        worktree_path: None,
+        ..base
+    };
+    assert!(
+        gates::pick_refusal(&no_wt).is_some_and(|why| why.contains("no worktree")),
+        "racer without worktree must be disabled"
+    );
+}

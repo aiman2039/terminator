@@ -134,7 +134,7 @@ impl Flow {
         if self.steps.len() >= MAX_STEPS {
             return Err(FlowError::TooManySteps);
         }
-        let step = proposal.into_step()?;
+        let mut step = proposal.into_step()?;
         if self.step(&step.id).is_some() || state.steps.contains_key(&step.id) {
             return Err(FlowError::DuplicateId(step.id));
         }
@@ -148,12 +148,37 @@ impl Flow {
         }
         let id = step.id.clone();
         let needs = step.needs.clone();
-        self.steps.push(step);
-        if let Err(error) = self
-            .check_graph()
-            .and_then(|()| self.check_worktrees())
-            .and_then(|()| self.check_placeholders())
+        let agent_kind = if let StepKind::Command {
+            command,
+            prompt,
+            worktree,
+            ..
+        } = &mut step.kind
         {
+            let mut allowed: Vec<(&str, Option<&str>)> = Vec::new();
+            if worktree.is_some() {
+                allowed.push(("worktree.port", None));
+            }
+            let place = |field: &'static str| {
+                let id = id.clone();
+                move |problem| FlowError::Placeholder {
+                    step: Some(id),
+                    field,
+                    problem,
+                }
+            };
+            *command = super::inputs::fill(command, &state.inputs, &allowed, true)
+                .map_err(place("command"))?;
+            if let Some(prompt) = prompt {
+                *prompt = super::inputs::fill(prompt, &state.inputs, &allowed, false)
+                    .map_err(place("prompt"))?;
+            }
+            super::job::agent_kind(command).map(str::to_owned)
+        } else {
+            None
+        };
+        self.steps.push(step);
+        if let Err(error) = self.check_graph().and_then(|()| self.check_worktrees()) {
             self.steps.pop();
             return Err(error);
         }
@@ -161,6 +186,7 @@ impl Flow {
         state.steps.insert(
             id.clone(),
             StepRun {
+                agent_kind,
                 needs,
                 proposed_by: Some(proposal.proposed_by),
                 ..StepRun::default()

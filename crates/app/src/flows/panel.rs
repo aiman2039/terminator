@@ -67,6 +67,8 @@ pub(super) enum Act {
     Clear,
     /// Set the most agents of this run at one time (`flow limit`).
     Limit(PathBuf, u32),
+    /// Verify one objective off the GUI thread (`manual_pass` for manual objectives).
+    VerifyObjective(PathBuf, usize, Option<bool>),
 }
 
 /// "running", "done", "stopped" or "stopped (runner gone)".
@@ -100,33 +102,38 @@ fn remove_all(data: &std::path::Path, dirs: &[PathBuf]) -> Result<(), RunError> 
 }
 
 impl App {
+    fn poll_report_export(&mut self) {
+        let Some(rx) = &self.flows.report_export else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok(path)) => {
+                self.flows.report_export = None;
+                self.info = Some(format!(
+                    "Exported run report to {}.",
+                    services::compact_path(&path)
+                ));
+                self.open_file(crate::app::OpenFileInput {
+                    path,
+                    line: None,
+                    split: None,
+                    external: false,
+                });
+            }
+            Ok(Err(err)) => {
+                self.flows.report_export = None;
+                self.error.set(format!("Flow report: {err}"));
+            }
+            Err(TryRecvError::Disconnected) => self.flows.report_export = None,
+            Err(TryRecvError::Empty) => {}
+        }
+    }
+
     /// Takes finished reads and answers, and starts the next read.
     pub(super) fn poll_flow_runs(&mut self, ctx: &egui::Context) {
         self.poll_flow_result(ctx);
         self.flows.checks.poll();
-        if let Some(rx) = &self.flows.report_export {
-            match rx.try_recv() {
-                Ok(Ok(path)) => {
-                    self.flows.report_export = None;
-                    self.info = Some(format!(
-                        "Exported run report to {}.",
-                        services::compact_path(&path)
-                    ));
-                    self.open_file(crate::app::OpenFileInput {
-                        path,
-                        line: None,
-                        split: None,
-                        external: false,
-                    });
-                }
-                Ok(Err(err)) => {
-                    self.flows.report_export = None;
-                    self.error.set(format!("Flow report: {err}"));
-                }
-                Err(TryRecvError::Disconnected) => self.flows.report_export = None,
-                Err(TryRecvError::Empty) => {}
-            }
-        }
+        self.poll_report_export();
         if let Some((read_id, receiver)) = &self.flows.reading
             && let Ok(runs) = receiver.try_recv()
         {
@@ -163,8 +170,15 @@ impl App {
                 }
                 Err(TryRecvError::Empty) => true,
             });
-        for (key, text) in restore {
-            self.flows.drafts.entry(key).or_insert(text);
+        for (kind, key, text) in restore {
+            match kind {
+                super::DraftKind::Question => {
+                    self.flows.drafts.entry(key).or_insert(text);
+                }
+                super::DraftKind::Mail => {
+                    self.flows.mail_drafts.entry(key).or_insert(text);
+                }
+            }
         }
         if let Some(error) = failed {
             self.error.set(format!("Flow: {error}"));
@@ -236,11 +250,14 @@ impl App {
             return;
         }
         let (id, root) = (project.id.clone(), project.path.clone());
+        let plugin_files = self.plugin_flow_files();
         let (sender, receiver) = channel();
         let spawned = std::thread::Builder::new()
             .name("flow-files".into())
             .spawn(move || {
-                let _ = sender.send(super::load_flows(id, root));
+                let mut loaded = super::load_flows(id, root);
+                loaded.files.extend(plugin_files);
+                let _ = sender.send(loaded);
             });
         if spawned.is_ok() {
             self.flows.tool_loading = Some(receiver);
@@ -258,7 +275,7 @@ impl App {
 
     fn flow_act_with_draft(
         &mut self,
-        draft: Option<((PathBuf, String), String)>,
+        draft: Option<(super::DraftKind, (PathBuf, String), String)>,
         work: impl FnOnce() -> Result<(), RunError> + Send + 'static,
     ) {
         self.flows.read_gen = self.flows.read_gen.wrapping_add(1);
@@ -381,14 +398,18 @@ impl App {
                 let key = (dir.clone(), step.clone());
                 let text = self.flows.drafts.remove(&key).unwrap_or_default();
                 let restore = text.clone();
-                self.flow_act_with_draft(Some((key, restore)), move || {
-                    control::answer_question(&dir, &step, &text)
-                });
+                self.flow_act_with_draft(
+                    Some((super::DraftKind::Question, key, restore)),
+                    move || control::answer_question(&dir, &step, &text),
+                );
             }
             Act::SendMail(dir, step) => {
                 let key = (dir.clone(), step.clone());
                 let text = self.flows.mail_drafts.remove(&key).unwrap_or_default();
-                self.flow_act(move || control::send_message(&dir, &step, &text).map(|_| ()));
+                let restore = text.clone();
+                self.flow_act_with_draft(Some((super::DraftKind::Mail, key, restore)), move || {
+                    control::send_message(&dir, &step, &text).map(|_| ())
+                });
             }
             Act::Retry(dir, step) => {
                 self.flow_act(move || control::retry(&dir, &step));
@@ -410,6 +431,9 @@ impl App {
             Act::Clear => self.delete_confirmed_runs(),
             Act::Limit(dir, count) => {
                 self.flow_act(move || control::set_limit(&dir, count));
+            }
+            Act::VerifyObjective(dir, index, manual_pass) => {
+                self.verify_flow_objective(dir, index, manual_pass);
             }
         }
     }
@@ -437,6 +461,7 @@ impl App {
             self.flows.expanded.remove(dir);
             self.flows.drafts.retain(|(run, _), _| run != dir);
             self.flows.mail_drafts.retain(|(run, _), _| run != dir);
+            self.flows.mail_open.retain(|(run, _)| run != dir);
         }
         let data = self.paths.data.clone();
         self.flow_act(move || remove_all(&data, &dirs));

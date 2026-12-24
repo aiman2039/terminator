@@ -120,6 +120,34 @@ fn a_full_plugin_loads_every_contribution_and_lists_its_commands() {
 }
 
 #[test]
+fn plugin_flow_objectives_commands_appear_in_contents() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = write_plugin(root.path());
+    let flow_with_objectives = format!(
+        "{FLOW}\n[[objectives]]\nlabel = \"Tests pass\"\ncommand = \"cargo test --all\"\n\n\
+         [[objectives]]\nlabel = \"Manual review\"\nmanual = true\n"
+    );
+    fs::write(dir.join("flows/review.toml"), flow_with_objectives).unwrap();
+    let plugin = load(&dir);
+    let commands: Vec<String> = plugin
+        .loaded
+        .unwrap()
+        .contents
+        .commands
+        .iter()
+        .map(|line| format!("{}: {}", line.source, line.text))
+        .collect();
+    assert!(
+        commands.contains(&"flow review, objective Tests pass: cargo test --all".to_owned()),
+        "{commands:?}"
+    );
+    assert!(
+        !commands.iter().any(|line| line.contains("Manual review")),
+        "{commands:?}"
+    );
+}
+
+#[test]
 fn theme_files_parse_like_presets_and_the_import() {
     let root = tempfile::tempdir().unwrap();
     write_plugin(root.path());

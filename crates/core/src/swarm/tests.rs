@@ -370,3 +370,86 @@ fn cycles_and_unknown_needs_are_rejected() {
             .is_some_and(|list| list.is_empty())
     );
 }
+
+#[test]
+fn stale_worker_cannot_block_another_workers_claim() {
+    let Ok(temp) = tempfile::tempdir() else {
+        return;
+    };
+    let Ok(dir) = db::create_board(temp.path(), &sample_config("swarm-block-owner")) else {
+        return;
+    };
+    let Ok(mut conn) = db::open_db(&dir) else {
+        return;
+    };
+    assert!(tasks::create_task(&mut conn, &task_input("a", "worker", &[])).is_ok());
+    let req = ClaimRequest {
+        channel: CHANNEL_WORK.to_owned(),
+        role: None,
+        actor: "worker-2".to_owned(),
+        lease_secs: 600,
+        worktree_name: None,
+        remote: None,
+    };
+    assert!(tasks::claim_next(&mut conn, &req).ok().flatten().is_some());
+
+    let stale = transitions::block_task(
+        &mut conn,
+        &BlockInput {
+            task_key: "a",
+            actor: "worker-1",
+            reason: "stale question",
+            kind: BlockKind::NeedsInput,
+        },
+    )
+    .err();
+    assert!(matches!(stale, Some(SwarmError::InvalidTransition(_))));
+    let task = tasks::get_task(&conn, "a").ok();
+    assert_eq!(task.as_ref().map(|t| t.state), Some(TaskState::Claimed));
+    assert_eq!(
+        task.as_ref().and_then(|t| t.claimed_by.as_deref()),
+        Some("worker-2")
+    );
+    assert!(
+        transitions::block_task(
+            &mut conn,
+            &BlockInput {
+                task_key: "a",
+                actor: "worker-2",
+                reason: "need clarification",
+                kind: BlockKind::NeedsInput,
+            },
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn escalate_decision_rejects_empty_question_without_dangling_task() {
+    let Ok(temp) = tempfile::tempdir() else {
+        return;
+    };
+    let Ok(dir) = db::create_board(temp.path(), &sample_config("swarm-escalate-atomic")) else {
+        return;
+    };
+    let Ok(mut conn) = db::open_db(&dir) else {
+        return;
+    };
+
+    let err = transitions::escalate_decision(
+        &mut conn,
+        &EscalateInput {
+            key: "blank-q",
+            actor: "lead",
+            question: "   \n\t  ",
+            recommendation: Some("do it anyway"),
+        },
+    )
+    .err();
+    assert!(matches!(err, Some(SwarmError::InvalidValue(_))));
+    assert!(
+        tasks::list_tasks(&conn, &TaskFilter::default())
+            .ok()
+            .is_some_and(|list| list.is_empty())
+    );
+}

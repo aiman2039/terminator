@@ -32,6 +32,18 @@ impl StepStatus {
     pub fn passed(self) -> bool {
         matches!(self, Self::Done | Self::Skipped)
     }
+
+    /// Human-readable lowercase label for reports and display.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::Running => "running",
+            Self::Done => "done",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Skipped => "skipped",
+        }
+    }
 }
 
 /// One step of a run, with the display data of its flow step.
@@ -227,6 +239,9 @@ pub struct RunState {
     /// Step IDs in file order.
     pub order: Vec<String>,
     pub steps: BTreeMap<String, StepRun>,
+    /// Post-run verification objectives. Never a lifecycle source.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub objectives: Vec<super::ObjectiveRun>,
 }
 
 impl RunState {
@@ -275,6 +290,11 @@ impl RunState {
                 .iter()
                 .map(|step| (step.id.clone(), step_run(step)))
                 .collect(),
+            objectives: flow
+                .objectives
+                .iter()
+                .map(super::ObjectiveRun::from_objective)
+                .collect(),
         }
     }
 
@@ -310,6 +330,13 @@ impl RunState {
                 step.status = StepStatus::Cancelled;
                 step.waits_for = None;
                 step.question = None;
+                step.question_racer = None;
+            }
+            for racer in &mut step.racers {
+                if matches!(racer.status, StepStatus::Waiting | StepStatus::Running) {
+                    racer.status = StepStatus::Cancelled;
+                    racer.waits_for = None;
+                }
             }
         }
     }

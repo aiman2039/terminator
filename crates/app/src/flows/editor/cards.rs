@@ -236,13 +236,28 @@ impl Viewer<'_> {
                 (Some(a), Some(d)) => format!(" +{a} −{d}"),
                 _ => String::new(),
             };
+            let status_color = self
+                .colors
+                .tone(crate::flows::status::status_tone(racer.status));
             ui.horizontal_wrapped(|ui| {
                 ui.set_max_width(CARD_WIDTH);
                 ui.label(
-                    egui::RichText::new(format!("{name}: {:?}{diffstat}", racer.status))
+                    egui::RichText::new(format!("{name}:"))
                         .size(appearance::FONT_CAPTION)
                         .color(self.colors.weak),
                 );
+                ui.label(
+                    egui::RichText::new(racer.status.label())
+                        .size(appearance::FONT_CAPTION)
+                        .color(status_color),
+                );
+                if !diffstat.is_empty() {
+                    ui.label(
+                        egui::RichText::new(diffstat)
+                            .size(appearance::FONT_CAPTION)
+                            .color(self.colors.weak),
+                    );
+                }
                 if let Some(session) = &racer.session
                     && appearance::link(
                         ui,
@@ -271,15 +286,29 @@ impl Viewer<'_> {
             && step.gate.is_none()
             && step.remote.is_none()
         {
-            if step.inbox > 0 {
-                clipped(
-                    ui,
-                    &appearance::count_noun(step.inbox as usize, "queued note"),
-                    1,
-                    self.colors.weak,
-                );
+            let open = self.mail_open.contains(id);
+            let label = if step.inbox > 0 {
+                format!("Inbox ({})", step.inbox)
+            } else {
+                "Inbox".into()
+            };
+            let toggle = appearance::icon_label_button(appearance::IconLabelButtonInput {
+                ui,
+                icon: "MessageSquarePlus",
+                label: &label,
+                height: appearance::TOOLBAR_BUTTON,
+            })
+            .on_hover_text("Toggle step mailbox note composer");
+            if toggle.clicked() {
+                if open {
+                    self.mail_open.remove(id);
+                } else {
+                    self.mail_open.insert(id.to_owned());
+                }
             }
-            self.mail_row(ui, id);
+            if self.mail_open.contains(id) {
+                self.mail_row(ui, id);
+            }
         }
         if self.live && step.retryable() {
             appearance::footer_row(ui, |ui| {
@@ -301,11 +330,12 @@ impl Viewer<'_> {
                     self.out.go = Some(session.clone());
                 }
                 let peek_label = egui::RichText::new("Peek").size(appearance::FONT_CAPTION);
-                if appearance::link(ui, peek_label)
-                    .on_hover_text("Peek this step's screen (read-only)")
-                    .clicked()
-                {
+                let resp = appearance::link(ui, peek_label)
+                    .on_hover_text("Peek this step's screen (read-only)");
+                if resp.clicked() {
                     self.out.peek = Some(session.clone());
+                } else if resp.hovered() {
+                    self.out.peek_hover = Some(session.clone());
                 }
             });
             ui.add_space(4.0);

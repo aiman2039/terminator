@@ -18,7 +18,7 @@ use crate::diagnostics;
 #[cfg(any(test, target_os = "macos", target_os = "linux"))]
 use crate::updater;
 use crate::{
-    App, appearance, icons,
+    App, appearance,
     preferences::{AgentStateFilter, AgentsTab, SidebarTool},
     session_info,
 };

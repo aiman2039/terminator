@@ -30,7 +30,7 @@ impl App {
         }
         if !step.needs.is_empty() {
             if step.gate.is_some() {
-                gate_results(ui, (run, page), step, act);
+                gate_results(ui, (run, page, &self.theme), step, act);
             } else {
                 ui.weak(format!("After {}", step.needs.join(", ")));
             }
@@ -40,7 +40,7 @@ impl App {
         }
         outputs(ui, &step.outputs);
         for racer in &step.racers {
-            racer_result(ui, page, racer, act);
+            racer_result(ui, (page, &self.theme), racer, act);
         }
         if !run.ended() && status::waits_for_user(step) {
             ui.add_space(8.0);
@@ -187,7 +187,7 @@ impl App {
 
 fn gate_results(
     ui: &mut egui::Ui,
-    (run, page): (&Run, &Page),
+    (run, page, theme): (&Run, &Page, &terminator_core::appearance::AppearanceConfig),
     gate: &StepRun,
     act: &mut Option<Act>,
 ) {
@@ -206,7 +206,7 @@ fn gate_results(
                 page.data.show_job(ui, job, act);
             }
             for racer in &step.racers {
-                racer_result(ui, page, racer, act);
+                racer_result(ui, (page, theme), racer, act);
             }
             ui.horizontal_wrapped(|ui| {
                 terminal_buttons(ui, step.session.as_deref(), act);
@@ -220,12 +220,18 @@ fn gate_results(
     }
 }
 
-fn racer_result(ui: &mut egui::Ui, page: &Page, racer: &RacerRun, act: &mut Option<Act>) {
+fn racer_result(
+    ui: &mut egui::Ui,
+    (page, theme): (&Page, &terminator_core::appearance::AppearanceConfig),
+    racer: &RacerRun,
+    act: &mut Option<Act>,
+) {
     ui.separator();
-    ui.strong(format!(
-        "Racer {} · {} · {:?}",
-        racer.index, racer.worktree, racer.status
-    ));
+    let status_color = status::status_tone(racer.status).color(theme);
+    ui.horizontal_wrapped(|ui| {
+        ui.strong(format!("Racer {} · {}", racer.index, racer.worktree));
+        status::chip(ui, racer.status.label(), status_color);
+    });
     if let Some(note) = &racer.note {
         ui.label(note);
     }

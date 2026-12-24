@@ -64,26 +64,28 @@ impl App {
         ui: &mut egui::Ui,
         groups: &[crate::preferences::HistoryGroup],
     ) {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let width = (ui.available_width() - 190.0).max(60.0);
-        let response = ui.add_sized(
-            egui::vec2(width, 22.0),
-            appearance::singleline(&mut self.preferences.history_filter)
-                .id(ui.scope_id().with("history-filter"))
-                .hint_text("Filter by name"),
-        );
-        #[cfg(feature = "test-support")]
-        diagnostics::record(ui.ctx(), "history-filter", response.rect);
-        #[cfg(not(feature = "test-support"))]
-        let _ = &response;
-        if !self.preferences.history_filter.is_empty()
-            && appearance::sidebar_action(ui, "X", "Clear filter").clicked()
-        {
-            self.preferences.history_filter.clear();
-        }
-        self.history_toggle_all(ui, groups);
-        self.resume_picker_menu(ui);
-        self.history_sort_menu(ui);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            self.history_sort_menu(ui);
+            self.resume_picker_menu(ui);
+            self.history_toggle_all(ui, groups);
+            if !self.preferences.history_filter.is_empty()
+                && appearance::sidebar_action(ui, "X", "Clear filter").clicked()
+            {
+                self.preferences.history_filter.clear();
+            }
+            let width = ui.available_width().max(48.0);
+            let response = ui.add_sized(
+                egui::vec2(width, appearance::TOOLBAR_BUTTON),
+                appearance::singleline(&mut self.preferences.history_filter)
+                    .id(ui.scope_id().with("history-filter"))
+                    .hint_text("Filter by name"),
+            );
+            #[cfg(feature = "test-support")]
+            diagnostics::record(ui.ctx(), "history-filter", response.rect);
+            #[cfg(not(feature = "test-support"))]
+            let _ = &response;
+        });
     }
 
     /// Conversations Terminator did not see: the agent CLI's own picker,

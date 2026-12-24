@@ -158,15 +158,7 @@ impl App {
             || !all_terminal.is_empty()
             || self.triage.filter != super::attention::InboxFilter::All
         {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                for filter in super::attention::InboxFilter::ALL {
-                    let selected = self.triage.filter == filter;
-                    if ui.selectable_label(selected, filter.label()).clicked() {
-                        self.triage.filter = filter;
-                    }
-                }
-            });
+            self.inbox_filter_pills(ui, &all_notices, all_terminal);
             ui.add_space(2.0);
         }
         let filter = self.triage.filter;
@@ -179,17 +171,10 @@ impl App {
                     .is_some_and(|n| filter.matches_event(n.state))
             })
             .collect();
-        let show_terminal = matches!(
-            filter,
-            super::attention::InboxFilter::All
-                | super::attention::InboxFilter::Problems
-                | super::attention::InboxFilter::Updates
-        );
-        let terminal_notices = if show_terminal {
-            all_terminal.as_slice()
-        } else {
-            &[]
-        };
+        let terminal_notices: Vec<_> = all_terminal
+            .iter()
+            .filter(|notice| filter.matches_terminal(&notice.title))
+            .collect();
         appearance::sidebar_scroll("agents").show(ui, |ui| {
             if notices.is_empty() && terminal_notices.is_empty() {
                 if filter == super::attention::InboxFilter::All {

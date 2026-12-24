@@ -33,24 +33,26 @@ impl App {
     }
 
     pub(super) fn agents_search_bar(&mut self, ui: &mut egui::Ui) {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let width = (ui.available_width() - 132.0).max(80.0);
-        let response = ui.add_sized(
-            egui::vec2(width, 22.0),
-            appearance::singleline(&mut self.preferences.agents_search)
-                .id(ui.scope_id().with("agents-search"))
-                .hint_text("Search agents"),
-        );
-        #[cfg(feature = "test-support")]
-        diagnostics::record(ui.ctx(), "agents-search", response.rect);
-        #[cfg(not(feature = "test-support"))]
-        let _ = &response;
-        if !self.preferences.agents_search.is_empty()
-            && appearance::sidebar_action(ui, "X", "Clear search").clicked()
-        {
-            self.preferences.agents_search.clear();
-        }
-        self.agents_filter_menu(ui);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            self.agents_filter_menu(ui);
+            if !self.preferences.agents_search.is_empty()
+                && appearance::sidebar_action(ui, "X", "Clear search").clicked()
+            {
+                self.preferences.agents_search.clear();
+            }
+            let width = ui.available_width().max(48.0);
+            let response = ui.add_sized(
+                egui::vec2(width, appearance::TOOLBAR_BUTTON),
+                appearance::singleline(&mut self.preferences.agents_search)
+                    .id(ui.scope_id().with("agents-search"))
+                    .hint_text("Search agents"),
+            );
+            #[cfg(feature = "test-support")]
+            diagnostics::record(ui.ctx(), "agents-search", response.rect);
+            #[cfg(not(feature = "test-support"))]
+            let _ = &response;
+        });
     }
 
     /// Flip a collapsed key in the live-agents tree.
@@ -151,26 +153,29 @@ impl App {
             return;
         }
         let presented = self.present_session(&session.id);
-        let mut subtitle = match (&presented.brand_label, presented.status_label.as_str()) {
-            (Some(brand), status) => format!("{brand} · {status}"),
-            (None, status) => status.to_string(),
-        };
-        if !presented.verified {
-            subtitle.push_str(" · unverified");
-        }
         let pinned = self.session_pinned(&session.id);
-        if pinned {
-            subtitle.push_str(" · pinned");
-        }
-        if matches!(
+        let waiting_preview = matches!(
             presented.lifecycle,
             Some(
                 terminator_core::AgentState::WaitingInput
                     | terminator_core::AgentState::WaitingPermission
             )
-        ) && let Some(preview) = &presented.notice_preview
-        {
-            subtitle.push_str(&format!(" · Waiting on: {preview}"));
+        )
+        .then_some(presented.notice_preview.as_deref())
+        .flatten();
+        let mut subtitle = if let Some(preview) = waiting_preview {
+            format!("Waiting on: {preview}")
+        } else {
+            match (&presented.brand_label, presented.status_label.as_str()) {
+                (Some(brand), status) => format!("{brand} · {status}"),
+                (None, status) => status.to_string(),
+            }
+        };
+        if !presented.verified {
+            subtitle.push_str(" · unverified");
+        }
+        if pinned {
+            subtitle.push_str(" · pinned");
         }
         let unread = if presented.unread > 0 {
             format!("{} unread", presented.unread)

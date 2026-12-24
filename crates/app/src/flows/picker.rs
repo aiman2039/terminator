@@ -90,9 +90,10 @@ impl App {
                 failed,
             ),
         };
-        let hover = match &file.flow {
-            Ok(_) => format!("{}.toml", file.file),
-            Err(error) => format!("{}.toml: {error}", file.file),
+        let hover = match (&file.flow, &file.plugin) {
+            (Ok(_), Some((id, name))) => format!("Plugin {id} · {name}"),
+            (Ok(_), None) => format!("{}.toml", file.file),
+            (Err(error), _) => format!("{}.toml: {error}", file.file),
         };
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -103,9 +104,11 @@ impl App {
                         *act = Some(Act::Run(file.file.clone()));
                     }
                 });
-                let edit = "Open the flow in the flow editor";
-                if appearance::sidebar_action(ui, "Pencil", edit).clicked() {
-                    *act = Some(Act::Edit(file.file.clone()));
+                if file.plugin.is_none() {
+                    let edit = "Open the flow in the flow editor";
+                    if appearance::sidebar_action(ui, "Pencil", edit).clicked() {
+                        *act = Some(Act::Edit(file.file.clone()));
+                    }
                 }
                 appearance::status_row(appearance::StatusRowInput {
                     row: appearance::RowInput {

@@ -54,6 +54,7 @@ pub mod inputs;
 pub mod job;
 pub mod machines;
 mod mailbox;
+pub mod objectives;
 pub mod propose;
 pub mod race;
 pub mod report;
@@ -63,6 +64,7 @@ pub use error::FlowError;
 pub use graph::Ordered;
 pub use inputs::{Input, InputError};
 pub use job::Job;
+pub use objectives::{Objective, ObjectiveRun, ObjectiveStatus};
 pub use propose::ProposedStep;
 pub use race::{
     AGENT_PLACEHOLDER, MAX_RACERS, MIN_RACERS, PORT_PLACEHOLDER, Race, RacerRun, worktree_port,
@@ -132,6 +134,8 @@ pub struct Flow {
     pub inputs: BTreeMap<String, Input>,
     /// In file order.
     pub steps: Vec<Step>,
+    /// Optional post-run verification objectives.
+    pub objectives: Vec<Objective>,
 }
 
 /// A flow file as plain data, not checked: what the file says, and what
@@ -147,6 +151,8 @@ pub struct Draft {
     pub inputs: BTreeMap<String, Input>,
     #[serde(default, rename = "step")]
     pub steps: Vec<DraftStep>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub objectives: Vec<Objective>,
 }
 
 /// One step of a [`Draft`]. A step has `command` or `gate`.
@@ -200,6 +206,7 @@ impl Draft {
             rules: None,
             inputs: BTreeMap::new(),
             steps,
+            objectives: Vec::new(),
         }
     }
 
@@ -225,6 +232,7 @@ impl Draft {
         };
         inputs::checked(&self.inputs)?;
         let steps = self.steps.iter().map(step).collect::<Result<_, _>>()?;
+        let objectives = objectives::checked(&self.objectives)?;
         let inputs = self
             .inputs
             .iter()
@@ -242,6 +250,7 @@ impl Draft {
             rules,
             inputs,
             steps,
+            objectives,
         };
         flow.check_graph()?;
         flow.check_branches()?;
@@ -304,6 +313,7 @@ impl From<&Flow> for Draft {
         Self {
             rules: flow.rules.clone(),
             inputs: flow.inputs.clone(),
+            objectives: flow.objectives.clone(),
             ..Self::new(&flow.name, steps.collect())
         }
     }
@@ -449,11 +459,18 @@ impl Flow {
             None => prompt.to_owned(),
         }
     }
+
+    /// Serialize this flow back to TOML text.
+    pub fn to_toml(&self) -> Result<String, FlowError> {
+        Draft::from(self).to_toml()
+    }
 }
 
 #[cfg(test)]
 mod branch_tests;
 #[cfg(test)]
 mod inputs_tests;
+#[cfg(test)]
+mod objectives_tests;
 #[cfg(test)]
 mod tests;

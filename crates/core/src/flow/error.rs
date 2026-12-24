@@ -59,6 +59,10 @@ pub enum FlowError {
     InputText(String, &'static str),
     #[error("A flow has at most {} inputs", inputs::MAX_INPUTS)]
     TooManyInputs,
+    #[error("A flow has at most {} objectives", super::objectives::MAX_OBJECTIVES)]
+    TooManyObjectives,
+    #[error("Objective #{index}: {problem}")]
+    Objective { index: usize, problem: String },
     /// A `{{…}}` in a text that is not a declared input at a good place.
     #[error("{}: {problem}", place_name(.step.as_deref(), .field))]
     Placeholder {

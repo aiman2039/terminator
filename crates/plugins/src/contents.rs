@@ -251,6 +251,14 @@ fn load_flow(contents: &mut Contents, rel: &str, text: &str) -> Result<(), Strin
             });
         }
     }
+    for obj in &draft.objectives {
+        if let Some(command) = &obj.command {
+            contents.commands.push(CommandLine {
+                source: format!("flow {name}, objective {}", obj.label),
+                text: command.clone(),
+            });
+        }
+    }
     if let Some(rules) = &draft.rules {
         contents.commands.push(CommandLine {
             source: format!("flow {name}, rules"),

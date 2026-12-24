@@ -90,6 +90,21 @@ pub(crate) fn gate_buttons_right_to_left(
     choice
 }
 
+/// Why a racer cannot be picked at a `pick` gate yet.
+pub(crate) fn pick_refusal(racer: &RacerRun) -> Option<String> {
+    if racer.status != StepStatus::Done {
+        return Some(format!(
+            "Racer #{} is {} (only completed racers can be picked)",
+            racer.index,
+            racer.status.label()
+        ));
+    }
+    if racer.worktree_path.is_none() {
+        return Some(format!("Racer #{} has no worktree", racer.index));
+    }
+    None
+}
+
 /// Buttons and diffstat rows for a `pick = "STEP"` gate: shows each racer's
 /// note, diffstat (`+A −D`), an explicit `Open diff` link, and `Pick #N`.
 pub(crate) fn pick_buttons(
@@ -99,17 +114,23 @@ pub(crate) fn pick_buttons(
 ) -> Option<GateChoice> {
     let mut choice = None;
     for racer in racers {
+        let refusal = pick_refusal(racer);
         ui.horizontal_wrapped(|ui| {
             let label = match &racer.agent {
                 Some(agent) => format!("#{} ({agent})", racer.index),
                 None => format!("#{}", racer.index),
             };
-            if appearance::primary_button(ui, &format!("Pick {label}"))
-                .on_hover_text(format!("Choose worktree {}", racer.worktree))
-                .clicked()
-            {
-                choice = Some(GateChoice::Pick(racer.index));
-            }
+            ui.add_enabled_ui(refusal.is_none(), |ui| {
+                let button = appearance::primary_button(ui, &format!("Pick {label}"))
+                    .on_hover_text(format!("Choose worktree {}", racer.worktree));
+                let button = match &refusal {
+                    Some(why) => button.on_disabled_hover_text(why),
+                    None => button,
+                };
+                if button.clicked() {
+                    choice = Some(GateChoice::Pick(racer.index));
+                }
+            });
             if let (Some(a), Some(d)) = (racer.added, racer.deleted) {
                 ui.weak(format!("+{a} −{d}"));
             }
@@ -140,14 +161,22 @@ pub(crate) fn pick_buttons(
 /// Pick-gate buttons in a right-to-left row (the run strip).
 pub(crate) fn pick_buttons_right_to_left(
     ui: &mut egui::Ui,
-    racer_count: usize,
+    racers: &[RacerRun],
 ) -> Option<GateChoice> {
     let mut choice = None;
-    for idx in (1..=racer_count).rev() {
-        let index = u32::try_from(idx).unwrap_or(1);
-        if appearance::primary_button(ui, &format!("Pick #{index}")).clicked() {
-            choice = Some(GateChoice::Pick(index));
-        }
+    for racer in racers.iter().rev() {
+        let refusal = pick_refusal(racer);
+        ui.add_enabled_ui(refusal.is_none(), |ui| {
+            let button = appearance::primary_button(ui, &format!("Pick #{}", racer.index))
+                .on_hover_text(format!("Choose worktree {}", racer.worktree));
+            let button = match &refusal {
+                Some(why) => button.on_disabled_hover_text(why),
+                None => button,
+            };
+            if button.clicked() {
+                choice = Some(GateChoice::Pick(racer.index));
+            }
+        });
     }
     if appearance::danger_button(ui, "Reject").clicked() {
         choice = Some(GateChoice::Reject);

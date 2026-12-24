@@ -149,10 +149,12 @@ impl App {
                 .id_salt("run-page")
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    self.run_heading(ui, run, act);
-                    ui.add_space(8.0);
-                    status::progress_bar(ui, run, &self.theme);
+                    self.run_header_card(ui, run, act);
                     ui.add_space(12.0);
+                    if !run.state.objectives.is_empty() {
+                        super::objectives_ui::objectives_card(ui, run, &self.theme, act);
+                        ui.add_space(12.0);
+                    }
                     if page
                         .selected
                         .as_ref()
@@ -193,6 +195,31 @@ impl App {
         action
     }
 
+    fn run_header_card(&self, ui: &mut egui::Ui, run: &Run, act: &mut Option<Act>) {
+        egui::Frame::new()
+            .fill(appearance::color(&self.theme.surface))
+            .stroke(egui::Stroke::new(
+                1.0,
+                appearance::color(&self.theme.border),
+            ))
+            .corner_radius(appearance::RADIUS_MEDIUM)
+            .inner_margin(egui::Margin::same(12))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                self.run_heading(ui, run, act);
+                ui.add_space(8.0);
+                status::progress_bar(ui, run, &self.theme, 0.0);
+                if let Some(next) = next_action_line(run) {
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(next)
+                            .size(appearance::FONT_SMALL)
+                            .weak(),
+                    );
+                }
+            });
+    }
+
     fn run_heading(&self, ui: &mut egui::Ui, run: &Run, act: &mut Option<Act>) {
         let (word, tone) = status::run_chip(run);
         let label = if word == "waits" {
@@ -211,11 +238,25 @@ impl App {
                 }
             } else {
                 let limit = run.state.max_parallel.clamp(1, control::MAX_PARALLEL);
-                if ui.small_button("−").clicked() && limit > 1 {
+                let minus = ui
+                    .add_enabled(limit > 1, egui::Button::new("−").small())
+                    .on_hover_text("Decrease max parallel agents")
+                    .on_disabled_hover_text("Minimum parallelism is 1");
+                if minus.clicked() {
                     *act = Some(Act::Limit(run.dir.clone(), limit.saturating_sub(1)));
                 }
                 ui.weak(format!("Max {limit}"));
-                if ui.small_button("+").clicked() && limit < control::MAX_PARALLEL {
+                let plus = ui
+                    .add_enabled(
+                        limit < control::MAX_PARALLEL,
+                        egui::Button::new("+").small(),
+                    )
+                    .on_hover_text("Increase max parallel agents")
+                    .on_disabled_hover_text(format!(
+                        "Maximum parallelism is {}",
+                        control::MAX_PARALLEL
+                    ));
+                if plus.clicked() {
                     *act = Some(Act::Limit(run.dir.clone(), limit.saturating_add(1)));
                 }
                 if appearance::secondary_button(ui, "Cancel run…").clicked() {
@@ -296,6 +337,45 @@ impl App {
                 }
             });
     }
+}
+
+fn next_action_line(run: &Run) -> Option<String> {
+    if run.gone {
+        return Some("Runner stopped unexpectedly.".into());
+    }
+    if run.ended() {
+        return None;
+    }
+    let waiting = run.state.order.iter().find_map(|id| {
+        let step = run.state.steps.get(id)?;
+        status::waits_for_user(step).then(|| {
+            let prompt = step
+                .question
+                .as_deref()
+                .or(step.gate.as_deref())
+                .unwrap_or("needs your input");
+            format!("Waiting on: {id} ({prompt})")
+        })
+    });
+    if waiting.is_some() {
+        return waiting;
+    }
+    if run.state.held() {
+        return Some("Waiting on: retry a failed step or cancel the run".into());
+    }
+    let running: Vec<&str> = run
+        .state
+        .order
+        .iter()
+        .filter(|id| {
+            run.state
+                .steps
+                .get(*id)
+                .is_some_and(|step| step.status == StepStatus::Running)
+        })
+        .map(String::as_str)
+        .collect();
+    (!running.is_empty()).then(|| format!("Running: {}", running.join(", ")))
 }
 
 fn current_step(run: &Run) -> Option<&str> {

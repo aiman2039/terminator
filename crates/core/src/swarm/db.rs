@@ -103,7 +103,6 @@ pub fn open_db_waiting(dir: &Path, busy: Duration) -> Result<Connection, SwarmEr
 
 fn configure_conn(conn: Connection, busy: Duration) -> Result<Connection, SwarmError> {
     conn.busy_timeout(busy)?;
-    conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     Ok(conn)
@@ -128,6 +127,7 @@ pub fn create_board(data_dir: &Path, config: &BoardConfig) -> Result<PathBuf, Sw
 
     let db_path = dir.join(DB_FILE);
     let conn = configure_conn(Connection::open(&db_path)?, Duration::from_secs(5))?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
     #[cfg(unix)]
     let _ = std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600));
     conn.execute_batch(SCHEMA)?;

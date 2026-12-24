@@ -175,6 +175,15 @@ pub(super) fn checked_pick(
     Ok(Some(target.to_owned()))
 }
 
+/// True when racer `index` of race step `target` finished as `Done` and has a worktree.
+pub fn pickable_racer(state: &super::RunState, target: &str, index: u32) -> bool {
+    state.steps.get(target).is_some_and(|race| {
+        race.racers
+            .iter()
+            .any(|r| r.index == index && r.status == StepStatus::Done && r.worktree_path.is_some())
+    })
+}
+
 /// Deterministic, stable local port in `40000..=49999` for a managed worktree.
 pub fn worktree_port(project_root: &Path, worktree: &str) -> u16 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;

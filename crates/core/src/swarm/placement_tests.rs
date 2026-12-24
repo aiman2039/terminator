@@ -364,3 +364,28 @@ fn the_reply_line_sets_only_the_outcome() {
         assert_eq!(split_reply(reply), (verdict, rest), "{reply}");
     }
 }
+
+#[test]
+fn placement_read_looks_up_one_key_without_touching_other_rows() {
+    let mut b = board(&[("a", "worker", &[]), ("b", "worker", &[])]);
+    let far = agent("far", "s1");
+    b.claim("worker-1", Some(&far)).unwrap();
+    b.claim("worker-2", Some(&agent("far", "s2"))).unwrap();
+    // Corrupt row "b"; reading "a" or a missing key must still succeed.
+    b.conn
+        .execute(
+            "UPDATE placements SET run_json = '{bad' WHERE task_key = 'b'",
+            [],
+        )
+        .unwrap();
+    let a = placement::read(&b.conn, "a").unwrap();
+    assert_eq!(
+        a.run.as_ref().map(|r| r.turn.id.as_str()),
+        Some("turn-worker-1")
+    );
+    assert_eq!(
+        placement::read(&b.conn, "missing").unwrap(),
+        Placement::default()
+    );
+    assert!(placement::read(&b.conn, "b").is_err());
+}

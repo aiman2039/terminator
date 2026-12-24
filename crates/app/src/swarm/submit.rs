@@ -1,6 +1,96 @@
-//! Board writes from the Swarm tab (quick task, comment, decision) and the
-//! background board re-read.
+//! Board writes from the Swarm tab (quick task, comment, decision), action
+//! queue polling with draft restore on error, and background board re-read.
 use super::*;
+
+/// Draft text preserved so a failed SQLite write never drops user input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum DraftRestore {
+    QuickTask(QuickTaskDraft),
+    Reply { key: String, text: String },
+    Decision { key: String, text: String },
+}
+
+/// Completion payload for one background swarm mutation.
+pub(super) struct ActionResult {
+    pub(super) outcome: Result<Option<String>, String>,
+    pub(super) restore: Option<DraftRestore>,
+}
+
+/// Summary of drained background action completions from one poll tick.
+#[derive(Default)]
+pub(super) struct ActionPoll {
+    pub(super) infos: Vec<String>,
+    pub(super) errors: Vec<String>,
+    pub(super) succeeded: bool,
+}
+
+impl SwarmState {
+    pub(super) fn push_action(&mut self, rx: Receiver<ActionResult>) {
+        self.actions.push(rx);
+    }
+
+    pub(super) fn has_pending_actions(&self) -> bool {
+        !self.actions.is_empty()
+    }
+
+    /// Drains finished or disconnected action receivers while keeping in-flight ones.
+    pub(super) fn poll_actions(&mut self) -> ActionPoll {
+        let mut poll = ActionPoll::default();
+        let mut restores = Vec::new();
+        self.actions.retain(|rx| match rx.try_recv() {
+            Ok(res) => {
+                apply_action_result(res, &mut poll, &mut restores);
+                false
+            }
+            Err(TryRecvError::Disconnected) => false,
+            Err(TryRecvError::Empty) => true,
+        });
+        for restore in restores {
+            self.restore_draft(restore);
+        }
+        poll
+    }
+
+    fn restore_draft(&mut self, restore: DraftRestore) {
+        match restore {
+            DraftRestore::QuickTask(saved) => {
+                if self.quick_task.key.trim().is_empty() && self.quick_task.brief.trim().is_empty()
+                {
+                    self.quick_task = saved;
+                }
+            }
+            DraftRestore::Reply { key, text } => {
+                let entry = self.reply_drafts.entry(key).or_default();
+                if entry.trim().is_empty() {
+                    *entry = text;
+                }
+            }
+            DraftRestore::Decision { key, text } => {
+                let entry = self.decision_drafts.entry(key).or_default();
+                if entry.trim().is_empty() {
+                    *entry = text;
+                }
+            }
+        }
+    }
+}
+
+fn apply_action_result(res: ActionResult, poll: &mut ActionPoll, restores: &mut Vec<DraftRestore>) {
+    match res.outcome {
+        Ok(note) => {
+            poll.succeeded = true;
+            if let Some(msg) = note {
+                poll.infos.push(msg);
+            }
+        }
+        Err(err) => {
+            poll.errors.push(err);
+            if let Some(restore) = res.restore {
+                restores.push(restore);
+            }
+        }
+    }
+}
 
 impl App {
     pub(super) fn submit_quick_task(&mut self, dir: PathBuf) {
@@ -23,6 +113,10 @@ impl App {
             self.error.set("Task key and brief are required.");
             return;
         }
+        let saved = QuickTaskDraft {
+            open: true,
+            ..draft.clone()
+        };
         draft.key.clear();
         draft.brief.clear();
         draft.needs.clear();
@@ -35,7 +129,7 @@ impl App {
             needs,
             created_by: "owner".to_owned(),
         };
-        self.run_swarm_job(move || {
+        self.run_swarm_job_with_restore(Some(DraftRestore::QuickTask(saved)), move || {
             let mut conn = db::open_db(&dir).map_err(|e| e.to_string())?;
             tasks::create_task(&mut conn, &input).map_err(|e| e.to_string())?;
             Ok(Some(format!("Created task {key}.")))
@@ -43,12 +137,16 @@ impl App {
     }
 
     pub(super) fn submit_comment(&mut self, dir: PathBuf, key: String, unblock: bool) {
-        let text = self.swarm.reply_draft.trim().to_owned();
+        let raw = self.swarm.reply_drafts.remove(&key).unwrap_or_default();
+        let text = raw.trim().to_owned();
         if text.is_empty() && !unblock {
             return;
         }
-        self.swarm.reply_draft.clear();
-        self.run_swarm_job(move || {
+        let restore = (!raw.trim().is_empty()).then(|| DraftRestore::Reply {
+            key: key.clone(),
+            text: raw,
+        });
+        self.run_swarm_job_with_restore(restore, move || {
             let mut conn = db::open_db(&dir).map_err(|e| e.to_string())?;
             if unblock {
                 let answer = (!text.is_empty()).then_some(text.as_str());
@@ -71,20 +169,28 @@ impl App {
         });
     }
 
-    pub(super) fn submit_decision(&mut self, dir: PathBuf, key: String) {
-        let answer = self
-            .swarm
-            .decision_drafts
-            .remove(&key)
-            .unwrap_or_default()
-            .trim()
-            .to_owned();
+    pub(super) fn submit_decision(&mut self, dir: PathBuf, key: String, source: DecideSource) {
+        let raw = match source {
+            DecideSource::Banner => self.swarm.decision_drafts.remove(&key).unwrap_or_default(),
+            DecideSource::Inspector => self.swarm.reply_drafts.remove(&key).unwrap_or_default(),
+        };
+        let answer = raw.trim().to_owned();
         if answer.is_empty() {
             self.error
                 .set("Enter an answer before approving the decision.");
             return;
         }
-        self.run_swarm_job(move || {
+        let restore = match source {
+            DecideSource::Banner => DraftRestore::Decision {
+                key: key.clone(),
+                text: raw,
+            },
+            DecideSource::Inspector => DraftRestore::Reply {
+                key: key.clone(),
+                text: raw,
+            },
+        };
+        self.run_swarm_job_with_restore(Some(restore), move || {
             let mut conn = db::open_db(&dir).map_err(|e| e.to_string())?;
             transitions::unblock_or_reopen(
                 &mut conn,

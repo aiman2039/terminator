@@ -832,25 +832,157 @@ fn step_style_colors_each_state_and_spins_only_while_running() {
         style(step(StepStatus::Waiting, Some("ok?"), None)).1,
         Tone::Dim
     );
-    // Each tone has its own theme color; done is a quieter green than
-    // running, nearer to the secondary text color.
+    // Each tone has its own distinct color; running is blue and done is purple.
     let theme = terminator_core::appearance::AppearanceConfig::default();
     let colors: std::collections::HashSet<_> = Tone::ALL
         .into_iter()
         .map(|tone| tone.color(&theme))
         .collect();
     assert_eq!(colors.len(), Tone::ALL.len());
-    let dim = Tone::Dim.color(&theme);
-    let far = |color: egui::Color32| {
-        let [r, g, b, _] = color.to_array();
-        let [dr, dg, db, _] = dim.to_array();
-        u32::from(r.abs_diff(dr)) + u32::from(g.abs_diff(dg)) + u32::from(b.abs_diff(db))
-    };
-    assert!(far(Tone::Done.color(&theme)) < far(Tone::Running.color(&theme)));
-    let [r, g, b, _] = Tone::Done.color(&theme).to_array();
-    assert!(g > r && g > b, "done stays green");
+    let [rr, rg, rb, _] = Tone::Running.color(&theme).to_array();
+    assert!(rb > rr && rb > rg, "running is blue");
+    let [dr, dg, db, _] = Tone::Done.color(&theme).to_array();
+    assert!(db > dg && dr > dg, "done is purple");
+    assert_ne!(Tone::Running.color(&theme), Tone::Done.color(&theme));
+    let mut light = theme.clone();
+    light.window = "#FFFFFF".into();
+    assert_ne!(Tone::Running.color(&light), Tone::Running.color(&theme));
+    assert_ne!(Tone::Done.color(&light), Tone::Done.color(&theme));
     assert!(crate::icons::is_ui_icon("Workflow"));
     assert!(crate::icons::is_ui_icon("Square"));
+    assert!(crate::icons::is_ui_icon("MessageSquarePlus"));
+}
+
+#[test]
+fn peek_hover_dwell_triggers_after_threshold_and_resets_on_leave() {
+    use step_view::{PEEK_HOVER_DWELL, poll_peek_hover};
+    let mut state = None;
+    let t0 = Instant::now();
+    // First hover starts the timer without firing.
+    assert_eq!(poll_peek_hover(&mut state, Some("s1"), None, t0), None);
+    assert!(state.as_ref().is_some_and(|hover| !hover.fired));
+    // Before threshold does not fire.
+    let before = t0 + PEEK_HOVER_DWELL.saturating_sub(Duration::from_millis(10));
+    assert_eq!(poll_peek_hover(&mut state, Some("s1"), None, before), None);
+    // At threshold fires once and marks fired.
+    let at = t0 + PEEK_HOVER_DWELL;
+    assert_eq!(
+        poll_peek_hover(&mut state, Some("s1"), None, at),
+        Some("s1".into())
+    );
+    assert!(state.as_ref().is_some_and(|hover| hover.fired));
+    // While already peeking that session, hover does not re-trigger.
+    assert_eq!(
+        poll_peek_hover(&mut state, Some("s1"), Some("s1"), at),
+        None
+    );
+    // Pressing Esc closes Peek (active_peek = None), but staying hovered
+    // on the same button does NOT re-open Peek in a loop.
+    let after_esc = at + PEEK_HOVER_DWELL + Duration::from_secs(1);
+    assert_eq!(
+        poll_peek_hover(&mut state, Some("s1"), None, after_esc),
+        None
+    );
+    assert!(state.as_ref().is_some_and(|hover| hover.fired));
+    // Leaving resets the dwell state, so hovering again can trigger.
+    assert_eq!(poll_peek_hover(&mut state, None, None, after_esc), None);
+    assert!(state.is_none());
+    assert_eq!(
+        poll_peek_hover(&mut state, Some("s1"), None, after_esc),
+        None
+    );
+    assert_eq!(
+        poll_peek_hover(&mut state, Some("s1"), None, after_esc + PEEK_HOVER_DWELL),
+        Some("s1".into())
+    );
+}
+
+#[test]
+fn objectives_ui_shows_counts_and_verifies_off_gui_thread() {
+    use terminator_core::flow::{ObjectiveRun, ObjectiveStatus};
+    let project = project_with_flows();
+    let (mut app, received, data) = app_with_project(project.path());
+    let dir = data.path().join("flows").join("build-obj");
+    let mut run = run_of(data.path(), "build-obj", Some(2));
+    run.state.objectives = vec![
+        ObjectiveRun {
+            label: "Tests pass".into(),
+            command: Some("true".into()),
+            manual: false,
+            status: ObjectiveStatus::Pending,
+            note: None,
+            checked_at: None,
+        },
+        ObjectiveRun {
+            label: "Manual sign-off".into(),
+            command: None,
+            manual: true,
+            status: ObjectiveStatus::Pending,
+            note: None,
+            checked_at: None,
+        },
+    ];
+    assert_eq!(
+        objectives_ui::verified_counts(&run.state.objectives),
+        (0, 2)
+    );
+    save(&run);
+    app.flows.set_runs(vec![run]);
+    let ctx = egui::Context::default();
+    let text = painted(&ctx, |ui| app.flows_panel(ui));
+    assert!(
+        text.iter()
+            .any(|line| line.contains("Objectives & Verification") && line.contains("0 of 2")),
+        "{text:?}"
+    );
+    assert!(text.iter().any(|line| line == "Verify"), "{text:?}");
+    // Explicit manual check, uncheck back to Pending, and shell verification run off GUI thread.
+    app.apply_flow_act(panel::Act::VerifyObjective(dir.clone(), 1, Some(true)));
+    settle(&mut app);
+    let updated = flow::control::read_state(&dir).expect("state");
+    assert_eq!(updated.objectives[1].status, ObjectiveStatus::Passed);
+    app.apply_flow_act(panel::Act::VerifyObjective(dir.clone(), 1, None));
+    settle(&mut app);
+    let updated = flow::control::read_state(&dir).expect("state");
+    assert_eq!(updated.objectives[1].status, ObjectiveStatus::Pending);
+    app.apply_flow_act(panel::Act::VerifyObjective(dir.clone(), 1, Some(true)));
+    settle(&mut app);
+    app.apply_flow_act(panel::Act::VerifyObjective(dir.clone(), 0, None));
+    settle(&mut app);
+    let updated = flow::control::read_state(&dir).expect("state");
+    assert_eq!(updated.objectives[0].status, ObjectiveStatus::Passed);
+    assert_eq!(objectives_ui::verified_counts(&updated.objectives), (2, 2));
+    assert!(received.try_recv().is_err(), "no terminal opened");
+}
+
+#[test]
+fn verify_objective_refuses_missing_project_without_falling_back_to_selected() {
+    use terminator_core::flow::{ObjectiveRun, ObjectiveStatus};
+    let project = project_with_flows();
+    let (mut app, _received, data) = app_with_project(project.path());
+    let dir = data.path().join("flows").join("build-other-project");
+    let mut run = run_of(data.path(), "build-other-project", Some(2));
+    run.state.project = "other".into();
+    run.state.objectives = vec![ObjectiveRun {
+        label: "Tests pass".into(),
+        command: Some("true".into()),
+        manual: false,
+        status: ObjectiveStatus::Pending,
+        note: None,
+        checked_at: None,
+    }];
+    save(&run);
+    app.flows.set_runs(vec![run]);
+    app.apply_flow_act(panel::Act::VerifyObjective(dir.clone(), 0, None));
+    assert!(
+        app.flows.acting.is_empty(),
+        "no fallback to selected project"
+    );
+    assert!(app.error.text().is_some());
+    assert_eq!(
+        flow::control::read_state(&dir).unwrap().objectives[0].status,
+        ObjectiveStatus::Pending
+    );
 }
 
 #[test]

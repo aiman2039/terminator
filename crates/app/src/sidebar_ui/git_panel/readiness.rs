@@ -169,10 +169,36 @@ impl GitPanelPass<'_, '_> {
             PrLink::Hidden => {}
             PrLink::Known(number, url) => {
                 let open = appearance::link(ui, RichText::new(format!("PR #{number}")).small())
-                    .on_hover_text(&url);
+                    .on_hover_text(format!("{url}\nClick to open the Pull Request tab"));
+                #[cfg(feature = "test-support")]
+                diagnostics::record(ui.ctx(), "git-known-pr", open.rect);
                 if open.clicked() {
-                    self.outcome.open_url = Some(url);
+                    self.outcome.tab = Some(GitTab::PullRequest);
                 }
+                appearance::context_menu(&open, |ui| {
+                    if appearance::menu_item(appearance::MenuItemInput {
+                        ui,
+                        label: "Open in browser",
+                        icon: "ExternalLink",
+                        shortcut: "",
+                    })
+                    .clicked()
+                    {
+                        self.outcome.open_url = Some(url.clone());
+                        ui.close();
+                    }
+                    if appearance::menu_item(appearance::MenuItemInput {
+                        ui,
+                        label: "Copy link",
+                        icon: "Copy",
+                        shortcut: "",
+                    })
+                    .clicked()
+                    {
+                        self.outcome.copy.push(url.clone());
+                        ui.close();
+                    }
+                });
             }
             PrLink::Create => {
                 let why = self

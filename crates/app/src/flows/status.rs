@@ -10,9 +10,9 @@ use terminator_core::flow::{StepRun, StepStatus, control::RunStatus};
 /// The color role of a state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tone {
-    /// Running: green, with a spin.
+    /// Running: vibrant blue, with a spin.
     Running,
-    /// Done: a quieter green, between green and the secondary text color.
+    /// Done: calm purple, distinct from active running blue.
     Done,
     /// A gate or a question waits for the user: amber.
     Waits,
@@ -22,12 +22,23 @@ pub(crate) enum Tone {
     Dim,
 }
 
+fn is_light_theme(theme: &AppearanceConfig) -> bool {
+    let [r, g, b, _] = appearance::color(&theme.window).to_array();
+    u32::from(r)
+        .saturating_mul(299)
+        .saturating_add(u32::from(g).saturating_mul(587))
+        .saturating_add(u32::from(b).saturating_mul(114))
+        > 128_000
+}
+
 impl Tone {
     pub(crate) fn color(self, theme: &AppearanceConfig) -> egui::Color32 {
+        let light = is_light_theme(theme);
         match self {
-            Self::Running => appearance::color(&theme.status_running),
-            Self::Done => appearance::color(&theme.status_running)
-                .lerp_to_gamma(appearance::color(&theme.secondary), DONE_QUIET),
+            Self::Running if light => egui::Color32::from_rgb(0x25, 0x63, 0xEB),
+            Self::Running => egui::Color32::from_rgb(0x5C, 0xA8, 0xF2),
+            Self::Done if light => egui::Color32::from_rgb(0x7C, 0x3A, 0xED),
+            Self::Done => egui::Color32::from_rgb(0xA7, 0x8B, 0xFA),
             Self::Waits => appearance::color(&theme.status_waiting),
             Self::Failed => appearance::color(&theme.status_failed),
             Self::Dim => appearance::color(&theme.secondary),
@@ -35,9 +46,15 @@ impl Tone {
     }
 }
 
-/// How far the done green goes toward the secondary text color: a done
-/// step is still green, but quieter than a running one.
-const DONE_QUIET: f32 = 0.5;
+/// The tone for a raw `StepStatus` (for example a racer row).
+pub(crate) fn status_tone(status: StepStatus) -> Tone {
+    match status {
+        StepStatus::Running => Tone::Running,
+        StepStatus::Done => Tone::Done,
+        StepStatus::Failed => Tone::Failed,
+        StepStatus::Waiting | StepStatus::Cancelled | StepStatus::Skipped => Tone::Dim,
+    }
+}
 
 #[cfg(test)]
 impl Tone {
@@ -202,16 +219,22 @@ pub(crate) fn segments(run: &Run) -> Vec<Tone> {
 }
 
 /// Paint the progress bar of a run: one segment per step, in its state's
-/// color. A done step is a quieter green than a running one.
-pub(crate) fn progress_bar(ui: &mut egui::Ui, run: &Run, theme: &AppearanceConfig) {
+/// color. `left_indent` aligns with sidebar chevrons (`26.0`) or sits flush
+/// (`0.0`) on the Run Page.
+pub(crate) fn progress_bar(
+    ui: &mut egui::Ui,
+    run: &Run,
+    theme: &AppearanceConfig,
+    left_indent: f32,
+) {
     const HEIGHT: f32 = 4.0;
     const GAP: f32 = 2.0;
-    const LEFT: f32 = 26.0;
+    let right_inset = if left_indent > 0.0 { 6.0 } else { 0.0 };
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, HEIGHT), egui::Sense::hover());
     let bar = egui::Rect::from_min_max(
-        egui::pos2(rect.left() + LEFT, rect.top()),
-        egui::pos2(rect.right() - 6.0, rect.bottom()),
+        egui::pos2(rect.left() + left_indent, rect.top()),
+        egui::pos2(rect.right() - right_inset, rect.bottom()),
     );
     let tones = segments(run);
     if tones.is_empty() || bar.width() <= 0.0 || !ui.is_rect_visible(bar) {

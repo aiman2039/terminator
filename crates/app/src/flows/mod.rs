@@ -18,6 +18,7 @@ mod gates_tests;
 pub(crate) use editor::{FLOW_ACTIONS, FLOW_TAB_ICON};
 mod inputs_form;
 mod launch;
+mod objectives_ui;
 mod panel;
 mod picker;
 mod prepare;
@@ -27,6 +28,7 @@ mod review;
 mod run_page;
 mod runs_view;
 mod status;
+mod step_view;
 pub(crate) use status::chip;
 #[cfg(test)]
 mod tests;
@@ -99,8 +101,14 @@ impl Run {
     }
 }
 
-/// Error plus optional draft to restore if sending a question answer fails.
-type ActFailure = (String, Option<((PathBuf, String), String)>);
+/// Which draft map to restore if an async flow action fails.
+pub(super) enum DraftKind {
+    Question,
+    Mail,
+}
+
+/// Error plus optional draft to restore if sending an answer or mailbox note fails.
+type ActFailure = (String, Option<(DraftKind, (PathBuf, String), String)>);
 type ActResult = Result<(), ActFailure>;
 
 /// The Run flow window and the Flows tool window.
@@ -137,6 +145,12 @@ pub(crate) struct FlowsState {
     drafts: HashMap<(PathBuf, String), String>,
     /// Typed mailbox messages (`flow send`), by run folder and step.
     mail_drafts: HashMap<(PathBuf, String), String>,
+    /// Running steps whose inline mailbox composer is toggled open (GUI memory only).
+    mail_open: std::collections::HashSet<(PathBuf, String)>,
+    /// Hover-to-Peek dwell timers, kept separate per view so a non-hovered
+    /// view never clears the hovered view's timer.
+    peek_hover_sidebar: Option<step_view::PeekHover>,
+    peek_hover_editor: Option<step_view::PeekHover>,
     /// The run whose Cancel waits for confirmation.
     confirm_cancel: Option<PathBuf>,
     /// Clear ended runs waits for confirmation.
@@ -227,6 +241,29 @@ pub(crate) fn load_flows(project: String, root: PathBuf) -> LoadedFlows {
 }
 
 impl App {
+    /// Resolve an enabled plugin flow by its entry in `loaded`.
+    pub(super) fn plugin_flow(
+        &self,
+        loaded: &LoadedFlows,
+        file: &str,
+    ) -> Option<terminator_core::flow::Flow> {
+        let (plugin_id, flow_name) = loaded
+            .files
+            .iter()
+            .find(|candidate| candidate.file == file)
+            .and_then(|candidate| candidate.plugin.as_ref())?;
+        self.enabled_plugins()
+            .find(|(id, _)| *id == plugin_id)
+            .and_then(|(_, plugin)| {
+                plugin
+                    .contents
+                    .flows
+                    .iter()
+                    .find(|entry| entry.name == *flow_name)
+            })
+            .map(|entry| entry.flow.clone())
+    }
+
     /// Open the Flows window for the selected local project and read its
     /// flow files in the background.
     pub(crate) fn open_flow_picker(&mut self) {

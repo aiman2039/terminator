@@ -41,6 +41,7 @@ fn history(data: &Path, project: &str, file: &str) -> Vec<HistoryItem> {
 pub(super) struct Data {
     previews: HashMap<PathBuf, String>,
     events: Vec<RunEvent>,
+    events_at: Option<Instant>,
     loading: Option<Receiver<Loaded>>,
     requested: Option<Vec<PathBuf>>,
     ended: bool,
@@ -184,14 +185,18 @@ impl Data {
             }
         }
         let files = result_files(run);
-        if self.requested.as_ref() == Some(&files) && self.ended == run.ended() {
+        let live_due = !run.ended()
+            && self
+                .events_at
+                .is_none_or(|at| at.elapsed() >= Duration::from_secs(2));
+        if self.requested.as_ref() == Some(&files) && self.ended == run.ended() && !live_due {
             return;
         }
         self.requested = Some(files.clone());
         self.ended = run.ended();
-        self.previews.clear();
-        if files.is_empty() && !self.ended {
-            return;
+        self.events_at = Some(Instant::now());
+        if files.is_empty() {
+            self.previews.clear();
         }
         let dir = run.dir.clone();
         let (tx, rx) = channel();
@@ -263,19 +268,17 @@ impl Data {
         if let Some(error) = &self.error {
             ui.weak(error);
         }
-        if run.ended() {
-            ui.collapsing("Activity", |ui| {
-                for event in self.events.iter().rev() {
-                    let step = event.step.as_deref().unwrap_or("Run");
-                    let what = event.kind.replace('_', " ");
-                    let ago = agent_presence::ago(event.at, terminator_core::now());
-                    ui.label(format!("{ago}   {step} · {what}"));
-                }
-                if self.events.is_empty() {
-                    ui.weak("No recorded events.");
-                }
-            });
-        }
+        ui.collapsing("Activity", |ui| {
+            for event in self.events.iter().rev() {
+                let step = event.step.as_deref().unwrap_or("Run");
+                let what = event.kind.replace('_', " ");
+                let ago = agent_presence::ago(event.at, terminator_core::now());
+                ui.label(format!("{ago}   {step} · {what}"));
+            }
+            if self.events.is_empty() {
+                ui.weak("No recorded events.");
+            }
+        });
         if ui
             .link(if self.history.is_some() {
                 "Hide run history"

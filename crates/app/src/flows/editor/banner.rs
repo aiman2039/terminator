@@ -197,8 +197,13 @@ fn strip_action(
     if let Some((id, step)) = waits_for_user(run) {
         if step.question.is_none() {
             let choice = if let Some(target) = &step.pick {
-                let count = run.state.steps.get(target).map_or(0, |s| s.racers.len());
-                crate::flows::gates::pick_buttons_right_to_left(ui, count)
+                let racers = run
+                    .state
+                    .steps
+                    .get(target)
+                    .map(|s| s.racers.as_slice())
+                    .unwrap_or(&[]);
+                crate::flows::gates::pick_buttons_right_to_left(ui, racers)
             } else {
                 crate::flows::gates::gate_buttons_right_to_left(ui, &step.options)
             };

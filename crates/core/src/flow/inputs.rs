@@ -330,6 +330,11 @@ impl Flow {
                 }
             }
         }
+        for objective in &mut flow.objectives {
+            if let Some(command) = &mut objective.command {
+                *command = fill(command, values, &[], true).map_err(place(None, "objectives"))?;
+            }
+        }
         Ok(flow)
     }
 

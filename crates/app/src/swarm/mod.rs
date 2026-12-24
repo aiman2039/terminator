@@ -8,11 +8,14 @@ mod activity;
 mod board_view;
 mod columns;
 mod computers;
+mod decisions;
 mod inspector;
 mod launch;
 mod new_form;
 mod submit;
-use submit::{merge_refresh, read_board};
+#[cfg(test)]
+mod swarm_tests;
+use submit::{ActionResult, DraftRestore, merge_refresh, read_board};
 
 use crate::*;
 use std::collections::{BTreeMap, HashMap};
@@ -62,13 +65,20 @@ impl Default for NewSwarmDraft {
 }
 
 /// Quick-add task draft inside an open board.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct QuickTaskDraft {
     pub(crate) open: bool,
     pub(crate) key: String,
     pub(crate) role: String,
     pub(crate) brief: String,
     pub(crate) needs: String,
+}
+
+/// Where a decision submission originated (determines which draft map to read/restore).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DecideSource {
+    Banner,
+    Inspector,
 }
 
 /// GUI-only state for the Swarm Board tab.
@@ -79,12 +89,12 @@ pub(crate) struct SwarmState {
     pub(crate) selected_task: Option<String>,
     pub(crate) new_form: NewSwarmDraft,
     pub(crate) quick_task: QuickTaskDraft,
-    pub(crate) reply_draft: String,
+    pub(crate) reply_drafts: HashMap<String, String>,
     pub(crate) decision_drafts: HashMap<String, String>,
     /// The board whose removal waits for confirmation.
     pub(crate) confirm_remove: Option<String>,
     pub(crate) starting: Option<Receiver<Result<String, String>>>,
-    pub(crate) action: Option<Receiver<Result<Option<String>, String>>>,
+    actions: Vec<Receiver<ActionResult>>,
     refreshing: Option<Receiver<Vec<Refreshed>>>,
     last_poll: Option<Instant>,
     dirty: bool,
@@ -104,6 +114,7 @@ enum Refreshed {
 }
 
 /// Explicit user actions triggered from the Swarm Board UI.
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum SwarmAct {
     Refresh,
     OpenNewForm,
@@ -121,7 +132,7 @@ pub(super) enum SwarmAct {
     AddTask(PathBuf),
     PostComment(PathBuf, String),
     UnblockTask(PathBuf, String),
-    Decide(PathBuf, String),
+    Decide(PathBuf, String, DecideSource),
     ReopenTask(PathBuf, String),
     FocusSession(String),
     PeekSession(String),
@@ -159,7 +170,7 @@ impl App {
     /// Polls background reads, runner launches, and user mutations off the GUI thread.
     pub(super) fn poll_swarm_boards(&mut self, ctx: &egui::Context) {
         self.poll_swarm_start();
-        self.poll_swarm_action();
+        self.poll_swarm_actions(ctx);
         if let Some(rx) = &self.swarm.refreshing {
             match rx.try_recv() {
                 Ok(boards) => {
@@ -210,24 +221,19 @@ impl App {
         }
     }
 
-    fn poll_swarm_action(&mut self) {
-        let Some(rx) = &self.swarm.action else {
-            return;
-        };
-        match rx.try_recv() {
-            Ok(Ok(note)) => {
-                self.swarm.action = None;
-                self.swarm.dirty = true;
-                if let Some(msg) = note {
-                    self.info = Some(msg);
-                }
-            }
-            Ok(Err(err)) => {
-                self.swarm.action = None;
-                self.error.set(err);
-            }
-            Err(TryRecvError::Disconnected) => self.swarm.action = None,
-            Err(TryRecvError::Empty) => {}
+    fn poll_swarm_actions(&mut self, ctx: &egui::Context) {
+        let poll = self.swarm.poll_actions();
+        if poll.succeeded {
+            self.swarm.dirty = true;
+        }
+        if let Some(msg) = poll.infos.into_iter().last() {
+            self.info = Some(msg);
+        }
+        if let Some(err) = poll.errors.into_iter().last() {
+            self.error.set(err);
+        }
+        if self.swarm.has_pending_actions() {
+            ctx.request_repaint_after(Duration::from_millis(80));
         }
     }
 
@@ -275,14 +281,23 @@ impl App {
         &mut self,
         job: impl FnOnce() -> Result<Option<String>, String> + Send + 'static,
     ) {
+        self.run_swarm_job_with_restore(None, job);
+    }
+
+    fn run_swarm_job_with_restore(
+        &mut self,
+        restore: Option<DraftRestore>,
+        job: impl FnOnce() -> Result<Option<String>, String> + Send + 'static,
+    ) {
         let (tx, rx) = channel();
-        self.swarm.action = Some(rx);
+        self.swarm.push_action(rx);
         std::thread::spawn(move || {
-            let _ = tx.send(job());
+            let outcome = job();
+            let _ = tx.send(ActionResult { outcome, restore });
         });
     }
 
-    pub(super) fn apply_swarm_act(&mut self, act: SwarmAct) {
+    pub(super) fn apply_swarm_act(&mut self, ctx: &egui::Context, act: SwarmAct) {
         match act {
             SwarmAct::Refresh => self.swarm.dirty = true,
             SwarmAct::OpenNewForm => self.swarm.new_form.open = true,
@@ -320,7 +335,7 @@ impl App {
             SwarmAct::AddTask(dir) => self.submit_quick_task(dir),
             SwarmAct::PostComment(dir, key) => self.submit_comment(dir, key, false),
             SwarmAct::UnblockTask(dir, key) => self.submit_comment(dir, key, true),
-            SwarmAct::Decide(dir, key) => self.submit_decision(dir, key),
+            SwarmAct::Decide(dir, key, source) => self.submit_decision(dir, key, source),
             SwarmAct::ReopenTask(dir, key) => {
                 self.run_swarm_job(move || {
                     let mut conn = db::open_db(&dir).map_err(|e| e.to_string())?;
@@ -343,8 +358,8 @@ impl App {
                 self.open_git_tab(Tab::ChangesDiff { cwd, staged: false });
             }
             SwarmAct::CopySkill => {
-                self.info =
-                    Some("Run `terminator-hook swarm skill` to print the agent skill.".into());
+                ctx.copy_text("terminator-hook swarm skill".to_owned());
+                self.info = Some("Copied `terminator-hook swarm skill` to clipboard.".into());
             }
         }
     }

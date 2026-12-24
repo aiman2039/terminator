@@ -17,6 +17,22 @@ pub fn create_task(conn: &mut Connection, input: &CreateTask) -> Result<Task, Sw
         .ok_or_else(|| SwarmError::TaskNotFound(input.key.clone()))
 }
 
+pub(super) fn create_task_in_tx(
+    tx: &Transaction<'_>,
+    input: &CreateTask,
+) -> Result<Task, SwarmError> {
+    let existing = load_existing_deps(tx)?;
+    if existing.len().saturating_add(1) > MAX_TASKS {
+        return Err(SwarmError::TooManyTasks);
+    }
+    let validated = validate_batch(std::slice::from_ref(input), &existing)?;
+    let item = validated
+        .first()
+        .ok_or_else(|| SwarmError::TaskNotFound(input.key.clone()))?;
+    insert_task_row(tx, item, crate::now())?;
+    get_task_conn(tx, &item.key)?.ok_or_else(|| SwarmError::TaskNotFound(item.key.clone()))
+}
+
 /// Creates a batch of tasks atomically (e.g. a Lead's initial plan).
 pub fn create_tasks(conn: &mut Connection, inputs: &[CreateTask]) -> Result<Vec<Task>, SwarmError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;

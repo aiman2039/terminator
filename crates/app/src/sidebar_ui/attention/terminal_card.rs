@@ -121,6 +121,7 @@ pub(crate) fn terminal_card(
         project: input.project,
         selected: input.selected,
         highlight: false,
+        state: kind.state,
         glyph: terminal_glyph(kind.state, input.theme),
         created: (notice.created > 0).then_some(notice.created),
         text: terminal_notice_text(notice),

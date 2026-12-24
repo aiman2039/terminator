@@ -57,6 +57,8 @@ pub(crate) struct FlowEditor {
     rules: String,
     /// The flow's run inputs.
     inputs: Vec<inputs::InputRow>,
+    /// The flow's declared objectives (`[[objectives]]`), preserved across saves.
+    objectives: Vec<terminator_core::flow::Objective>,
     /// False for a new flow that has no file yet.
     on_disk: bool,
     snarl: Snarl<Node>,
@@ -142,6 +144,7 @@ impl FlowEditor {
             title: file.to_owned(),
             rules: String::new(),
             inputs: Vec::new(),
+            objectives: Vec::new(),
             on_disk: false,
             snarl,
             error: None,
@@ -175,6 +178,7 @@ impl FlowEditor {
         editor.title.clone_from(&flow.name);
         editor.rules = flow.rules.clone().unwrap_or_default();
         editor.inputs = inputs::rows_of(&flow.inputs);
+        editor.objectives.clone_from(&flow.objectives);
         editor.on_disk = true;
         editor.disk_mtime = mtime;
         editor.saved = editor.draft();
@@ -197,6 +201,7 @@ impl FlowEditor {
         Draft {
             rules: Some(self.rules.trim().to_owned()).filter(|text| !text.is_empty()),
             inputs: inputs::inputs_of(&self.inputs),
+            objectives: self.objectives.clone(),
             ..model::draft_of(&self.title, &self.snarl)
         }
     }

@@ -71,29 +71,29 @@ impl App {
             .cloned()
     }
 
-    /// The typed answers of `run`'s questions, by step ID.
-    fn run_drafts(&self, run: Option<&Run>) -> HashMap<String, String> {
+    /// The typed answers or mailbox messages of `run`, by step ID.
+    fn run_map(
+        map: &HashMap<(std::path::PathBuf, String), String>,
+        run: Option<&Run>,
+    ) -> HashMap<String, String> {
         let Some(run) = run else {
             return HashMap::new();
         };
-        self.flows
-            .drafts
-            .iter()
+        map.iter()
             .filter(|((dir, _), _)| *dir == run.dir)
             .map(|((_, step), text)| (step.clone(), text.clone()))
             .collect()
     }
 
-    /// The typed mailbox messages of `run`'s running steps, by step ID.
-    fn run_mail_drafts(&self, run: Option<&Run>) -> HashMap<String, String> {
+    fn run_mail_open(&self, run: Option<&Run>) -> std::collections::HashSet<String> {
         let Some(run) = run else {
-            return HashMap::new();
+            return std::collections::HashSet::new();
         };
         self.flows
-            .mail_drafts
+            .mail_open
             .iter()
-            .filter(|((dir, _), _)| *dir == run.dir)
-            .map(|((_, step), text)| (step.clone(), text.clone()))
+            .filter(|(dir, _)| *dir == run.dir)
+            .map(|(_, step)| step.clone())
             .collect()
     }
 
@@ -119,8 +119,9 @@ impl App {
         let fit = editor.fit.then_some((canvas, inspector));
         // The first fit uses estimated sizes: fit again once all are known.
         editor.fit &= !canvas::measured(&editor.snarl, &editor.sizes);
-        let mut drafts = self.run_drafts(run);
-        let mut mail_drafts = self.run_mail_drafts(run);
+        let mut drafts = Self::run_map(&self.flows.drafts, run);
+        let mut mail_drafts = Self::run_map(&self.flows.mail_drafts, run);
+        let mut mail_open = self.run_mail_open(run);
         let (now, minutes) = (terminator_core::now(), self.preferences.flow_stall_minutes);
         let stalls = run
             .map(|run| &run.state.steps)
@@ -149,6 +150,7 @@ impl App {
             updates,
             drafts: &mut drafts,
             mail_drafts: &mut mail_drafts,
+            mail_open: &mut mail_open,
             selected: editor.selected,
             error,
             sizes: &mut editor.sizes,
@@ -169,6 +171,10 @@ impl App {
             }
             for (step, text) in mail_drafts {
                 self.flows.mail_drafts.insert((run.dir.clone(), step), text);
+            }
+            self.flows.mail_open.retain(|(dir, _)| *dir != run.dir);
+            for step in mail_open {
+                self.flows.mail_open.insert((run.dir.clone(), step));
             }
         }
         self.flow_canvas_out(ui, (editor, run, canvas), out);
@@ -200,7 +206,25 @@ impl App {
             self.go_session(&session);
         }
         if let Some(session) = out.peek {
+            self.flows.peek_hover_editor =
+                Some(crate::flows::step_view::PeekHover::fired(session.clone()));
             self.open_session_peek(&session);
+        } else if let Some(session) = crate::flows::step_view::poll_peek_hover(
+            &mut self.flows.peek_hover_editor,
+            out.peek_hover.as_deref(),
+            self.triage.peek.as_deref(),
+            Instant::now(),
+        ) {
+            self.open_session_peek(&session);
+        }
+        if out.peek_hover.is_some()
+            && self
+                .flows
+                .peek_hover_editor
+                .as_ref()
+                .is_some_and(|h| !h.fired)
+        {
+            ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
         if let Some(path) = out.open_diff {
             self.apply_flow_act(Act::OpenDiff(path));

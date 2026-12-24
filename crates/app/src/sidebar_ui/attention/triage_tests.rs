@@ -175,3 +175,14 @@ fn snooze_until_tomorrow_is_between_one_and_thirty_three_hours() {
     let secs = triage::seconds_until_tomorrow(now());
     assert!((60..=33 * 60 * 60).contains(&secs), "{secs}");
 }
+
+#[test]
+fn waiting_terminal_notices_match_needs_you_filter() {
+    assert!(InboxFilter::NeedsYou.matches_terminal("codex is waiting"));
+    assert!(InboxFilter::NeedsYou.matches_terminal("codex is waiting (permission)"));
+    assert!(!InboxFilter::NeedsYou.matches_terminal("codex is done"));
+    assert!(!InboxFilter::NeedsYou.matches_terminal("Long command finished"));
+    assert!(InboxFilter::Updates.matches_terminal("codex is done"));
+    assert!(InboxFilter::All.matches_terminal("codex is waiting"));
+    assert!(InboxFilter::Problems.matches_terminal("Long command finished"));
+}

@@ -280,12 +280,8 @@ fn attention_actions_fit_minimum_sidebar_widths() {
                 );
                 let row = agent_target(&ctx, "agent-row:live-shell").unwrap();
                 assert!(
-                    (row.center().y - action_rects[0].center().y).abs() < 8.0,
-                    "width {width}: title and actions should share one row"
-                );
-                assert!(
-                    action_rects[0].min.x >= row.max.x - 2.0,
-                    "width {width}: actions should follow the title"
+                    action_rects[0].min.y >= row.max.y - 4.0,
+                    "width {width}: actions sit on row 2 so the title keeps its full width"
                 );
             },
         );
@@ -370,10 +366,10 @@ fn attention_row_glyphs_share_one_center_line() {
         action.height()
     );
     assert!(
-        (status.center().y - action.center().y).abs() < 1.0,
-        "status center {} should match action center {}",
-        status.center().y,
-        action.center().y
+        action.center().y > status.center().y,
+        "action center {} should sit on row 2 below status center {}",
+        action.center().y,
+        status.center().y
     );
     fn label_centers(out: &mut Vec<f32>, shape: &egui::Shape, needle: &str) {
         match shape {
@@ -399,10 +395,10 @@ fn attention_row_glyphs_share_one_center_line() {
         "expected one painted row label, got {centers:?}"
     );
     assert!(
-        (centers[0] - action.center().y).abs() < 2.0,
-        "label center {} should match action center {}",
+        (centers[0] - status.center().y).abs() < 2.0,
+        "label center {} should match status center {}",
         centers[0],
-        action.center().y
+        status.center().y
     );
 }
 
@@ -1404,7 +1400,10 @@ fn inbox_card_shows_the_notice_and_age_and_reveals_actions_on_hover() {
     paint_inbox(&mut app, &ctx, 320.0, hover.clone());
     let shapes = paint_inbox(&mut app, &ctx, 320.0, hover);
     assert!(icon_at(&shapes, go), "hover shows the actions");
-    assert!(!painted_strings(&shapes).iter().any(|s| s == "4m"));
+    assert!(
+        painted_strings(&shapes).iter().any(|s| s == "4m"),
+        "hover actions on row 2 keep line 1 age visible"
+    );
 }
 
 /// Tab reaches the hidden actions, and a focused one shows.

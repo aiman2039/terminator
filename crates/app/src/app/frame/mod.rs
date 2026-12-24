@@ -227,19 +227,30 @@ impl App {
     /// sidebars run full height. Both rows sit below the native
     /// titlebar band, so tab drags never race window moves.
     fn window_chrome(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::top("window-header")
+        let border = egui::Stroke::new(1.0, appearance::color(&self.theme.border));
+        let header = egui::Panel::top("window-header")
             .exact_size(40.0)
             .frame(egui::Frame::NONE.fill(appearance::color(&self.theme.surface)))
             .show(ui, |ui| self.window_header(ui));
+        ui.painter().hline(
+            header.response.rect.x_range(),
+            header.response.rect.bottom() - 0.5,
+            border,
+        );
         if !self.state.settings.notifications_side {
             egui::Panel::top("attention").show(ui, |ui| self.notifications(ui));
         }
         // One fixed row for every banner kind: a long message never makes
         // the bar taller (the panel would keep its tallest height).
         let status_height = ui.spacing().interact_size.y + 4.0;
-        egui::Panel::bottom("status")
+        let status = egui::Panel::bottom("status")
             .exact_size(status_height)
             .show(ui, |ui| self.status_bar(ui));
+        ui.painter().hline(
+            status.response.rect.x_range(),
+            status.response.rect.top() + 0.5,
+            border,
+        );
         self.place_ide_columns(ui);
         // Center-only: shown after the sidebars so the tab strip sits beside
         // them instead of pushing them down.
