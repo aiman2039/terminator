@@ -213,7 +213,7 @@ impl Engine {
 
     /// Encrypts gateway plaintexts. `current` is the session that is out of
     /// the peer map while its request runs.
-    fn flush_out(
+    pub(super) fn flush_out(
         &mut self,
         out: Vec<terminator_core::remote_relay::GatewayOut>,
         mut current: Option<([u8; 16], &mut Transport)>,

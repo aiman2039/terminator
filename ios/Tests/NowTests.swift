@@ -3,11 +3,17 @@ import Testing
 @testable import TerminatorRemote
 
 struct NowTests {
-    private func board(status: String, done: Int, decisions: Int = 0) -> SwarmBoardSummary {
+    private func board(
+        id: String = "b",
+        status: String,
+        done: Int,
+        decisions: Int = 0,
+        createdAt: UInt64 = 1
+    ) -> SwarmBoardSummary {
         SwarmBoardSummary(
-            id: "b", name: "auth", projectId: "p", status: status,
+            id: id, name: "auth", projectId: "p", status: status,
             ready: 1, claimed: 2, blocked: 1, done: done, failed: 0,
-            decisionsWaiting: decisions, createdAt: 1
+            decisionsWaiting: decisions, createdAt: createdAt
         )
     }
 
@@ -23,7 +29,35 @@ struct NowTests {
         #expect(running.total == 7)
         #expect(running.isActive)
         #expect(!NowBoard(host: "h", board: board(status: "stopped", done: 3)).isActive)
-        #expect(NowBoard(host: "h", board: board(status: "stopped", done: 3, decisions: 1)).isActive)
+        #expect(!NowBoard(host: "h", board: board(status: "stopped", done: 3, decisions: 1)).isActive)
+    }
+
+    @Test func runningBoardsSortFirstThenDecisionsThenNewest() {
+        let stoppedAsking = NowBoard(
+            host: "h",
+            board: board(id: "stopped", status: "stopped", done: 0, decisions: 4, createdAt: 99)
+        )
+        let runningQuiet = NowBoard(
+            host: "h",
+            board: board(id: "quiet", status: "running", done: 0, createdAt: 50)
+        )
+        let runningOne = NowBoard(
+            host: "h",
+            board: board(id: "one", status: "running", done: 0, decisions: 1, createdAt: 10)
+        )
+        let runningTwo = NowBoard(
+            host: "h",
+            board: board(id: "two", status: "running", done: 0, decisions: 2, createdAt: 5)
+        )
+        let runningNewest = NowBoard(
+            host: "h",
+            board: board(id: "newest", status: "running", done: 0, createdAt: 20)
+        )
+        let sorted = NowBoard.sorted([
+            stoppedAsking, runningQuiet, runningTwo, runningOne, runningNewest,
+        ])
+        #expect(sorted.map(\.board.id) == ["two", "one", "quiet", "newest", "stopped"])
+        #expect(sorted.filter(\.isActive).map(\.board.id) == ["two", "one", "quiet", "newest"])
     }
 
     @Test func offlineComputersDoNotHoldTheCounts() {

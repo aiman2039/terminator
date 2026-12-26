@@ -21,7 +21,7 @@ use crate::relay::ops::{self, Host, SharedHost};
 use crate::server::relock;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use terminator_core::remote_relay::{Control, PromptSignal};
+use terminator_core::remote_relay::{Control, GatewayCall, GatewayOp, GatewayOut, PromptSignal};
 use terminator_core::*;
 use terminator_relay_proto::LocalSigner;
 use terminator_relay_proto::app::{DaemonMessage, PermissionAuth, PhoneOp, Response, error_code};
@@ -1669,6 +1669,162 @@ fn a_deferred_permission_write_failure_audits_final_stale_result() {
     assert!(lines.len() >= 2, "{log}");
     let last: serde_json::Value = serde_json::from_str(lines.last().unwrap()).unwrap();
     assert_eq!(last["detail"], error_code::STALE, "{last}");
+}
+
+#[test]
+fn a_deferred_allow_response_survives_the_notice_scan_tick() {
+    let f = fixture();
+    let host = SharedHost(Arc::clone(&f.shared));
+    let identity = f.shared.remote_relay.identity().unwrap();
+    let mut engine = Engine::new(Arc::clone(&identity));
+    let mut relay = FakeRelay::new(&identity.public_key);
+    let key = LocalSigner::generate();
+    let mut phone = paired_phone(&f, &host, (&mut engine, &mut relay), &key);
+    phone.messages(&mut relay);
+    let room = relay.room().to_owned();
+    let h = phone.transport.handshake_hash().to_vec();
+    let mut claude = Agent::new(&f, "claude");
+    claude.hook(AgentState::Running, None);
+    claude.hook(AgentState::WaitingPermission, Some(open("k1")));
+    let prompt = shown(&host).expect("prompt");
+    let (unblock, started) = blocking_writer(&f.shared, "s1", f.typed.clone());
+    let auth = PermissionAuth {
+        notice: &prompt.0,
+        event_seq: prompt.1,
+        allow: true,
+    }
+    .sign(&key, &room, &h)
+    .unwrap();
+    let op = PhoneOp::Allow {
+        notice: prompt.0.clone(),
+        event_seq: prompt.1,
+        auth,
+        details: String::new(),
+    };
+    let c = ctx(&f, &host, 0);
+    let reply = phone.ask(&mut relay, (&mut engine, &c), op);
+    assert!(reply.is_empty(), "permission is deferred: {reply:?}");
+    started
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the permission write started");
+    unblock.open();
+    assert_eq!(f.wait_typed(1), b"1");
+    // Wait until the writer queues its final response in the hub outbox.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while relock(&f.shared.remote_relay.hub).out_len() == 0 {
+        assert!(Instant::now() < deadline, "writer queued no response");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let late = ctx(&f, &host, 5_000);
+    engine.tick(&late);
+    relay.pump(&mut engine, &late);
+    let messages = phone.messages(&mut relay);
+    let response = messages
+        .into_iter()
+        .find_map(|message| match message {
+            DaemonMessage::Response(response) => Some(response),
+            DaemonMessage::Event(_) => None,
+        })
+        .expect("the deferred response was lost by the notice scan");
+    assert!(response.ok, "{response:?}");
+    assert_eq!(response.id, 1);
+    let log = std::fs::read_to_string(f.shared.paths.data.join("relay-audit.log")).unwrap();
+    let allow_lines: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("\"event\":\"allow\""))
+        .collect();
+    assert!(allow_lines.len() >= 2, "{log}");
+    let last: serde_json::Value = serde_json::from_str(allow_lines.last().unwrap()).unwrap();
+    let detail = last["detail"].as_str().unwrap();
+    assert!(detail.contains("bytes"), "{last}");
+    assert!(!detail.contains("queued"), "{last}");
+}
+
+#[test]
+fn notice_probes_leave_pending_hub_frames_for_the_next_tick() {
+    for op in [
+        GatewayOp::HasStream { stream: 7 },
+        GatewayOp::Phone {
+            id: 0,
+            op: PhoneOp::List,
+        },
+    ] {
+        let f = fixture();
+        let shared = Arc::clone(&f.shared);
+        relock(&shared.state).settings.remote_relay.enabled = true;
+        let pending = GatewayOut {
+            peer: [7; 16],
+            plain: b"pending-frame".to_vec(),
+        };
+        relock(&shared.remote_relay.hub).requeue_out(vec![pending]);
+        let call = GatewayCall {
+            caller: Default::default(),
+            include_text: false,
+            terminal: false,
+            room: String::new(),
+            now_ms: 0,
+            deadline_ms: 0,
+            preferred_stream: None,
+            op: op.clone(),
+        };
+        let reply = crate::relay::bridge::handle(&shared, call).unwrap();
+        if matches!(
+            &op,
+            GatewayOp::Phone {
+                op: PhoneOp::List,
+                ..
+            }
+        ) {
+            assert!(
+                reply.response.as_ref().is_some_and(|response| response.ok),
+                "{op:?} failed: {:?}",
+                reply.response
+            );
+        }
+        assert!(reply.out.is_empty(), "{op:?} returned a drained reply");
+        let left = relock(&shared.remote_relay.hub).take_out();
+        assert_eq!(left.len(), 1, "{op:?} drained the hub outbox");
+        assert_eq!(
+            (left[0].0, left[0].1.as_slice()),
+            ([7; 16], b"pending-frame".as_slice())
+        );
+    }
+}
+
+#[test]
+fn requeue_out_keeps_fifo_order_and_never_evicts_existing_frames() {
+    let frame = |n: u32| GatewayOut {
+        peer: [7; 16],
+        plain: n.to_be_bytes().to_vec(),
+    };
+    let mut hub = crate::relay::terminal::Hub::default();
+    hub.requeue_out(vec![frame(1), frame(2)]);
+    hub.requeue_out(vec![frame(3), frame(4)]);
+    assert_eq!(hub.out_len(), 4);
+    let order: Vec<u32> = hub
+        .take_out()
+        .into_iter()
+        .map(|(_, plain)| u32::from_be_bytes(plain.try_into().unwrap()))
+        .collect();
+    assert_eq!(order, [3, 4, 1, 2]);
+
+    // MAX_OUT frames already queued: newer output is neither added nor
+    // allowed to evict existing frames.
+    hub.requeue_out((0..4096).map(frame).collect());
+    assert_eq!(hub.out_len(), 4096);
+    hub.requeue_out(vec![frame(9999)]);
+    assert_eq!(hub.out_len(), 4096);
+    let kept = hub.take_out();
+    assert_eq!(kept.len(), 4096);
+    assert!(kept.iter().all(|(peer, _)| *peer == [7; 16]));
+    assert_eq!(
+        kept.first().map(|(_, plain)| plain.as_slice()),
+        Some(0u32.to_be_bytes().as_slice())
+    );
+    assert_eq!(
+        kept.last().map(|(_, plain)| plain.as_slice()),
+        Some(4095u32.to_be_bytes().as_slice())
+    );
 }
 
 #[test]

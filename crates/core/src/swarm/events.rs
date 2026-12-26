@@ -1,11 +1,11 @@
 //! Cursor-based board events, runner lock/control files, and full board snapshots.
 use super::{
-    BoardEvent, BoardSnapshot, CANCEL_FILE, EventQuery, LIMIT_FILE, MAX_WORKERS, NewEvent,
-    RUNNER_LOCK, RunnerStatus, SwarmError, TaskFilter, check_workers, db, placement, tasks,
-    transitions,
+    BoardEvent, BoardSnapshot, CANCEL_FILE, CHANNEL_WORK, EventQuery, LIMIT_FILE, MAX_WORKERS,
+    NewEvent, RUNNER_LOCK, RunnerStatus, SwarmError, TaskFilter, check_workers, db, placement,
+    tasks, transitions,
 };
 use fs2::FileExt;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::path::Path;
@@ -180,13 +180,17 @@ pub fn runner_alive(dir: &Path) -> bool {
     true
 }
 
-/// Computes runner status from `ended` flag and live lock probe.
+/// Computes runner status from `ended` flag, cancel marker, and live lock probe.
 #[must_use]
 pub fn runner_status(dir: &Path, ended: bool) -> RunnerStatus {
     if ended {
         RunnerStatus::Stopped
     } else if runner_alive(dir) {
-        RunnerStatus::Running
+        if is_cancelled(dir) {
+            RunnerStatus::Stopped
+        } else {
+            RunnerStatus::Running
+        }
     } else {
         RunnerStatus::RunnerGone
     }
@@ -195,6 +199,74 @@ pub fn runner_status(dir: &Path, ended: bool) -> RunnerStatus {
 /// Requests cancellation of a live swarm runner.
 pub fn cancel(dir: &Path) -> Result<(), SwarmError> {
     crate::atomic_write(&dir.join(CANCEL_FILE), b"cancel")?;
+    Ok(())
+}
+
+/// Marks the board ended once and records one `swarm_stopped` event in the
+/// same transaction. Returns `false` when the board was already ended.
+pub fn mark_ended(conn: &mut Connection) -> Result<bool, SwarmError> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let changed = tx.execute(
+        "UPDATE board_meta SET ended = 1 WHERE id = 1 AND ended = 0",
+        [],
+    )?;
+    if changed == 0 {
+        tx.commit()?;
+        return Ok(false);
+    }
+    record_event(
+        &tx,
+        &NewEvent {
+            event_type: "swarm_stopped",
+            channel: CHANNEL_WORK,
+            task_key: None,
+            actor: "system",
+            summary: "Swarm runner stopped",
+        },
+    )?;
+    tx.commit()?;
+    Ok(true)
+}
+
+/// Tries a non-blocking exclusive lock on `runner.lock`. Returns `None` while
+/// a live runner or resume holds it.
+fn try_runner_lock(dir: &Path) -> Result<Option<File>, SwarmError> {
+    let file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(dir.join(RUNNER_LOCK))?;
+    if file.try_lock_exclusive().is_ok() {
+        Ok(Some(file))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Requests cancellation and marks the board ended when no runner holds the lock.
+pub fn request_stop(dir: &Path) -> Result<(), SwarmError> {
+    cancel(dir)?;
+    let Some(lock) = try_runner_lock(dir)? else {
+        return Ok(());
+    };
+    let mut conn = db::open_db(dir)?;
+    mark_ended(&mut conn)?;
+    let _ = lock.unlock();
+    Ok(())
+}
+
+/// Best-effort [`request_stop`] for the relay worker: writes the cancel marker,
+/// then marks the board ended only when no runner holds the lock and the
+/// database can be opened within `busy`.
+pub fn request_stop_best_effort(dir: &Path, busy: Duration) -> Result<(), SwarmError> {
+    cancel(dir)?;
+    let Some(lock) = try_runner_lock(dir)? else {
+        return Ok(());
+    };
+    if let Ok(mut conn) = db::open_db_waiting(dir, busy) {
+        let _ = mark_ended(&mut conn);
+    }
+    let _ = lock.unlock();
     Ok(())
 }
 

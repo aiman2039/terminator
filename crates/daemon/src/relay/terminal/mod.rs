@@ -21,7 +21,7 @@ mod writer;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
-use terminator_core::remote_relay::{Attachment, Scope};
+use terminator_core::remote_relay::{Attachment, GatewayOut, Scope};
 use terminator_relay_proto::app::{DaemonEvent, DaemonMessage, PhoneOp, Response, error_code};
 use terminator_relay_proto::term::{Mode, end_reason, error_code as term_code};
 
@@ -176,6 +176,30 @@ impl Hub {
     /// Plaintexts to encrypt for each peer, in order.
     pub(crate) fn take_out(&mut self) -> Vec<([u8; 16], Vec<u8>)> {
         std::mem::take(&mut self.out)
+    }
+
+    /// Puts frames taken by a notice probe back in front of newer output,
+    /// within the bounded outbox. Never evicts frames already in `self.out`.
+    pub(crate) fn requeue_out(&mut self, out: Vec<GatewayOut>) {
+        let room = MAX_OUT.saturating_sub(self.out.len());
+        if room == 0 {
+            return;
+        }
+        let mut prepended: Vec<_> = out
+            .into_iter()
+            .take(room)
+            .map(|o| (o.peer, o.plain))
+            .collect();
+        if prepended.is_empty() {
+            return;
+        }
+        prepended.append(&mut self.out);
+        self.out = prepended;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn out_len(&self) -> usize {
+        self.out.len()
     }
 
     fn send(&mut self, peer: [u8; 16], plaintext: Vec<u8>) {

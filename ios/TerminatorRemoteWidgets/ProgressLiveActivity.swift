@@ -25,7 +25,11 @@ struct ProgressLiveActivity: Widget {
                     CountLabel(icon: "hand.raised.fill", word: "Needs you", count: context.state.needsYou, tint: .orange)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    if context.state.swarmTotal > 0 {
+                    if context.isStale {
+                        Label("Open Terminator Remote to refresh", systemImage: "clock.arrow.circlepath")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if context.state.swarmTotal > 0 {
                         SwarmLine(state: context.state)
                     }
                 }
@@ -69,7 +73,7 @@ private struct ProgressLockScreenView: View {
                 CountLabel(icon: "hand.raised.fill", word: "Needs you", count: state.needsYou, tint: .orange)
                 Spacer(minLength: 0)
             }
-            if state.swarmTotal > 0 {
+            if !stale && state.swarmTotal > 0 {
                 SwarmLine(state: state)
             }
             if stale {

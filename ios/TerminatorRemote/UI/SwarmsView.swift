@@ -30,16 +30,24 @@ struct SwarmsView: View {
 
 private struct SwarmBoardListView: View {
     @ObservedObject var host: HostClient
+    @Environment(\.scenePhase) private var scenePhase
     @State private var boards: [SwarmBoardSummary] = []
     @State private var loaded = false
     @State private var loading = false
+    @State private var pendingRefresh = false
     @State private var error: String?
+    @State private var visible = false
+
+    private static let pollInterval: Duration = .seconds(10)
 
     private var isOnline: Bool { host.status == .online }
 
     private var isConnecting: Bool {
         host.status == .connecting || host.status == .idle
     }
+
+    private var runningBoards: [SwarmBoardSummary] { boards.filter(\.isRunning) }
+    private var stoppedBoards: [SwarmBoardSummary] { boards.filter { !$0.isRunning } }
 
     var body: some View {
         content
@@ -53,8 +61,20 @@ private struct SwarmBoardListView: View {
                     .disabled(!isOnline || !host.swarmAccess || loading)
                 }
             }
-            .task(id: "\(host.id)-\(isOnline)-\(host.swarmAccess)") {
-                if isOnline && host.swarmAccess {
+            .onAppear {
+                visible = true
+                if loaded && isOnline && host.swarmAccess {
+                    Task { await refresh() }
+                }
+            }
+            .onDisappear { visible = false }
+            .task(id: "\(host.id)-\(isOnline)-\(host.swarmAccess)-\(scenePhase == .active)-\(visible)") {
+                guard visible, scenePhase == .active, isOnline, host.swarmAccess else { return }
+                await refresh()
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: Self.pollInterval)
+                    guard !Task.isCancelled else { return }
+                    guard visible, scenePhase == .active, isOnline, host.swarmAccess else { continue }
                     await refresh()
                 }
             }
@@ -126,12 +146,17 @@ private struct SwarmBoardListView: View {
                 )
                 .listRowBackground(Color.clear)
             } else {
-                Section("Swarms") {
-                    ForEach(boards) { board in
-                        NavigationLink {
-                            SwarmBoardScreen(host: host, boardId: board.id, title: board.name)
-                        } label: {
-                            SwarmBoardRow(board: board)
+                if !runningBoards.isEmpty {
+                    Section("Running") {
+                        ForEach(runningBoards) { board in
+                            boardRow(board)
+                        }
+                    }
+                }
+                if !stoppedBoards.isEmpty {
+                    Section("Stopped") {
+                        ForEach(stoppedBoards) { board in
+                            boardRow(board)
                         }
                     }
                 }
@@ -140,18 +165,34 @@ private struct SwarmBoardListView: View {
         .refreshable { await refresh() }
     }
 
+    @ViewBuilder
+    private func boardRow(_ board: SwarmBoardSummary) -> some View {
+        NavigationLink {
+            SwarmBoardScreen(host: host, boardId: board.id, title: board.name)
+        } label: {
+            SwarmBoardRow(board: board)
+        }
+    }
+
     private func refresh() async {
         guard host.swarmAccess else { return }
+        if loading {
+            pendingRefresh = true
+            return
+        }
         loading = true
         defer { loading = false }
-        do {
-            boards = try await host.loadSwarmBoards()
-            error = nil
-            loaded = true
-        } catch {
-            self.error = error.localizedDescription
-            Announce.say("Couldn't load swarms.")
-        }
+        repeat {
+            pendingRefresh = false
+            do {
+                boards = try await host.loadSwarmBoards()
+                error = nil
+                loaded = true
+            } catch {
+                self.error = error.localizedDescription
+                Announce.say("Couldn't load swarms.")
+            }
+        } while pendingRefresh && host.swarmAccess
     }
 }
 
@@ -173,7 +214,7 @@ private struct SwarmBoardRow: View {
                     tone: board.isRunning ? .success : .neutral
                 )
             }
-            if board.decisionsWaiting > 0 {
+            if board.isRunning && board.decisionsWaiting > 0 {
                 Label(
                     board.decisionsWaiting == 1
                         ? "1 decision needs your answer"
@@ -261,6 +302,9 @@ struct SwarmBoardScreen: View {
     /// False once this computer refused `swarm_changes` (older daemon).
     @State private var changesSupported = true
     @State private var visible = false
+    @State private var pollFailures = 0
+    @State private var loadGeneration: UInt64 = 0
+    @State private var loadingBoard = false
     @Environment(\.scenePhase) private var scenePhase
 
     private var tasks: [SwarmTask] { detail?.tasks ?? [] }
@@ -305,8 +349,21 @@ struct SwarmBoardScreen: View {
             } message: {
                 Text("No new workers will start. Open terminals stay open.")
             }
-            .onAppear { visible = true }
+            .onAppear {
+                visible = true
+                if detail != nil && !loadingBoard { Task { await refreshChanges() } }
+            }
             .onDisappear { visible = false }
+            .onChange(of: scenePhase) { _, phase in
+                if visible && phase == .active && host.status == .online {
+                    Task { await refreshChanges() }
+                }
+            }
+            .onChange(of: host.status) { _, status in
+                if visible && scenePhase == .active && status == .online {
+                    Task { await refreshChanges() }
+                }
+            }
             .task {
                 await load()
                 await poll()
@@ -421,10 +478,15 @@ struct SwarmBoardScreen: View {
     }
 
     private func load() async {
+        let gen = loadGeneration
+        loadingBoard = true
+        defer { loadingBoard = false }
         do {
             let loaded = try await host.loadSwarmBoard(boardId)
+            guard gen == loadGeneration else { return }
             detail = loaded
             error = nil
+            pollFailures = 0
             if !didAutoSelect {
                 didAutoSelect = true
                 if loaded.tasks.contains(where: { SwarmFilter.decisions.matches($0) }) {
@@ -437,8 +499,9 @@ struct SwarmBoardScreen: View {
                 }
             }
         } catch {
+            let hadError = self.error != nil
             self.error = error.localizedDescription
-            Announce.say("Couldn't load this swarm.")
+            if !hadError { Announce.say("Couldn't load this swarm.") }
         }
     }
 
@@ -454,6 +517,7 @@ struct SwarmBoardScreen: View {
     }
 
     private func refreshChanges() async {
+        let gen = loadGeneration
         guard changesSupported, let current = detail, let revision = current.revision else {
             await load()
             return
@@ -462,9 +526,11 @@ struct SwarmBoardScreen: View {
             // Revisions are whole seconds: overlap one so same-second updates are not missed.
             let since = revision > 0 ? revision - 1 : 0
             let changes = try await host.loadSwarmChanges(board: boardId, since: since)
+            pollFailures = 0
             if changes.truncated {
                 await load()
             } else if let latest = detail {
+                guard gen == loadGeneration else { return }
                 detail = latest.merged(with: changes)
                 error = nil
             }
@@ -472,15 +538,23 @@ struct SwarmBoardScreen: View {
             changesSupported = false
             await load()
         } catch {
-            // A missed poll keeps the last board; the next poll or a pull retries.
+            // A missed poll keeps the last board; the second failure in a row
+            // reloads once so an error banner shows instead of a frozen "running"
+            // status.
+            pollFailures += 1
+            if pollFailures == 2 { await load() }
         }
     }
 
     private func stopSwarm() async {
         do {
             try await host.stopSwarmBoard(boardId)
+            loadGeneration &+= 1
+            detail?.status = "stopped"
             Announce.say("Swarm stopped.")
             await load()
+            if detail?.isRunning == true { detail?.status = "stopped" }
+            await NowModel.shared.refresh(host)
         } catch {
             self.error = error.localizedDescription
             Announce.say("Couldn't stop the swarm.")
@@ -794,6 +868,7 @@ private struct SwarmTaskThreadScreen: View {
             error = nil
             Announce.say("Answer sent.")
             await refresh()
+            Task { await NowModel.shared.refresh(host) }
         } catch {
             fail(.decide(text), error, "Couldn't send your answer.")
         }
@@ -813,6 +888,7 @@ private struct SwarmTaskThreadScreen: View {
             error = nil
             Announce.say("Task unblocked.")
             await refresh()
+            Task { await NowModel.shared.refresh(host) }
         } catch {
             fail(.unblock, error, "Couldn't unblock the task.")
         }

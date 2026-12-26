@@ -56,8 +56,8 @@ struct RootView: View {
             if scenePhase == .active { await now.poll() }
         }
         .onChange(of: now.counts) { _, _ in syncProgressActivity() }
+        .onChange(of: now.refreshRevision) { _, _ in syncProgressActivity() }
         .onChange(of: progressActivity) { _, _ in syncProgressActivity() }
-        .onChange(of: scenePhase) { _, _ in syncProgressActivity() }
         .onChange(of: client.pendingTap) { _, target in presentTap(target) }
         .onChange(of: client.pendingSession?.id) { _, _ in presentSession(client.pendingSession) }
         .onChange(of: client.pendingSwarmRoute) { _, route in presentSwarmRoute(route) }

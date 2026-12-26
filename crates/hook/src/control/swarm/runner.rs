@@ -123,18 +123,8 @@ impl SwarmRunner {
         self.stop_background_jobs();
         self.release_claims(&mine);
         self.remote.leave(&self.board());
-        if let Ok(conn) = db::open_db(&self.dir) {
-            let _ = db::set_ended(&conn, true);
-            let _ = events::record_event(
-                &conn,
-                &NewEvent {
-                    event_type: "swarm_stopped",
-                    channel: CHANNEL_WORK,
-                    task_key: None,
-                    actor: "system",
-                    summary: "Swarm runner stopped",
-                },
-            );
+        if let Ok(mut conn) = db::open_db(&self.dir) {
+            let _ = events::mark_ended(&mut conn);
         }
         looped
     }

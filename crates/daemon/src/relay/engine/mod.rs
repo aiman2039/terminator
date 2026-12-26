@@ -378,7 +378,8 @@ impl Engine {
 
     fn peer_gone(&mut self, peer: [u8; 16], ctx: &Ctx<'_>) {
         self.peers.remove(&peer);
-        super::gateway::peer_gone(ctx.host.shared(), peer, super::now_ms());
+        let out = super::gateway::peer_gone(ctx.host.shared(), peer, super::now_ms());
+        self.flush_out(out, None, ctx.service);
         let pairing_peer = self.pairing.as_ref().and_then(|run| run.peer);
         if pairing_peer == Some(peer) {
             self.fail_pairing(ctx.service, "The iPhone went offline");
@@ -390,7 +391,8 @@ impl Engine {
     /// the same id is stale and the streams of it wait for `resume`.
     fn peer_online(&mut self, peer: [u8; 16], ctx: &Ctx<'_>) {
         if self.peers.remove(&peer).is_some() {
-            super::gateway::peer_gone(ctx.host.shared(), peer, super::now_ms());
+            let out = super::gateway::peer_gone(ctx.host.shared(), peer, super::now_ms());
+            self.flush_out(out, None, ctx.service);
         }
     }
 
@@ -411,7 +413,8 @@ impl Engine {
                     self.peers.insert(peer, Peer::Session(transport, device));
                 } else {
                     // A revoked device's peer is dropped and never reinserted.
-                    super::gateway::peer_gone(ctx.host.shared(), peer, super::now_ms());
+                    let out = super::gateway::peer_gone(ctx.host.shared(), peer, super::now_ms());
+                    self.flush_out(out, None, ctx.service);
                     self.publish_online(ctx.service);
                 }
             }

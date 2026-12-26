@@ -333,7 +333,7 @@ impl App {
             }
             SwarmAct::Stop(dir) => {
                 self.run_swarm_job(move || {
-                    events::cancel(&dir).map_err(|e| e.to_string())?;
+                    events::request_stop(&dir).map_err(|e| e.to_string())?;
                     Ok(Some("Stopping swarm runner…".to_owned()))
                 });
             }

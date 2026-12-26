@@ -680,7 +680,7 @@ private struct NowBoardRow: View {
                     tone: board.isRunning ? .info : .neutral
                 )
             }
-            if board.decisionsWaiting > 0 {
+            if board.isRunning && board.decisionsWaiting > 0 {
                 StatusBadge(
                     text: board.decisionsWaiting == 1
                         ? "1 decision needs you"
@@ -711,7 +711,13 @@ private struct NowBoardRow: View {
 
     private var accessibilityText: String {
         var parts = ["Swarm \(board.name)", SwarmStateText.board(board.status)]
-        if board.decisionsWaiting > 0 { parts.append("\(board.decisionsWaiting) decisions need you") }
+        if board.isRunning && board.decisionsWaiting > 0 {
+            parts.append(
+                board.decisionsWaiting == 1
+                    ? "1 decision needs you"
+                    : "\(board.decisionsWaiting) decisions need you"
+            )
+        }
         parts.append("Done \(board.done) of \(item.total)")
         if let computer { parts.append(computer) }
         return parts.joined(separator: ", ")

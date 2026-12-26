@@ -220,6 +220,103 @@ fn stopped_runner_releases_live_claims() {
 }
 
 #[test]
+fn runner_status_reports_stopped_immediately_on_cancel() {
+    let Ok(temp) = tempfile::tempdir() else {
+        return;
+    };
+    let Ok(dir) = db::create_board(temp.path(), &sample_config("swarm-cancel-status")) else {
+        return;
+    };
+    let Ok(lock) = events::hold_runner(&dir) else {
+        return;
+    };
+    assert_eq!(events::runner_status(&dir, false), RunnerStatus::Running);
+    assert!(events::cancel(&dir).is_ok());
+    assert_eq!(events::runner_status(&dir, false), RunnerStatus::Stopped);
+    // With the lock still held, request_stop leaves ended to the live runner.
+    assert!(events::request_stop(&dir).is_ok());
+    let while_held = db::open_db(&dir).ok().map(|conn| {
+        let ended = db::read_config(&conn)
+            .ok()
+            .is_some_and(|config| config.ended);
+        let stops = events::recent_events(&conn, 10)
+            .ok()
+            .unwrap_or_default()
+            .iter()
+            .filter(|e| e.event_type == "swarm_stopped")
+            .count();
+        (ended, stops)
+    });
+    assert_eq!(while_held, Some((false, 0)));
+    drop(lock);
+    assert_eq!(events::runner_status(&dir, false), RunnerStatus::RunnerGone);
+}
+
+#[test]
+fn mark_ended_records_one_stopped_event() {
+    let Ok(temp) = tempfile::tempdir() else {
+        return;
+    };
+    let Ok(dir) = db::create_board(temp.path(), &sample_config("swarm-mark-ended")) else {
+        return;
+    };
+    let Ok(mut conn) = db::open_db(&dir) else {
+        return;
+    };
+    assert!(matches!(events::mark_ended(&mut conn), Ok(true)));
+    assert!(
+        db::read_config(&conn)
+            .ok()
+            .is_some_and(|config| config.ended)
+    );
+    assert!(matches!(events::mark_ended(&mut conn), Ok(false)));
+    let stops = events::recent_events(&conn, 20)
+        .ok()
+        .unwrap_or_default()
+        .iter()
+        .filter(|e| e.event_type == "swarm_stopped")
+        .count();
+    assert_eq!(stops, 1);
+}
+
+#[test]
+fn request_stop_marks_ended_when_no_runner_is_alive() {
+    let Ok(temp) = tempfile::tempdir() else {
+        return;
+    };
+    let Ok(dir) = db::create_board(temp.path(), &sample_config("swarm-request-stop")) else {
+        return;
+    };
+    assert!(events::request_stop(&dir).is_ok());
+    let Ok(conn) = db::open_db(&dir) else {
+        return;
+    };
+    let config = db::read_config(&conn).ok();
+    assert!(config.is_some_and(|c| c.ended));
+    let stops = events::recent_events(&conn, 10)
+        .ok()
+        .unwrap_or_default()
+        .iter()
+        .filter(|e| e.event_type == "swarm_stopped")
+        .count();
+    assert_eq!(stops, 1);
+    drop(conn);
+
+    // A second stop keeps the ended board and its event log unchanged.
+    assert!(events::request_stop(&dir).is_ok());
+    let Ok(conn) = db::open_db(&dir) else {
+        return;
+    };
+    let stops = events::recent_events(&conn, 10)
+        .ok()
+        .unwrap_or_default()
+        .iter()
+        .filter(|e| e.event_type == "swarm_stopped")
+        .count();
+    assert_eq!(stops, 1);
+}
+
+#[test]
 fn only_the_claim_holder_lead_or_owner_settles_a_claimed_task() {
     let Ok(temp) = tempfile::tempdir() else {
         return;

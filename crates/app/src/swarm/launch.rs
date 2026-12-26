@@ -105,6 +105,12 @@ pub(crate) enum Ready {
 
 /// Spawns `launch` in a detached session and waits until the runner is up.
 pub(crate) fn start(launch: &SwarmLaunch, data: &Path, ready: Ready) -> Result<Child, String> {
+    let dir = data.join(SWARM_DIR).join(&launch.board_id);
+    if matches!(ready, Ready::RunnerLocked) && terminator_core::swarm::events::runner_alive(&dir) {
+        return Err(
+            "The previous swarm runner is still stopping. Try again in a moment.".to_owned(),
+        );
+    }
     let logs = data.join(LOGS);
     std::fs::create_dir_all(&logs).map_err(|err| err.to_string())?;
     let log = logs.join(format!("{}.log", launch.board_id));
@@ -121,7 +127,6 @@ pub(crate) fn start(launch: &SwarmLaunch, data: &Path, ready: Ready) -> Result<C
         .env_remove("TERMINATOR_SESSION_TOKEN");
     terminator_sys::detach_session(&mut command);
     let mut child = command.spawn().map_err(|err| err.to_string())?;
-    let dir = data.join(SWARM_DIR).join(&launch.board_id);
     let is_up = move || match ready {
         Ready::BoardCreated => dir.join(DB_FILE).is_file(),
         Ready::RunnerLocked => terminator_core::swarm::events::runner_alive(&dir),

@@ -190,7 +190,6 @@ fn dispatch_hub(
                 }
                 GatewayOp::HasStream { stream } => {
                     reply.has_stream = hub.has_stream(stream);
-                    ctx.record(&mut hub, reply);
                 }
                 _ => {}
             }
@@ -263,7 +262,9 @@ impl BridgeCtx<'_> {
             let mut hub = relock(&self.service.hub);
             hub.set_preferred_stream(self.preferred_stream);
             let response = hub.handle(&self.env, self.caller, (id, op.clone()));
-            self.record(&mut hub, reply);
+            if response.is_some() {
+                self.record(&mut hub, reply);
+            }
             response
         };
         reply.response = Some(terminal.unwrap_or_else(|| {

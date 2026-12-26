@@ -448,7 +448,10 @@ pub(crate) fn execute_for(shared: &Arc<Shared>, job: &Job) -> Response {
             env,
             (job.id, job.op.clone(), job.deadline_ms),
         )
-        .and_then(|reply| reply.response)
+        .and_then(|reply| {
+            gateway::preserve_out(shared, reply.out);
+            reply.response
+        })
         .unwrap_or_else(|| Response::error(job.id, error_code::INVALID))
     };
     set_cancel(previous);

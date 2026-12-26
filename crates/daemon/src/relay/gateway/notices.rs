@@ -75,6 +75,7 @@ pub(crate) fn all_notices(
         let Ok(reply) = call_target(shared, &target, call) else {
             continue;
         };
+        super::preserve_out(shared, reply.out);
         let Some(response) = reply.response else {
             continue;
         };
@@ -160,6 +161,7 @@ pub(crate) fn notice_op(
         let Ok(reply) = call_target(shared, &target, call) else {
             continue;
         };
+        super::preserve_out(shared, reply.out);
         let Some(response) = reply.response else {
             continue;
         };
@@ -203,6 +205,7 @@ fn target_proves(
     let Ok(reply) = call_target(shared, target, call) else {
         return false;
     };
+    super::preserve_out(shared, reply.out);
     reply.response.is_some_and(|response| {
         response.ok
             && response

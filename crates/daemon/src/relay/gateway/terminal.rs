@@ -208,6 +208,7 @@ fn all_hosts(
     let mut any = false;
     let mut done_today: Option<u32> = None;
     let mut local_done: Option<u32> = None;
+    let mut out = Vec::new();
     let scope = relock(&shared.remote_relay.store).scope(caller.device);
     for target in live_targets(shared) {
         let call = make_call(
@@ -222,6 +223,7 @@ fn all_hosts(
         let Ok(reply) = call_target(shared, &target, call) else {
             continue;
         };
+        out.extend(reply.out);
         let Some(response) = reply.response else {
             continue;
         };
@@ -251,7 +253,10 @@ fn all_hosts(
             }
         }
     }
-    let mut reply = GatewayReply::default();
+    let mut reply = GatewayReply {
+        out,
+        ..GatewayReply::default()
+    };
     if !any && first_error.is_some() {
         reply.response = first_error;
         return reply;
@@ -308,7 +313,8 @@ fn empty_caller() -> Caller<'static> {
 /// Ticks all live owners and returns their phone output. Rebuilds the stream
 /// owner cache from the replies.
 pub(crate) fn tick(shared: &Arc<Shared>, ctx: (bool, bool, &str, u64)) -> (Vec<GatewayOut>, bool) {
-    let targets = live_targets(shared);
+    let mut targets = live_targets(shared);
+    targets.sort_by_key(|target| !target.local);
     let old = relock(&shared.remote_relay.stream_owners).clone();
     let mut owners = std::collections::HashMap::new();
     let mut out = Vec::new();
@@ -357,12 +363,16 @@ pub(crate) fn stop(
     out
 }
 
-pub(crate) fn peer_gone(shared: &Arc<Shared>, peer: [u8; 16], now_ms: u64) {
+pub(crate) fn peer_gone(shared: &Arc<Shared>, peer: [u8; 16], now_ms: u64) -> Vec<GatewayOut> {
     let ctx = (false, false, "", now_ms);
+    let mut out = Vec::new();
     for target in live_targets(shared) {
         let call = make_call(empty_caller(), ctx, None, GatewayOp::PeerGone { peer });
-        let _ = call_target(shared, &target, call);
+        if let Ok(reply) = call_target(shared, &target, call) {
+            out.extend(reply.out);
+        }
     }
+    out
 }
 
 pub(crate) fn all_gone(shared: &Arc<Shared>, now_ms: u64) {

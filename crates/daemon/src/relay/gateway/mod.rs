@@ -6,7 +6,9 @@ mod terminal;
 
 use std::sync::Arc;
 
-use terminator_core::remote_relay::{GatewayCall, GatewayCaller, GatewayOp, GatewayReply};
+use terminator_core::remote_relay::{
+    GatewayCall, GatewayCaller, GatewayOp, GatewayOut, GatewayReply,
+};
 use terminator_core::{Paths, Request, Response as CoreResponse};
 
 use super::terminal::Caller;
@@ -265,6 +267,17 @@ pub(crate) fn cancel_device_reviews(shared: &Arc<Shared>, device: &str) {
     );
 }
 
+/// Restores frames an owner produced during a bookkeeping call so the next
+/// tick flushes them to the phone.
+///
+/// Locks `shared.remote_relay.hub`; never call while holding `hub`, `state`,
+/// or `stream_owners`.
+pub(crate) fn preserve_out(shared: &Shared, out: Vec<GatewayOut>) {
+    if !out.is_empty() {
+        relock(&shared.remote_relay.hub).requeue_out(out);
+    }
+}
+
 pub(super) fn target_for_stream(shared: &Arc<Shared>, stream: u32) -> Option<Target> {
     let key = relock(&shared.remote_relay.stream_owners)
         .get(&stream)
@@ -276,11 +289,13 @@ pub(super) fn target_for_stream(shared: &Arc<Shared>, stream: u32) -> Option<Tar
     }
     for target in live_targets(shared) {
         let call = base_call(GatewayOp::HasStream { stream });
-        if let Ok(reply) = call_target(shared, &target, call)
-            && reply.has_stream
-        {
-            remember_stream(shared, stream, &target);
-            return Some(target);
+        if let Ok(reply) = call_target(shared, &target, call) {
+            let has_stream = reply.has_stream;
+            preserve_out(shared, reply.out);
+            if has_stream {
+                remember_stream(shared, stream, &target);
+                return Some(target);
+            }
         }
     }
     None

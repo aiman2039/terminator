@@ -406,7 +406,7 @@ fn stop_board(data: &Path, board: &str, id: u64) -> Response {
     if !dir.join(terminator_core::swarm::DB_FILE).is_file() {
         return Response::error(id, error_code::NOT_FOUND);
     }
-    match events::cancel(&dir) {
+    match events::request_stop_best_effort(&dir, LIST_BUSY) {
         Ok(()) => Response::ok(id),
         Err(_) => Response::error(id, error_code::INVALID),
     }

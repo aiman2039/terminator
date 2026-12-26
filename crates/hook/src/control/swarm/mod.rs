@@ -453,7 +453,7 @@ fn execute(cli: Cli) -> Result<Value> {
         })),
         Command::Stop { board } => {
             let dir = db::board_dir(&paths.data, &board)?;
-            events::cancel(&dir)?;
+            events::request_stop(&dir)?;
             Ok(json!({"board": board, "stopped": true}))
         }
         Command::Limit { board, count } => {

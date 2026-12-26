@@ -18,8 +18,19 @@ struct NowBoard: Identifiable, Hashable {
 
     var id: String { host + "/" + board.id }
     var total: Int { board.ready + board.claimed + board.blocked + board.done + board.failed }
-    /// Running, or waiting for a decision: shown above Earlier.
-    var isActive: Bool { board.isRunning || board.decisionsWaiting > 0 }
+    /// Running: shown above Earlier. A stopped swarm is never active.
+    var isActive: Bool { board.isRunning }
+
+    /// Running boards first, then more waiting decisions, then newest first.
+    static func sorted(_ boards: [NowBoard]) -> [NowBoard] {
+        boards.sorted { lhs, rhs in
+            if lhs.board.isRunning != rhs.board.isRunning { return lhs.board.isRunning }
+            if lhs.board.isRunning && lhs.board.decisionsWaiting != rhs.board.decisionsWaiting {
+                return lhs.board.decisionsWaiting > rhs.board.decisionsWaiting
+            }
+            return lhs.board.createdAt > rhs.board.createdAt
+        }
+    }
 }
 
 /// Counts for the Now metric strip, the tab badge and the Live Activity.
@@ -57,6 +68,8 @@ final class NowModel: ObservableObject {
     @Published private(set) var errors: [String: String] = [:]
     /// Computers refreshed at least once since launch.
     @Published private(set) var loaded: Set<String> = []
+    /// Incremented after each full foreground refresh and rebuild.
+    @Published private(set) var refreshRevision: UInt64 = 0
 
     private weak var model: HostsModel?
     private var boardsByHost: [String: [SwarmBoardSummary]] = [:]
@@ -64,6 +77,7 @@ final class NowModel: ObservableObject {
     private var hostWatchers: [AnyCancellable] = []
     private var online: Set<String> = []
     private var refreshing: Set<String> = []
+    private var pendingRefresh: Set<String> = []
     /// When each computer started connecting (idle, connecting, waiting).
     private var connectingSince: [String: Date] = [:]
     private var rebuildPending = false
@@ -94,29 +108,42 @@ final class NowModel: ObservableObject {
     }
 
     func refresh(_ host: HostClient) async {
-        guard host.pairing.blocked == nil, host.status == .online, !refreshing.contains(host.id) else { return }
+        guard host.pairing.blocked == nil, host.status == .online else { return }
+        if refreshing.contains(host.id) {
+            pendingRefresh.insert(host.id)
+            return
+        }
         refreshing.insert(host.id)
-        defer { refreshing.remove(host.id) }
-        var failure: String?
-        if host.terminalAccess {
-            do {
-                try await host.loadHosts()
-            } catch {
-                failure = RemoteError.describe(error)
+        defer {
+            refreshing.remove(host.id)
+            if host.pairing.blocked != nil || host.status != .online {
+                pendingRefresh.remove(host.id)
             }
         }
-        if host.swarmAccess {
-            do {
-                boardsByHost[host.id] = try await host.loadSwarmBoards()
-            } catch {
-                failure = failure ?? RemoteError.describe(error)
+        repeat {
+            pendingRefresh.remove(host.id)
+            var failure: String?
+            if host.terminalAccess {
+                do {
+                    try await host.loadHosts()
+                } catch {
+                    failure = RemoteError.describe(error)
+                }
             }
-        } else {
-            boardsByHost[host.id] = nil
-        }
-        if errors[host.id] != failure { errors[host.id] = failure }
-        if !loaded.contains(host.id) { loaded.insert(host.id) }
-        rebuild()
+            if host.swarmAccess {
+                do {
+                    boardsByHost[host.id] = try await host.loadSwarmBoards()
+                } catch {
+                    failure = failure ?? RemoteError.describe(error)
+                }
+            } else {
+                boardsByHost[host.id] = nil
+            }
+            if errors[host.id] != failure { errors[host.id] = failure }
+            if !loaded.contains(host.id) { loaded.insert(host.id) }
+            rebuild()
+        } while pendingRefresh.contains(host.id) && host.pairing.blocked == nil && host.status == .online
+        refreshRevision &+= 1
     }
 
     private func rewatch(_ hosts: [HostClient]) {
@@ -216,13 +243,7 @@ final class NowModel: ObservableObject {
             }
         }
         working.sort { ($0.updated ?? .distantPast) > ($1.updated ?? .distantPast) }
-        boards.sort { lhs, rhs in
-            if lhs.board.decisionsWaiting != rhs.board.decisionsWaiting {
-                return lhs.board.decisionsWaiting > rhs.board.decisionsWaiting
-            }
-            if lhs.board.isRunning != rhs.board.isRunning { return lhs.board.isRunning }
-            return lhs.board.createdAt > rhs.board.createdAt
-        }
+        boards = NowBoard.sorted(boards)
         let running = boards.filter(\.board.isRunning)
         let counts = NowCounts(
             working: working.count,

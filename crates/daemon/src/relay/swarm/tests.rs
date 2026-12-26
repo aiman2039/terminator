@@ -81,6 +81,61 @@ fn a_locked_board_does_not_hold_up_the_list() {
 }
 
 #[test]
+fn stop_board_reports_stopped_while_runner_lock_is_held() {
+    let Ok(temp) = tempfile::tempdir() else {
+        return;
+    };
+    let Some(dir) = seed_board(temp.path()) else {
+        return;
+    };
+    let Ok(lock) = events::hold_runner(&dir) else {
+        return;
+    };
+    assert!(stop_board(temp.path(), "swarm-ios", 1).ok);
+    let listed = list_boards(temp.path(), 2).swarm_boards.unwrap_or_default();
+    assert_eq!(listed.first().map(|b| b.status.as_str()), Some("stopped"));
+    let snapshot = board_snapshot(temp.path(), "swarm-ios", Scope::View, 3);
+    assert_eq!(
+        snapshot.swarm_board.as_deref().map(|b| b.status.as_str()),
+        Some("stopped")
+    );
+    let changed = ok_changes(board_changes(temp.path(), "swarm-ios", 0, 4));
+    assert_eq!(changed.status, "stopped");
+    let ended = db::open_db(&dir)
+        .ok()
+        .and_then(|conn| db::read_config(&conn).ok())
+        .is_some_and(|config| config.ended);
+    assert!(!ended);
+    drop(lock);
+}
+
+#[test]
+fn stop_board_does_not_block_on_a_locked_database() {
+    let Ok(temp) = tempfile::tempdir() else {
+        return;
+    };
+    let Some(dir) = seed_board(temp.path()) else {
+        return;
+    };
+    let Ok(locked) = db::open_db(&dir) else {
+        return;
+    };
+    if locked
+        .execute_batch(
+            "PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; UPDATE tasks SET brief = brief;",
+        )
+        .is_err()
+    {
+        return;
+    }
+    let started = Instant::now();
+    assert!(stop_board(temp.path(), "swarm-ios", 1).ok);
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(events::is_cancelled(&dir));
+    drop(locked);
+}
+
+#[test]
 fn wire_conversion_and_truncation_respect_bounds() {
     let short = truncate(&"a".repeat(2000), 100);
     assert_eq!(short.chars().count(), 101);
@@ -109,6 +164,15 @@ fn wire_conversion_and_truncation_respect_bounds() {
     assert!(post_comment(temp.path(), ("swarm-ios", "t1"), "Looks good", 5).ok);
     assert!(stop_board(temp.path(), "swarm-ios", 6).ok);
     assert!(events::is_cancelled(&dir));
+    let listed = list_boards(temp.path(), 7).swarm_boards.unwrap_or_default();
+    assert_eq!(listed.first().map(|b| b.status.as_str()), Some("stopped"));
+    let snapshot = board_snapshot(temp.path(), "swarm-ios", Scope::View, 8);
+    assert_eq!(
+        snapshot.swarm_board.as_deref().map(|b| b.status.as_str()),
+        Some("stopped")
+    );
+    let changes = ok_changes(board_changes(temp.path(), "swarm-ios", 0, 9));
+    assert_eq!(changes.status, "stopped");
 }
 
 fn ok_changes(resp: Response) -> SwarmChanges {
