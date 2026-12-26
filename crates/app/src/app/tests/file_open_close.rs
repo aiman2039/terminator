@@ -123,6 +123,7 @@ fn closing_editor_tab_restores_the_other_tabs_latest_pane_focus() {
 #[test]
 fn rapid_file_activation_opens_one_editor_and_a_later_click_opens_another() {
     let (mut app, ctx, directory) = fixture();
+    app.state.settings.editor_mode = EditorMode::Embedded;
     let (jobs, requests) = mpsc::channel();
     app.jobs = jobs.into();
     // Wider than one click on a slow runner. A later click is aged past

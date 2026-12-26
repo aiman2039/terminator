@@ -24,7 +24,23 @@ pub fn blame_with(
     path: &Path,
     contents: Option<&str>,
 ) -> Result<BlameData, String> {
-    let root = query::root_with(git, cwd)?;
+    // Keep the native directory that Git successfully opened. In particular,
+    // do not round-trip a Windows repository path through Git's stdout.
+    let up = git.git(
+        cwd,
+        &["rev-parse", "--show-cdup"],
+        CommandOptions::default(),
+    )?;
+    let up = std::str::from_utf8(&up)
+        .map_err(|e| format!("Git root: {e}"))?
+        .trim_end();
+    let mut root = cwd.to_path_buf();
+    for component in Path::new(up).components() {
+        if component != std::path::Component::ParentDir {
+            return Err("Unexpected Git root traversal".into());
+        }
+        root.push("..");
+    }
     let options = CommandOptions {
         stdout_limit: 16 * 1024 * 1024,
         input: contents.map(|text| text.as_bytes().to_vec()),
@@ -32,8 +48,8 @@ pub fn blame_with(
         ..Default::default()
     };
     // A repository-relative path: Git on Windows rejects verbatim (`\\?\`) paths.
-    let relative =
-        terminator_git::relative_path(&root, path).map_err(|e| format!("git blame: {e}"))?;
+    let relative = terminator_git::relative_path(&root, path)
+        .map_err(|e| format!("git blame path {path:?} under {root:?}: {e}"))?;
     let path = relative.to_string_lossy();
     let mut args = vec!["blame", "--line-porcelain"];
     if contents.is_some() {

@@ -3,8 +3,6 @@ use anyhow::{Context, Result, ensure};
 use std::time::{Duration, Instant};
 use terminator_core::*;
 
-const QUIT_TIMEOUT: Duration = Duration::from_secs(1);
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Workspace(String, String),
@@ -81,12 +79,20 @@ pub async fn close_async(input: CloseAsyncInput<'_>) -> Result<()> {
     };
     let live = live_editors(&state, ids)?;
     for id in &live {
-        save_or_check(client, id, mode).await?;
+        if state
+            .sessions
+            .iter()
+            .any(|s| s.id == *id && s.remote.is_some())
+        {
+            remote_save_or_check(client, id, mode).await?;
+        } else if mode != Mode::Discard {
+            local_save_or_check(client, id, mode, timeout).await?;
+        }
         #[cfg(feature = "test-support")]
         crate::console::Console::err(format_args!("Editor close preflight passed: {mode:?}"));
     }
     for id in &live {
-        quit_editor(client, id, mode).await?;
+        quit_editor(client, id, mode, timeout).await?;
         #[cfg(feature = "test-support")]
         crate::console::Console::err(format_args!("Editor quit scheduled"));
     }
@@ -109,8 +115,39 @@ pub async fn close_async(input: CloseAsyncInput<'_>) -> Result<()> {
     anyhow::bail!("Editor did not close. Check for unsaved buffers or running editor jobs.")
 }
 
-/// Saves first in Save mode; except when discarding, fails on unsaved changes.
-async fn save_or_check(client: &async_client::Client, id: &str, mode: Mode) -> Result<()> {
+// Keep save and verification on one connection. Launching a separate
+// --remote-expr process for each can hit the daemon's two-second command cap.
+async fn local_save_or_check(
+    client: &async_client::Client,
+    id: &str,
+    mode: Mode,
+    timeout: Duration,
+) -> Result<()> {
+    let socket = client.editor_socket(id.to_owned()).await?;
+    let mut rpc = crate::nvim_rpc::AsyncConnection::connect(&socket, timeout, client.cpu.clone())
+        .await
+        .context("Could not connect to the editor")?;
+    if mode == Mode::Save {
+        rpc.call("nvim_command", serde_json::json!(["silent wall"]), 4096)
+            .await
+            .context("Could not save editor buffers")?;
+    }
+    let count = rpc
+        .call(
+            "nvim_eval",
+            serde_json::json!(["len(filter(getbufinfo(), 'v:val.changed'))"]),
+            4096,
+        )
+        .await
+        .context("Could not check unsaved changes")?;
+    ensure!(
+        count.as_u64().context("Invalid modified buffer count")? == 0,
+        "Unsaved changes"
+    );
+    Ok(())
+}
+
+async fn remote_save_or_check(client: &async_client::Client, id: &str, mode: Mode) -> Result<()> {
     if mode == Mode::Save {
         client
             .rpc(Request::EditorSave {
@@ -141,12 +178,16 @@ async fn save_or_check(client: &async_client::Client, id: &str, mode: Mode) -> R
 }
 
 /// Schedule quit after the RPC reply. Only discard can force an exit.
-async fn quit_editor(client: &async_client::Client, id: &str, mode: Mode) -> Result<()> {
+async fn quit_editor(
+    client: &async_client::Client,
+    id: &str,
+    mode: Mode,
+    timeout: Duration,
+) -> Result<()> {
     let socket = client.editor_socket(id.to_owned()).await?;
     let result = async {
         let mut rpc =
-            crate::nvim_rpc::AsyncConnection::connect(&socket, QUIT_TIMEOUT, client.cpu.clone())
-                .await?;
+            crate::nvim_rpc::AsyncConnection::connect(&socket, timeout, client.cpu.clone()).await?;
         // Queued keystrokes depend on the current mode and pending PTY input.
         // Use the Ex command directly and still confirm exit in wait_closed.
         rpc.call(

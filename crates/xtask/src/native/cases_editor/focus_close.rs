@@ -28,6 +28,9 @@ pub(crate) fn focus_close(o: &Options) -> Result<()> {
 fn launch() -> Result<Fixture> {
     let h = Harness::new()?;
     h.setup()?;
+    h.update_settings(|settings| {
+        settings.insert("editor_mode".into(), json!("Embedded"));
+    })?;
     let p = h.project("focus-close")?;
     let path = h.root.join("focus-close/source.rs");
     fs::write(&path, "fn main() {}\n")?;

@@ -75,6 +75,9 @@ pub(crate) fn ide_rename(o: &Options) -> Result<()> {
 }
 pub(crate) fn editor_lifecycle(o: &Options) -> Result<()> {
     let (h, _, s, root) = setup("editor-isolation")?;
+    h.update_settings(|settings| {
+        settings.insert("editor_mode".into(), json!("Embedded"));
+    })?;
     fs::write(root.join("source.rs"), "fn main() {}\n")?;
     let shell = s.get(5).ok_or_else(|| anyhow!("missing session"))?;
     let actions = json!([{"at_ms":1100,"target":"explorer-file:source.rs"},{"at_ms":5000,"target":format!("session-row:{}",id(shell)),"right_click":true},{"at_ms":5400,"target":"Rename terminal…"},{"at_ms":5900,"target":"rename-input","text":"Workspace shell"},{"at_ms":6400,"target":"rename-input","key":"Enter"},{"at_ms":6900,"target":format!("session-row:{}",id(shell))}]);

@@ -161,6 +161,9 @@ fn check_browser_tab(state: &Value) -> Result<()> {
 
 pub(crate) fn images(o: &Options) -> Result<()> {
     let (h, _, s, root) = setup("images")?;
+    h.update_settings(|settings| {
+        settings.insert("editor_mode".into(), json!("Embedded"));
+    })?;
     let path = root.join("picture.png");
     write_images(&root, &path)?;
     plain(CaptureInput {

@@ -97,6 +97,9 @@ fn check_header(h: &Harness) -> Result<()> {
 fn launch(name: &str) -> Result<(Harness, Value, PathBuf)> {
     let h = Harness::new()?;
     h.setup()?;
+    h.update_settings(|settings| {
+        settings.insert("editor_mode".into(), json!("Embedded"));
+    })?;
     let project = h.project(name)?;
     let shell = h.shell(&project)?;
     h.layout(&project, std::slice::from_ref(&shell))?;

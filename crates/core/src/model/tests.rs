@@ -104,6 +104,14 @@ fn notification_sound_defaults_on_and_round_trips() {
 }
 
 #[test]
+fn editor_mode_defaults_to_native_and_preserves_saved_embedded() {
+    assert_eq!(Settings::default().editor_mode, EditorMode::Native);
+    let saved: Settings =
+        serde_json::from_value(serde_json::json!({"editor_mode": "Embedded"})).unwrap();
+    assert_eq!(saved.editor_mode, EditorMode::Embedded);
+}
+
+#[test]
 fn local_history_days_default_to_7_for_old_settings_and_are_bounded() {
     let old: Settings = serde_json::from_value(serde_json::json!({"history_days": 30})).unwrap();
     assert_eq!(old.local_history_days, 7);

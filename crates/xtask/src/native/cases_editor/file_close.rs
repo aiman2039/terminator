@@ -7,6 +7,7 @@ use std::{fs, path::Path};
 pub(crate) fn file_close(o: &Options) -> Result<()> {
     let (h, _, shells, root) = setup("file-close")?;
     h.update_settings(|settings| {
+        settings.insert("editor_mode".into(), json!("Embedded"));
         settings.insert("editor_close_timeout_secs".into(), json!(5));
     })?;
     let source = root.join("source.rs");

@@ -421,6 +421,7 @@ fn insert_here_stacks_into_focused_leaf() {
 #[test]
 fn file_open_here_routes_stacked_create() {
     let (mut app, ctx, _dir) = fixture();
+    app.state.settings.editor_mode = EditorMode::Embedded;
     let (jobs, received) = mpsc::channel();
     app.jobs = jobs.into();
     let session = session_fixture("one", SessionKind::Shell);

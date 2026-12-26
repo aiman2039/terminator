@@ -39,6 +39,9 @@ impl<'a> Suite<'a> {
         let t0 = Instant::now();
         let mut h = Harness::new()?;
         h.setup()?;
+        h.update_settings(|settings| {
+            settings.insert("editor_mode".into(), json!("Embedded"));
+        })?;
         // The dispatcher requires an explicit visible desktop for this OS-window case.
         // Shared graceful-exit marker (see `drive`); removed before each
         // scenario so a stale file can never close a fresh fixture.

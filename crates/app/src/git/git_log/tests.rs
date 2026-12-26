@@ -259,6 +259,13 @@ fn fetch_blame_annotates_every_line() {
         .expect("contents blame");
     let flags: Vec<bool> = edited.entries.iter().map(BlameEntry::uncommitted).collect();
     assert_eq!(flags, [false, true, true]);
+
+    let nested = root.join("nested directory");
+    std::fs::create_dir(&nested).unwrap();
+    let absolute = root.canonicalize().unwrap().join("blame.txt");
+    let edited = blame_with_contents(&nested, &absolute, Some("alpha\nBETA\n")).unwrap();
+    assert!(!edited.entries[0].uncommitted());
+    assert!(edited.entries[1].uncommitted());
 }
 
 /// Records each Git call, then runs it: a job's Git must all go through

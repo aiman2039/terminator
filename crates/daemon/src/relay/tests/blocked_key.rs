@@ -21,7 +21,7 @@ use terminator_relay_proto::control::DeviceEntry;
 
 const SOON: Duration = Duration::from_secs(3);
 
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+pub(super) fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let start = Instant::now();
     while !done() {
         assert!(start.elapsed() < SOON, "{what}");

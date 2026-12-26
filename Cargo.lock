@@ -9608,7 +9608,7 @@ dependencies = [
 
 [[package]]
 name = "terminator"
-version = "0.257.0"
+version = "0.258.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -9731,7 +9731,7 @@ dependencies = [
 
 [[package]]
 name = "terminator-daemon"
-version = "0.257.0"
+version = "0.258.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -9753,6 +9753,7 @@ dependencies = [
  "openssh-sftp-client",
  "portable-pty",
  "proptest",
+ "rmp-serde",
  "rusqlite",
  "rustix 1.1.6",
  "rustls",
@@ -9792,7 +9793,7 @@ dependencies = [
 
 [[package]]
 name = "terminator-hook"
-version = "0.257.0"
+version = "0.258.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -9917,7 +9918,7 @@ dependencies = [
 
 [[package]]
 name = "terminator-updater"
-version = "0.257.0"
+version = "0.258.0"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",

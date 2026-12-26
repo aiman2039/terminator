@@ -45,6 +45,9 @@ pub(crate) fn split_file_opening(o: &Options) -> Result<()> {
 fn launch() -> Result<Fixture> {
     let h = Harness::new()?;
     h.setup()?;
+    h.update_settings(|settings| {
+        settings.insert("editor_mode".into(), json!("Embedded"));
+    })?;
     let project = h.project("original-project")?;
     let original = h.shell(&project)?;
     let old_root = PathBuf::from(

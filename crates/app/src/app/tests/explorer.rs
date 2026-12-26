@@ -341,9 +341,11 @@ fn contents_hit_click_opens_the_file_at_the_match() {
         app.jobs = jobs.into();
         // Wider than both clicks on a slow runner.
         ctx.options_mut(|options| options.input_options.max_double_click_delay = 60.0);
-        if native {
-            app.state.settings.editor_mode = EditorMode::Native;
-        }
+        app.state.settings.editor_mode = if native {
+            EditorMode::Native
+        } else {
+            EditorMode::Embedded
+        };
         let path = dir.path().join("lib.rs");
         app.explorer_search = vec![search::Hit {
             path: path.clone(),
@@ -531,6 +533,7 @@ fn explorer_click_on_a_dirty_html_file_opens_the_browser() {
 fn explorer_single_click_opens_an_editor_tab_across_the_entire_row() {
     for x in [12.0, 55.0, 230.0] {
         let (mut app, ctx, dir) = fixture();
+        app.state.settings.editor_mode = EditorMode::Embedded;
         let path = dir.path().join(".gitkeep");
         fs::write(&path, "").unwrap();
         app.dirs.insert(

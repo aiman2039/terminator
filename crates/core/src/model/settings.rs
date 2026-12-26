@@ -73,7 +73,7 @@ impl Default for Settings {
             ntfy_channel: String::new(),
             ntfy_machine: String::new(),
             pr_metadata: false,
-            editor_mode: EditorMode::Embedded,
+            editor_mode: EditorMode::Native,
             review_mode: ReviewMode::Native,
             editor_program: "nvim".into(),
             external_editor: if cfg!(target_os = "macos") {

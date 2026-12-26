@@ -6,6 +6,9 @@ use std::{fs, path::Path, thread, time::Duration};
 
 pub(crate) fn terminal_actions(o: &Options) -> Result<()> {
     let (h, p, s, root) = setup("terminal-actions")?;
+    h.update_settings(|settings| {
+        settings.insert("editor_mode".into(), json!("Embedded"));
+    })?;
     let source = root.join("hello.rs");
     seed_git(&root, &source)?;
     retain_ended_shell(&h, &p)?;

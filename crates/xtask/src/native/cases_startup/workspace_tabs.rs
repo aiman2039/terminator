@@ -15,6 +15,9 @@ struct Groups<'a> {
 
 pub(crate) fn workspace_tabs(o: &Options) -> Result<()> {
     let (h, _p, originals, root) = setup("workspace-tabs")?;
+    h.update_settings(|settings| {
+        settings.insert("editor_mode".into(), json!("Embedded"));
+    })?;
     fs::write(root.join("source.rs"), "fn main() {}\n")?;
     let state = capture_independent_editor(&h, o)?;
     let groups = Groups::find(&state, &originals)?;

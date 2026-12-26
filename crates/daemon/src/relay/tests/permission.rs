@@ -431,31 +431,36 @@ fn a_permission_answer_never_waits_on_a_full_pty() {
     let host = SharedHost(Arc::clone(&f.shared));
     Agent::new(&f, "codex").ask_permission("k1");
     let prompt = shown(&host).unwrap();
-    let (unblock, _started) = blocking_writer(&f.shared, "s1", f.typed.clone());
+    let (unblock, started) = blocking_writer(&f.shared, "s1", f.typed.clone());
     let start = std::time::Instant::now();
     assert!(answer_from_peer(&f, &host, true, prompt, [7; 16]).ok);
     assert!(
         start.elapsed() < std::time::Duration::from_secs(1),
         "the relay worker must not wait for the PTY"
     );
-    std::thread::sleep(std::time::Duration::from_millis(50));
+    started
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("permission write started");
     assert!(f.typed().is_empty(), "the key waits in the writer queue");
     unblock.open();
     assert_eq!(f.wait_typed(1), b"1");
-    let out = relock(&f.shared.remote_relay.hub).take_out();
-    assert!(
-        out.iter().any(|(_, bytes)| matches!(
-            terminator_relay_proto::app::DaemonMessage::decode(bytes),
-            Ok(terminator_relay_proto::app::DaemonMessage::Response(
-                Response {
-                    id: 9,
-                    ok: true,
-                    ..
-                }
-            ))
-        )),
-        "the writer sends the final ok response"
-    );
+    // The writer publishes the response after the key becomes visible.
+    super::blocked_key::wait_until("the writer sends the final ok response", || {
+        let out = relock(&f.shared.remote_relay.hub).take_out();
+        out.iter().any(|(peer, bytes)| {
+            *peer == [7; 16]
+                && matches!(
+                    terminator_relay_proto::app::DaemonMessage::decode(bytes),
+                    Ok(terminator_relay_proto::app::DaemonMessage::Response(
+                        Response {
+                            id: 9,
+                            ok: true,
+                            ..
+                        }
+                    ))
+                )
+        })
+    });
 }
 
 #[test]
