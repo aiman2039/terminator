@@ -43,9 +43,10 @@ enum LinkText {
     }
 
     /// Replaces `[label](target)` with `label target ` so the target is visible
-    /// before any link activation.
+    /// before any link activation. The space that ends the target goes after
+    /// a closing `**`, `_` or `~~`: markdown ignores one with a space before it.
     private static func showingMarkdownTargets(_ text: String) -> String {
-        let pattern = #"\[([^\]]*)\]\(([^)\s]+)\)"#
+        let pattern = #"\[([^\]]*)\]\(([^)\s]+)\)([*_~]++(?![\p{L}\p{N}\[`]))?"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
         var result = text
         let ns = result as NSString
@@ -54,7 +55,8 @@ enum LinkText {
             guard match.numberOfRanges >= 3 else { continue }
             let label = ns.substring(with: match.range(at: 1))
             let target = ns.substring(with: match.range(at: 2))
-            let replacement = label.isEmpty ? "\(target) " : "\(label) \(target) "
+            let closing = match.range(at: 3).location == NSNotFound ? "" : ns.substring(with: match.range(at: 3))
+            let replacement = (label.isEmpty ? target : "\(label) \(target)") + closing + " "
             if let range = Range(match.range, in: result) {
                 result.replaceSubrange(range, with: replacement)
             }

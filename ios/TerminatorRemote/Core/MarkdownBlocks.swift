@@ -28,34 +28,44 @@ struct MarkdownTable: Equatable {
     init?(header: String, delimiter: String) {
         guard header.contains("|"), delimiter.contains("|") else { return nil }
         var alignments: [Alignment] = []
-        for cell in Self.cells(delimiter) {
+        for cell in Self.cells(delimiter, spans: false) {
             let dashes = cell.drop { $0 == ":" }.prefix { $0 == "-" }
             let left = cell.hasPrefix(":")
             let right = cell.hasSuffix(":")
             guard !dashes.isEmpty, cell == (left ? ":" : "") + dashes + (right ? ":" : "") else { return nil }
             alignments.append(right ? (left ? .center : .trailing) : .leading)
         }
-        let names = Self.cells(header)
-        guard names.count == alignments.count else { return nil }
+        guard let names = Self.cells(header, count: alignments.count) else { return nil }
         self.header = names
         self.alignments = alignments
     }
 
     /// Adds a body row: missing cells are empty, extra cells are dropped.
     mutating func append(_ line: String) {
-        let cells = Self.cells(line).prefix(header.count)
+        let cells = (Self.cells(line, count: header.count) ?? Self.cells(line, spans: false)).prefix(header.count)
         rows.append(cells + Array(repeating: "", count: header.count - cells.count))
     }
 
+    /// The cells of a line that must have `count` of them. Agents often write
+    /// a pipe in a code span without the `\` that GitHub needs, so when the
+    /// plain split does not fit, such a pipe stays in its cell.
+    private static func cells(_ line: String, count: Int) -> [String]? {
+        [false, true].lazy.map { cells(line, spans: $0) }.first { $0.count == count }
+    }
+
     /// The cells of one trimmed line; `\|` is a literal pipe and `<br>` a
-    /// line break, except in a code span.
-    private static func cells(_ line: String) -> [String] {
+    /// line break, except in a code span. `spans`: a pipe in a code span does
+    /// not end the cell.
+    private static func cells(_ line: String, spans: Bool) -> [String] {
         var cells = [""]
         var escaped = false
         var closed = false
-        for character in line.hasPrefix("|") ? line.dropFirst() : line[...] {
+        let body = line.hasPrefix("|") ? line.dropFirst() : line[...]
+        let code = spans ? codeRanges(body) : []
+        for index in body.indices {
+            let character = body[index]
             closed = false
-            if character == "|" {
+            if character == "|", escaped || !code.contains(where: { $0.contains(index) }) {
                 if escaped {
                     cells[cells.count - 1].removeLast()
                     cells[cells.count - 1].append("|")
@@ -78,6 +88,17 @@ struct MarkdownTable: Equatable {
         pattern: #"(?<![`\\])(`+)(?!`).*?(?<!`)\1(?!`)|\s*<br\s*/?>\s*"#,
         options: .caseInsensitive
     )
+
+    private static func codeRanges(_ line: Substring) -> [Range<String.Index>] {
+        let text = String(line)
+        guard let codeOrBreak else { return [] }
+        return codeOrBreak.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+            guard match.range(at: 1).location != NSNotFound, let range = Range(match.range, in: text) else { return nil }
+            let start = text.distance(from: text.startIndex, to: range.lowerBound)
+            let end = text.distance(from: text.startIndex, to: range.upperBound)
+            return line.index(line.startIndex, offsetBy: start)..<line.index(line.startIndex, offsetBy: end)
+        }
+    }
 
     /// Turns each `<br>` outside code spans into a line break.
     private static func breakLines(_ cell: String) -> String {
@@ -183,6 +204,19 @@ enum MarkdownBlocks {
         flushParagraph()
         flushQuote()
         return blocks
+    }
+
+    /// True when a table shows in `text`, also in a quote.
+    static func hasTable(_ text: String) -> Bool {
+        guard text.contains("|"), text.contains("-") else { return false }
+        return parse(text).contains { block in
+            switch block {
+            case .table: return true
+            case let .quote(inner):
+                return parse(inner).contains { if case .table = $0 { return true } else { return false } }
+            default: return false
+            }
+        }
     }
 
     /// The tint of one line of a diff-like code block.

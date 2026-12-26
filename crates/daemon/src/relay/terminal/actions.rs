@@ -231,8 +231,9 @@ impl Hub {
     }
 
     /// Types `text` into the chat's agent while its state is still
-    /// `seen`; Enter follows only with `submit`, and only when the agent
-    /// waits for input or has completed.
+    /// `seen`; Enter follows only with `submit`. A working agent queues the
+    /// message. Enter never goes to a permission prompt, which it could
+    /// answer, or to a stopped agent, whose terminal is a shell.
     pub(super) fn chat_send(
         &mut self,
         env: &Env<'_>,
@@ -244,11 +245,16 @@ impl Hub {
             Some(s) if matches!(s.body, Body::Chat(_)) => s.session.clone(),
             _ => return Err(error_code::NOT_FOUND),
         };
-        let state = host::agent_state(&relock(&env.shared.state), &session);
-        let Some(state) = state.filter(|s| host::state_name(*s) == seen) else {
+        let state = {
+            let state = relock(&env.shared.state);
+            host::agent_state(&state, &session).filter(|s| {
+                host::state_name(*s) == seen && host::chat_state_holds(&state, &session, *s)
+            })
+        };
+        let Some(state) = state else {
             return Err(error_code::STALE);
         };
-        if submit && !matches!(state, AgentState::WaitingInput | AgentState::Completed) {
+        if submit && matches!(state, AgentState::WaitingPermission | AgentState::Stopped) {
             return Err(error_code::STALE);
         }
         let runtime = host::live_runtime(env.shared, &session).ok_or(error_code::STALE)?;

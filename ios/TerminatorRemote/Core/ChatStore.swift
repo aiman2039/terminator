@@ -54,9 +54,16 @@ struct ChatStore: Equatable {
         visibleCache.filter { $0.role == "diff" && !($0.unified ?? "").isEmpty }
     }
 
-    /// Send and submit presses Enter only while the agent waits or is done.
-    var canSubmit: Bool {
-        agentState == "waiting_input" || agentState == "completed"
+    /// Whether Send presses Enter. Never at a permission prompt, which Enter
+    /// could answer, or in a stopped agent. `whileWorking`: the computer takes
+    /// it in every other state (`remote-chat-submit-v1`); an older one only
+    /// while the agent waits or is done.
+    func canSubmit(whileWorking: Bool) -> Bool {
+        switch agentState {
+        case "waiting_input", "completed": return true
+        case "running", "unknown", "failed": return whileWorking
+        default: return false
+        }
     }
 }
 

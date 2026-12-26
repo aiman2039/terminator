@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 
 /// The agent chat of one session, from the agent's own conversation file.
-/// Read only in View; Full control adds the composer. Send types without
-/// Enter; only Send and submit presses Enter, bound to the state shown.
+/// Read only in View; Full control adds the composer. Send presses
+/// Enter, bound to the state shown, but never at a permission prompt.
 struct ChatView: View {
     @ObservedObject var model: ChatModel
     @ObservedObject var host: HostClient
@@ -364,13 +364,16 @@ struct ChatView: View {
 
     private var hasDraft: Bool { ChatText.clean(draft) != nil }
 
-    /// Enter goes with the message only while the agent waits or is done.
-    private var submits: Bool { model.store.canSubmit }
+    /// Enter goes with the message, except at a permission prompt.
+    private var submits: Bool { model.canSubmit }
 
     private var sendHint: String {
-        submits
-            ? "Return or ↑ sends with Enter. Hold ↑ to type without Enter."
-            : "Agent is \(stateText). Types without Enter."
+        if submits {
+            return model.store.agentState == "running"
+                ? "The agent is working and gets this message next. Hold ↑ to type without Enter."
+                : "Return or ↑ sends with Enter. Hold ↑ to type without Enter."
+        }
+        return "Agent is \(stateText). This only types the text: press Enter in Terminal to send it."
     }
 
     private var micButton: some View {
@@ -419,7 +422,7 @@ struct ChatView: View {
         .accessibilityLabel(submits ? "Send" : "Type")
         .accessibilityHint(submits
             ? "Types the message and presses Enter. Other options in the actions menu."
-            : "Types the message without Enter. Enter works only while the agent waits or is done.")
+            : "Types the message without Enter. Enter is not possible in this agent state.")
         .accessibilityActions {
             Button("Type without Enter") { send(submit: false) }
         }
@@ -590,15 +593,25 @@ private struct TurnView: View, Equatable {
     private func bubble(_ text: String, color: Color) -> some View {
         copyWhole(
             selectable(
-                Text(ChatInline.attributed(text, project: project, room: room))
-                    .font(.body)
-                    .foregroundStyle(Theme.textPrimary)
+                bubbleText(text)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
                     .background(color, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
             ),
             text
         )
+    }
+
+    /// A typed message stays as typed; one with a table (a pasted report) gets
+    /// the same blocks as an agent message.
+    @ViewBuilder private func bubbleText(_ text: String) -> some View {
+        if MarkdownBlocks.hasTable(text) {
+            ChatProseView(text: text, project: project, room: room)
+        } else {
+            Text(ChatInline.attributed(text, project: project, room: room))
+                .font(.body)
+                .foregroundStyle(Theme.textPrimary)
+        }
     }
 
     private func compactNote(_ text: String, icon: String, label: String, style: Font) -> some View {

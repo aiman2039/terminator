@@ -7,6 +7,9 @@ struct ChatProseView: View {
     let text: String
     let project: String?
     let room: String?
+    /// True for the text of a quote: a quote in it stays text, so deep
+    /// nesting cannot build an endless view.
+    var quoted = false
 
     var body: some View {
         let blocks = MarkdownBlocks.parse(text)
@@ -40,9 +43,13 @@ struct ChatProseView: View {
                 RoundedRectangle(cornerRadius: 1.5)
                     .fill(Theme.accent.opacity(0.55))
                     .frame(width: 3)
-                inline(text)
-                    .font(.body)
-                    .foregroundStyle(Theme.textSecondary)
+                if !quoted, MarkdownBlocks.hasTable(text) {
+                    ChatProseView(text: text, project: project, room: room, quoted: true)
+                } else {
+                    inline(text)
+                        .font(.body)
+                        .foregroundStyle(Theme.textSecondary)
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
         case let .code(language, lines):
@@ -57,6 +64,7 @@ struct ChatProseView: View {
     private func inline(_ text: String) -> some View {
         Text(ChatInline.attributed(text, project: project, room: room))
             .foregroundStyle(Theme.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 

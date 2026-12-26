@@ -47,6 +47,6 @@ struct ChatCacheTests {
         )
         let turns = store.diffTurns
         #expect(turns.map(\.index) == [2])
-        #expect(store.canSubmit)
+        #expect(store.canSubmit(whileWorking: false))
     }
 }

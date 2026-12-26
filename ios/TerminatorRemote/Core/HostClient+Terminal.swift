@@ -13,6 +13,11 @@ extension HostClient {
         capabilities.contains(TermCapability.reflow)
     }
 
+    /// Chat can press Enter while the agent works, not only while it waits.
+    var chatSubmitsWhileWorking: Bool {
+        capabilities.contains(TermCapability.chatSubmit)
+    }
+
     /// The computer lets this iPhone add a local folder as a project now.
     var canAddProject: Bool {
         terminalAccess && capabilities.contains(TermCapability.projectAdd) && canControl

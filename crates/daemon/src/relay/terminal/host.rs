@@ -208,6 +208,41 @@ pub(crate) fn agent_state(state: &State, session: &str) -> Option<AgentState> {
     root_agent(state, session).map(|a| a.state)
 }
 
+/// Whether a permission prompt of the newest run in `session` is open. The
+/// prompt can belong to a subagent, or stay open while a parallel tool call
+/// reports Running, so the root state alone does not show it.
+fn permission_open(state: &State, session: &str) -> bool {
+    let Some(root) = root_agent(state, session) else {
+        return false;
+    };
+    let run: Vec<&terminator_core::Agent> = state
+        .agents
+        .iter()
+        .filter(|a| {
+            a.session_id == session
+                && (a.invocation_id == root.invocation_id
+                    || a.parent_invocation_id.as_deref() == Some(root.invocation_id.as_str()))
+        })
+        .collect();
+    run.iter().any(|a| a.state == AgentState::WaitingPermission)
+        || state.notifications.iter().any(|n| {
+            // A dismissed notice does not close the prompt.
+            !n.resolved
+                && n.session_id == session
+                && n.state == AgentState::WaitingPermission
+                && n.prompt_key.is_some()
+                && run.iter().any(|a| a.invocation_id == n.invocation_id)
+        })
+}
+
+/// Whether chat text for the state the phone saw may still be typed: the
+/// agent is in that state, and no permission prompt opened that the text or
+/// its Enter could answer.
+pub(crate) fn chat_state_holds(state: &State, session: &str, seen: AgentState) -> bool {
+    agent_state(state, session) == Some(seen)
+        && (seen == AgentState::WaitingPermission || !permission_open(state, session))
+}
+
 /// Whether a chat can open for `session`: a local session whose newest
 /// hook report carries a Claude Code or Codex conversation id. Review
 /// sessions are never chat targets.

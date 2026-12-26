@@ -300,6 +300,10 @@ final class ChatModel: ObservableObject, Identifiable {
         store.end(reason)
     }
 
+    var canSubmit: Bool {
+        store.canSubmit(whileWorking: host?.chatSubmitsWhileWorking == true)
+    }
+
     /// Typed into the agent. Enter only with `submit`, bound to the state shown.
     func send(_ text: String, submit: Bool) async throws {
         guard host?.canControl == true else {
@@ -308,7 +312,7 @@ final class ChatModel: ObservableObject, Identifiable {
         guard let clean = ChatText.clean(text), let state = store.agentState else {
             throw RPCError.refused("stale")
         }
-        if submit, !store.canSubmit { throw RPCError.refused("stale") }
+        if submit, !canSubmit { throw RPCError.refused("stale") }
         _ = try await host?.termCall(.chatSend(chat: id, text: clean, submit: submit, state: state))
     }
 

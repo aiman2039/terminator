@@ -18,12 +18,18 @@ struct ChatStoreTests {
         #expect(store.agentState == nil, "an explicit null clears the state")
     }
 
-    @Test func submitOnlyWhileTheAgentWaitsOrIsDone() {
+    @Test func submitInEveryStateButAPromptOrAStoppedAgent() {
         var store = ChatStore()
-        #expect(!store.canSubmit)
-        for (state, ok) in [("running", false), ("waiting_permission", false), ("waiting_input", true), ("completed", true)] {
+        #expect(!store.canSubmit(whileWorking: true))
+        let states: [(String, old: Bool, new: Bool)] = [
+            ("running", false, true), ("unknown", false, true), ("failed", false, true),
+            ("waiting_permission", false, false), ("stopped", false, false),
+            ("waiting_input", true, true), ("completed", true, true),
+        ]
+        for (state, old, new) in states {
             store.apply([], first: 0, agentState: state)
-            #expect(store.canSubmit == ok, "\(state)")
+            #expect(store.canSubmit(whileWorking: false) == old, "\(state)")
+            #expect(store.canSubmit(whileWorking: true) == new, "\(state)")
         }
     }
 

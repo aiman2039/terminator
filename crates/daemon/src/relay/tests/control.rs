@@ -6,6 +6,7 @@ use super::terminal::{Rig, events, outputs, response, rig};
 use crate::server::relock;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use terminator_core::AgentState;
 use terminator_core::remote_relay::{Control, Scope};
 use terminator_relay_proto::app::{DaemonEvent, PhoneOp, error_code};
 use terminator_relay_proto::term::binary::Input;
@@ -347,14 +348,81 @@ fn chat_send_stale_state_types_nothing() {
     let (chat, _dir) = chat(&mut r);
     let stale = r.ask(send(chat, "hello", false, "running"));
     assert_eq!(error(&stale).as_deref(), Some(error_code::STALE));
-    relock(&r.f.shared.state).agents[0].state = terminator_core::AgentState::Running;
-    let busy = r.ask(send(chat, "hello", true, "running"));
-    assert_eq!(
-        error(&busy).as_deref(),
-        Some(error_code::STALE),
-        "no submit while running"
-    );
+    for (state, name) in [
+        (AgentState::WaitingPermission, "waiting_permission"),
+        (AgentState::Stopped, "stopped"),
+    ] {
+        relock(&r.f.shared.state).agents[0].state = state;
+        let refused = r.ask(send(chat, "hello", true, name));
+        assert_eq!(
+            error(&refused).as_deref(),
+            Some(error_code::STALE),
+            "{name}"
+        );
+    }
     std::thread::sleep(Duration::from_millis(100));
+    assert!(r.f.typed().is_empty());
+}
+
+#[test]
+fn chat_send_presses_enter_while_the_agent_works() {
+    let mut r = rig(Scope::Control, true);
+    let (chat, _dir) = chat(&mut r);
+    let mut typed_bytes = 0;
+    for (state, name) in [
+        (AgentState::Running, "running"),
+        (AgentState::Unknown, "unknown"),
+        (AgentState::Failed, "failed"),
+    ] {
+        relock(&r.f.shared.state).agents[0].state = state;
+        assert!(response(&r.ask(send(chat, "go", true, name))).ok, "{name}");
+        typed_bytes += 3;
+        assert!(typed(&r, typed_bytes).ends_with(b"go\r"), "{name}");
+    }
+}
+
+#[test]
+fn chat_send_never_reaches_a_prompt_behind_a_working_agent() {
+    let mut r = rig(Scope::Control, true);
+    let (chat, _dir) = chat(&mut r);
+    // A subagent asks while the root still reports Running.
+    {
+        let mut state = relock(&r.f.shared.state);
+        state.agents[0].state = AgentState::Running;
+        let mut child = state.agents[0].clone();
+        child.parent_invocation_id = Some(child.invocation_id.clone());
+        child.invocation_id = "sub".into();
+        child.state = AgentState::WaitingPermission;
+        state.agents.push(child);
+    }
+    let child = r.ask(send(chat, "go", true, "running"));
+    assert_eq!(error(&child).as_deref(), Some(error_code::STALE));
+    // A parallel tool call set the root back to Running; its prompt is open.
+    {
+        let mut state = relock(&r.f.shared.state);
+        state.agents.pop();
+        let root = state.agents[0].invocation_id.clone();
+        let notice = &mut state.notifications[0];
+        notice.session_id = "s1".into();
+        notice.invocation_id = root;
+        notice.state = AgentState::WaitingPermission;
+        notice.prompt_key = Some("key".into());
+        notice.resolved = false;
+        notice.dismissed = true;
+    }
+    let parallel = r.ask(send(chat, "go", true, "running"));
+    assert_eq!(error(&parallel).as_deref(), Some(error_code::STALE));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(r.f.typed().is_empty());
+
+    // The prompt opens after the send was queued: nothing is typed.
+    relock(&r.f.shared.state).notifications[0].resolved = true;
+    let shared = Arc::clone(&r.f.shared);
+    let guard = relock(&shared.terminal_operations);
+    assert!(response(&r.ask(send(chat, "go", true, "running"))).ok);
+    relock(&shared.state).notifications[0].resolved = false;
+    drop(guard);
+    std::thread::sleep(Duration::from_millis(150));
     assert!(r.f.typed().is_empty());
 }
 

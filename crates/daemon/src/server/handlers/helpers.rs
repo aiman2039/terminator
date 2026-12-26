@@ -64,7 +64,7 @@ impl Shared {
             let _operation = relock(&self.terminal_operations);
             if let Some((session, expected)) = expect {
                 let state = relock(&self.state);
-                if crate::relay::terminal::agent_state(&state, session) != Some(expected) {
+                if !crate::relay::terminal::chat_state_holds(&state, session, expected) {
                     return Ok(false);
                 }
             }

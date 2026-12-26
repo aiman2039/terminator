@@ -35,7 +35,7 @@ use super::Service;
 use super::audit;
 use super::chat::Reader;
 use crate::server::{Shared, relock};
-pub(crate) use host::agent_state;
+pub(crate) use host::chat_state_holds;
 use stream::{Body, Stream};
 
 /// Most streams and chats per device, and per daemon.
