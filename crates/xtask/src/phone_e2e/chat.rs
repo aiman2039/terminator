@@ -82,5 +82,43 @@ pub fn run(d: &mut Daemon, phone: &mut Phone) -> Result<()> {
         .trim();
     ensure!(tail.is_empty(), "chat_send without submit added {tail:?}");
     step("chat_send without submit types no Enter; a stale state types nothing");
+    while_working(d, phone)
+}
+
+/// A working agent gets the message with Enter; an open permission prompt
+/// gets nothing.
+fn while_working(d: &mut Daemon, phone: &mut Phone) -> Result<()> {
+    let cwd = d.project_path()?;
+    for (event, conversation, state, sent) in [
+        ("UserPromptSubmit", "chat-fixture-2", "running", true),
+        (
+            "PermissionRequest",
+            "chat-fixture-3",
+            "waiting_permission",
+            false,
+        ),
+    ] {
+        d.transcript(conversation)?;
+        let tool = (!sent).then_some("ls");
+        let sid = d.agent(&claude_payload(event, conversation, &cwd, tool))?;
+        let opened = phone.open("chat", &sid, Mode::View)?;
+        let chat = opened.opened.context("chat_open")?.stream;
+        let answer = phone.ask(PhoneOp::ChatSend {
+            chat,
+            text: "CHAT_WORKING".into(),
+            submit: true,
+            state: state.into(),
+        })?;
+        ensure!(answer.ok == sent, "chat_send in {state}: {answer:?}");
+        if sent {
+            d.wait_screen(&sid, "the text and Enter", |s| s.contains("CHAT_WORKING^M"))?;
+        } else {
+            std::thread::sleep(Duration::from_millis(500));
+            let screen = d.screen(&sid)?;
+            ensure!(!screen.contains("CHAT_WORKING"), "typed into a prompt");
+        }
+        phone.ask(PhoneOp::ChatClose { chat })?;
+    }
+    step("chat_send presses Enter while the agent works, never at a permission prompt");
     Ok(())
 }

@@ -392,7 +392,9 @@ Phone → daemon (JSON, `id` as above):
   `chat_close {chat}`.
 - `chat_send {chat, text, submit, state}` (Full control, at most 16 KiB): typed through
   the Ask agent paste path; Enter only with `submit`. Refused as `stale` (nothing typed)
-  unless the agent is still in `state`; `submit` also needs `waiting_input` or
+  unless the agent is still in `state` and no permission prompt of its run is open (also
+  one of a subagent); `submit` is also refused in `waiting_permission` and `stopped`.
+  Daemons before `remote-chat-submit-v1` took `submit` only in `waiting_input` or
   `completed`.
 
 Daemon → phone: `term_size {stream,rows,cols,size_owner}`, `term_mode {stream,mode}`,
@@ -524,7 +526,7 @@ and the desktop Stop epoch; a queued write does not run after revoke, a scope dr
 stream pause or close, or Stop. A queued permission key is bound to its prompt and run;
 a queued reply is bound to its notice; a failed queue or a cancelled permission reservation
 restores the prompt. A chat send is written only if the agent state is still
-the one the phone saw, checked before the text and before Enter. A queued `term_create`
+the one the phone saw and no permission prompt opened, checked right before the write. A queued `term_create`
 rechecks device scope, the computer switch, the project and Stop before it runs. The desktop shows
 "iPhone attached (N)" in the header with Stop, and a PHONE chip on each pane an iPhone
 shows. The desktop keyboard always works.

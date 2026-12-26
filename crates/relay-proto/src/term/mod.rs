@@ -21,6 +21,10 @@ pub const CAPABILITY: &str = "remote-terminal-v1";
 pub const REFLOW_CAPABILITY: &str = "remote-terminal-reflow-v1";
 /// The phone may add an existing local folder as a project.
 pub const PROJECT_ADD_CAPABILITY: &str = "remote-project-add-v1";
+/// `chat_send` with `submit` presses Enter in every agent state except an
+/// open permission prompt and a stopped agent. Older daemons need
+/// `waiting_input` or `completed`.
+pub const CHAT_SUBMIT_CAPABILITY: &str = "remote-chat-submit-v1";
 /// Largest typed-key payload of one input frame.
 pub const MAX_INPUT: usize = 4 * 1024;
 /// Largest paste.

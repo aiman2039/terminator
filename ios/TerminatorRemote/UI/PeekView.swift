@@ -6,6 +6,8 @@ struct PeekView: View {
     @Environment(\.dismiss) private var dismiss
     let notice: Notice
     @State private var screen: String?
+    /// 0 fits the width of the iPhone.
+    @AppStorage("peek-text-size") private var textSize = 0.0
     @State private var error: String?
     @State private var loading = false
     @State private var replying = false
@@ -123,16 +125,7 @@ struct PeekView: View {
                     }
                     .padding(.vertical, 6)
                 }
-                ScrollView([.vertical, .horizontal]) {
-                    Text(screen)
-                        .font(.themeMono(.footnote))
-                        .foregroundStyle(Theme.textPrimary)
-                        .textSelection(.enabled)
-                        .fixedSize()
-                        .padding()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.codeBackground)
-                }
+                PeekScreenView(screen: screen, size: $textSize)
                 if error != nil {
                     Text("Showing the last screen. The refresh failed.")
                         .font(.caption)

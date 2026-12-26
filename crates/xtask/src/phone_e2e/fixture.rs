@@ -57,11 +57,12 @@ impl Daemon {
     }
 
     /// Settings → iPhone: relay on with `url`, terminal access `terminal`.
+    /// Peek needs the notice text switch.
     pub fn relay_settings(&self, url: &str, terminal: bool) -> Result<()> {
         self.h.update_settings(|settings| {
             settings.insert(
                 "remote_relay".into(),
-                json!({"enabled": true, "relay_url": url, "include_text": false, "terminal": terminal}),
+                json!({"enabled": true, "relay_url": url, "include_text": true, "terminal": terminal}),
             );
         })
     }

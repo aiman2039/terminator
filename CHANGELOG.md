@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- iPhone app: a chat message sent while the agent works is now sent. Before, it was only typed, and waited until you pressed Enter in Terminal. The same applies to an agent that just started, was interrupted or failed. Send never presses Enter at a permission prompt, also one of a subagent. Needs a computer with `remote-chat-submit-v1`.
+- iPhone app: Chat shows more markdown tables as tables: with a `|` in code (also in the header), in a quote, and in your own messages, such as a pasted report. The columns share the width of the screen, so no column is hidden at the right; only a table with many columns scrolls sideways. A bold link no longer shows `**`.
+- iPhone app: the screen that a notification opens fits the width of the iPhone. Pinch or use the text size menu to make it larger; the size is saved. Before, a wide terminal showed only its left part.
 - Swarms and flows: background agents get the PATH of your own shell. Before, a swarm that you started from the app failed every task with `claude: command not found` when the agent was in a folder such as `~/.local/bin`. A start with a missing agent now stops with an error before any task runs.
 - Agent swarm: a failed card shows why it failed and has Retry, and the board has "Retry N failed". When failed tasks hold up the rest, the status line says so.
 - Agent swarm: Start Swarm is always visible in the New swarm form, also in a small window; the fields above it scroll. The board, the task thread and long decisions also fit small windows.

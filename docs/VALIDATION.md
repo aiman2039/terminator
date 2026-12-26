@@ -1,5 +1,20 @@
 # Validation evidence — 2026-09-08
 
+## iPhone chat send, tables and Peek — 2026-12-26
+
+- Cause of unsent chat messages: `relay-audit.log` and the conversation files
+  show that each send with Enter arrived within a second. Those sent while the
+  agent worked had no Enter and waited for one in the terminal.
+- `cargo xtask phone-e2e` without its permission step passed, with a new step:
+  Enter while the agent works, nothing typed at a permission prompt. The
+  permission step gets no answer to Allow (10 s); the same on `master` before
+  this change, cause not known.
+- Tables and bold links: messages that showed wrong were rendered on macOS with
+  the app's own views, before and after. The new Swift tests for tables, links
+  and Peek size passed on macOS.
+- The iPhone app and its tests compile for the simulator. Not run: the app and
+  its full tests (no simulator runtime here), a pinch in Peek, a real iPhone.
+
 ## Agent swarm start, screens and OpenCode models — 2026-12-26
 
 - Cause of the reported failure: all six workers ended with `sh: claude:

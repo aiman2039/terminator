@@ -217,6 +217,20 @@ struct MarkdownTableTests {
         #expect(found?.rows == [["`<br>`", "x\n`` ` <BR/> ``\ny"], ["\\`p\nq\\`", "`open\nz"]])
     }
 
+    @Test func aPipeInACodeSpanStaysInItsCell() {
+        let found = table("| `a|b` | Does |\n|---|---|\n| `x || y` | `p \\| q` |\n| 1 | 2 | 3 |\n| `open | z |")
+        #expect(found?.header == ["`a|b`", "Does"])
+        #expect(found?.rows == [["`x || y`", "`p | q`"], ["1", "2"], ["`open", "z"]])
+    }
+
+    @Test func findsATableAlsoInAQuote() {
+        #expect(MarkdownBlocks.hasTable("Report:\n| a |\n|---|\n| 1 |"))
+        #expect(MarkdownBlocks.hasTable("> | a | b |\n> |---|---|\n> | 1 | 2 |"))
+        #expect(!MarkdownBlocks.hasTable("a | b - c"))
+        #expect(!MarkdownBlocks.hasTable("```\n| a |\n|---|\n```"))
+        #expect(!MarkdownBlocks.hasTable(String(repeating: "> ", count: 5000) + "| a - b"))
+    }
+
     @Test func pipesWithoutADelimiterRowStayText() {
         #expect(MarkdownBlocks.parse("a | b\nc | d") == [.paragraph("a | b\nc | d")])
         #expect(MarkdownBlocks.parse("a | b\n|---|") == [.paragraph("a | b\n|---|")])
@@ -227,5 +241,49 @@ struct MarkdownTableTests {
         let blocks = MarkdownBlocks.parse("| a |\n|---|\n| 1 |\n- item | x\n# Head")
         #expect(blocks.count == 3)
         #expect(blocks.dropFirst().first == .listItem(marker: "•", depth: 0, text: "item | x"))
+    }
+}
+
+struct TableColumnsTests {
+    @Test func columnsThatFitKeepTheirWidth() {
+        #expect(TableColumns.widths(natural: [50, 100], minimum: 84, available: 300) == [50, 100])
+    }
+
+    @Test func wideColumnsShareTheScreen() {
+        let widths = TableColumns.widths(natural: [40, 120, 1500], minimum: 84, available: 309)
+        #expect(abs(widths.reduce(0, +) - 309) < 1)
+        #expect(widths[0] == 40)
+        #expect(widths[1] >= 84 && widths[1] <= 120)
+        #expect(widths[2] > widths[1])
+    }
+
+    @Test func tooManyColumnsKeepTheMinimum() {
+        #expect(TableColumns.widths(natural: [500, 20, 500], minimum: 84, available: 0) == [84, 20, 84])
+    }
+}
+
+struct ChatLinkMarkdownTests {
+    private func render(_ text: String) -> AttributedString {
+        LinkText.attributed(text, project: nil, room: nil)
+    }
+
+    private func links(_ text: AttributedString) -> [String] {
+        text.runs.compactMap { $0.link?.absoluteString }
+    }
+
+    @Test func emphasisAroundALinkIsKept() {
+        for mark in ["**", "_", "~~", "***"] {
+            let out = render("\(mark)[Handy](https://handy.computer)\(mark), free")
+            #expect(String(out.characters) == "Handy https://handy.computer , free", "\(mark)")
+            #expect(links(out) == ["https://handy.computer"], "\(mark)")
+        }
+        let bold = render("**[Handy](https://handy.computer)**")
+        #expect(bold.runs.allSatisfy { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true || bold[$0.range].characters.allSatisfy(\.isWhitespace) })
+    }
+
+    @Test func emphasisAfterALinkStillOpens() {
+        let out = render("[a](https://a.example)**b** ([c](https://c.example))")
+        #expect(String(out.characters) == "a https://a.example b (c https://c.example )")
+        #expect(links(out) == ["https://a.example", "https://c.example"])
     }
 }

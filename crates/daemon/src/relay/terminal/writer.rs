@@ -521,9 +521,8 @@ fn permission_allowed(
 }
 
 fn expect_allowed(shared: &Shared, job: &Job) -> bool {
-    job.expect.is_none_or(|expect| {
-        host::agent_state(&relock(&shared.state), &job.session) == Some(expect)
-    })
+    job.expect
+        .is_none_or(|expect| host::chat_state_holds(&relock(&shared.state), &job.session, expect))
 }
 
 fn release_reservation(shared: &Shared, runtime: &Arc<Mutex<Runtime>>) {
