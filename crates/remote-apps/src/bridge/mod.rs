@@ -25,7 +25,7 @@ mod takeover;
 #[cfg(test)]
 mod tests;
 
-use std::io::{self, BufReader, BufWriter, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
@@ -362,7 +362,7 @@ impl Peers {
 /// Reads client frames from stdin until it closes or sends garbage.
 fn spawn_stdin(tx: mpsc::Sender<Incoming>) {
     thread::spawn(move || {
-        let mut input = BufReader::new(io::stdin().lock());
+        let mut input = io::stdin().lock();
         loop {
             let incoming = match protocol::read_frame::<ClientMessage>(&mut input) {
                 Ok(framed) => Incoming::Client(Box::new(framed)),

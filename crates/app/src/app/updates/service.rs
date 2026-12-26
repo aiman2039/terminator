@@ -185,6 +185,46 @@ impl App {
         }
         match result {
             Ok(()) => {
+                #[cfg(target_os = "linux")]
+                {
+                    if !self.preferences.automatic_windows_update_install {
+                        self.windows_updates.disable_linux_update();
+                    }
+                    if self.preferences.skipped_update_version.as_deref()
+                        == self.windows_updates.staged_linux_version()
+                    {
+                        self.windows_updates
+                            .cancel_linux_update("The update version was skipped");
+                    }
+                }
+                #[cfg(target_os = "linux")]
+                match self.windows_updates.commit_linux_update() {
+                    Ok(Some(exe)) => {
+                        if let Err(error) = crate::windows_updates::spawn_relaunch_after_exit(
+                            &exe,
+                            &self.paths.data,
+                        ) {
+                            self.windows_updates.note_linux_update_error(&format!(
+                                "The update is installed, but relaunching failed: {error:#}. \
+                                 Quit again to retry."
+                            ));
+                            self.cancel_exit(format!(
+                                "The update is installed, but relaunching failed: {error:#}. \
+                                 Quit again to retry."
+                            ));
+                            return;
+                        }
+                        self.windows_updates.relaunch_started();
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        self.windows_updates.note_linux_update_error(&format!(
+                            "The update could not be installed: {error:#}"
+                        ));
+                        self.cancel_exit(format!("The update could not be installed: {error:#}"));
+                        return;
+                    }
+                }
                 self.finish_exit();
                 updater::complete_termination(ctx);
             }

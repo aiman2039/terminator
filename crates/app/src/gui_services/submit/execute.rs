@@ -82,6 +82,7 @@ impl Services {
             | Job::NameSearch(..)
             | Job::LinePreviews(..)
             | Job::PasteClipboard(..)
+            | Job::PastePrimary(..)
             | Job::Browser(..)
             | Job::Favicon(..)
             | Job::External(..)

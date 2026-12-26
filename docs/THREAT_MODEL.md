@@ -31,7 +31,9 @@ The relay cannot see:
 - the pairing secret, the daemon private key, the device private key or the push key;
 - the per-device scope and the `relay-audit.log` content.
 
-A room id is not a secret. A relay operator can learn that a room is active. Use a relay your organization trusts for availability and metadata policy. The default shipping relay URL is a placeholder (`wss://relay.example.invalid`).
+A room id is not a secret. A relay operator can learn that a room is active. Use a relay your organization trusts for availability and metadata policy. The default relay URL is `wss://terminator-relay.cyberdyne-systems.si`; a user can point it at their own relay.
+
+Linux release-archive auto-update is opt-in and accepts only the exact GitHub release asset URL for the release tag after HTTPS; it verifies the tarball's SHA-256 against the `SHA256SUMS.txt` downloaded from the same release before extraction. The release archive is unsigned (no EdDSA signature like macOS Sparkle), so HTTPS and the GitHub release account remain the trust anchor; package-manager installs never self-update.
 
 An outsider who knows a room id can hold only a few unauthenticated sockets in it: 4 per IPv4 address or IPv6 `/64` and 8 per IPv6 `/48`, and a full room closes sockets of the network that holds the most. Many separate networks together can still delay new connections to one room; open connections are not affected. Someone who already has a phone's APNs token can learn if it is still valid and can send it generic alerts, up to a budget per token. Using up that budget also delays real pushes to that phone.
 

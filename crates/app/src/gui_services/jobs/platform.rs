@@ -34,6 +34,22 @@ impl Services {
         Ok(())
     }
 
+    pub(in crate::gui_services) async fn paste_primary(
+        &self,
+        session: String,
+        cancel: CancellationToken,
+        updates: &mut Vec<Update>,
+    ) -> Result<()> {
+        if let Some(text) = self
+            .platform()
+            .run(&cancel, clipboard::read_primary)
+            .await?
+        {
+            updates.push(Update::ClipboardPaste(session, text));
+        }
+        Ok(())
+    }
+
     pub(in crate::gui_services) async fn open_browser(
         &self,
         url: String,

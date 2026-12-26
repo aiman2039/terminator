@@ -24,11 +24,11 @@ struct PairingLink: Equatable, Hashable {
 
     init(parsing text: String) throws {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.utf8.count <= 512 else { throw Failure.invalid("link") }
         guard let parts = URLComponents(string: trimmed),
               parts.scheme?.lowercased() == "terminator",
               parts.host?.lowercased() == "pair"
         else { throw Failure.notPairingLink }
+        guard trimmed.utf8.count <= 512 else { throw Failure.invalid("link") }
         let items = parts.queryItems ?? []
         func value(_ name: String) throws -> String {
             guard let found = items.first(where: { $0.name == name })?.value, !found.isEmpty else {

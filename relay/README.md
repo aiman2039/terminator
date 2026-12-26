@@ -21,8 +21,9 @@ Tests read `../crates/relay-proto/testdata/vectors.json` when it exists.
 ## Deploy
 
 1. `npx wrangler login`
-2. In `wrangler.toml`, set `name` if you want, and set your domain in `routes`
-   (for example `routes = [{ pattern = "relay.example.com", custom_domain = true }]`).
+2. `wrangler.toml` routes the relay at `terminator-relay.cyberdyne-systems.si`; change
+   the route for your own domain (for example
+   `routes = [{ pattern = "relay.example.com", custom_domain = true }]`).
    Without a route the relay is at `https://terminator-relay.<account>.workers.dev`.
 3. Set the APNs secrets (from the Apple Developer account: Keys → APNs key):
 
@@ -36,7 +37,9 @@ Tests read `../crates/relay-proto/testdata/vectors.json` when it exists.
 4. For development builds of the app (APNs sandbox), set `APNS_SANDBOX = "1"`
    under `[vars]` in `wrangler.toml`. Release/TestFlight builds use `"0"`.
 5. `npx wrangler deploy`
-6. Put the relay URL (`wss://relay.example.com`) in Terminator's phone settings.
+6. The desktop default relay URL is already
+   `wss://terminator-relay.cyberdyne-systems.si`; for your own domain, set it in
+   Terminator's iPhone app settings (`wss://…`).
 
 Without the APNs secrets the relay still works; push frames get
 `{"t":"error","code":"push_failed","status":0}`.

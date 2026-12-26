@@ -301,30 +301,40 @@ update, signature rejection, custom install location, a cancelled unsaved-file
 prompt, and live session continuity. These checks require Windows and are not
 covered by a macOS cross-check. Keep the release publication gate in place.
 
-## Linux update checks
+## Linux update checks and archive updates
 
-Settings → Updates shows a notify-only
+Settings → Updates shows a
 checker backed by the GitHub Releases API (`releases/latest` for
 `aiman2039/terminator`): once a minute and on demand via **Check for
 Updates…**, a worker thread compares the latest `vMAJOR.MINOR.PATCH` tag
 against the build and offers a download link for the
-`ARCH-unknown-linux-gnu.tar.gz` archive (release page as
-fallback). Nothing downloads or installs automatically; the toggle persists as
+`ARCH-unknown-linux-gnu.tar.gz` archive (or `ARCH-unknown-linux-gnu-portable.tar.gz`
+for portable builds). The toggle persists as
 `automatic_update_checks` (default on) next to `notification_sound`.
 Development and isolated launches (`TERMINATOR_DATA_DIR`, `--data-dir`,
 `TERMINATOR_CONFIG_DIR`, `TERMINATOR_RUNTIME_DIR`, debug builds) never touch
 the feed.
 
-Linux has no self-update. A `.deb`, `.rpm` or AUR install (the GUI runs from
-`/usr/lib/terminator-workspace`) updates only through its package manager,
-and the chip tooltip says so. A release archive keeps the download link. An
-in-app download and replace is not added because (1) Linux release archives
-carry no update signature (Sparkle verifies an EdDSA signature; nothing
-equivalent exists for the tarball), so the GUI could not verify what it
-installs, and (2) the archive can live in any folder, often one the user cannot
-write as a normal user, and the GUI would have to replace its own folder while
-it runs. Sessions are not at risk either way: a new GUI never replaces a
-running daemon, and generations keep live older daemons attached.
+A release archive whose parent folder is writable also offers **Install updates
+and relaunch automatically** (off by default; a failed install retries from
+**Check for Updates…**). The worker verifies the release archive URL against
+`github.com/aiman2039/terminator/releases/download/TAG/` over HTTPS only, and
+checks the tarball's SHA-256 against that release's `SHA256SUMS.txt` before
+extracting it into a private staging folder beside the install folder. The
+archive may only hold regular files and directories under `terminator/`;
+permission bits are normalized and traversal or links are refused. The staged
+update is applied only after the normal exit checkpoint saves files and the
+workspace: `renameat2(RENAME_EXCHANGE)` swaps the folders atomically where the
+kernel supports it, with a rollback-capable rename fallback; the old folder is
+removed and a detached shell reopens the new GUI once the old process exits.
+Stale staging and backup folders are swept on a later update. Sessions are not
+at risk: the daemon and its PTYs stay running while the GUI reopens.
+
+A `.deb`, `.rpm` or AUR install (the GUI runs from `/usr/lib/terminator-workspace`)
+updates only through its package manager, and the chip tooltip says so;
+auto-install is not offered. A release archive whose parent folder the user
+cannot write also keeps the manual download link. `SHA256SUMS.txt` is fetched over HTTPS
+from the same GitHub release; the release assets remain unsigned.
 
 When a newer release is available, the status bar shows an **Update vX** chip;
 a click opens Settings → Updates. There, the release `body` from the same feed

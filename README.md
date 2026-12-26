@@ -101,7 +101,7 @@ tar xzf terminator-vVERSION-x86_64-unknown-linux-gnu.tar.gz
 ./terminator/terminator
 ```
 
-Get the `.deb` and `.rpm` files (x86-64 and ARM64) from [Releases](https://github.com/aiman2039/terminator/releases/latest). They are not signed. To update, install the newer file. On an older Linux, use the `-portable` archive. The AUR package is a template in `packaging/`.
+Get the `.deb` and `.rpm` files (x86-64 and ARM64) from [Releases](https://github.com/aiman2039/terminator/releases/latest). They are not signed. To update, install the newer file. On an older Linux, use the `-portable` archive. The AUR package is a template in `packaging/`. A release archive whose parent folder is writable can also update itself from **Settings → Updates → Install updates and relaunch automatically** (off by default).
 
 **From source:** see the [build guide](docs/REFERENCE.md#build-and-run).
 

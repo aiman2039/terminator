@@ -27,6 +27,12 @@ struct PairingLinkTests {
         #expect(parsed.relayURL.absoluteString == "wss://relay.example.com")
     }
 
+    @Test func parsesTheDefaultPublicRelayFromRustEncoding() throws {
+        let encoded = "terminator://pair?r=wss%3A%2F%2Fterminator-relay.cyberdyne-systems.si&room=\(room)&s=\(secret)&fp=\(fp)"
+        let parsed = try PairingLink(parsing: encoded)
+        #expect(parsed.relayURL.absoluteString == "wss://terminator-relay.cyberdyne-systems.si")
+    }
+
     @Test func refusesPlainTextRelays() {
         #expect(throws: PairingLink.Failure.invalid("r")) { try PairingLink(parsing: link(relay: "http://relay.example.com")) }
         #expect(throws: PairingLink.Failure.invalid("r")) { try PairingLink(parsing: link(relay: "ws://relay.example.com")) }

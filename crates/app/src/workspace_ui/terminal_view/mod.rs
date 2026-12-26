@@ -247,17 +247,26 @@ impl Viewer<'_> {
         });
         let theme = cached_terminal_theme(&mut self.app.terminal_theme, &self.app.theme);
         let mut typed = Vec::new();
+        let mut primary_paste = false;
         let mut view = TerminalView::new(ui, backend)
             .external_links(true)
             .set_theme(theme)
             .set_focus(gates.focused)
             .set_font(font)
             .set_size(ui.available_size())
-            .find_highlight(find_paint);
+            .find_highlight(find_paint)
+            .middle_click_paste(&mut primary_paste);
         if broadcasting {
             view = view.input_tap(&mut typed);
         }
         let response = ui.add_enabled(gates.input_enabled, view);
+        if primary_paste
+            && clipboard::PRIMARY_SELECTION
+            && gates.input_enabled
+            && self.app.key_modes.on(sid).is_none()
+        {
+            let _ = self.app.jobs.send(Job::PastePrimary(sid.to_owned()));
+        }
         self.app.broadcast_typed(sid, typed);
         if self.app.broadcasting_to(sid) {
             let accent = appearance::color(&self.app.theme.status_waiting);

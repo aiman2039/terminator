@@ -92,6 +92,41 @@ pub fn read_paste() -> Result<Option<String>> {
     }
 }
 
+/// True where the OS exposes the X11/Wayland PRIMARY selection.
+#[cfg(target_os = "linux")]
+pub const PRIMARY_SELECTION: bool = true;
+#[cfg(not(target_os = "linux"))]
+pub const PRIMARY_SELECTION: bool = false;
+
+/// Linux PRIMARY selection text, for middle-click paste. Read in a platform
+/// job, never during rendering: a slow owner can block the request.
+#[cfg(target_os = "linux")]
+pub fn read_primary() -> Result<Option<String>> {
+    use arboard::{Error, GetExtLinux, LinuxClipboardKind};
+    let mut clipboard = arboard::Clipboard::new().context("Cannot open clipboard")?;
+    let text = match clipboard
+        .get()
+        .clipboard(LinuxClipboardKind::Primary)
+        .text()
+    {
+        Ok(text) => text,
+        Err(Error::ContentNotAvailable) => return Ok(None),
+        Err(error) => return Err(error).context("Cannot read primary selection"),
+    };
+    Ok(primary_text(text))
+}
+
+#[cfg(target_os = "linux")]
+fn primary_text(text: String) -> Option<String> {
+    let text = text.replace("\r\n", "\n");
+    (!text.is_empty()).then_some(text)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn read_primary() -> Result<Option<String>> {
+    Ok(None)
+}
+
 /// Longest wait for a vim clipboard read; a slow owner (X11/Wayland)
 /// costs at most this, then the editor uses its own register.
 const READ_TEXT_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
@@ -339,6 +374,13 @@ mod tests {
             assert_eq!(take_terminal_copy(&mut events, modifiers, "selected"), None);
             assert_eq!(events, [event]);
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn primary_selection_drops_empty_text_and_normalizes_crlf() {
+        assert_eq!(primary_text(String::new()), None);
+        assert_eq!(primary_text("a\r\nb".into()).as_deref(), Some("a\nb"));
     }
 
     #[test]

@@ -68,6 +68,9 @@ pub struct TerminalView<'a> {
     /// Receives a copy of every PTY write that a keyboard or paste event
     /// made (not mouse reports or scrolling).
     input_tap: Option<&'a mut Vec<Vec<u8>>>,
+    /// Set when a middle click asks the embedding app to paste the primary
+    /// selection; the app reads it off the GUI thread.
+    middle_click_paste: Option<&'a mut bool>,
 }
 
 impl Widget for TerminalView<'_> {
@@ -107,6 +110,7 @@ impl<'a> TerminalView<'a> {
             bindings_layout: BindingsLayout::shared(),
             find: None,
             input_tap: None,
+            middle_click_paste: None,
         }
     }
 
@@ -114,6 +118,13 @@ impl<'a> TerminalView<'a> {
     /// `tap`, for example to send the same input to other terminals.
     pub fn input_tap(mut self, tap: &'a mut Vec<Vec<u8>>) -> Self {
         self.input_tap = Some(tap);
+        self
+    }
+
+    /// Set `flag` on a middle click, so the embedding app can read the Linux
+    /// PRIMARY selection in a worker and paste it.
+    pub fn middle_click_paste(mut self, flag: &'a mut bool) -> Self {
+        self.middle_click_paste = Some(flag);
         self
     }
 
@@ -305,16 +316,26 @@ impl<'a> TerminalView<'a> {
                     modifiers,
                     pos,
                     ..
-                } => input_actions.push(process_button_click(
-                    state,
-                    layout,
-                    self.backend,
-                    &self.bindings_layout,
-                    button,
-                    pos,
-                    &modifiers,
-                    pressed,
-                )),
+                } => {
+                    if button == PointerButton::Middle
+                        && pressed
+                        && !self.backend.term_mode().intersects(TermMode::MOUSE_MODE)
+                    {
+                        if let Some(flag) = self.middle_click_paste.as_deref_mut() {
+                            *flag = true;
+                        }
+                    }
+                    input_actions.push(process_button_click(
+                        state,
+                        layout,
+                        self.backend,
+                        &self.bindings_layout,
+                        button,
+                        pos,
+                        &modifiers,
+                        pressed,
+                    ));
+                }
                 egui::Event::PointerMoved(pos) => {
                     input_actions =
                         process_mouse_move(state, layout, self.backend, pos, &modifiers);

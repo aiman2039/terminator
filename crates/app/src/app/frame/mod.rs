@@ -214,12 +214,17 @@ impl App {
             || self.windows_updates.probe_installer(),
         );
         #[cfg(any(not(any(target_os = "macos", windows)), test))]
-        if self
-            .windows_updates
-            .poll(self.settings_draft.automatic_update_checks)
         {
-            ctx.request_repaint();
+            let auto_install = cfg!(target_os = "linux")
+                && self.preferences.automatic_windows_update_install
+                && crate::windows_updates::linux_auto_install_available();
+            let checks = self.settings_draft.automatic_update_checks || auto_install;
+            if self.windows_updates.poll(checks) {
+                ctx.request_repaint();
+            }
         }
+        #[cfg(target_os = "linux")]
+        self.poll_linux_update(ctx);
     }
 
     /// Single drag-band row. The tab strip is a second top panel

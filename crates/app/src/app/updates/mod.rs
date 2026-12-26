@@ -239,7 +239,7 @@ impl App {
                     fallback,
                 });
             }
-            Update::ClipboardPaste(session, text) => self.handle_clipboard_paste(&session, &text),
+            Update::ClipboardPaste(session, text) => self.deliver_clipboard_paste(&session, text),
             Update::WorktreeCreated(state, project, start) => {
                 self.handle_worktree_created(*state, project, start);
             }

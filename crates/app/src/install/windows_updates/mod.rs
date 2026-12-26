@@ -3,6 +3,28 @@
 #[cfg(any(not(windows), test))]
 mod chip;
 mod feed;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+mod linux_archive;
+#[cfg(any(not(any(target_os = "macos", windows)), test))]
+pub(crate) use chip::package_managed_install;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::spawn_relaunch_after_exit;
+
+/// Whether this Linux copy is a release archive that automatic install can
+/// replace. Package-manager and development installs are false.
+#[cfg(any(not(any(target_os = "macos", windows)), test))]
+pub(crate) fn linux_auto_install_available() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::archive_install_current().is_some()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
 
 #[cfg(any(not(windows), test))]
 use crate::*;
@@ -21,9 +43,22 @@ pub const WINDOWS_ASSET_SUFFIX: &str = "-x86_64-pc-windows-msvc.zip";
 fn platform_asset_suffix() -> String {
     if cfg!(windows) {
         WINDOWS_ASSET_SUFFIX.into()
+    } else if !cfg!(feature = "webview") && !cfg!(feature = "dictation") {
+        format!(
+            "-{}-unknown-linux-gnu-portable.tar.gz",
+            std::env::consts::ARCH
+        )
     } else {
         format!("-{}-unknown-linux-gnu.tar.gz", std::env::consts::ARCH)
     }
+}
+
+/// Mutable Settings state for the Updates section.
+#[cfg(any(not(windows), test))]
+pub struct UpdateSettingsInput<'a> {
+    pub enabled: &'a mut bool,
+    pub skipped: &'a mut Option<String>,
+    pub auto_install: Option<&'a mut bool>,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -152,6 +187,9 @@ pub struct WindowsUpdateCheck {
     /// Release-notes Markdown render cache.
     #[cfg(any(not(windows), test))]
     notes_cache: egui_commonmark::CommonMarkCache,
+    /// Linux archive auto-update state (download, staging, relaunch).
+    #[cfg(target_os = "linux")]
+    linux_install: linux::AutoInstall,
 }
 
 /// The version the status-bar chip offers: the available one, unless the
@@ -198,6 +236,8 @@ impl WindowsUpdateCheck {
             error_streak: 0,
             #[cfg(any(not(windows), test))]
             notes_cache: egui_commonmark::CommonMarkCache::default(),
+            #[cfg(target_os = "linux")]
+            linux_install: linux::AutoInstall::default(),
         }
     }
 
@@ -343,6 +383,8 @@ impl WindowsUpdateCheck {
         self.next = Duration::ZERO;
         self.started = Instant::now();
         self.manual = true;
+        #[cfg(target_os = "linux")]
+        self.linux_install.reset_failed();
     }
 
     #[cfg(test)]
@@ -360,12 +402,12 @@ impl WindowsUpdateCheck {
     }
 
     #[cfg(any(not(windows), test))]
-    pub fn settings(
-        &mut self,
-        ui: &mut egui::Ui,
-        enabled: &mut bool,
-        skipped: &mut Option<String>,
-    ) {
+    pub fn settings(&mut self, ui: &mut egui::Ui, input: UpdateSettingsInput<'_>) {
+        let UpdateSettingsInput {
+            enabled,
+            skipped,
+            auto_install,
+        } = input;
         ui.heading("Updates");
         if !feed_eligible() {
             ui.label("This development build does not check for updates. Install a published Terminator release.");
@@ -414,10 +456,11 @@ impl WindowsUpdateCheck {
                     ui.label(format!("The update check failed: {error}"));
                 }
             }
-            if ui
-                .checkbox(enabled, "Check for updates every minute")
-                .changed()
-            {
+            #[cfg(target_os = "linux")]
+            if let Some(status) = self.linux_install_status() {
+                ui.label(status);
+            }
+            if chip::update_toggles(ui, enabled, auto_install) {
                 self.next = Duration::ZERO;
                 self.started = Instant::now();
             }

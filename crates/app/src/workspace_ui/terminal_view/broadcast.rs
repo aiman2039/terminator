@@ -172,6 +172,16 @@ impl App {
         }
     }
 
+    /// Text delivered by a paste job (menu or middle click): broadcast when
+    /// the tab broadcasts, else type into the one session.
+    pub(crate) fn deliver_clipboard_paste(&mut self, session: &str, text: String) {
+        if self.broadcasting_to(session) {
+            self.broadcast_paste(session, text);
+        } else {
+            self.handle_clipboard_paste(session, &text);
+        }
+    }
+
     /// One paste into every target. More than one line waits for
     /// [`Self::answer_broadcast_paste`].
     pub(crate) fn broadcast_paste(&mut self, from: &str, text: String) {

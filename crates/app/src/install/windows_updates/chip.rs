@@ -4,12 +4,56 @@
 use super::chip_version;
 use crate::*;
 
+/// True when the running binary was installed by a Linux package manager
+/// (`.deb`, `.rpm`, AUR).
+pub(crate) fn package_managed_install() -> bool {
+    std::env::current_exe().is_ok_and(|exe| terminator_core::distribution::package_managed(&exe))
+}
+
 /// True when a Linux package manager installed this GUI (`.deb`, `.rpm`,
 /// AUR): it updates only through that package manager.
 fn package_managed() -> bool {
-    cfg!(target_os = "linux")
-        && std::env::current_exe()
-            .is_ok_and(|exe| terminator_core::distribution::package_managed(&exe))
+    cfg!(target_os = "linux") && package_managed_install()
+}
+
+/// The update-check toggle and optional Linux archive auto-install toggle.
+/// Returns true when either changed (restart the poll timer).
+#[cfg(any(not(any(target_os = "macos", windows)), test))]
+pub(super) fn update_toggles(
+    ui: &mut egui::Ui,
+    enabled: &mut bool,
+    auto_install: Option<&mut bool>,
+) -> bool {
+    let mut toggled = false;
+    if let Some(install) = auto_install {
+        if ui
+            .checkbox(enabled, "Check for updates every minute")
+            .changed()
+        {
+            if !*enabled {
+                *install = false;
+            }
+            toggled = true;
+        }
+        if ui
+            .checkbox(install, "Install updates and relaunch automatically")
+            .on_hover_text(
+                "Downloads the Linux release archive, saves files and the workspace, then \
+                 restarts the app. Running sessions continue.",
+            )
+            .changed()
+            && *install
+        {
+            *enabled = true;
+            toggled = true;
+        }
+    } else if ui
+        .checkbox(enabled, "Check for updates every minute")
+        .changed()
+    {
+        toggled = true;
+    }
+    toggled
 }
 
 /// The chip tooltip. A package-manager install says how to update.

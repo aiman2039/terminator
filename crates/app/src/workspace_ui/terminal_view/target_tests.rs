@@ -118,6 +118,16 @@ impl Pane {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn middle_click(&mut self) {
+        self.frame(vec![egui::Event::PointerButton {
+            pos: ON_LINK,
+            button: egui::PointerButton::Middle,
+            pressed: true,
+            modifiers: self.modifiers,
+        }]);
+    }
+
     fn menu_open(&self) -> bool {
         self.app.hover_popup.is_some()
     }
@@ -258,4 +268,43 @@ fn a_waiting_click_opens_an_unresolved_link_only_with_the_modifier() {
         pane.resolve(None);
         assert_eq!(pane.opened_urls(), urls);
     }
+}
+
+#[cfg(target_os = "linux")]
+fn middle_click_pastes(pane: &mut Pane) -> bool {
+    pane.jobs.try_iter().for_each(drop);
+    pane.middle_click();
+    pane.jobs
+        .try_iter()
+        .any(|job| matches!(job, Job::PastePrimary(sid) if sid == SID))
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn middle_click_requests_the_primary_selection_in_a_worker_job() {
+    let mut pane = Pane::new("src/main.rs", false);
+    assert!(
+        middle_click_pastes(&mut pane),
+        "a middle click asks the platform worker to paste PRIMARY"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn middle_click_paste_is_ignored_in_mouse_reporting_and_key_modes() {
+    let mut mouse_app = Pane::new("src/main.rs", true);
+    assert!(
+        !middle_click_pastes(&mut mouse_app),
+        "a mouse-reporting app owns the middle click"
+    );
+
+    let mut copy_mode = Pane::new("src/main.rs", false);
+    copy_mode.app.key_modes.active = Some((
+        SID.into(),
+        super::super::key_modes::KeyMode::Copy { pending_g: false },
+    ));
+    assert!(
+        !middle_click_pastes(&mut copy_mode),
+        "a key mode blocks the paste"
+    );
 }

@@ -187,7 +187,9 @@ impl JobRouting {
                 Policy::ReplaceableRead,
             ),
             Job::Favicon(url) => ("favicon", url.clone(), Policy::OrderedMutation),
-            Job::PasteClipboard(_) => ("platform", "clipboard".into(), Policy::OrderedMutation),
+            Job::PasteClipboard(_) | Job::PastePrimary(_) => {
+                ("platform", "clipboard".into(), Policy::OrderedMutation)
+            }
             Job::Browser(_) | Job::External(_) | Job::TestExternal(..) => {
                 ("platform", "open".into(), Policy::OrderedMutation)
             }
@@ -407,6 +409,7 @@ mod tests {
             },
             Job::Favicon("https://example.com".into()),
             Job::PasteClipboard("s".into()),
+            Job::PastePrimary("s".into()),
             Job::Browser("https://example.com".into()),
             Job::External(root.join("a")),
             Job::TestExternal(root, "true".into(), Vec::new()),

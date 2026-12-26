@@ -3,8 +3,9 @@ import SwiftUI
 import UIKit
 import VisionKit
 
-/// Camera QR scanner. Calls `onScan` once with the first `terminator://pair`
-/// payload, or `onFailure` when the camera is off or does not start.
+/// Camera QR scanner. Calls `onScan` once with the first QR payload (the
+/// caller validates the pairing link), or `onFailure` when the camera is off
+/// or does not start.
 struct QRScannerView: UIViewControllerRepresentable {
     let onScan: (String) -> Void
     var onFailure: ((String) -> Void)? = nil
@@ -46,9 +47,12 @@ struct QRScannerView: UIViewControllerRepresentable {
         }
 
         func dataScanner(_ scanner: DataScannerViewController, didAdd items: [RecognizedItem], allItems: [RecognizedItem]) {
+            // Report the first QR code whatever it holds, so a wrong code
+            // (for example the Phone page code) gets a clear message
+            // instead of the scanner silently doing nothing.
             for item in items {
-                guard !done, case let .barcode(code) = item, let text = code.payloadStringValue,
-                      text.lowercased().hasPrefix("terminator://pair") else { continue }
+                guard !done, case let .barcode(code) = item, let text = code.payloadStringValue
+                else { continue }
                 done = true
                 scanner.stopScanning()
                 onScan(text)

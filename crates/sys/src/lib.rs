@@ -35,6 +35,10 @@ pub use pressure::{MemoryPressure, PressureLevel, memory_pressure};
 #[cfg(unix)]
 pub use ready::write_ready;
 #[cfg(target_os = "linux")]
+mod exchange;
+#[cfg(target_os = "linux")]
+pub use exchange::{can_write_dir, rename_exchange};
+#[cfg(target_os = "linux")]
 pub use session::clear_cloexec_in_child;
 pub use session::{detach_session, double_fork_setsid};
 pub use shm::{FrameRect, SharedFrameReader, SharedFrameWriter};

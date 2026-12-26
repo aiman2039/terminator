@@ -625,7 +625,10 @@ variable and accept only `wss://`. The phone reads the QR link itself because
   room expire) before pairing in that room. Rooms that never saw a versioned
   frame keep accepting unversioned pairing frames from older daemons.
 
-## Placeholders until the end
+## Defaults and account values
 
-Relay URL default, Apple team id, bundle id (`com.example.terminator`), APNs key: all are
-config values with placeholders. Nothing is hard-coded to a real account.
+The desktop relay URL defaults to the public relay
+`wss://terminator-relay.cyberdyne-systems.si`; users can point it at their own
+relay (`wss://` only). Saved older placeholder URLs move to this default when
+read. The APNs key and other deployment secrets stay in the relay Worker
+configuration, not in the app.

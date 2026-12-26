@@ -1,5 +1,32 @@
 # Validation evidence — 2026-09-08
 
+## Linux archive auto-update and iPhone QR pairing — 2026-12-26
+
+- Linux release archives verify the exact GitHub release asset URL and its
+  SHA-256 against `SHA256SUMS.txt`, stage the extracted tarball on a worker,
+  then atomically exchange the install folder after the exit checkpoint and
+  relaunch; package-manager, unwritable, skipped-version and disabled-update
+  installs do not auto-install. Tests cover archive-install detection, staged
+  replacement, traversal/symlink/permission sanitization, URL and checksum
+  parsing, atomic directory exchange and the portable asset suffix.
+- Settings → Notifications → iPhone app defaults its relay URL to
+  `wss://terminator-relay.cyberdyne-systems.si`. The iPhone QR scanner now
+  reports any scanned QR so a wrong code (for example the Phone page QR that
+  encodes only its 6-digit code) shows an explanation instead of being ignored,
+  and the Pair screen names the iPhone app section.
+- Not run: `cargo fmt`, clippy, workspace tests, a real Linux archive update
+  (no Rust toolchain on this machine), Xcode build or a real iPhone scan.
+
+## Linux middle-click PRIMARY paste — 2026-12-26
+
+- Middle-click paste reads the PRIMARY selection in a platform worker
+  (`clipboard::read_primary`), is blocked in copy/hints mode and for
+  mouse-reporting apps, and follows broadcast paste delivery.
+- Unit regressions added for the worker job, key-mode/mouse-mode gates,
+  broadcast delivery, and CRLF/empty selection text.
+- Not run: `cargo fmt`, clippy and tests (no Rust toolchain on this machine);
+  a real middle click in the GUI was not exercised here.
+
 ## iPhone chat send, tables and Peek — 2026-12-26
 
 - Cause of unsent chat messages: `relay-audit.log` and the conversation files

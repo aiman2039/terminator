@@ -216,6 +216,9 @@ impl App {
         self.native_close_after_save
             .retain(|request| request.owner != quit);
         self.pending_app_quit = false;
+        #[cfg(target_os = "linux")]
+        self.windows_updates
+            .cancel_linux_update("The update relaunch was cancelled");
         crate::updater::cancel_termination();
     }
     /// Destructive shutdown steps run only after the exit is certain.

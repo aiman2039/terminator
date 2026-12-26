@@ -123,38 +123,65 @@ impl App {
                 settings_controls::sub_heading(ui, "VNC");
                 self.vnc_detach_setting(ui);
             }
-            SettingsSection::Updates => {
-                let show_install = self.field_visible(
-                    "Installation",
-                    "install installation repair session service daemon helper",
-                );
-                let show_updates = self
-                    .field_visible("Updates", "updates check automatic sparkle release version");
-                if show_install {
-                    self.installation_settings(ui);
-                }
-                if show_install && show_updates {
-                    ui.add_space(12.0);
-                    ui.separator();
-                }
-                if show_updates {
-                    #[cfg(any(not(any(target_os = "macos", windows)), test))]
-                    self.windows_updates.settings(
-                        ui,
-                        &mut self.settings_draft.automatic_update_checks,
-                        &mut self.preferences.skipped_update_version,
-                    );
-                    #[cfg(target_os = "macos")]
-                    self.updater.settings(ui);
-                    #[cfg(windows)]
-                    self.updater.settings_windows(
-                        ui,
-                        &mut self.settings_draft.automatic_update_checks,
-                        &mut self.preferences.automatic_windows_update_install,
-                    );
-                }
-            }
+            SettingsSection::Updates => self.updates_settings(ui),
         });
+    }
+
+    fn updates_settings(&mut self, ui: &mut egui::Ui) {
+        let show_install = self.field_visible(
+            "Installation",
+            "install installation repair session service daemon helper",
+        );
+        let show_updates = self.field_visible(
+            "Updates",
+            "updates check automatic sparkle release version install relaunch archive",
+        );
+        if show_install {
+            self.installation_settings(ui);
+        }
+        if show_install && show_updates {
+            ui.add_space(12.0);
+            ui.separator();
+        }
+        if !show_updates {
+            return;
+        }
+        #[cfg(any(not(any(target_os = "macos", windows)), test))]
+        {
+            let package_managed =
+                cfg!(target_os = "linux") && crate::windows_updates::package_managed_install();
+            let archive_install =
+                cfg!(target_os = "linux") && crate::windows_updates::linux_auto_install_available();
+            #[cfg(target_os = "linux")]
+            let auto_install = (archive_install && !package_managed)
+                .then_some(&mut self.preferences.automatic_windows_update_install);
+            #[cfg(not(target_os = "linux"))]
+            let auto_install = None;
+            self.windows_updates.settings(
+                ui,
+                crate::windows_updates::UpdateSettingsInput {
+                    enabled: &mut self.settings_draft.automatic_update_checks,
+                    skipped: &mut self.preferences.skipped_update_version,
+                    auto_install,
+                },
+            );
+            if package_managed {
+                ui.label(
+                    "Installed by a package manager: update it with apt, dnf or your \
+                     AUR helper.",
+                );
+            } else if cfg!(target_os = "linux") && !archive_install {
+                ui.weak("Automatic install needs a release archive with a writable parent folder.");
+            }
+        }
+        #[cfg(target_os = "macos")]
+        self.updater.settings(ui);
+        #[cfg(windows)]
+        self.updater.settings_windows(
+            ui,
+            &mut self.settings_draft.automatic_update_checks,
+            &mut self.preferences.automatic_windows_update_install,
+        );
     }
 
     fn history_settings(&mut self, ui: &mut egui::Ui) {

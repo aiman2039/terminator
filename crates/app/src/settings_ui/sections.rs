@@ -177,7 +177,8 @@ impl SettingsSection {
                  launch layouts commands extension"
             }
             Self::Updates => {
-                "updates check automatic sparkle install installation repair session service"
+                "updates check automatic sparkle install installation repair session service \
+                 relaunch archive"
             }
         }
     }

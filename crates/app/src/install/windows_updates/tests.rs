@@ -86,6 +86,20 @@ fn windows_asset_wins_with_release_page_fallback() {
 }
 
 #[test]
+fn linux_archive_suffix_matches_the_build_features() {
+    if cfg!(windows) {
+        return;
+    }
+    let suffix = platform_asset_suffix();
+    if cfg!(feature = "webview") || cfg!(feature = "dictation") {
+        assert!(suffix.ends_with("-unknown-linux-gnu.tar.gz"));
+        assert!(!suffix.contains("-portable"));
+    } else {
+        assert!(suffix.ends_with("-unknown-linux-gnu-portable.tar.gz"));
+    }
+}
+
+#[test]
 fn disabled_checks_stay_idle() {
     let mut check = WindowsUpdateCheck::new();
     assert!(!check.poll(false));

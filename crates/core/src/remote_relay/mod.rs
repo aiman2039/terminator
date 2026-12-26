@@ -15,8 +15,10 @@ pub use terminal::{Attachment, AuditEntry, Scope};
 
 /// The daemon runs the relay client and answers [`Control`] requests.
 pub const CAPABILITY: &str = "remote-relay-v1";
-/// Placeholder until the user types their own relay.
-pub const DEFAULT_RELAY_URL: &str = "wss://relay.example.invalid";
+/// The public relay used until the user types their own.
+pub const DEFAULT_RELAY_URL: &str = "wss://terminator-relay.cyberdyne-systems.si";
+/// Placeholder default saved by older builds; read as the public relay.
+const LEGACY_DEFAULT_RELAY_URL: &str = "wss://relay.example.invalid";
 const MAX_URL: usize = 512;
 
 /// Settings of the iPhone app relay.
@@ -25,6 +27,7 @@ const MAX_URL: usize = 512;
 pub struct Options {
     pub enabled: bool,
     /// `wss://HOST[/base]`.
+    #[serde(deserialize_with = "relay_url_from_settings")]
     pub relay_url: String,
     /// Put notice text in the app and in pushes.
     pub include_text: bool,
@@ -42,6 +45,20 @@ impl Default for Options {
             terminal: false,
         }
     }
+}
+
+/// Reads a saved relay URL, moving the old placeholder default to the public
+/// relay while keeping a user's own URL.
+fn relay_url_from_settings<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let url = String::deserialize(deserializer)?;
+    Ok(if url == LEGACY_DEFAULT_RELAY_URL {
+        DEFAULT_RELAY_URL.to_owned()
+    } else {
+        url
+    })
 }
 
 /// Debug builds only: with `TERMINATOR_RELAY_DEV_LOOPBACK=1` in the

@@ -198,6 +198,7 @@ impl Services {
                 .await
             }
             Job::PasteClipboard(session) => self.paste_clipboard(session, cancel, updates).await,
+            Job::PastePrimary(session) => self.paste_primary(session, cancel, updates).await,
             Job::Browser(url) => self.open_browser(url, cancel).await,
             Job::Favicon(url) => {
                 updates.extend(favicon(url, &cancel).await);

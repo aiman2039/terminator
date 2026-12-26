@@ -166,6 +166,28 @@ fn multi_line_broadcast_paste_waits_for_the_confirmation() {
 
 #[cfg(unix)]
 #[test]
+fn clipboard_paste_delivery_broadcasts_to_the_tab() {
+    let (mut app, ctx, _dir) = tabs();
+    for (id, sid) in ["s1", "s2"].into_iter().enumerate() {
+        echo_backend(&mut app, &ctx, sid, 980 + id as u64);
+    }
+    app.toggle_broadcast();
+    app.deliver_clipboard_paste("s1", "echo shared".into());
+    assert!(
+        app.pending_broadcast_paste().is_none(),
+        "one line goes at once"
+    );
+    assert!(shows(&mut app, "s1", "echo shared"));
+    assert!(shows(&mut app, "s2", "echo shared"));
+    app.deliver_clipboard_paste("s1", "one\ntwo".into());
+    assert!(
+        app.pending_broadcast_paste().is_some(),
+        "multi-line asks first"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn broadcast_counts_attached_terminals_and_keeps_them_attached_while_hidden() {
     let (mut app, ctx, _dir) = tabs();
     echo_backend(&mut app, &ctx, "s1", 990);

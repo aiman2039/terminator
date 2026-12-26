@@ -152,6 +152,8 @@ pub(crate) enum Job {
     /// Download a browser tab icon; answers with `Update::Favicon`.
     Favicon(String),
     PasteClipboard(String),
+    /// Read the Linux PRIMARY selection off the GUI thread and paste it.
+    PastePrimary(String),
     Diff(Tab),
     DiffContext(Tab, diff::DiffView),
     DiffExpand(

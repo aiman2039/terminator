@@ -1,4 +1,4 @@
-# Terminator phone relay. Placeholders only: nothing here points to a real account.
+# Terminator phone relay, served at terminator-relay.cyberdyne-systems.si.
 # See README.md for deploy steps and the secrets to set.
 name = "terminator-relay"
 main = "src/index.ts"

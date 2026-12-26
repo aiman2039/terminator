@@ -1,13 +1,30 @@
 use super::*;
 
 #[test]
-fn relay_is_off_by_default_with_a_placeholder_and_no_notice_text() {
+fn relay_is_off_by_default_with_the_public_relay_and_no_notice_text() {
     let settings = crate::Settings::default();
     assert!(!settings.remote_relay.enabled);
     assert!(!settings.remote_relay.include_text);
     assert_eq!(settings.remote_relay.relay_url, DEFAULT_RELAY_URL);
     let old: crate::Settings = serde_json::from_value(serde_json::json!({})).unwrap();
     assert_eq!(old.remote_relay, Options::default());
+}
+
+#[test]
+fn saved_placeholder_relay_moves_to_the_public_relay() {
+    let mut settings = crate::Settings::default();
+    settings.remote_relay.relay_url = LEGACY_DEFAULT_RELAY_URL.to_owned();
+    let saved = serde_json::to_value(&settings).unwrap();
+    let loaded: crate::Settings = serde_json::from_value(saved).unwrap();
+    assert_eq!(loaded.remote_relay.relay_url, DEFAULT_RELAY_URL);
+
+    let custom = Options {
+        relay_url: "wss://relay.example.com".into(),
+        ..Options::default()
+    };
+    let saved = serde_json::to_value(&custom).unwrap();
+    let loaded: Options = serde_json::from_value(saved).unwrap();
+    assert_eq!(loaded.relay_url, "wss://relay.example.com");
 }
 
 #[test]

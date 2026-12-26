@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Scan or paste the QR link from Settings → Notifications → Phone on the computer.
+/// Scan or paste the QR link from Settings → Notifications → iPhone app on the computer.
 struct PairView: View {
     @EnvironmentObject private var client: HostsModel
     @Environment(\.dismiss) private var dismiss
@@ -126,7 +126,7 @@ struct PairView: View {
                         tone: .warning
                     )
                 }
-                Text("The QR code is on the computer screen. Hold the phone so it is inside the frame.")
+                Text("Open Settings → Notifications → iPhone app → Pair iPhone for this QR code. Hold the phone so it is inside the frame.")
                     .font(.footnote)
                     .foregroundStyle(Theme.textSecondary)
             }
@@ -344,8 +344,11 @@ struct PairView: View {
             scanError = nil
             pendingLink = link
         } catch {
+            let notPairingLink = (error as? PairingLink.Failure) == .notPairingLink
             if scanned {
-                let message = "That QR code is not a Terminator pairing link. Scan the code in Settings on the computer."
+                let message = notPairingLink
+                    ? "That QR code is not a Terminator pairing link. Use Settings → Notifications → iPhone app → Pair iPhone on the computer."
+                    : "That QR code is a Terminator pairing link, but it is incomplete or invalid. Copy a new link from Settings → Notifications → iPhone app → Pair iPhone."
                 scanError = message
                 // Wait for the scanner sheet to close so VoiceOver reads it.
                 Task { @MainActor in
@@ -353,7 +356,9 @@ struct PairView: View {
                     Announce.say(message)
                 }
             } else {
-                linkError = "This is not a Terminator pairing link."
+                linkError = notPairingLink
+                    ? "This is not a Terminator pairing link."
+                    : "This pairing link is incomplete or invalid."
                 Announce.say(linkError ?? "")
             }
         }

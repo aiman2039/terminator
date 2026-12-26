@@ -4,6 +4,13 @@ Local integration changes: expose a path token lookup for the context menu; allo
 
 External link handling reserves Cmd/Ctrl primary clicks even in mouse mode so the widget does not also open the link. `TerminalBackend::url_at` gives the embedding app the URL under the pointer, so it can open links that it does not resolve itself.
 
+## Middle-click primary paste request (2026-12-26)
+
+`TerminalView::middle_click_paste` sets a flag on a middle click inside an
+enabled terminal that is not in mouse-reporting mode. The embedding app reads
+the Linux PRIMARY selection in a platform worker and pastes the text, so no
+clipboard read runs during rendering.
+
 ## Ctrl digit control characters (2026-11-06)
 
 Plain Ctrl-6 sends `0x1e` (Ctrl-^, the vim alternate file), Ctrl-2 and
