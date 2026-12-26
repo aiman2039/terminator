@@ -97,7 +97,7 @@ mod tests {
     #[test]
     fn strip_docks_round_trip_and_default_empty() {
         let prefs = UiPreferences::default();
-        assert!(prefs.ide_strip_docks.0.is_empty());
+        assert_eq!(prefs.ide_strip_docks.0.len(), 0);
         let dir = tempfile::tempdir().unwrap();
         let mut prefs = UiPreferences::default();
         prefs.ide_strip_docks.0.insert(
@@ -133,7 +133,7 @@ mod tests {
         )
         .unwrap();
         let loaded = UiPreferences::load(dir.path()).unwrap();
-        assert!(loaded.ide_strip_docks.0.is_empty());
+        assert_eq!(loaded.ide_strip_docks.0.len(), 0);
     }
 
     #[test]

@@ -176,7 +176,7 @@ fn background_refresh_delivers_an_index() {
         app.poll_file_index();
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    assert!(!app.file_index.is_empty());
+    assert_ne!(app.file_index.len(), 0);
     // A second refresh with unchanged roots and a fresh index is a no-op.
     app.refresh_file_index();
     assert!(app.file_index_rx.is_none());

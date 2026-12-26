@@ -68,9 +68,9 @@ fn a_plugin_adds_nothing_until_it_is_enabled() {
     let project = tempfile::tempdir().expect("project");
     let (app, _received, _data) = app_with_plugin(project.path());
     assert!(app.plugins.list[0].loaded.is_ok());
-    assert!(plugin_titles(&app).is_empty());
-    assert!(app.plugin_tasks().is_empty());
-    assert!(app.plugin_flow_files().is_empty());
+    assert_eq!(plugin_titles(&app).len(), 0);
+    assert_eq!(app.plugin_tasks().len(), 0);
+    assert_eq!(app.plugin_flow_files().len(), 0);
 }
 
 #[test]
@@ -117,9 +117,9 @@ fn a_changed_plugin_is_off_until_enabled_again() {
     )
     .expect("tasks");
     app.plugins.list = terminator_plugins::load_all(&plugins);
-    assert!(plugin_titles(&app).is_empty());
+    assert_eq!(plugin_titles(&app).len(), 0);
     app.disable_plugin("pack");
-    assert!(app.preferences.enabled_plugins.is_empty());
+    assert_eq!(app.preferences.enabled_plugins.len(), 0);
 }
 
 #[test]

@@ -130,7 +130,7 @@ fn a_target_line_wins_over_the_remembered_state() {
     let native = &app.native_docs[&path];
     assert_eq!(native.engine.cursor().line, 300);
     assert!(native.restore.is_none());
-    assert!(native.highlight.folds().folded_starts().is_empty());
+    assert_eq!(native.highlight.folds().folded_starts().len(), 0);
     let top = native.engine.scroll_line();
     assert!(
         top > 250 && top <= 300,
@@ -167,7 +167,7 @@ fn a_recent_file_picked_in_the_pane_menu_opens_where_it_was_left() {
     });
     app.drain_pending_native_close();
     assert!(app.native_pending_line.is_empty(), "no target line");
-    assert!(app.native_pending_col.is_empty());
+    assert_eq!(app.native_pending_col.len(), 0);
     load(&mut app, &path);
     app.restore_native_state(&path);
     assert_eq!(app.native_docs[&path].engine.cursor().line, 200);
@@ -192,7 +192,7 @@ fn dropping_a_buffer_remembers_it_but_an_unloaded_one_keeps_the_old_state() {
     app.native_doc(&waiting, true);
     // No tab shows either file any more.
     app.prune_native_docs();
-    assert!(app.native_docs.is_empty());
+    assert_eq!(app.native_docs.len(), 0);
     let kept = app.preferences.editor_states.get(&path).expect("kept");
     assert_eq!((kept.line, kept.column, kept.top), (42, 1, 30));
     assert_eq!(

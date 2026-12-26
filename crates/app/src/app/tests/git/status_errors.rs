@@ -41,7 +41,7 @@ fn a_new_repository_shows_an_empty_history_and_no_status_error() {
     );
     assert_eq!(app.error.text(), None);
     assert_eq!(app.git.list_error, None);
-    assert!(app.git.log.is_empty());
+    assert_eq!(app.git.log.len(), 0);
 }
 
 #[test]

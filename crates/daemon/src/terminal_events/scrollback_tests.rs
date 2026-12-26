@@ -66,7 +66,7 @@ fn region_below_fixed_header_does_not_add_history() {
         &mut parser,
         b"HEADER\x1b[2;4r\x1b[2;1Hone\r\ntwo\r\nthree\r\nfour\r\nfive",
     );
-    assert!(history_rows(parser.screen()).is_empty());
+    assert_eq!(history_rows(parser.screen()).len(), 0);
     assert_eq!(parser.screen().rows(0, 32).next().unwrap(), "HEADER");
 }
 

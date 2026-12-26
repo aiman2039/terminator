@@ -297,13 +297,13 @@ mod tests {
                 .get(diagrams[0].range.end..)
                 .is_some_and(|text| text.contains("[After](next.md)"))
         );
-        assert!(!diagrams[0].image.pixels().is_empty());
+        assert_ne!(diagrams[0].image.pixels().len(), 0);
     }
 
     #[test]
     fn invalid_mermaid_and_ordinary_code_remain_source() {
         let markdown = "```mermaid\nnot a Mermaid diagram\n```\n\n```rust\nfn main() {}\n```";
-        assert!(render_fences(markdown).is_empty());
+        assert_eq!(render_fences(markdown).len(), 0);
     }
 
     #[test]
@@ -326,7 +326,7 @@ mod tests {
             source.push_str("  %% a comment line that pads the diagram source\n");
         }
         let text = super::fence_file(&source);
-        assert!(render_fences(&text).is_empty());
+        assert_eq!(render_fences(&text).len(), 0);
         let diagrams = super::render_fences_limited(&text, super::MAX_FILE_SOURCE_BYTES);
         assert_eq!(diagrams.len(), 1);
         assert!(super::single_diagram(&text, &diagrams));
@@ -346,6 +346,6 @@ mod tests {
     #[test]
     fn nested_mermaid_keeps_its_markdown_container() {
         let markdown = "> ```mermaid\n> flowchart LR\n> A --> B\n> ```\n";
-        assert!(render_fences(markdown).is_empty());
+        assert_eq!(render_fences(markdown).len(), 0);
     }
 }

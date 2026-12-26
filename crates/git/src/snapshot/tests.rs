@@ -127,7 +127,7 @@ fn directory_aliases_and_deleted_files_keep_their_git_identity() {
     })
     .unwrap();
     assert_eq!(left, b"old\n");
-    assert!(right.is_empty());
+    assert_eq!(right.len(), 0);
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn untracked_and_binary_and_outside_paths_are_explicit() {
         options: &options,
     })
     .unwrap();
-    assert!(left.is_empty());
+    assert_eq!(left.len(), 0);
     assert!(check_text(&left) && check_text(&right));
     std::fs::write(root.join("new.rs"), b"binary\0").unwrap();
     let (_, right) = snapshots(SnapshotsInput {
@@ -181,7 +181,7 @@ fn untracked_bracket_name_is_not_hidden_by_a_tracked_glob_match() {
         options: &options,
     })
     .unwrap();
-    assert!(left.is_empty());
+    assert_eq!(left.len(), 0);
     assert_eq!(right, b"new\n");
 }
 
@@ -232,5 +232,5 @@ fn staged_rename_target_still_shows_the_rename_source() {
     })
     .unwrap();
     assert_eq!(left, right);
-    assert!(!left.is_empty());
+    assert_ne!(left.len(), 0);
 }

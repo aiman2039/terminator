@@ -310,7 +310,7 @@ fn pid_reuse_and_missing_shells_cannot_claim_verified_presence() {
         foreground_pgid: None,
     });
     assert_eq!(stale.outcome, PresenceOutcome::Unavailable);
-    assert!(stale.agents.is_empty());
+    assert_eq!(stale.agents.len(), 0);
     // Shell gone entirely.
     let gone = detect_agents(DetectAgentsInput {
         procs: &procs,
@@ -343,7 +343,7 @@ fn exit_removes_live_identity_on_the_next_successful_inspection() {
         foreground_pgid: None,
     });
     assert_eq!(found.outcome, PresenceOutcome::Verified);
-    assert!(found.agents.is_empty());
+    assert_eq!(found.agents.len(), 0);
 }
 
 #[test]
@@ -358,7 +358,7 @@ fn terminated_but_unreaped_processes_have_already_exited() {
         foreground_pgid: None,
     });
     assert_eq!(found.outcome, PresenceOutcome::Verified);
-    assert!(found.agents.is_empty());
+    assert_eq!(found.agents.len(), 0);
     let mut dead_shell = proc(100, None, "zsh");
     dead_shell.live = false;
     let gone = detect_agents(DetectAgentsInput {

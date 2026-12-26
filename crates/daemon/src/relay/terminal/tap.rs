@@ -98,7 +98,8 @@ mod tests {
         assert!(!tap.overflowed());
         tap.push(b"b");
         let taken = tap.take();
-        assert!(taken.overflow && taken.bytes.is_empty());
+        assert!(taken.overflow);
+        assert_eq!(taken.bytes.len(), 0);
         tap.push(b"c");
         let taken = tap.take();
         assert_eq!((taken.bytes.as_slice(), taken.overflow), (&b"c"[..], false));

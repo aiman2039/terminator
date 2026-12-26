@@ -461,7 +461,7 @@ mod tests {
         forwards.insert(entry("a", 8080, "/run/ssh-a"));
         let status = forwards.status();
         assert_eq!(status.active.len(), 1);
-        assert!(status.failures.is_empty());
+        assert_eq!(status.failures.len(), 0);
         assert!(forwards.other_owner("b", 8080).is_some());
         assert!(forwards.other_owner("a", 8080).is_none());
     }
@@ -492,9 +492,9 @@ mod tests {
         forwards.redefine("a", &[forward(8080, true)]).unwrap();
         let status = forwards.status();
         assert!(status.active.first().unwrap().forward.auto_start);
-        assert!(status.failures.is_empty());
+        assert_eq!(status.failures.len(), 0);
         assert!(forwards.redefine("b", &[]).is_ok());
         assert_eq!(forwards.remove_project("a").len(), 1);
-        assert!(forwards.status().active.is_empty());
+        assert_eq!(forwards.status().active.len(), 0);
     }
 }

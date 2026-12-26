@@ -222,7 +222,7 @@ fn staged_and_working_sides_and_word_highlights() {
         .join("\n");
     assert!(joined.contains("working"));
     assert!(!joined.contains("base"));
-    assert!(!working.split.is_empty());
+    assert_ne!(working.split.len(), 0);
 }
 
 fn build_view(left: &str, right: &str, options: DiffOptions) -> DiffDocument {
@@ -295,7 +295,7 @@ fn trim_ignores_edge_whitespace_but_not_inner_whitespace() {
             ..DiffOptions::default()
         },
     );
-    assert!(all.hunks.is_empty());
+    assert_eq!(all.hunks.len(), 0);
 }
 
 #[test]

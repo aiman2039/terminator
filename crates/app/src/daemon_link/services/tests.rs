@@ -176,12 +176,12 @@ fn space_and_line_paths() {
 #[test]
 fn empty_and_failed_directory_reads_are_distinct() {
     let dir = tempfile::tempdir().unwrap();
-    assert!(directory_result(dir.path(), false).unwrap().is_empty());
+    assert_eq!(directory_result(dir.path(), false).unwrap().len(), 0);
     let missing = dir.path().join("missing");
     let error = directory_result(&missing, false).unwrap_err();
     assert_eq!(error.path, missing);
     assert_eq!(error.kind, std::io::ErrorKind::NotFound);
-    assert!(!error.message.is_empty());
+    assert_ne!(error.message.len(), 0);
 }
 
 #[test]

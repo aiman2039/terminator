@@ -54,7 +54,7 @@ fn assert_state(gate: &Gate) {
         }
         if run.reserved.is_some() {
             assert_eq!(run.reserved, Some(run.last));
-            assert!(run.open.is_empty());
+            assert_eq!(run.open.len(), 0);
         }
         assert_eq!(run.seen_requests.len(), run.seen_order.len());
         assert!(run.seen_order.len() <= MAX_SEEN);
@@ -474,7 +474,7 @@ fn root_terminal_state_clears_every_run_of_the_session() {
         fresh: true,
     });
     assert!(gate.permission("n", RUN, 0).is_none());
-    assert!(gate.open_keys(SESSION, INVOCATION).is_empty());
+    assert_eq!(gate.open_keys(SESSION, INVOCATION).len(), 0);
 }
 
 #[test]

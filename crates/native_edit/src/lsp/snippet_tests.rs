@@ -28,7 +28,7 @@ fn placeholders_nest_and_every_stop_keeps_its_range() {
     assert_eq!(snippet.text, "if  {\n    \n}");
     assert_eq!(ranges(&snippet, 1), [(3, 3)]);
     assert_eq!(ranges(&snippet, 2), [(10, 10)]);
-    assert!(ranges(&snippet, 0).is_empty());
+    assert_eq!(ranges(&snippet, 0).len(), 0);
 }
 
 #[test]
@@ -49,7 +49,7 @@ fn escapes_keep_dollar_brace_and_backslash_literal() {
     // A `$` that starts nothing, and a stray `}`, stay text.
     let snippet = plain("cost: $ 5 } ${");
     assert_eq!(snippet.text, "cost: $ 5 } ${");
-    assert!(snippet.stops.is_empty());
+    assert_eq!(snippet.stops.len(), 0);
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn variables_resolve_known_names_and_fall_back_to_defaults() {
     );
     let snippet = parse_snippet("${TM_CURRENT_WORD:${1:arg}}", &vars);
     assert_eq!(snippet.text, "x");
-    assert!(snippet.stops.is_empty());
+    assert_eq!(snippet.stops.len(), 0);
     // A transform is read but not applied.
     let snippet = parse_snippet("${TM_FILENAME/(.*)\\.rs/${1:/upcase}/g}!", &vars);
     assert_eq!(snippet.text, "main.rs!");

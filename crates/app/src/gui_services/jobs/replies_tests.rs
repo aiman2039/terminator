@@ -74,12 +74,13 @@ fn panicked_remote_read_answers_the_sidebar_and_success_owes_nothing() {
         owed_jobs.settle(OperationId(1), Err(&Failure::Panicked)).as_slice(),
         [Update::RemoteReply(project, _, Err(_))] if project == "p"
     ));
-    assert!(owed_jobs.settle(OperationId(2), Ok(())).is_empty());
+    assert_eq!(owed_jobs.settle(OperationId(2), Ok(())).len(), 0);
     // Settled once: a second completion for the same id owes nothing.
-    assert!(
+    assert_eq!(
         owed_jobs
             .settle(OperationId(1), Err(&Failure::Timeout))
-            .is_empty()
+            .len(),
+        0
     );
 }
 
@@ -89,10 +90,11 @@ fn replaced_read_owes_nothing_but_a_read_cancelled_alone_still_answers() {
     record(&mut owed_jobs, 1, &remote_list("p"));
     record(&mut owed_jobs, 2, &remote_list("p"));
     // Its successor answers the sidebar.
-    assert!(
+    assert_eq!(
         owed_jobs
             .settle(OperationId(1), Err(&Failure::Cancelled))
-            .is_empty()
+            .len(),
+        0
     );
     // Quit cancelled the newest read; nothing else will answer.
     assert!(matches!(

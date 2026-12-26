@@ -355,7 +355,7 @@ fn the_gateway_routes_notices_streams_and_input_to_the_old_owner() {
     .unwrap();
     let hosts = hosts.response.unwrap().hosts.unwrap();
     assert!(hosts.sessions.iter().any(|s| s.id == "s1"));
-    assert!(!hosts.projects.is_empty());
+    assert_ne!(hosts.projects.len(), 0);
 
     let closed = gateway::terminal_op(
         active,
@@ -422,10 +422,10 @@ fn draining_generation_relay_loss_publishes_cleared_attachments() {
     open_old_stream(&f);
     gateway::tick(active, (false, true, &f.room, 1));
     assert_eq!(f.old.shared.remote_relay.status().attached.len(), 1);
-    assert!(!relock(&f.old.shared.state).phone_attachments.is_empty());
+    assert_ne!(relock(&f.old.shared.state).phone_attachments.len(), 0);
     socket::cleanup_streams(&f.old.shared);
-    assert!(f.old.shared.remote_relay.status().attached.is_empty());
-    assert!(relock(&f.old.shared.state).phone_attachments.is_empty());
+    assert_eq!(f.old.shared.remote_relay.status().attached.len(), 0);
+    assert_eq!(relock(&f.old.shared.state).phone_attachments.len(), 0);
 }
 
 #[test]
@@ -614,7 +614,7 @@ fn an_old_notice_answer_is_refused_after_the_owner_gate_refuses_it() {
         &ops::Caller::named("Test iPhone"),
     );
     assert!(!response.ok);
-    assert!(f.old.typed.0.lock().unwrap().is_empty());
+    assert_eq!(f.old.typed.0.lock().unwrap().len(), 0);
 }
 
 #[test]
@@ -779,7 +779,7 @@ fn disabled_local_relay_gate_allows_cleanup_operations() {
     let input =
         crate::relay::bridge::handle(&f.old.shared, call(GatewayOp::Input { plain: vec![1; 17] }))
             .unwrap();
-    assert!(input.out.is_empty());
+    assert_eq!(input.out.len(), 0);
     let stop = crate::relay::bridge::handle(&f.old.shared, call(GatewayOp::Stop { device: None }))
         .unwrap();
     assert!(stop.response.is_none());

@@ -18,5 +18,8 @@ Changes:
 - egui 0.37 renames: `Ui::id` and `UiBuilder::id` become `scope_id`,
   `Id::new` becomes `Id::unique`, and `SnarlWidget::id_salt` takes
   `impl Hash + Debug` in place of the deprecated `egui::AsId`.
+- `ui/wire.rs`: remove the `use core::f32;` module import. Rust 1.101
+  deprecates `f32::NAN` on the module; the primitive `f32` associated
+  constant is used instead.
 
 Terminator uses it for the native flow editor (`crates/app/src/flows/editor`).

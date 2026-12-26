@@ -236,7 +236,7 @@ fn flow_tab_opens_only_for_a_flow_name() {
     assert!(!app.open_flow_tab("other", project.path(), "feature"));
     assert!(app.open_flow_tab("p", project.path(), "feature"));
     // No editor, no file and no terminal before the tab paints.
-    assert!(app.flows.editors.is_empty());
+    assert_eq!(app.flows.editors.len(), 0);
     assert!(!flow_path(project.path(), "feature").exists());
     assert!(received.try_recv().is_err());
 }
@@ -274,7 +274,7 @@ fn new_flow_writes_nothing_until_save_and_never_replaces_a_file() {
     assert_eq!(std::fs::read_to_string(&build).unwrap(), before);
     // The editor makes no terminal and types nothing.
     assert!(received.try_recv().is_err());
-    assert!(app.post_create.by_tab.is_empty());
+    assert_eq!(app.post_create.by_tab.len(), 0);
 }
 
 #[test]
@@ -542,7 +542,7 @@ fn banner_says_starting_after_run_and_an_ended_run_banner_can_be_hidden() {
     let text = show(&mut app, vec![run(&id, false)]);
     assert_eq!(count(&text, "Starting the run…"), 0, "{text:?}");
     assert_eq!(count(&text, "Running"), 1, "{text:?}");
-    assert!(app.flows.starting.is_empty());
+    assert_eq!(app.flows.starting.len(), 0);
 
     // An ended run's banner goes away when the user closes it; a newer run
     // has its own banner.
@@ -800,8 +800,8 @@ fn run_from_the_flows_window_waits_for_unsaved_editor_content() {
     ready(&mut app, &path).title = "Build 2".into();
     assert!(!app.run_flow(&loaded, "build"));
     assert!(app.flows.launched.is_empty(), "the run does not start");
-    assert!(app.post_create.by_tab.is_empty());
-    assert!(app.flows.starting.is_empty());
+    assert_eq!(app.post_create.by_tab.len(), 0);
+    assert_eq!(app.flows.starting.len(), 0);
     assert_eq!(
         app.info.as_deref(),
         Some("The flow build has changes that are not saved. Save it, then run.")
@@ -825,7 +825,7 @@ fn quit_does_not_ask_about_a_moved_card() {
     let path = flow_path(project.path(), "build");
     settle(&mut app, &ctx, &path);
     move_card(&mut app, &path, egui::vec2(60.0, 0.0));
-    assert!(app.unsaved_flows().is_empty());
+    assert_eq!(app.unsaved_flows().len(), 0);
     app.accept_app_quit(&ctx);
     assert!(app.exit.active(), "a card's place is display only");
 }

@@ -247,7 +247,7 @@ fn close_tabs_to_the_left_queues_then_cancel_keeps_the_rest() {
     assert!(app.layouts["a"].tabs.iter().any(|tab| tab.id == "t2"));
     app.abort_workspace_close();
     assert!(app.close_workspace.is_none());
-    assert!(app.close_workspace_queue.is_empty());
+    assert_eq!(app.close_workspace_queue.len(), 0);
     assert!(app.layouts["a"].tabs.iter().any(|tab| tab.id == "t1"));
 }
 
@@ -290,7 +290,7 @@ fn close_all_empty_tabs_leaves_an_empty_workspace() {
     app.begin_workspace_close_tabs("a", ids);
     app.poll_workspace_close(&ctx);
     assert!(app.close_workspace.is_none());
-    assert!(app.close_workspace_queue.is_empty());
+    assert_eq!(app.close_workspace_queue.len(), 0);
     assert_eq!(app.layouts["a"].tabs.len(), 1);
     assert_eq!(app.layouts["a"].iter_all_tabs().count(), 0);
 }
@@ -362,7 +362,7 @@ fn close_all_ended_sessions_leave_an_empty_workspace() {
     app.begin_workspace_close_tabs("a", ids);
     app.poll_workspace_close(&ctx);
     assert!(app.close_workspace.is_none());
-    assert!(app.close_workspace_queue.is_empty());
+    assert_eq!(app.close_workspace_queue.len(), 0);
     assert_eq!(app.layouts["a"].tabs.len(), 1);
     assert_eq!(app.layouts["a"].iter_all_tabs().count(), 0);
 }
@@ -392,7 +392,7 @@ fn empty_workspace_tabs_drain_without_prompt() {
     app.begin_workspace_close_tabs("a", vec!["t0".into(), "t1".into()]);
     app.poll_workspace_close(&ctx);
     assert!(app.close_workspace.is_none());
-    assert!(app.close_workspace_queue.is_empty());
+    assert_eq!(app.close_workspace_queue.len(), 0);
     assert_eq!(
         app.layouts["a"]
             .tabs
@@ -412,7 +412,7 @@ fn unsaved_close_cancel_aborts_remaining_workspace_tabs() {
         editor_close::Target::Workspace("a".into(), "t0".into()),
         vec!["editor".into()],
     );
-    assert!(app.close_workspace_queue.is_empty());
+    assert_eq!(app.close_workspace_queue.len(), 0);
 }
 
 #[test]
@@ -478,7 +478,7 @@ fn cancelling_the_dirty_file_prompt_stops_bulk_close_with_a_message() {
     app.answer_native_close(prompt, None);
     app.poll_workspace_close(&ctx);
     assert!(app.close_workspace.is_none());
-    assert!(app.close_workspace_queue.is_empty());
+    assert_eq!(app.close_workspace_queue.len(), 0);
     assert!(app.info.as_ref().unwrap().contains("dirty.rs"));
     assert!(app.layouts["a"].tabs.iter().any(|tab| tab.id == "t1"));
 }

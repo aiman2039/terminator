@@ -412,7 +412,7 @@ fn unavailable_tabs_are_pruned_without_touching_live_tabs() {
     app.insert("a", Tab::Terminal("ghost".into()), None);
     // A stale snapshot while disconnected must never report orphans.
     app.connected = false;
-    assert!(app.unavailable_tabs().is_empty());
+    assert_eq!(app.unavailable_tabs().len(), 0);
     app.connected = true;
     assert_eq!(app.unavailable_tabs(), vec!["ghost".to_string()]);
     app.state
@@ -421,7 +421,7 @@ fn unavailable_tabs_are_pruned_without_touching_live_tabs() {
     app.insert("a", Tab::Terminal("shell".into()), None);
     assert_eq!(app.unavailable_tabs(), vec!["ghost".to_string()]);
     app.close_unavailable_tabs();
-    assert!(app.unavailable_tabs().is_empty());
+    assert_eq!(app.unavailable_tabs().len(), 0);
     assert!(app.layouts["a"].contains(&Tab::Terminal("shell".into())));
     assert!(app.info.as_deref().unwrap().contains("Closed 1 tab"));
 }
@@ -491,7 +491,7 @@ fn unavailable_pane_close_waits_until_the_workspace_is_checked_in() {
     app.drain_pending_unavailable_close();
     assert!(!app.layouts["a"].contains(&Tab::Terminal("ghost".into())));
     assert!(app.layouts["a"].contains(&Tab::Terminal("shell".into())));
-    assert!(app.unavailable_tabs().is_empty());
+    assert_eq!(app.unavailable_tabs().len(), 0);
 }
 
 #[test]
@@ -1004,7 +1004,7 @@ fn failed_history_and_commands_requests_stop_loading() {
     assert!(!app.loading.contains("commands:s1"));
     // A stored result stops the pane from re-requesting every frame.
     assert!(app.texts["history:s1"].contains("boom"));
-    assert!(app.command_blocks["s1"].is_empty());
+    assert_eq!(app.command_blocks["s1"].len(), 0);
 }
 
 #[test]

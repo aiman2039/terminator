@@ -22,7 +22,7 @@ fn command_acts_as_control_and_only_changes_are_sent() {
         ..Modifiers::NONE
     };
     assert_eq!(modifier_changes(Modifiers::NONE, cmd), [(LEFT_CTRL, true)]);
-    assert!(modifier_changes(cmd, cmd).is_empty());
+    assert_eq!(modifier_changes(cmd, cmd).len(), 0);
     let shift = Modifiers::SHIFT;
     assert_eq!(
         modifier_changes(shift, Modifiers::NONE),

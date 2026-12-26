@@ -294,7 +294,7 @@ fn image_open_creates_no_editor_and_keeps_original_project() {
         path: crate::test_path("/a/image.PNG")
     }));
     assert_eq!(app.layouts["a"].version, 3);
-    assert!(app.state.sessions.is_empty());
+    assert_eq!(app.state.sessions.len(), 0);
     assert!(!requests.try_iter().any(|j|matches!(j,Job::Control(request,_) if matches!(*request,Request::Create { editor:true,.. }))));
 }
 
@@ -316,7 +316,7 @@ fn html_open_creates_no_editor_and_keeps_original_project() {
     assert_eq!(app.selected.as_deref(), Some("b"));
     assert!(app.layouts["a"].contains(&Tab::browser_file(crate::test_path("/a/index.HTML"))));
     assert_eq!(app.layouts["a"].version, 6);
-    assert!(app.state.sessions.is_empty());
+    assert_eq!(app.state.sessions.len(), 0);
     assert!(!requests.try_iter().any(|j|matches!(j,Job::Control(request,_) if matches!(*request,Request::Create { editor:true,.. }))));
 }
 
@@ -338,7 +338,7 @@ fn http_url_opens_browser_tab_and_rejects_other_schemes() {
         target: BrowserTarget::Url("https://example.com/app".into())
     }));
     assert_eq!(app.layouts["a"].version, 6);
-    assert!(app.state.sessions.is_empty());
+    assert_eq!(app.state.sessions.len(), 0);
     assert!(
         app.open_browser_url("a", "javascript:alert(1)", None)
             .is_err()

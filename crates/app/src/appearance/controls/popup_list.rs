@@ -130,8 +130,8 @@ mod tests {
         assert_eq!(match_positions("partition_kind_update", "pu"), [0, 15]);
         assert_eq!(match_positions("pub", "pu"), [0, 1]);
         assert_eq!(match_positions("Pub", "pU"), [0, 1]);
-        assert!(match_positions("scope", "xz").is_empty());
-        assert!(match_positions("scope", "").is_empty());
+        assert_eq!(match_positions("scope", "xz").len(), 0);
+        assert_eq!(match_positions("scope", "").len(), 0);
     }
 
     #[test]

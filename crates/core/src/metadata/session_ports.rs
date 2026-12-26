@@ -177,7 +177,7 @@ mod tests {
         let found = owners(&tree, &[("s".into(), (me, started))]);
         assert_eq!(found.get(&me).map(|o| o.session.as_str()), Some("s"));
         let stale = owners(&tree, &[("s".into(), (me, started + 1000))]);
-        assert!(stale.is_empty());
+        assert_eq!(stale.len(), 0);
     }
 
     #[test]

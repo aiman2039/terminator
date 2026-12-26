@@ -33,7 +33,7 @@ fn assert_swarm_hosts(app: &mut App, ctx: &egui::Context) {
         ("make work", "Needs a plain codex or claude worker"),
     ] {
         let hosts = app.worker_hosts(command, &none).unwrap();
-        assert!(hosts[0].targets.is_empty());
+        assert_eq!(hosts[0].targets.len(), 0);
         assert_eq!(hosts[0].status, status);
     }
     app.swarm.new_form.open = true;
@@ -93,7 +93,7 @@ fn setup_and_inbox_reuse_only_current_verified_mosh_sessions() {
             ..Default::default()
         },
     );
-    assert!(app.verified_machines().is_empty());
+    assert_eq!(app.verified_machines().len(), 0);
     app.state
         .capabilities
         .extend([remote::CAPABILITY.into(), agent::CAPABILITY.into()]);
@@ -114,7 +114,7 @@ fn setup_and_inbox_reuse_only_current_verified_mosh_sessions() {
         .unwrap();
     assert!(monitor.pending.is_none());
     monitor.error = Some("offline".into());
-    assert!(app.verified_machines().is_empty());
+    assert_eq!(app.verified_machines().len(), 0);
     let monitor = app
         .remote_ui
         .hosts
@@ -124,5 +124,5 @@ fn setup_and_inbox_reuse_only_current_verified_mosh_sessions() {
         .unwrap();
     monitor.error = None;
     monitor.report.as_mut().unwrap().reply = "PONG different".into();
-    assert!(app.verified_machines().is_empty());
+    assert_eq!(app.verified_machines().len(), 0);
 }

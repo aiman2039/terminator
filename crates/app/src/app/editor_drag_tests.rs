@@ -260,7 +260,7 @@ fn detach_and_float_use_the_selected_editor_copy_and_unique_windows() {
     assert_ne!(app.floating[0].viewport, app.floating[1].viewport);
     app.layouts.insert("a".into(), dock);
     app.dock_back_all_floating();
-    assert!(app.floating.is_empty());
+    assert_eq!(app.floating.len(), 0);
     assert_eq!(
         app.layouts["a"]
             .tabs

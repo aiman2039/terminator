@@ -25,8 +25,8 @@ fn unsupported_language_never_syncs() {
     let mut manager = LspManager::trusting();
     let path = crate::test_path("/tmp/notes.txt");
     assert!(!manager.sync_doc(&path, Language::Plain, 1));
-    assert!(manager.row_marks(&path).is_empty());
-    assert!(manager.problems_for(&path).is_empty());
+    assert_eq!(manager.row_marks(&path).len(), 0);
+    assert_eq!(manager.problems_for(&path).len(), 0);
 }
 
 #[test]
@@ -120,7 +120,10 @@ fn marks_keep_worst_severity_per_row_sorted() {
     assert_eq!(marks[1].severity, L::Severity::Error);
     // Status-bar counts: one error, one warning, one unseverity'd.
     assert_eq!(manager.problem_counts(), (1, 1, 3));
-    assert!(manager.tracked(&path) || !manager.problems_for(&path).is_empty());
+    assert!(
+        manager.tracked(&path) || !manager.problems_for(&path).is_empty(),
+        "expected the path to be tracked or to report problems"
+    );
 }
 
 #[test]
@@ -554,7 +557,7 @@ fn workspace_symbol_results_follow_the_latest_query() {
         "result": [{"name": "old", "kind": 12, "location": location.clone()}]
     });
     manager.on_body(&key, old.to_string().as_bytes());
-    assert!(manager.workspace_symbols().is_empty());
+    assert_eq!(manager.workspace_symbols().len(), 0);
     let new = serde_json::json!({
         "jsonrpc": "2.0", "id": newer["id"],
         "result": [{"name": "new", "kind": 12, "location": location}]
@@ -598,10 +601,11 @@ fn diagnostics_route_to_tracked_docs_only() {
     })
     .to_string();
     manager.on_body(&key, unknown.as_bytes());
-    assert!(
+    assert_eq!(
         manager
             .problems_for(&crate::test_path("/tmp/ghost.rs"))
-            .is_empty()
+            .len(),
+        0
     );
 }
 
@@ -628,8 +632,8 @@ fn prune_closes_docs_and_clears_state() {
         }],
     );
     manager.prune(&std::collections::HashSet::new());
-    assert!(manager.problems_for(&path).is_empty());
-    assert!(manager.row_marks(&path).is_empty());
+    assert_eq!(manager.problems_for(&path).len(), 0);
+    assert_eq!(manager.row_marks(&path).len(), 0);
 }
 
 /// Fake ready server so symbol requests have an inbox to land in.
@@ -799,7 +803,7 @@ fn empty_outline_retries_on_a_delay_instead_of_caching_forever() {
         result: Some(serde_json::json!([])),
         error: None,
     });
-    assert!(manager.symbols_for(&path).is_empty());
+    assert_eq!(manager.symbols_for(&path).len(), 0);
 
     // Immediately after an empty answer the gate holds...
     manager.request_symbols(&path);
@@ -826,8 +830,8 @@ fn restart_clears_unavailable_and_reopens_documents() {
 
     manager.restart(&path);
 
-    assert!(manager.unavailable.is_empty());
-    assert!(manager.failures.is_empty());
+    assert_eq!(manager.unavailable.len(), 0);
+    assert_eq!(manager.failures.len(), 0);
     assert!(!manager.docs.get(&path).expect("doc").opened);
 }
 

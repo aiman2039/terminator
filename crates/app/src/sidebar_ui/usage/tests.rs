@@ -88,7 +88,7 @@ fn alerts_fire_only_when_a_limit_is_reached_or_resets() {
         ["Claude Code: 5h window reset"]
     );
     // The first read never alerts.
-    assert!(quota_alerts(&[], &[full], 100).is_empty());
+    assert_eq!(quota_alerts(&[], &[full], 100).len(), 0);
 }
 
 #[test]

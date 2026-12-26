@@ -368,7 +368,7 @@ mod tests {
             pattern: "rsx",
             limit: 10,
         });
-        assert!(all.is_empty());
+        assert_eq!(all.len(), 0);
         assert_eq!(index.query("README", 10).len(), 1);
     }
 
@@ -437,7 +437,7 @@ mod tests {
             &[PathBuf::from("/definitely/not/here-terminator")],
             MAX_INDEX_FILES,
         );
-        assert!(index.is_empty());
+        assert_eq!(index.len(), 0);
     }
 
     #[test]
@@ -447,7 +447,7 @@ mod tests {
         let index = rx
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("index");
-        assert!(!index.is_empty());
+        assert_ne!(index.len(), 0);
     }
 
     #[test]

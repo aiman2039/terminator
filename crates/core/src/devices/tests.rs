@@ -58,7 +58,7 @@ fn adb_devices_list_keeps_states_models_and_skips_unsafe_serials() {
     );
     assert!(devices.first().is_some_and(Device::ready));
     assert!(!devices.iter().skip(1).any(Device::ready));
-    assert!(parse_adb_devices("List of devices attached\n\n").is_empty());
+    assert_eq!(parse_adb_devices("List of devices attached\n\n").len(), 0);
 }
 
 #[test]
@@ -71,7 +71,7 @@ fn simctl_list_keeps_only_booted_simulators_with_their_runtime() {
     assert_eq!(device.name, "iPhone 15 (iOS 17.2)");
     assert!(device.ready());
     assert!(parse_simctl(b"not json").is_err());
-    assert!(parse_simctl(br#"{"devices": {}}"#).unwrap().is_empty());
+    assert_eq!(parse_simctl(br#"{"devices": {}}"#).unwrap().len(), 0);
 }
 
 #[test]
@@ -174,7 +174,7 @@ fn input_commands_are_explicit_and_platform_checked() {
 #[test]
 fn missing_tools_give_hints_not_errors() {
     let listing = list_blocking(&Tools::default());
-    assert!(listing.devices.is_empty());
+    assert_eq!(listing.devices.len(), 0);
     assert!(
         listing
             .hints

@@ -263,7 +263,7 @@ fn squiggles_rebuild_only_when_the_text_or_problems_change() {
     let (again, _) = native.extras.squiggles(&buffer, (&problems, 1));
     assert!(Arc::ptr_eq(&first, &again), "an idle frame reuses them");
     let (cleared, _) = native.extras.squiggles(&buffer, (&[], 2));
-    assert!(cleared.is_empty());
+    assert_eq!(cleared.len(), 0);
 }
 
 #[test]

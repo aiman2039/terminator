@@ -333,7 +333,7 @@ fn release_feed_body_becomes_release_notes() {
     assert_eq!(tag, "v1.2.3");
     assert_eq!(notes, "* one");
     let (_, _, _, notes) = feed::parse_latest(r#"{"tag_name":"v1.2.3"}"#).expect("parse");
-    assert!(notes.is_empty());
+    assert_eq!(notes.len(), 0);
 }
 
 #[test]

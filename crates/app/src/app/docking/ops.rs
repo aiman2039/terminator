@@ -263,7 +263,7 @@ mod tests {
     fn another_project_does_not_take_queued_ops() {
         let mut ops = DockOps::default();
         ops.push(Some("a".into()), focus(DockTarget::Main, "one"));
-        assert!(ops.take_project("b", DockOp::main_dock).is_empty());
+        assert_eq!(ops.take_project("b", DockOp::main_dock).len(), 0);
         assert_eq!(ops.take_project("a", DockOp::main_dock).len(), 1);
     }
 
@@ -292,6 +292,6 @@ mod tests {
             ]
         );
         ops.prune(None, |_| false);
-        assert!(ops.is_empty());
+        assert!(ops.is_empty(), "pruned ops should be empty");
     }
 }

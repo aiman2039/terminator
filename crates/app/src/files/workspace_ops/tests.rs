@@ -218,7 +218,7 @@ fn shelve_unshelve_and_drop_roundtrip() {
     let Report::Shelves(list) = perform(root, Op::Shelves).unwrap() else {
         panic!("shelves report");
     };
-    assert!(list.is_empty());
+    assert_eq!(list.len(), 0);
     // Drop removes a shelf without touching the worktree.
     perform(root, Op::Stage(root.join("a.txt"))).unwrap();
     perform(root, Op::Shelve(vec![root.join("a.txt")])).unwrap();
@@ -229,7 +229,7 @@ fn shelve_unshelve_and_drop_roundtrip() {
     let Report::Shelves(list) = perform(root, Op::Shelves).unwrap() else {
         panic!("shelves report");
     };
-    assert!(list.is_empty());
+    assert_eq!(list.len(), 0);
     assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "base\n");
 }
 
@@ -283,7 +283,7 @@ fn compare_without_an_upstream_reports_root_only() {
     assert_eq!(data.root.as_deref(), Some(dir.path()));
     assert!(data.upstream.is_none());
     assert!(data.base.is_none());
-    assert!(data.files.is_empty());
+    assert_eq!(data.files.len(), 0);
 }
 
 #[test]

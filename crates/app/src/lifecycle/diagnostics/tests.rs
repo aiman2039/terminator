@@ -182,7 +182,7 @@ fn desktop_typing_cannot_enter_an_isolated_fixture() {
         ..Default::default()
     };
     diagnostics.input(&egui::Context::default(), &mut input);
-    assert!(input.events.is_empty());
+    assert_eq!(input.events.len(), 0);
 }
 
 fn waiting_script(actions: serde_json::Value) -> Diagnostics {

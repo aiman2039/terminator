@@ -249,7 +249,7 @@ fn remove_selected_asks_the_daemon_for_each_and_clears_the_ticks() {
         })
         .collect();
     assert_eq!(removed, ["a", "b"]);
-    assert!(app.git_extras.cleanup.selected.is_empty());
+    assert_eq!(app.git_extras.cleanup.selected.len(), 0);
 }
 
 #[test]

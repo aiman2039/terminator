@@ -214,7 +214,7 @@ mod tests {
             ("a".into(), tab("https://a.example/")),
             ("b".into(), tab("https://b.example/")),
         ]));
-        assert!(closed.is_empty());
+        assert!(closed.is_empty(), "no browser tabs should be closed");
         closed.track(HashMap::from([("b".into(), tab("https://b.example/"))]));
         closed.track(HashMap::new());
         assert_eq!(closed.pop(), Some(tab("https://b.example/")));

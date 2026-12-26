@@ -276,7 +276,7 @@ fn old_default_bindings_are_saved_moved_once_and_later_choices_stay() {
     );
     // A snapshot from before the save landed does not save again.
     publish(&mut app, OLD_DEFAULTS);
-    assert!(settings_saves(&requests).is_empty());
+    assert_eq!(settings_saves(&requests).len(), 0);
     let applied: Vec<_> = moved
         .iter()
         .map(|(action, chord)| (action.as_str(), chord.as_str()))
@@ -285,7 +285,7 @@ fn old_default_bindings_are_saved_moved_once_and_later_choices_stay() {
     assert!(app.preferences.keymap_migrated);
     // Later the user puts Cmd+E back on IDE mode: that choice stays.
     publish(&mut app, OLD_DEFAULTS);
-    assert!(settings_saves(&requests).is_empty());
+    assert_eq!(settings_saves(&requests).len(), 0);
     assert_eq!(
         shortcuts::binding(&app.state.settings.keybindings, "toggle_ide_mode"),
         "command+E"
@@ -319,7 +319,7 @@ fn customized_bindings_need_no_save() {
             ("recent_files", "command+R"),
         ],
     );
-    assert!(settings_saves(&requests).is_empty());
+    assert_eq!(settings_saves(&requests).len(), 0);
     assert!(app.preferences.keymap_migrated);
 }
 
@@ -328,14 +328,14 @@ fn keymap_save_waits_for_the_older_settings_migrations() {
     let (mut app, _dir, requests) = migrating_app();
     app.preferences.attention_migrated = false;
     publish(&mut app, OLD_DEFAULTS);
-    assert!(settings_saves(&requests).is_empty());
+    assert_eq!(settings_saves(&requests).len(), 0);
     assert!(!app.preferences.keymap_migrated);
     // The Attention migration finished in this launch: the keymap save
     // waits for the next launch, so it never races that save.
     app.preferences.attention_migrated = true;
     assert!(app.attention_requested.is_some());
     publish(&mut app, OLD_DEFAULTS);
-    assert!(settings_saves(&requests).is_empty());
+    assert_eq!(settings_saves(&requests).len(), 0);
     assert!(!app.preferences.keymap_migrated);
 }
 
@@ -356,7 +356,7 @@ fn a_rename_terminal_binding_at_the_old_default_moves_once_after_the_cmd_e_move(
     assert!(app.preferences.keymap_rename_migrated);
     // Later the user puts Rename terminal back on the old chord: it stays.
     publish(&mut app, &old);
-    assert!(settings_saves(&requests).is_empty());
+    assert_eq!(settings_saves(&requests).len(), 0);
 }
 
 #[test]
@@ -370,6 +370,6 @@ fn a_rename_terminal_move_never_takes_a_chord_another_action_uses() {
             ("new_browser", "command+alt+R"),
         ],
     );
-    assert!(settings_saves(&requests).is_empty());
+    assert_eq!(settings_saves(&requests).len(), 0);
     assert!(app.preferences.keymap_rename_migrated);
 }

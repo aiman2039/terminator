@@ -65,7 +65,7 @@ mod tests {
     #[test]
     fn chips_show_only_what_the_newest_agent_reported() {
         let mut state = State::default();
-        assert!(usage_chips(&state, "s").is_empty());
+        assert_eq!(usage_chips(&state, "s").len(), 0);
         state.agents = vec![agent("old", 1), agent("new", 2)];
         state.agent_usage.insert(
             "old".into(),
@@ -87,6 +87,6 @@ mod tests {
             usage_chips(&state, "s"),
             ["a-very-long-model-name-f…", "Accept edits"]
         );
-        assert!(usage_chips(&state, "other").is_empty());
+        assert_eq!(usage_chips(&state, "other").len(), 0);
     }
 }

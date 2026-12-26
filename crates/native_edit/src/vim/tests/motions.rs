@@ -277,7 +277,7 @@ fn ctrl_w_prefix_moves_splits_and_closes_panes() {
     use super::super::mode::PaneMove;
     let (mut eng, mut doc) = engine("a\n");
     let mut window = |second: Key| {
-        assert!(eng.press_key(&mut doc, Key::Ctrl('w')).is_empty());
+        assert_eq!(eng.press_key(&mut doc, Key::Ctrl('w')).len(), 0);
         eng.press_key(&mut doc, second)
     };
     assert_eq!(

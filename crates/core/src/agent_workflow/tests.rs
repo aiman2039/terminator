@@ -85,7 +85,7 @@ fn restore_seed_ends_lines_with_crlf_and_marks_the_end() {
     let seed = restore_seed("one\ntwo\r\n\n");
     assert!(seed.starts_with("one\r\ntwo\r\n"));
     assert!(seed.contains("Saved output"));
-    assert!(restore_seed("  \n").is_empty());
+    assert_eq!(restore_seed("  \n").len(), 0);
 }
 
 #[test]

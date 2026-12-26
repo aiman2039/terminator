@@ -25,7 +25,7 @@ fn vnc_accepts_ssh_project_ids_and_rejects_unknown_projects() {
             mosh_command: None,
             apps_command: None,
         });
-    assert!(state.projects.is_empty());
+    assert_eq!(state.projects.len(), 0);
     assert!(validate_project(&state, "ssh-project").is_ok());
     assert!(validate_project(&state, "").is_ok());
     assert!(validate_project(&state, "unknown").is_err());

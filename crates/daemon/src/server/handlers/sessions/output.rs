@@ -326,9 +326,10 @@ mod tests {
         publish_title(&mut state, "gone", "x".into());
         assert!(!state.terminal_titles.contains_key("gone"));
         publish_title(&mut state, "s", String::new());
-        assert!(state.terminal_titles.is_empty());
+        assert_eq!(state.terminal_titles.len(), 0);
         assert_eq!(state.revision, 2);
-        assert!(state.notifications.is_empty() && state.terminal_notices.is_empty());
+        assert_eq!(state.notifications.len(), 0);
+        assert_eq!(state.terminal_notices.len(), 0);
         let done = terminator_core::program_status::ProgramStatus {
             state: terminator_core::program_status::ProgramState::Done,
             kind: None,
@@ -343,7 +344,7 @@ mod tests {
         assert_eq!(state.revision, 3);
         assert!(!state.program_status.contains_key("gone"));
         publish_program_status(&mut state, "s", None);
-        assert!(state.program_status.is_empty());
+        assert_eq!(state.program_status.len(), 0);
         assert!(
             state.agents.is_empty(),
             "program status never makes an agent"

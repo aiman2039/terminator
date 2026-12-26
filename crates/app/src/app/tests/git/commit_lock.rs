@@ -630,8 +630,9 @@ fn git_panel_controls_that_could_change_the_commit_are_disabled_while_it_runs() 
     pane.click(&mut run, branch, primary);
     assert!(crate::diagnostics::current_rect(&run.ctx, "feature").is_none());
     pane.paint(&mut run, vec![key_press(egui::Key::Escape)]);
-    assert!(run.sent().is_empty());
-    assert!(run.app.git.confirm.is_none() && run.app.pending_delete.is_empty());
+    assert_eq!(run.sent().len(), 0);
+    assert!(run.app.git.confirm.is_none());
+    assert_eq!(run.app.pending_delete.len(), 0);
     assert!(run.app.info.is_none(), "disabled controls refuse nothing");
     // A disabled control says why.
     let wait = "Wait for the commit to finish".to_owned();
@@ -705,7 +706,7 @@ fn folder_staging_waits_for_a_running_commit() {
         pane.paint(run, vec![key_press(egui::Key::Escape)]);
         run.sent()
     };
-    assert!(stage_folder(&mut run).is_empty());
+    assert_eq!(stage_folder(&mut run).len(), 0);
     let job = run.commit.clone();
     reply(&mut run.app, &run.ctx, job, Ok(Report::Pushing));
     let sent = stage_folder(&mut run);
@@ -732,7 +733,7 @@ fn a_question_asked_before_the_commit_waits_for_it_to_end() {
     let mut pane = GitPane { time: 1.0 };
     let verb = pane.text(&mut run, "Discard") + egui::vec2(4.0, 4.0);
     pane.click(&mut run, verb, egui::PointerButton::Primary);
-    assert!(run.sent().is_empty());
+    assert_eq!(run.sent().len(), 0);
     assert_eq!(run.app.git.confirm, Some(question), "the question stays");
     let texts = pane.hover(&mut run, verb);
     assert!(

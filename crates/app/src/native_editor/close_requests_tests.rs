@@ -30,7 +30,7 @@ fn failed_save_and_quit_stops_the_quit_instead_of_waiting() {
         .push(request(&path, CloseOwner::Quit));
     fail_save(&mut app, &path);
     app.settle_native_closes();
-    assert!(app.native_close_after_save.is_empty());
+    assert_eq!(app.native_close_after_save.len(), 0);
     assert!(!app.pending_app_quit, "the quit ends instead of stalling");
     assert!(app.info.as_ref().unwrap().contains("note.txt"));
     assert!(app.native_dirty(&path), "the unsaved text is kept");
@@ -45,11 +45,11 @@ fn failed_save_and_close_does_not_close_the_tab_later() {
         .push(request(&path, CloseOwner::Pane));
     fail_save(&mut app, &path);
     app.settle_native_closes();
-    assert!(app.native_close_after_save.is_empty());
+    assert_eq!(app.native_close_after_save.len(), 0);
     // A later save (or an undo back to the saved text) is not a close.
     app.native_docs.get_mut(&path).unwrap().mark_saved_now();
     assert!(!app.native_close_after_save_settled(&path));
-    assert!(app.pending_native_close.is_empty());
+    assert_eq!(app.pending_native_close.len(), 0);
 }
 
 #[test]
@@ -68,7 +68,7 @@ fn refused_save_start_does_not_hold_the_quit() {
     assert!(app.pending_app_quit, "waits while the file loads");
     app.native_docs.get_mut(&path).unwrap().loading = false;
     app.settle_native_closes();
-    assert!(app.native_close_after_save.is_empty());
+    assert_eq!(app.native_close_after_save.len(), 0);
     assert!(!app.pending_app_quit);
 }
 
@@ -111,7 +111,7 @@ fn saved_quit_request_closes_the_file_and_lets_the_quit_go_on() {
         .push(request(&path, CloseOwner::Quit));
     app.native_docs.get_mut(&path).unwrap().mark_saved_now();
     app.settle_native_closes();
-    assert!(app.native_close_after_save.is_empty());
+    assert_eq!(app.native_close_after_save.len(), 0);
     assert!(app.pending_app_quit, "the quit goes on");
     assert!(!app.native_close_waits_for(&CloseOwner::Quit));
 }

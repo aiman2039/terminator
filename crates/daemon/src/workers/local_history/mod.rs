@@ -354,20 +354,20 @@ mod tests {
         let start = Instant::now();
         // The folder is missing: the watch fails and the root waits.
         worker.rewatch(&wanted, start);
-        assert!(worker.watched.is_empty());
+        assert_eq!(worker.watched.len(), 0);
         assert!(worker.failed.contains_key(&root));
         std::fs::create_dir(&root).unwrap();
         // No new try before the retry time.
         worker.rewatch(&wanted, start + Duration::from_secs(5));
-        assert!(worker.watched.is_empty());
+        assert_eq!(worker.watched.len(), 0);
         assert_eq!(worker.failed.get(&root), Some(&start));
         // After it, the root is watched.
         worker.rewatch(&wanted, start + RETRY_FAILED_WATCH);
         assert_eq!(worker.watched, wanted);
-        assert!(worker.failed.is_empty());
+        assert_eq!(worker.failed.len(), 0);
         // A root that is no longer wanted leaves both sets.
         worker.rewatch(&BTreeSet::from([data.path().join("other")]), start);
-        assert!(worker.watched.is_empty());
+        assert_eq!(worker.watched.len(), 0);
         assert!(!worker.failed.contains_key(&root));
     }
 }

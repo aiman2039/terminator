@@ -4,7 +4,7 @@ use super::*;
 #[test]
 fn legacy_snapshots_do_not_advertise_new_daemon_features() {
     let legacy: State = serde_json::from_value(serde_json::json!({"revision":7})).unwrap();
-    assert!(legacy.capabilities.is_empty());
+    assert_eq!(legacy.capabilities.len(), 0);
     assert!(legacy.daemon_version.is_none());
     let new = State {
         capabilities: vec![NVIM_REVIEW_CAPABILITY.into()],
@@ -195,9 +195,9 @@ fn presence_observations_never_emit_lifecycle_events_or_notifications() {
         pid: 4242,
         start: 777,
     });
-    assert!(state.agents.is_empty());
-    assert!(state.notifications.is_empty());
-    assert!(state.recent_events.is_empty());
+    assert_eq!(state.agents.len(), 0);
+    assert_eq!(state.notifications.len(), 0);
+    assert_eq!(state.recent_events.len(), 0);
 }
 
 #[test]
@@ -209,7 +209,7 @@ fn presence_fields_are_additive_and_old_snapshots_parse_cleanly() {
                     "sequence": null, "updated": 1, "resume": null}],
     }))
     .unwrap();
-    assert!(legacy.presence.is_empty());
+    assert_eq!(legacy.presence.len(), 0);
     assert!(legacy.agents[0].process.is_none());
     let legacy_event: HookEvent = serde_json::from_value(serde_json::json!({
         "protocol_version": 1, "event_id": "e", "terminal_session_id": "s",
@@ -249,7 +249,7 @@ fn recovery_clears_presence_and_process_links_without_relaunching() {
     state.apply_hook(e).unwrap();
     assert!(state.agents[0].process.is_some());
     state.recover();
-    assert!(state.presence.is_empty());
+    assert_eq!(state.presence.len(), 0);
     assert!(state.agents[0].process.is_none());
     assert_eq!(state.sessions[0].lifecycle, Lifecycle::Interrupted);
 }
@@ -266,5 +266,5 @@ fn prune_drops_presence_for_removed_sessions() {
         observed_at: now(),
     });
     s.prune_non_resumable_ended();
-    assert!(s.presence.is_empty());
+    assert_eq!(s.presence.len(), 0);
 }

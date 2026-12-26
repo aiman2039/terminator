@@ -56,7 +56,7 @@ struct FakeModel(String);
 
 impl Transcriber for FakeModel {
     fn transcribe(&mut self, audio: &[f32], language: &str) -> Result<String, String> {
-        assert!(!audio.is_empty());
+        assert_ne!(audio.len(), 0);
         assert_eq!(language, "en");
         Ok(self.0.clone())
     }
@@ -148,8 +148,8 @@ fn energy_gate_trims_silence_and_drops_silence_only() {
     // each side and one 20 ms frame (320).
     assert!(speech.len() >= 8_000, "{}", speech.len());
     assert!(speech.len() <= 14_720, "{}", speech.len());
-    assert!(gate(&[0.001; 16_000], 16_000).is_empty());
-    assert!(gate(&[], 16_000).is_empty());
+    assert_eq!(gate(&[0.001; 16_000], 16_000).len(), 0);
+    assert_eq!(gate(&[], 16_000).len(), 0);
 }
 
 #[test]
@@ -278,7 +278,7 @@ fn bundled_model_is_found_in_the_app_bundle_or_beside_the_binary() {
 #[test]
 fn dictate_is_unbound_by_default() {
     let defaults = terminator_core::Settings::default().keybindings;
-    assert!(shortcuts::binding(&defaults, Action::Dictate.id()).is_empty());
+    assert_eq!(shortcuts::binding(&defaults, Action::Dictate.id()).len(), 0);
 }
 
 /// A real PTY running `cat`: it echoes whatever is written to it.
@@ -375,8 +375,8 @@ fn dictation_never_writes_to_pty() {
     let open = app.composer.open.as_ref().unwrap();
     assert_eq!(open.text, "Fix dictated words");
     // Only the draft changed: no paste, no history, no Enter, no queue.
-    assert!(app.preferences.prompt_history.is_empty());
-    assert!(app.composer.queues.is_empty());
+    assert_eq!(app.preferences.prompt_history.len(), 0);
+    assert_eq!(app.composer.queues.len(), 0);
     std::thread::sleep(Duration::from_millis(300));
     assert!(!screen(&mut app, "s1").contains("dictated"));
     // With the composer closed, the chord is still consumed and records

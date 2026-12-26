@@ -17,7 +17,7 @@ mod tests {
         assert_eq!(filter_history_lines(text, "").len(), 3);
         assert_eq!(filter_history_lines(text, "failed"), vec!["FAILED to link"]);
         assert_eq!(filter_history_lines(text, "CARGO"), vec!["cargo build ok"]);
-        assert!(filter_history_lines(text, "missing").is_empty());
+        assert_eq!(filter_history_lines(text, "missing").len(), 0);
     }
 
     #[test]

@@ -156,11 +156,12 @@ fn a_remote_claim_saves_its_turn_and_never_expires_or_goes_back() {
     b.conn
         .execute("UPDATE tasks SET lease_until = 1", [])
         .unwrap();
-    assert!(claims::expire_leases(&mut b.conn).unwrap().is_empty());
-    assert!(
+    assert_eq!(claims::expire_leases(&mut b.conn).unwrap().len(), 0);
+    assert_eq!(
         claims::release_claims(&mut b.conn, &["t".into()])
             .unwrap()
-            .is_empty()
+            .len(),
+        0
     );
     assert!(claims::renew_lease(&mut b.conn, "t", "worker-1", 60).is_err());
     assert_eq!(b.key("worker-2", None), None);
@@ -213,7 +214,7 @@ fn a_task_runs_only_where_the_files_of_its_needs_are() {
     b.finish("d", "worker-2");
     assert_eq!(b.key("worker-3", None), None);
     assert_eq!(b.key("worker-3", Some(&other)), None);
-    assert!(b.stuck(std::slice::from_ref(&two)).is_empty());
+    assert_eq!(b.stuck(std::slice::from_ref(&two)).len(), 0);
     // Another agent on the same host has the files of the first one.
     assert_eq!(b.key("worker-3", Some(&two)).as_deref(), Some("b"));
     b.finish("b", "worker-3");
@@ -303,11 +304,12 @@ fn an_older_board_works_and_reading_does_not_change_it() {
         .unwrap()
     };
     let snapshot = events::snapshot(&b.dir).unwrap();
-    assert!(snapshot.placements.is_empty() && snapshot.remote_workers.is_empty());
+    assert_eq!(snapshot.placements.len(), 0);
+    assert_eq!(snapshot.remote_workers.len(), 0);
     let text = serde_json::to_string(&snapshot).unwrap();
     assert!(!text.contains("placements") && !text.contains("remote_workers"));
     assert_eq!(b.key("worker-1", None).as_deref(), Some("t"));
-    assert!(b.stuck(&[]).is_empty());
+    assert_eq!(b.stuck(&[]).len(), 0);
     b.finish("t", "worker-1");
     assert_eq!(b.key("worker-2", None).as_deref(), Some("u"));
     b.block("u", "worker-2", false).unwrap();

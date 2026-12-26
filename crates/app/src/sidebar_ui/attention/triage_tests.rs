@@ -73,7 +73,7 @@ fn mark_unread_is_not_sent_to_an_older_daemon() {
     app.state.notifications[0].read = true;
     app.apply_group_action(&group(&app), AttentionAction::Unread);
     assert!(app.state.notifications[0].read);
-    assert!(notice_actions(&received).is_empty());
+    assert_eq!(notice_actions(&received).len(), 0);
 }
 
 #[test]
@@ -167,7 +167,7 @@ fn escape_closes_the_peek_and_reaches_no_terminal() {
     );
     output.textures_delta.clear();
     assert!(app.triage.peek.is_none());
-    assert!(requests(&received).is_empty());
+    assert_eq!(requests(&received).len(), 0);
 }
 
 #[test]

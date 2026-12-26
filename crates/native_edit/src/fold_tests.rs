@@ -68,7 +68,7 @@ fn enclosing_lists_open_blocks_outermost_first() {
     assert_eq!(folds.enclosing(2), [(0, 4), (1, 3)]);
     // A block's own first line is not "enclosed" by it.
     assert_eq!(folds.enclosing(1), [(0, 4)]);
-    assert!(folds.enclosing(0).is_empty());
+    assert_eq!(folds.enclosing(0).len(), 0);
 }
 
 #[test]

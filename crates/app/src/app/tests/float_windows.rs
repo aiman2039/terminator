@@ -219,7 +219,7 @@ fn remove_tab_drops_emptied_float_window() {
         tabs: vec![Tab::Terminal("float-solo".into())],
     }));
     app.remove_tab("float-solo");
-    assert!(app.floating.is_empty());
+    assert_eq!(app.floating.len(), 0);
 }
 
 #[test]
@@ -430,7 +430,7 @@ fn pane_moves_queued_in_one_frame_all_apply() {
     assert!(dock.find_tab(&Tab::Terminal("one".into())).is_none());
     assert_eq!(app.floating.len(), 1);
     // The detached terminal's focus ran in the same pass.
-    assert!(app.dock_ops.is_empty());
+    assert!(app.dock_ops.is_empty(), "dock ops should be drained");
     assert_eq!(app.active_session.as_deref(), Some("two"));
 }
 
@@ -441,7 +441,7 @@ fn queued_ops_of_a_deselected_project_are_dropped() {
     app.queue_main_focus(Tab::Terminal("one".into()));
     app.selected = None;
     app.prune_dock_ops();
-    assert!(app.dock_ops.is_empty());
+    assert!(app.dock_ops.is_empty(), "dock ops should be drained");
 }
 
 #[test]
@@ -475,7 +475,7 @@ fn float_pane_applies_to_window_and_docks_back() {
     assert_eq!(app.floating[0].home.0, "a");
     // Closing the window (or quitting) docks the pane back.
     app.dock_back_all_floating();
-    assert!(app.floating.is_empty());
+    assert_eq!(app.floating.len(), 0);
     assert!(
         app.layouts["a"]
             .find_tab(&Tab::Terminal("one".into()))
@@ -553,7 +553,7 @@ fn force_close_takes_floating_views_and_buffers() {
     }));
     // `:q!` closes every view of the file, floating included.
     app.close_native_tab(&path, true, None);
-    assert!(app.floating.is_empty());
+    assert_eq!(app.floating.len(), 0);
     assert!(!app.native_docs.contains_key(&path));
 }
 
@@ -590,7 +590,7 @@ fn plain_close_takes_issuing_float_and_keeps_other_views() {
     assert!(app.native_docs.contains_key(&path));
     // Closing the last view drops the buffer.
     app.close_native_tab(&path, false, Some(floating(second)));
-    assert!(app.floating.is_empty());
+    assert_eq!(app.floating.len(), 0);
     assert!(!app.native_docs.contains_key(&path));
 }
 
@@ -613,7 +613,7 @@ fn quit_all_clean_closes_floating_only_editors() {
     // buffer behind, even with no workspace tab showing the file.
     app.pending_quit_all = Some(false);
     app.drain_pending_native_close();
-    assert!(app.floating.is_empty());
+    assert_eq!(app.floating.len(), 0);
     assert!(!app.native_docs.contains_key(&path));
 }
 
@@ -635,7 +635,7 @@ fn quit_all_force_closes_floating_only_editors() {
     // when no workspace tab shows the file.
     app.pending_quit_all = Some(true);
     app.drain_pending_native_close();
-    assert!(app.floating.is_empty());
+    assert_eq!(app.floating.len(), 0);
     assert!(!app.native_docs.contains_key(&path));
 }
 

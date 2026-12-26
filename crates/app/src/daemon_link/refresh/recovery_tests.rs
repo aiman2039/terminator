@@ -166,7 +166,8 @@ fn rescan_flag_and_watch_errors_relist_every_visible_folder() {
             notify::Event::new(notify::EventKind::Any).add_path(PathBuf::from("/root/a"))
         ));
         dirty.record(&event);
-        assert!(dirty.full && dirty.paths.is_empty());
+        assert!(dirty.full);
+        assert_eq!(dirty.paths.len(), 0);
         let visible = [PathBuf::from("/root"), PathBuf::from("/root/b")];
         let relisted = directories_to_list(DirectoriesToListInput {
             directories: &visible,

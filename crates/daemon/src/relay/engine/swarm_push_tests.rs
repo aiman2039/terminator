@@ -29,7 +29,7 @@ fn an_unread_board_keeps_its_previous_state_and_pushes_nothing() {
     };
     let (kept, pushes) = diff(Some(&seen), &[unread], &all);
     assert_eq!(kept, seen);
-    assert!(pushes.is_empty());
+    assert_eq!(pushes.len(), 0);
     // Read again: nothing already seen is pushed a second time.
     let (_, pushes) = diff(Some(&kept), &[running("b1", &["a", "b", "c"])], &all);
     assert_eq!(pushes.len(), 1);
@@ -43,7 +43,7 @@ fn boards_beyond_the_newest_keep_their_state_until_deleted() {
     let (_, pushes) = diff(Some(&seen), &[running("old", &["a"])], &present(&["old"]));
     assert!(pushes.is_empty(), "no repeat when the board is read again");
     let (seen, _) = diff(Some(&seen), &[], &present(&[]));
-    assert!(seen.boards.is_empty());
+    assert_eq!(seen.boards.len(), 0);
 }
 
 #[test]

@@ -24,8 +24,8 @@ fn rust_comment_and_keyword_span() {
 fn python_function_spans() {
     let theme = test_theme();
     let lines = highlight_text(Language::Python, "def f():\n    pass", &theme).expect("spans");
-    assert!(!lines[0].is_empty());
-    assert!(!lines[1].is_empty());
+    assert_ne!(lines[0].len(), 0);
+    assert_ne!(lines[1].len(), 0);
 }
 
 #[test]

@@ -203,7 +203,7 @@ fn page_textures_are_capped_and_stale_renders_are_dropped() {
     }
     let state = pdfs.entries.get_mut(path).unwrap();
     assert_eq!(state.textures.len(), super::MAX_TEXTURES);
-    assert!(state.renders.is_empty());
+    assert_eq!(state.renders.len(), 0);
     assert!(state.texture(0).is_none() && state.texture(11).is_some());
     assert!(!state.needs_render(11, 1.0) && state.needs_render(11, 2.0));
     // A page that scrolled away loses its pending render.
@@ -217,7 +217,8 @@ fn page_textures_are_capped_and_stale_renders_are_dropped() {
         },
     );
     state.keep_renders(&[0].into_iter().collect());
-    assert!(cancel.is_cancelled() && state.renders.is_empty());
+    assert!(cancel.is_cancelled());
+    assert_eq!(state.renders.len(), 0);
 }
 
 #[test]

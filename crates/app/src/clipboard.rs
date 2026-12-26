@@ -265,7 +265,7 @@ mod tests {
                 take_terminal_copy(&mut events, modifiers, path).as_deref(),
                 Some(path)
             );
-            assert!(events.is_empty());
+            assert_eq!(events.len(), 0);
         }
     }
 

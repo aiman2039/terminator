@@ -413,13 +413,13 @@ mod tests {
         assert_eq!(app.nav_back.len(), 1);
 
         app.navigate_history(false);
-        assert!(app.nav_back.is_empty());
+        assert_eq!(app.nav_back.len(), 0);
         assert_eq!(app.nav_forward, std::slice::from_ref(&origin));
         assert_eq!(app.native_pending_line.get(&path), Some(&2));
         assert_eq!(app.native_pending_col.get(&path), Some(&1));
         app.navigate_history(true);
         assert_eq!(app.nav_back, [origin]);
-        assert!(app.nav_forward.is_empty());
+        assert_eq!(app.nav_forward.len(), 0);
     }
 
     #[test]

@@ -206,7 +206,7 @@ fn a_wrong_or_missing_hash_or_a_mixed_signature_types_nothing() {
     };
     let answer = finish(&mut r, removed_hash);
     assert_eq!(code(&answer), Some(error_code::AUTH));
-    assert!(r.f.typed().is_empty());
+    assert_eq!(r.f.typed().len(), 0);
 
     // The refusals did not use the prompt.
     assert!(deny(&mut r, &notice, seq).ok);
@@ -240,7 +240,7 @@ fn details_replaced_by_a_newer_request_are_stale() {
     }
     let refused = allow_shown(&mut r, &notice, new.event_seq, hash);
     assert_eq!(code(&refused), Some(error_code::DETAILS));
-    assert!(r.f.typed().is_empty());
+    assert_eq!(r.f.typed().len(), 0);
 }
 
 #[test]
@@ -277,7 +277,7 @@ fn details_over_the_limit_or_with_hidden_text_leave_deny_only() {
         assert_eq!(code(&refused), Some(error_code::DETAILS));
         let refused = allow_summary(&mut r, &notice, offer.event_seq);
         assert_eq!(code(&refused), Some(error_code::TRUNCATED));
-        assert!(r.f.typed().is_empty());
+        assert_eq!(r.f.typed().len(), 0);
         assert!(deny(&mut r, &notice, offer.event_seq).ok);
         assert_eq!(r.f.wait_typed(1), b"\x1b");
     }

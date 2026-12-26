@@ -45,7 +45,7 @@ fn post_create_input_waits_for_backend_attach() {
         ))
         .unwrap();
     drain_updates(&mut app, &ctx);
-    assert!(app.post_create.by_tab.is_empty());
+    assert_eq!(app.post_create.by_tab.len(), 0);
     // No backend is attached yet: the input stays queued for the session.
     app.flush_pending_input("s1");
     assert_eq!(app.post_create.by_session.get("s1"), Some(&post));
@@ -58,7 +58,7 @@ fn empty_post_create_input_is_not_queued() {
     app.jobs = jobs.into();
     app.selected = Some("a".into());
     app.create_workspace_tab_with(None, None, Some(PostCreate::default()));
-    assert!(app.post_create.by_tab.is_empty());
+    assert_eq!(app.post_create.by_tab.len(), 0);
 }
 
 /// Resume conversation opens a terminal in the ended session's folder and
@@ -158,7 +158,8 @@ fn post_create_input_is_dropped_when_the_create_fails() {
     app.jobs = jobs.into();
     app.selected = Some("a".into());
     app.create_workspace_tab_with(Some(0), None, Some(post.clone()));
-    assert!(app.post_create.by_tab.is_empty() && app.workspace_insert.is_empty());
+    assert_eq!(app.post_create.by_tab.len(), 0);
+    assert_eq!(app.workspace_insert.len(), 0);
     let (jobs, received) = mpsc::channel();
     app.jobs = jobs.into();
     app.create_workspace_tab_with(Some(0), None, Some(post));
@@ -169,7 +170,8 @@ fn post_create_input_is_dropped_when_the_create_fails() {
         .send(Update::CreateFailed(id, "daemon refused".into()))
         .unwrap();
     drain_updates(&mut app, &ctx);
-    assert!(app.post_create.by_tab.is_empty() && app.workspace_insert.is_empty());
+    assert_eq!(app.post_create.by_tab.len(), 0);
+    assert_eq!(app.workspace_insert.len(), 0);
     assert!(
         app.error
             .text()
@@ -255,7 +257,7 @@ fn refused_close_and_search_leave_no_pending_flag() {
         vec!["e1".into()],
         editor_close::Mode::Save,
     );
-    assert!(app.editor_close_sessions.is_empty());
+    assert_eq!(app.editor_close_sessions.len(), 0);
     app.preferences.explorer_search_mode = crate::preferences::ExplorerSearchMode::Contents;
     app.explorer_query = "needle".into();
     app.refresh_explorer_search(dir.path());

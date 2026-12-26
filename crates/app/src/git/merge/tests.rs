@@ -236,7 +236,7 @@ fn accepting_the_deleted_side_never_writes_an_empty_file() {
         Side::new("a\nB\nc\n".into(), true),
     );
     merge.accept(0, Pick::Ours);
-    assert!(merge.result_text().is_empty());
+    assert_eq!(merge.result_text().len(), 0);
     let mut state = MergeTab::default();
     state.doc = Some(merge);
     state.dirty = true;

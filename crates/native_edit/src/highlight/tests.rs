@@ -250,7 +250,7 @@ fn cache_only_recomputes_on_key_change() {
         text: "fn a() {}".into(),
     });
     let first = cache.line(0).to_vec();
-    assert!(!first.is_empty());
+    assert_ne!(first.len(), 0);
     cache.ensure(EnsureInput {
         language: Language::Rust,
         dark: true,
@@ -292,10 +292,10 @@ fn a_large_buffer_highlights_on_a_worker_without_blocking_the_frame() {
         cache.wants_text(Language::Rust, true, 1);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    assert!(!cache.line(0).is_empty());
+    assert_ne!(cache.line(0).len(), 0);
     // A newer revision wants text again and keeps the old spans painted.
     assert!(cache.wants_text(Language::Rust, true, 2));
-    assert!(!cache.line(0).is_empty());
+    assert_ne!(cache.line(0).len(), 0);
 }
 
 #[test]
@@ -312,7 +312,7 @@ fn a_small_buffer_still_highlights_in_the_same_call() {
         &ctx,
     );
     assert!(cache.is_current(Language::Rust, true, 1));
-    assert!(!cache.line(0).is_empty());
+    assert_ne!(cache.line(0).len(), 0);
 }
 
 #[test]
@@ -369,7 +369,7 @@ fn restored_folds_carry_into_a_forked_view_but_not_into_large_files() {
     let big = crate::doc::Doc::new(format!("fn a() {{\n{}}}\n", "    x();\n".repeat(40_000)));
     let mut large = HighlightCache::default();
     large.restore_folds(&big, Language::Rust, &[0]);
-    assert!(large.folds().folded_starts().is_empty());
+    assert_eq!(large.folds().folded_starts().len(), 0);
 }
 
 #[test]

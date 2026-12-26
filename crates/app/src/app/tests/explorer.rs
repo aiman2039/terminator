@@ -174,7 +174,7 @@ fn explorer_prepared_rows_reuse_listings_and_refresh_expansion_and_content() {
     app.preferences.show_ignored = true;
     assert_eq!(app.explorer_rows(&root).len(), 3);
     app.explorer_query = "missing".into();
-    assert!(app.explorer_rows(&root).is_empty()); // no folder without a match
+    assert_eq!(app.explorer_rows(&root).len(), 0); // no folder without a match
     app.explorer_query.clear();
     app.dirs.get_mut(&folder).unwrap()[0].path = folder.join("changed.rs");
     app.sidebar_cache.get_mut().clear_files();
@@ -231,7 +231,7 @@ fn reveal_current_file_opens_ancestors_and_shows_ignored_target() {
         app.preferences.explorer_search_mode,
         ExplorerSearchMode::Names
     );
-    assert!(app.explorer_query.is_empty());
+    assert_eq!(app.explorer_query.len(), 0);
     assert!(app.explorer_rows(&root).iter().any(|row| row.path == file));
     assert!(
         app.explorer_reveal
@@ -397,7 +397,7 @@ fn contents_hit_click_opens_the_file_at_the_match() {
             // Zero-based line; the UTF-16 column puts the caret on the match.
             assert_eq!(app.native_pending_line.get(&path), Some(&11));
             assert_eq!(app.native_pending_col.get(&path), Some(&4));
-            assert!(creates.is_empty());
+            assert_eq!(creates.len(), 0);
         } else {
             assert_eq!(creates, [(Some(path.clone()), Some(12))]);
         }
@@ -636,7 +636,7 @@ fn failed_directory_refresh_preserves_cached_entries_until_retry_succeeds() {
         ))
         .unwrap();
     drain_updates(&mut app, &ctx);
-    assert!(app.dirs[&path].is_empty());
+    assert_eq!(app.dirs[&path].len(), 0);
     assert!(!app.directory_errors.contains_key(&path));
 }
 
@@ -901,7 +901,7 @@ fn explorer_type_to_search_selects_the_next_match() {
         root: &root,
         events: vec![key(egui::Key::Escape, egui::Modifiers::NONE)],
     });
-    assert!(app.explorer_speed.is_empty());
+    assert_eq!(app.explorer_speed.len(), 0);
 }
 
 #[test]
@@ -1129,7 +1129,7 @@ fn single_child_folder_chains_show_as_one_compact_row() {
     app.expanded_dirs.insert(root.join("java"));
     assert!(app.explorer_row_expanded(row));
     app.set_explorer_row_expanded(row, false);
-    assert!(app.expanded_dirs.is_empty());
+    assert_eq!(app.expanded_dirs.len(), 0);
     // "Compact folders" off: one row per folder again.
     app.preferences.explorer_flat_folders = true;
     assert_eq!(labels(&mut app)[0], ("java".to_owned(), 0));
@@ -1169,7 +1169,7 @@ fn name_filter_keeps_only_folders_on_the_path_to_a_match() {
         .collect();
     assert_eq!(labels, [("src", 0), ("deep", 1), ("needle.rs", 2)]);
     assert!(app.explorer_row_expanded(&rows[0]));
-    assert!(app.expanded_dirs.is_empty());
+    assert_eq!(app.expanded_dirs.len(), 0);
     // A folder whose name matches shows its own contents unfiltered.
     app.explorer_query = "doc".into();
     let rows = app.explorer_rows(&root);
@@ -1179,7 +1179,7 @@ fn name_filter_keeps_only_folders_on_the_path_to_a_match() {
     // Unloaded folders are listed in the background without "Loading…" rows.
     app.dirs.remove(&root.join("src/deep"));
     app.explorer_query = "needle".into();
-    assert!(app.explorer_rows(&root).is_empty());
+    assert_eq!(app.explorer_rows(&root).len(), 0);
     assert!(app.visible_dirs.contains(&root.join("src/deep")));
 }
 
@@ -1209,7 +1209,7 @@ fn name_filter_finds_a_match_past_the_listed_folder_limit_after_the_walk_answers
     app.explorer_query = "needle".into();
     // Before the walk answers, the listed-folder limit hides the match.
     app.refresh_explorer_names(&root);
-    assert!(app.explorer_rows(&root).is_empty());
+    assert_eq!(app.explorer_rows(&root).len(), 0);
     let hits = crate::name_search::NameHits {
         dirs: [root.clone(), root.join("src")].into_iter().collect(),
         truncated: false,
@@ -1308,8 +1308,8 @@ fn undo_renames_a_moved_selection_back_once() {
     // The undo's own renames finish without becoming a new undo step.
     app.explorer_record_move(vec![(b2, b)]);
     app.explorer_record_move(vec![(a2, a)]);
-    assert!(app.explorer_undo.is_empty());
-    assert!(app.explorer_undoing.is_empty());
+    assert_eq!(app.explorer_undo.len(), 0);
+    assert_eq!(app.explorer_undoing.len(), 0);
 }
 
 fn scoped_tree() -> (App, tempfile::TempDir, PathBuf) {
@@ -1410,12 +1410,12 @@ fn hidden_paths_leave_the_tree_until_ignored_files_are_shown() {
     let row = rows.iter().find(|row| row.path == docs).unwrap();
     assert!(row.entry.as_ref().unwrap().ignored);
     app.explorer_toggle_excluded(&docs);
-    assert!(app.preferences.explorer_view.excluded.is_empty());
+    assert_eq!(app.preferences.explorer_view.excluded.len(), 0);
     app.explorer_toggle_bookmark(&docs);
     assert_eq!(
         app.preferences.explorer_bookmarks,
         std::slice::from_ref(&docs)
     );
     app.explorer_toggle_bookmark(&docs);
-    assert!(app.preferences.explorer_bookmarks.is_empty());
+    assert_eq!(app.preferences.explorer_bookmarks.len(), 0);
 }

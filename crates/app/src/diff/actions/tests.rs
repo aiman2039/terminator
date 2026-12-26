@@ -334,13 +334,13 @@ async fn untracked_file_can_be_staged_discarded_and_restored_with_quoted_paths()
     let outcome = fixture.change(doc, 0, Kind::Stage).await.unwrap();
     assert_eq!(fixture.index(), "new file without newline");
     fixture.undo(outcome.undo.unwrap()).await.unwrap();
-    assert!(fixture.git(&["ls-files", "-z"]).is_empty());
+    assert_eq!(fixture.git(&["ls-files", "-z"]).len(), 0);
     let outcome = fixture
         .change(fixture.doc(false).await, 0, Kind::Discard)
         .await
         .unwrap();
     assert!(!fixture.absolute().exists());
-    assert!(fixture.doc(false).await.hunks.is_empty());
+    assert_eq!(fixture.doc(false).await.hunks.len(), 0);
     fixture.undo(outcome.undo.unwrap()).await.unwrap();
     assert_eq!(
         std::fs::read_to_string(fixture.absolute()).unwrap(),
@@ -366,7 +366,7 @@ async fn deleted_file_stage_unstage_and_discard_keep_file_identity() {
         .change(fixture.doc(false).await, 0, Kind::Stage)
         .await
         .unwrap();
-    assert!(fixture.git(&["ls-files", "-z"]).is_empty());
+    assert_eq!(fixture.git(&["ls-files", "-z"]).len(), 0);
     fixture
         .change(fixture.doc(true).await, 0, Kind::Unstage)
         .await

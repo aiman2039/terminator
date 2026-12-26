@@ -98,7 +98,7 @@ fn title_change_renames_the_tab_and_a_closed_window_closes_it() {
     connected(&mut app, &ctx, vec![window(7, "b", WindowRole::Toplevel)]);
     assert_eq!(remote_tabs(&app), [(7, "b".to_owned())]);
     connected(&mut app, &ctx, Vec::new());
-    assert!(remote_tabs(&app).is_empty());
+    assert_eq!(remote_tabs(&app).len(), 0);
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn a_second_close_closes_the_tab_and_the_window_gets_no_new_tab() {
     .key();
     app.layouts.get_mut("a").unwrap().remove_key(&key);
     connected(&mut app, &ctx, xclock());
-    assert!(remote_tabs(&app).is_empty());
+    assert_eq!(remote_tabs(&app).len(), 0);
     // Once the window is gone, the ID may get a tab again.
     connected(&mut app, &ctx, Vec::new());
     connected(&mut app, &ctx, xclock());

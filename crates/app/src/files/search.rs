@@ -320,10 +320,11 @@ mod tests {
             text: "nee".into(),
             ..Default::default()
         };
-        assert!(
+        assert_eq!(
             run(dir.path(), &query, false, &CancellationToken::new())
                 .unwrap()
-                .is_empty()
+                .len(),
+            0
         );
     }
 

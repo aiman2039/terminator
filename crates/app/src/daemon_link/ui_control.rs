@@ -284,7 +284,7 @@ mod tests {
         assert!(paths.token().is_err());
         keep_runtime_files(&paths);
         let token = paths.token().unwrap();
-        assert!(!token.is_empty());
+        assert_ne!(token.len(), 0);
         keep_runtime_files(&paths);
         assert_eq!(
             paths.token().unwrap(),

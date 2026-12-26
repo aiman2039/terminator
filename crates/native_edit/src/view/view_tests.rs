@@ -230,7 +230,7 @@ mod tests {
             highlight: &mut highlight,
             keys: &idle,
         });
-        assert!(!highlight.line(0).is_empty());
+        assert_ne!(highlight.line(0).len(), 0);
         // A second frame with no edits reuses the cache.
         let revision = doc.revision();
         drive_mods(DriveModsInput {
@@ -1463,6 +1463,6 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             }],
         );
-        assert!(engine.extra_carets().is_empty());
+        assert_eq!(engine.extra_carets().len(), 0);
     }
 }

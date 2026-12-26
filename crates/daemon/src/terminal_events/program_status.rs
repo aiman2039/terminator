@@ -145,6 +145,6 @@ mod tests {
         huge.push(0x07);
         process(&mut p, &huge);
         assert_eq!(take(&mut p), "nothing");
-        assert!(p.callbacks().notices.is_empty());
+        assert_eq!(p.callbacks().notices.len(), 0);
     }
 }

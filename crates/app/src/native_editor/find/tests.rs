@@ -26,7 +26,7 @@ fn find_honors_case_word_and_regex() {
         }]
     );
     find.query = "(".into();
-    assert!(find.matches(&doc).is_empty());
+    assert_eq!(find.matches(&doc).len(), 0);
     assert!(find.error.is_some());
 }
 

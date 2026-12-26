@@ -98,7 +98,7 @@ fn view_scope_cannot_send_input_or_control_requests() {
     });
     assert_eq!(error(&create).as_deref(), Some(term_code::FORBIDDEN));
     std::thread::sleep(Duration::from_millis(100));
-    assert!(r.f.typed().is_empty());
+    assert_eq!(r.f.typed().len(), 0);
 }
 
 #[test]
@@ -361,7 +361,7 @@ fn chat_send_stale_state_types_nothing() {
         );
     }
     std::thread::sleep(Duration::from_millis(100));
-    assert!(r.f.typed().is_empty());
+    assert_eq!(r.f.typed().len(), 0);
 }
 
 #[test]
@@ -413,7 +413,7 @@ fn chat_send_never_reaches_a_prompt_behind_a_working_agent() {
     let parallel = r.ask(send(chat, "go", true, "running"));
     assert_eq!(error(&parallel).as_deref(), Some(error_code::STALE));
     std::thread::sleep(Duration::from_millis(100));
-    assert!(r.f.typed().is_empty());
+    assert_eq!(r.f.typed().len(), 0);
 
     // The prompt opens after the send was queued: nothing is typed.
     relock(&r.f.shared.state).notifications[0].resolved = true;
@@ -423,7 +423,7 @@ fn chat_send_never_reaches_a_prompt_behind_a_working_agent() {
     relock(&shared.state).notifications[0].resolved = false;
     drop(guard);
     std::thread::sleep(Duration::from_millis(150));
-    assert!(r.f.typed().is_empty());
+    assert_eq!(r.f.typed().len(), 0);
 }
 
 /// Queues a second key behind a blocked first write, runs `cancel`, then

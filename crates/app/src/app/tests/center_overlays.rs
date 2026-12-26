@@ -107,8 +107,8 @@ fn settings_and_player_are_center_singletons() {
     assert_eq!(app.settings_draft.shell, "/tmp/custom-shell");
     app.end_settings_session();
     app.open_settings();
-    assert!(app.settings_draft.shell.is_empty());
-    assert!(app.settings_search.is_empty());
+    assert_eq!(app.settings_draft.shell.len(), 0);
+    assert_eq!(app.settings_search.len(), 0);
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn hide_center_overlay_closes_command_palette() {
     app.palette.query = "main".into();
     app.hide_center_overlay();
     assert!(!app.palette.open);
-    assert!(app.palette.query.is_empty());
+    assert_eq!(app.palette.query.len(), 0);
 }
 
 #[test]

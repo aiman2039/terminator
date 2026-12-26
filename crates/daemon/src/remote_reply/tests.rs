@@ -217,7 +217,7 @@ fn the_api_refuses_requests_without_a_paired_token() {
     assert_eq!(f.get("/api/notices", None).0, 401);
     assert_eq!(f.get("/api/notices", Some("not-a-token")).0, 401);
     assert_eq!(f.post("/api/notices/n1/reply", "bad", "{}").0, 401);
-    assert!(f.typed().is_empty());
+    assert_eq!(f.typed().len(), 0);
     let token = f.paired();
     assert_eq!(f.get("/api/notices", Some(&token)).0, 200);
 }
@@ -283,7 +283,7 @@ fn passive_permission_alerts_are_not_replyable() {
     assert!(body.contains("\"replyable\":false"), "{body}");
     let permission = r#"{"text":"y","state":"waiting_permission"}"#;
     assert_eq!(f.post("/api/notices/n1/reply", &token, permission).0, 409);
-    assert!(f.typed().is_empty());
+    assert_eq!(f.typed().len(), 0);
 }
 
 #[test]
@@ -312,7 +312,7 @@ fn a_stale_reply_is_refused_with_409_and_types_nothing() {
     assert_eq!(f.post("/api/notices/n1/dismiss", &token, "").0, 204);
     assert!(relock(&f.shared.state).notifications[0].dismissed);
     assert_eq!(f.post("/api/notices/n1/reply", &token, input).0, 409);
-    assert!(f.typed().is_empty());
+    assert_eq!(f.typed().len(), 0);
 }
 
 #[test]
@@ -329,7 +329,7 @@ fn a_permission_notice_never_takes_a_text_reply() {
     assert!(body.contains("\"replyable\":false"), "{body}");
     let reply = r#"{"text":"1","state":"waiting_permission"}"#;
     assert_eq!(f.post("/api/notices/n1/reply", &token, reply).0, 409);
-    assert!(f.typed().is_empty());
+    assert_eq!(f.typed().len(), 0);
 }
 
 #[test]

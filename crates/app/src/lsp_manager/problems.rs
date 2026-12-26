@@ -216,6 +216,7 @@ mod tests {
         manager.diagnostics.remove(&path);
         manager.bump_diagnostics();
         let (marks, problems) = manager.view_diagnostics(&path);
-        assert!(marks.is_empty() && problems.is_empty());
+        assert_eq!(marks.len(), 0);
+        assert_eq!(problems.len(), 0);
     }
 }

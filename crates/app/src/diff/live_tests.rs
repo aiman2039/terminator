@@ -53,7 +53,7 @@ fn a_longer_replaced_block_pads_the_buffer_side() {
 #[test]
 fn inserted_lines_tint_added_and_changed_words_get_ranges() {
     let added = marks("a\n", "a\nnew\n");
-    assert!(added.spacers.is_empty());
+    assert_eq!(added.spacers.len(), 0);
     assert_eq!(added.line_fills.len(), 1);
     assert_eq!(
         added.line_fills[0].color,
@@ -82,7 +82,7 @@ fn identical_sides_pair_every_line_without_fillers() {
     });
     let live = build_live(&base, "a\nb\n", path);
     assert_eq!(live.split.len(), 2);
-    assert!(editor_marks(&live, COLORS).spacers.is_empty());
+    assert_eq!(editor_marks(&live, COLORS).spacers.len(), 0);
 }
 
 #[test]
@@ -97,7 +97,8 @@ fn no_highlight_mode_keeps_fillers_but_drops_tints() {
     });
     base.options.highlight = Highlight::None;
     let marks = editor_marks(&build_live(&base, "x\n", path), COLORS);
-    assert!(marks.line_fills.is_empty() && marks.range_fills.is_empty());
+    assert_eq!(marks.line_fills.len(), 0);
+    assert_eq!(marks.range_fills.len(), 0);
     assert_eq!(*marks.spacers, [(1, 1)]);
 }
 

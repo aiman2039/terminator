@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn short_lines_are_not_marked_as_moved() {
         let doc = build("a\nb\nc\nx\n", "x\na\nb\nc\n", DiffOptions::default());
-        assert!(moved_kinds(&doc).is_empty());
+        assert_eq!(moved_kinds(&doc).len(), 0);
     }
 
     #[test]
@@ -225,7 +225,7 @@ mod tests {
             moved: false,
             ..DiffOptions::default()
         };
-        assert!(moved_kinds(&build(&left, &right, options)).is_empty());
+        assert_eq!(moved_kinds(&build(&left, &right, options)).len(), 0);
     }
 
     #[test]

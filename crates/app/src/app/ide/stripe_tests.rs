@@ -108,11 +108,12 @@ fn an_empty_right_stripe_gets_the_header_tools_once() {
     // A later empty list is the user's choice and stays empty.
     loaded.right_tool_pins.clear();
     loaded.save(dir.path()).unwrap();
-    assert!(
+    assert_eq!(
         UiPreferences::load(dir.path())
             .unwrap()
             .right_tool_pins
-            .is_empty()
+            .len(),
+        0
     );
 }
 

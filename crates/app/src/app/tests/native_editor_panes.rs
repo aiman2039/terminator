@@ -294,7 +294,7 @@ fn plain_close_keeps_twin_tab_copies() {
         }),
     );
     assert_eq!(tab_native_paths(&app, "a", &first), vec![path.clone()]);
-    assert!(tab_native_paths(&app, "a", "second").is_empty());
+    assert_eq!(tab_native_paths(&app, "a", "second").len(), 0);
     assert!(app.native_docs.contains_key(&path));
 }
 
@@ -560,7 +560,7 @@ fn wq_close_uses_view_issuing_the_save() {
         "one close per :wq, not one per rendering copy"
     );
     app.drain_pending_native_close();
-    assert!(app.floating.is_empty());
+    assert_eq!(app.floating.len(), 0);
     assert_eq!(docked_copies(&app, "a", &path), 1);
     assert!(app.native_docs.contains_key(&path));
 }
@@ -594,8 +594,8 @@ fn pending_closes_drain_with_no_project_selected() {
         |ui| app.window_header_tabs(ui),
     );
     output.textures_delta.clear();
-    assert!(app.pending_native_close.is_empty());
-    assert!(app.floating.is_empty());
+    assert_eq!(app.pending_native_close.len(), 0);
+    assert_eq!(app.floating.len(), 0);
     assert!(!app.native_docs.contains_key(&path));
 }
 

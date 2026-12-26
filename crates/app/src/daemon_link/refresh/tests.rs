@@ -110,7 +110,7 @@ fn watch_events_relist_only_the_folders_they_touch() {
         list(std::slice::from_ref(&src), false),
         [root.clone(), src.clone(), src.join("nested")]
     );
-    assert!(list(&[], false).is_empty());
+    assert_eq!(list(&[], false).len(), 0);
     assert_eq!(list(&[], true), visible);
     // Folders never listed are always listed.
     let fresh = directories_to_list(DirectoriesToListInput {
@@ -213,9 +213,9 @@ fn dirty_path_overflow_becomes_one_full_rescan() {
     let mut full = false;
     accumulate_dirty(&mut paths, vec![PathBuf::from("new")], &mut full);
     assert!(full);
-    assert!(paths.is_empty());
+    assert_eq!(paths.len(), 0);
     accumulate_dirty(&mut paths, vec![PathBuf::from("later")], &mut full);
-    assert!(paths.is_empty());
+    assert_eq!(paths.len(), 0);
 }
 
 #[test]
@@ -295,7 +295,7 @@ fn forced_retry_refreshes_an_unchanged_path_without_a_watch_event() {
             panic!("Expected refresh");
         };
         assert_eq!(actual, generation);
-        assert!(dirs[0].1.as_ref().unwrap().is_empty());
+        assert_eq!(dirs[0].1.as_ref().unwrap().len(), 0);
     }
 }
 

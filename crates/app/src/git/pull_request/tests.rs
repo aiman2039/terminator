@@ -114,7 +114,7 @@ fn gitlab_merge_request_reads_its_pipeline() {
 fn a_view_with_no_checks_has_no_summary() {
     let info = parse_gh_view(&serde_json::json!({"number": 1, "statusCheckRollup": []}));
     assert_eq!(checks_text(&info.checks), None);
-    assert!(parse_gh_threads(&serde_json::json!({})).is_empty());
+    assert_eq!(parse_gh_threads(&serde_json::json!({})).len(), 0);
 }
 
 #[test]

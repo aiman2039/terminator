@@ -433,7 +433,7 @@ mod tests {
         #[cfg(not(target_os = "macos"))]
         {
             assert_eq!(program, "xdg-open");
-            assert!(args.is_empty());
+            assert_eq!(args.len(), 0);
         }
     }
 }

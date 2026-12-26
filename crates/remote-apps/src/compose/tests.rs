@@ -102,7 +102,7 @@ fn padded_stride_rows_are_read_from_the_right_offset() {
 #[test]
 fn huge_canvas_is_empty_instead_of_aborting() {
     let canvas = Canvas::new(u32::MAX, u32::MAX);
-    assert!(canvas.pixels().is_empty());
+    assert_eq!(canvas.pixels().len(), 0);
     assert_eq!((canvas.width(), canvas.height()), (0, 0));
 }
 
@@ -150,7 +150,7 @@ fn far_apart_damage_stays_separate_and_near_damage_merges() {
     damage.add(rect(0, 0, 0, 5));
     assert_eq!(damage.rects().len(), 2, "empty rectangles are ignored");
     assert_eq!(damage.take().len(), 2);
-    assert!(damage.is_empty());
+    assert_eq!(damage.rects().len(), 0);
 }
 
 #[test]

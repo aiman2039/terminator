@@ -216,7 +216,7 @@ mod winsize_tests {
         let buf = Mutex::new(Vec::new());
         assert!(Attach::write_winsize(&buf).is_ok());
         let bytes = buf.into_inner().unwrap_or_default();
-        assert!(!bytes.is_empty());
+        assert_ne!(bytes.len(), 0);
         let req = read_frame::<Request>(&mut bytes.as_slice());
         assert!(
             matches!(req, Ok(Request::Resize { rows, cols }) if rows >= 1 && cols >= 1),

@@ -304,7 +304,8 @@ mod tests {
             Some("host · Expected a prompt up to 128 KiB")
         );
         assert!(!step.exited && !step.retryable());
-        assert!(runner.machines.calls.is_empty() && runner.phases.is_empty());
+        assert_eq!(runner.machines.calls.len(), 0);
+        assert_eq!(runner.phases.len(), 0);
     }
 
     #[test]
@@ -336,6 +337,6 @@ mod tests {
         std::fs::write(dir.join(CANCEL), "").unwrap();
         runner.wait_for_checks(&rx).unwrap();
         assert!(runner.cancelled());
-        assert!(runner.phases.is_empty());
+        assert_eq!(runner.phases.len(), 0);
     }
 }

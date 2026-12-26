@@ -177,7 +177,7 @@ fn step_is_ready_only_when_every_needed_step_is_done() {
     let mut state = RunState::new(&flow, "plan", "p");
     assert_eq!(ready_ids(&flow, &state), ["plan"]);
     state.set("plan", StepStatus::Running);
-    assert!(ready_ids(&flow, &state).is_empty());
+    assert_eq!(ready_ids(&flow, &state).len(), 0);
     assert_eq!(flow.outcome(&state), Outcome::Active);
     state.set("plan", StepStatus::Done);
     assert_eq!(ready_ids(&flow, &state), ["approve"]);
@@ -191,7 +191,7 @@ fn rejected_gate_stops_the_steps_after_it() {
     let mut state = RunState::new(&flow, "plan", "p");
     state.set("plan", StepStatus::Done);
     state.set("approve", StepStatus::Failed);
-    assert!(ready_ids(&flow, &state).is_empty());
+    assert_eq!(ready_ids(&flow, &state).len(), 0);
     assert_eq!(flow.outcome(&state), Outcome::Stopped);
     assert_eq!(state.status("build"), StepStatus::Waiting);
 }
@@ -258,7 +258,7 @@ fn save_run(data: &std::path::Path, name: &str, state: &RunState) -> std::path::
 #[test]
 fn runs_lists_readable_runs_and_skips_damaged_ones() {
     let data = tempfile::tempdir().unwrap();
-    assert!(control::runs(data.path()).is_empty());
+    assert_eq!(control::runs(data.path()).len(), 0);
     let state = RunState::new(&flow(), "plan", "p");
     let good = save_run(data.path(), "a-1", &state);
     let damaged = data.path().join(RUN_DIR).join("b-2");
@@ -351,7 +351,7 @@ fn remove_deletes_only_an_ended_run_folder() {
     assert!(!ended.exists());
     // The runner of the first run is gone now: that run can go too.
     control::remove(data.path(), &running).unwrap();
-    assert!(control::runs(data.path()).is_empty());
+    assert_eq!(control::runs(data.path()).len(), 0);
 }
 
 #[test]
@@ -616,7 +616,7 @@ fn flow_files_are_found_by_a_plain_name() {
     let project = tempfile::tempdir().unwrap();
     let folder = project.path().join(FLOW_DIR);
     std::fs::create_dir_all(&folder).unwrap();
-    assert!(files::names(project.path()).is_empty());
+    assert_eq!(files::names(project.path()).len(), 0);
     assert!(matches!(
         files::load(project.path(), "plan"),
         Err(files::LoadError::Missing(_))

@@ -831,7 +831,7 @@ fn notice_on_the_focused_terminal_is_cleared_once() {
     app.active_session = Some("live-shell".into());
     app.last_focus = Some("live-shell".into());
     app.clear_focused_terminal_notices(|| false);
-    assert!(control_actions(&received).is_empty());
+    assert_eq!(control_actions(&received).len(), 0);
     app.clear_focused_terminal_notices(|| true);
     app.clear_focused_terminal_notices(|| true);
     assert_eq!(control_actions(&received), vec!["focus".to_string()]);
@@ -845,7 +845,7 @@ fn notice_on_the_focused_terminal_is_cleared_once() {
             created: now() + 1,
         }));
     app.clear_focused_terminal_notices(|| true);
-    assert!(control_actions(&received).is_empty());
+    assert_eq!(control_actions(&received).len(), 0);
 }
 
 #[test]
@@ -1082,7 +1082,7 @@ fn mark_all_read_empties_unread_without_resolving_or_dismissing() {
         .collect();
     assert_eq!(app.unread_notices().len(), 2);
     app.mark_all_read();
-    assert!(app.unread_notices().is_empty());
+    assert_eq!(app.unread_notices().len(), 0);
     for notice in &app.state.notifications {
         assert!(notice.read && !notice.resolved && !notice.dismissed);
     }

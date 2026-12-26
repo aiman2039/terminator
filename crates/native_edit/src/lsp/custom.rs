@@ -232,7 +232,7 @@ mod tests {
     fn malformed_user_server_value_is_skipped() {
         let mut map = BTreeMap::new();
         map.insert("custom:bad".to_owned(), "not json".to_owned());
-        assert!(parse_custom_servers(&map).is_empty());
+        assert_eq!(parse_custom_servers(&map).len(), 0);
     }
 
     #[test]
@@ -241,7 +241,7 @@ mod tests {
             extensions: vec!["no-such-ext-xyz".into()],
             ..zig()
         };
-        assert!(custom_languages(&server).is_empty());
+        assert_eq!(custom_languages(&server).len(), 0);
     }
 
     #[test]

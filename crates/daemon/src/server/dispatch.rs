@@ -420,7 +420,7 @@ mod tests {
         assert_eq!(snapshot_frames(b"hi").len(), 1);
         let empty = snapshot_frames(b"");
         assert_eq!(empty.len(), 1);
-        assert!(decoded(&empty).is_empty());
+        assert_eq!(decoded(&empty).len(), 0);
     }
 
     #[test]

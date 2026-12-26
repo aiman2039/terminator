@@ -143,6 +143,6 @@ fn the_repository_line_names_the_repository_and_keeps_the_unconfirmed_note() {
         "{unconfirmed:?}"
     );
     assert_eq!(texts(None, true), vec!["Last known directory".to_owned()]);
-    assert!(texts(None, false).is_empty());
+    assert_eq!(texts(None, false).len(), 0);
     assert_eq!(repository_line::repository_name(Path::new("/")), "/");
 }

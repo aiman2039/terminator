@@ -68,7 +68,7 @@ fn a_latched_dismiss_poll_tries_again_after_the_alert_wait() {
 #[test]
 fn os_banner_sound_name_is_platform_default() {
     let name = super::sound_name();
-    assert!(!name.is_empty());
+    assert_ne!(name.len(), 0);
     if cfg!(target_os = "macos") {
         assert_eq!(name, "Glass");
     } else {
@@ -210,7 +210,10 @@ fn a_banner_stripped_below_the_threshold_is_kept() {
         title: "Agent: Waiting",
         text: &text,
     }];
-    assert!(banners_to_remove(&banners, &marker_for(8), "Agent: Waiting").is_empty());
+    assert_eq!(
+        banners_to_remove(&banners, &marker_for(8), "Agent: Waiting").len(),
+        0
+    );
 }
 
 #[test]

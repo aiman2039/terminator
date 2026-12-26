@@ -54,5 +54,5 @@ fn an_older_workspace_writer_does_not_erase_remote_projects() {
     catalog.remove_remote_project(&p.id).unwrap();
     let mut removed = State::default();
     catalog.refresh(&mut removed).unwrap();
-    assert!(removed.remote_projects.is_empty());
+    assert_eq!(removed.remote_projects.len(), 0);
 }

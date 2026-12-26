@@ -226,7 +226,7 @@ fn dock_back_single_pane_returns_to_home_leaf_and_keeps_window_for_others() {
         },
     );
     floating_frame(&mut app, &ctx);
-    assert!(app.floating.is_empty());
+    assert_eq!(app.floating.len(), 0);
     assert!(app.layouts["a"].contains(&second));
 }
 
@@ -251,6 +251,6 @@ fn dock_back_of_the_last_pane_closes_the_window() {
         },
     );
     floating_frame(&mut app, &ctx);
-    assert!(app.floating.is_empty());
+    assert_eq!(app.floating.len(), 0);
     assert!(app.layouts["a"].contains(&only));
 }

@@ -36,14 +36,14 @@ fn missing_family_keeps_the_bundled_chain_and_is_reported() {
 #[test]
 fn unset_choice_keeps_the_bundled_chain() {
     let loaded = load(&bundled_db(), &FontPrefs::default());
-    assert!(loaded.missing.is_empty());
+    assert_eq!(loaded.missing.len(), 0);
     assert_eq!(definitions(&loaded).families, bundled_fonts().families);
 }
 
 #[test]
 fn chosen_family_goes_before_jetbrains_mono_in_every_terminal_family() {
     let loaded = load(&bundled_db(), &prefs(Some("JetBrains Mono"), None));
-    assert!(loaded.missing.is_empty());
+    assert_eq!(loaded.missing.len(), 0);
     let fonts = definitions(&loaded);
     let mono = &fonts.families[&FontFamily::Monospace];
     assert_eq!(mono[..2], ["System Mono", "JetBrains Mono"]);
@@ -67,5 +67,5 @@ fn cjk_fallback_goes_last_in_terminal_and_interface_families() {
 fn font_list_offers_only_monospace_families_for_the_terminal() {
     let fonts = list(&bundled_db());
     assert_eq!(fonts.monospace, ["JetBrains Mono"]);
-    assert!(fonts.cjk.is_empty());
+    assert_eq!(fonts.cjk.len(), 0);
 }

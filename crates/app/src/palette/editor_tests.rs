@@ -66,7 +66,7 @@ fn editor_commands_need_a_native_editor_on_screen() {
     let workspace = app.layouts.get_mut("p").unwrap();
     workspace.add("other".into(), Tab::Terminal("shell".into()));
     workspace.active = "other".into();
-    assert!(editor_items(&app).is_empty());
+    assert_eq!(editor_items(&app).len(), 0);
     let first = app.layouts["p"].tabs[0].id.clone();
     app.layouts.get_mut("p").unwrap().active = first;
     let listed = editor_items(&app);

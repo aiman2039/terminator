@@ -151,5 +151,5 @@ fn mosh_terminals_get_no_reconnect() {
     let session = dropped("old");
     assert!(!app.ssh_connection_lost(&session));
     app.reconnect_ssh(&session);
-    assert!(sent(&received).is_empty());
+    assert_eq!(sent(&received).len(), 0);
 }

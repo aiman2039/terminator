@@ -231,7 +231,7 @@ mod tests {
         paint(&mut app, vec![egui::Event::PointerMoved(clear)]);
         paint(&mut app, vec![press(true)]);
         paint(&mut app, vec![press(false)]);
-        assert!(app.settings_search.is_empty());
+        assert_eq!(app.settings_search.len(), 0);
     }
 
     /// "cjk smaller" matches the Appearance keywords, but no one row.

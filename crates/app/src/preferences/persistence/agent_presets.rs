@@ -82,7 +82,7 @@ mod tests {
         let legacy = UiPreferences::load(dir.path()).unwrap();
         assert_eq!(legacy.agent_presets[0].args, Vec::<String>::new());
         assert_eq!(legacy.agent_presets[0].kind, "");
-        assert!(UiPreferences::default().agent_presets.is_empty());
+        assert_eq!(UiPreferences::default().agent_presets.len(), 0);
         let mut prefs = legacy;
         prefs.agent_presets.push(preset("claude", &["--resume"]));
         prefs.note_agent_launch("agent:codex");

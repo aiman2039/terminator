@@ -254,7 +254,7 @@ mod tests {
             cancel: &cancel,
         })
         .await;
-        assert!(!context.git_dirs.is_empty());
+        assert_ne!(context.git_dirs.len(), 0);
         for dir in &context.git_dirs {
             assert_eq!(dir.canonicalize().unwrap(), root.join(".git"));
         }

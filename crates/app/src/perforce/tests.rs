@@ -4,7 +4,7 @@ use serde_json::json;
 #[test]
 fn empty_queries_are_distinct_from_login_and_permission_errors() {
     let empty = br#"{"code":"error","severity":2,"generic":17,"data":"File(s) not opened on this client."}"#;
-    assert!(records(empty, true).unwrap().is_empty());
+    assert_eq!(records(empty, true).unwrap().len(), 0);
     assert!(records(empty, false).is_err());
     for generic in [6, 3] {
         let error = json!({"severity":3,"generic":generic,"data":"Access denied"}).to_string();
@@ -99,7 +99,7 @@ impl P4Fixture {
         assert_eq!(workspace.client, "terminator-fixture");
         assert_eq!(workspace.files.len(), 4);
         assert_eq!(workspace.files.iter().filter(|file| file.opened).count(), 2);
-        assert!(!workspace.history.is_empty());
+        assert_ne!(workspace.history.len(), 0);
         Self {
             service,
             _owner: owner,

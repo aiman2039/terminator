@@ -132,7 +132,7 @@ fn preview_rev_accepts_only_full_lowercase_hashes() {
     let PhoneOp::ReviewPreview { rev, .. } = old.op else {
         panic!("preview");
     };
-    assert!(rev.is_empty());
+    assert_eq!(rev.len(), 0);
 }
 
 #[test]

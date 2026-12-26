@@ -45,7 +45,7 @@ fn capture_round_trips_letter_chords() {
     let parsed = parse("command+T").unwrap();
     let stored = from_input(parsed.modifiers, parsed.key).unwrap();
     assert_eq!(parse(&stored), Some(parsed));
-    assert!(!display("command+T").is_empty());
+    assert_ne!(display("command+T").len(), 0);
 }
 
 #[test]
@@ -716,7 +716,7 @@ fn old_default_bindings_move_to_the_new_defaults_once() {
     assert!(!migrate_moved_defaults(&mut map, CMD_E_MOVES));
     let mut missing = BTreeMap::new();
     assert!(!migrate_moved_defaults(&mut missing, CMD_E_MOVES));
-    assert!(missing.is_empty());
+    assert_eq!(missing.len(), 0);
 }
 
 #[test]

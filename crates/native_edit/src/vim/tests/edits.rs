@@ -165,10 +165,10 @@ fn ex_ranges_and_line_commands() {
     assert_eq!(doc.text(), "2b\n3b\n4a\n2b\n");
     ex(&mut eng, &mut doc, ":1,2j");
     assert_eq!(doc.text(), "2b 3b\n4a\n2b\n");
-    assert!(ex(&mut eng, &mut doc, ":noh").is_empty());
+    assert_eq!(ex(&mut eng, &mut doc, ":noh").len(), 0);
     assert_eq!(ex(&mut eng, &mut doc, ":%s/a/b/c"), vec![Effect::Bell]);
     let fx = ex(&mut eng, &mut doc, ":%s/b/z/gn");
-    assert!(fx.is_empty());
+    assert_eq!(fx.len(), 0);
     assert_eq!(doc.text(), "2b 3b\n4a\n2b\n");
 }
 

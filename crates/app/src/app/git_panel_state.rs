@@ -381,7 +381,7 @@ mod tests {
         );
         assert!(git.cancel_commit());
         assert!(git.finish_commit(&Err(workspace_ops::PUSH_CANCELLED.into())));
-        assert!(git.commit.is_empty());
+        assert_eq!(git.commit.len(), 0);
         assert!(git.commit_failure.is_none());
         assert!(!git.commit_pushing(), "no run left to update");
     }
@@ -425,7 +425,7 @@ mod tests {
         running(&mut git);
         git.commit_pushing();
         assert!(git.finish_commit(&Err("Service task panicked".into())));
-        assert!(git.commit.is_empty());
+        assert_eq!(git.commit.len(), 0);
         assert!(
             git.commit_failure
                 .as_deref()

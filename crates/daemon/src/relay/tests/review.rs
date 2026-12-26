@@ -1069,7 +1069,7 @@ fn review_never_exposes_private_ignored_or_symlink_files() {
     let Payload::Search { paths, .. } = payload(&search) else {
         panic!("search");
     };
-    assert!(paths.is_empty());
+    assert_eq!(paths.len(), 0);
 }
 
 #[cfg(unix)]
@@ -1228,7 +1228,7 @@ fn commit_diff_omits_private_and_hidden_files() {
     let Payload::Commit { commit } = payload(&secret) else {
         panic!("commit");
     };
-    assert!(commit.files.is_empty());
+    assert_eq!(commit.files.len(), 0);
     assert!(commit.unified.is_empty(), "{}", commit.unified);
     assert!(!commit.unified.contains("SECRET_ENV=2"));
 }

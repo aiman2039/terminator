@@ -115,8 +115,8 @@ fn text_is_a_hash_only_with_seven_to_64_hex_digits() {
     for no in ["abcdef", "decaf", "abcdefg", "", long.as_str()] {
         assert_eq!(text(no).hash_text(), None, "{no}");
     }
-    assert!(text("  ").is_empty());
-    assert!(!text("x").is_empty());
+    assert!(text("  ").is_empty(), "whitespace text is not a filter");
+    assert!(!text("x").is_empty(), "text is a filter");
     assert!(text("x").hides_commits());
     let date = LogFilter {
         date: LogDate::Day,
@@ -134,7 +134,8 @@ fn typing_waits_for_a_pause_and_each_change_loads_once() {
     let at = |ms: u64| start.checked_add(Duration::from_millis(ms)).unwrap();
     let mut view = LogView::default();
     let first = view.reload();
-    assert!(view.loading && first.filter.is_empty());
+    assert!(view.loading);
+    assert!(first.filter.is_empty(), "the first load has no filter");
     view.draft.text = "fi".into();
     view.typed(at(0));
     assert_eq!(view.due(at(0)), None);
@@ -554,7 +555,7 @@ fn option_like_filter_values_reach_git_as_values() {
         ..LogFilter::default()
     };
     let log = load(root, filter, Some("--all"));
-    assert!(log.commits.is_empty());
+    assert_eq!(log.commits.len(), 0);
     assert_eq!(log.missing.as_deref(), Some("'--all' is not a revision"));
     assert!(!marker.exists(), "no option reached Git");
 }

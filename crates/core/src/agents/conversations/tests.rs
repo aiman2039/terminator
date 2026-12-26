@@ -235,7 +235,8 @@ fn listing_stops_at_the_file_limit_and_keeps_what_it_read() {
     });
     assert_eq!(shown.conversations.len(), 1);
     let stopped = list(&fixture.roots, &fixture.folder, Limits::default(), &|| true);
-    assert!(stopped.stopped && stopped.conversations.is_empty());
+    assert!(stopped.stopped);
+    assert_eq!(stopped.conversations.len(), 0);
 }
 
 #[test]
@@ -262,7 +263,7 @@ fn ids_with_shell_characters_are_rejected_and_not_listed() {
     fixture.claude((&cwd, "bad;id"), &claude_records(&cwd, "x"), 1);
     let meta = codex_records("$(touch x)", &cwd, json!("cli"), "y");
     fixture.codex("rollout-2026-11-15T08-00-00-bad.jsonl", &meta, 1);
-    assert!(fixture.list(Limits::default()).conversations.is_empty());
+    assert_eq!(fixture.list(Limits::default()).conversations.len(), 0);
 }
 
 #[test]

@@ -33,7 +33,7 @@ fn terminal_reset_clears_extension_modes_in_stream_order_across_chunks() {
     let mut parser = vt100::Parser::new_with_callbacks(24, 80, 100, Events::default());
     process(&mut parser, b"\x1b[?1004h\x1b[?1007lX\x1b");
     process(&mut parser, b"\0c\x1b[?1007l");
-    assert!(parser.screen().contents().is_empty());
+    assert_eq!(parser.screen().contents().len(), 0);
     assert_eq!(parser.callbacks().modes_formatted(), b"\x1b[?1007l");
     process(&mut parser, b"\x1b[?1004h\x1b c");
     assert_eq!(
@@ -41,7 +41,7 @@ fn terminal_reset_clears_extension_modes_in_stream_order_across_chunks() {
         b"\x1b[?1004h\x1b[?1007l"
     );
     process(&mut parser, b"\x1b]9;public\x1bc");
-    assert!(parser.callbacks().modes_formatted().is_empty());
+    assert_eq!(parser.callbacks().modes_formatted().len(), 0);
 }
 
 #[test]
@@ -76,8 +76,8 @@ fn parses_chunked_notifications_without_confusing_progress_or_agent_state() {
     assert_eq!((&*last.title, &*last.body), ("Kitty", "done"));
     let mut replay = vt100::Parser::new_with_callbacks(24, 80, 100, Events::default());
     replay.process(&p.screen().state_formatted());
-    assert!(replay.callbacks().notices.is_empty());
-    assert!(replay.callbacks().replies.is_empty());
+    assert_eq!(replay.callbacks().notices.len(), 0);
+    assert_eq!(replay.callbacks().replies.len(), 0);
 }
 #[test]
 fn notification_queues_and_payloads_are_bounded() {
@@ -209,7 +209,7 @@ fn window_title_is_sanitized_and_never_a_notice() {
     let mut p = vt100::Parser::new_with_callbacks(24, 80, 0, Events::default());
     let start = std::time::Instant::now();
     process(&mut p, b"\x1b]0;  vim\x7f main.rs \x07");
-    assert!(p.callbacks().notices.is_empty());
+    assert_eq!(p.callbacks().notices.len(), 0);
     assert_eq!(
         p.callbacks_mut().take_title(start, false).as_deref(),
         Some("vim main.rs")

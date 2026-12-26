@@ -185,6 +185,6 @@ mod tests {
         assert_eq!(notes.list(a).len(), 1);
         assert_eq!(notes.list(a)[0].text, "two");
         notes.clear(b);
-        assert!(notes.list(b).is_empty());
+        assert_eq!(notes.list(b).len(), 0);
     }
 }

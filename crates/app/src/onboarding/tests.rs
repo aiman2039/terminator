@@ -120,7 +120,7 @@ fn welcome_page_launches_no_agent_and_sends_no_daemon_request() {
     // Only the hook status probe runs; no terminal, no agent, no install.
     let sent: Vec<Job> = received.try_iter().collect();
     assert!(sent.iter().all(|job| matches!(job, Job::HookStatus)));
-    assert!(app.post_create.by_tab.is_empty());
+    assert_eq!(app.post_create.by_tab.len(), 0);
 }
 
 #[test]

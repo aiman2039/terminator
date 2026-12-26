@@ -229,7 +229,7 @@ fn escape_in_the_explorer_ends_a_search_then_returns_to_the_editor() {
     frame(&mut app, &ctx, vec![egui::Event::Text("b".into())]);
     assert_eq!(app.explorer_selection, [PathBuf::from("/a/b.rs")]);
     frame(&mut app, &ctx, vec![key(egui::Key::Escape)]);
-    assert!(app.explorer_speed.is_empty());
+    assert_eq!(app.explorer_speed.len(), 0);
     assert_eq!(shortcuts::focused_sidebar(&ctx), Some(Side::Right));
     assert!(app.native_focus_pending.is_none());
     frame(&mut app, &ctx, vec![key(egui::Key::Escape)]);
@@ -252,7 +252,7 @@ fn escape_after_a_timed_out_explorer_search_returns_to_the_editor_at_once() {
     frame(&mut app, &ctx, vec![key(egui::Key::Escape)]);
     assert_eq!(focused(&ctx), None);
     assert!(app.native_focus_pending.is_some());
-    assert!(app.explorer_speed.is_empty());
+    assert_eq!(app.explorer_speed.len(), 0);
     assert_eq!(app.explorer_selection, [PathBuf::from("/a/b.rs")]);
 }
 
@@ -635,7 +635,7 @@ fn alt_f12_in_regular_mode_focuses_the_last_shell_or_opens_one() {
     paint_focused_terminal(&ctx);
     press(&mut app, &ctx, Action::ToolTerminal);
     assert_eq!(app.active_session.as_deref(), Some("last"));
-    assert!(creates(&requests).is_empty());
+    assert_eq!(creates(&requests).len(), 0);
     // No live shell: open one in a new tab.
     app.state.sessions.clear();
     app.active_session = None;
@@ -696,7 +696,7 @@ fn swarm_stripe_button_opens_the_agent_swarm_and_changes_no_sidebar() {
     old.left_tool_pins.clear();
     old.save(dir.path()).unwrap();
     let again = UiPreferences::load(dir.path()).unwrap();
-    assert!(again.left_tool_pins.is_empty());
+    assert_eq!(again.left_tool_pins.len(), 0);
 }
 
 #[test]

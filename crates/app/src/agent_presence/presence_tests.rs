@@ -224,7 +224,10 @@ mod tests {
             fresh: Some(true),
         });
         assert!(!ended.verified);
-        assert!(ended.attention.is_empty());
+        assert!(
+            ended.attention.is_empty(),
+            "ended sessions need no attention"
+        );
     }
 
     #[test]
@@ -477,7 +480,10 @@ mod tests {
             }
         );
         assert_eq!(present_session(&state, "s", now()).unread, 4);
-        assert!(tab_attention(&state, &["other".into()], now()).is_empty());
+        assert!(
+            tab_attention(&state, &["other".into()], now()).is_empty(),
+            "other tabs need no attention"
+        );
     }
 
     #[test]
@@ -904,7 +910,8 @@ mod tests {
                     fresh: Some(true)
                 })
                 .attention
-                .is_empty()
+                .is_empty(),
+            "stopped sessions need no attention"
         );
         assert_eq!(
             cache
@@ -1065,7 +1072,7 @@ mod tests {
                 .diagnostics(now())
                 .contains("Identity source: none")
         );
-        assert!(unverified_sessions(&state, now()).is_empty());
-        assert!(live_sessions(&state, now()).is_empty());
+        assert_eq!(unverified_sessions(&state, now()).len(), 0);
+        assert_eq!(live_sessions(&state, now()).len(), 0);
     }
 }

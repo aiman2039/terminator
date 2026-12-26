@@ -377,9 +377,10 @@ mod tests {
                 "first", "second", "build", "bastion", "staging", "quoted", "extra"
             ]
         );
-        assert!(
+        assert_eq!(
             parse_config_aliases(&fixture, Path::new("/none"), Path::new("/none/.ssh/config"))
-                .is_empty()
+                .len(),
+            0
         );
     }
 

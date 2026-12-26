@@ -63,7 +63,7 @@ fn fetch_log_reads_commits_refs_and_the_active_branch() {
 fn commit_log_of_a_repository_without_commits_is_empty_not_an_error() {
     let dir = repo();
     let log = fetch_log(dir.path()).expect("an empty repository has an empty log");
-    assert!(log.commits.is_empty());
+    assert_eq!(log.commits.len(), 0);
     assert_eq!(log.active_branch, "main");
     let head = LogQuery {
         filter: LogFilter {
@@ -74,7 +74,7 @@ fn commit_log_of_a_repository_without_commits_is_empty_not_an_error() {
     };
     let log = query_log(&BlockingGit, dir.path(), &head);
     assert!(log.error.is_none(), "{:?}", log.error);
-    assert!(log.commits.is_empty());
+    assert_eq!(log.commits.len(), 0);
 }
 
 #[test]
@@ -160,7 +160,7 @@ fn ref_labels_show_a_detached_head_and_skip_other_refs() {
             ("upstream/dev".to_owned(), RemoteBranch)
         ]
     );
-    assert!(labels("").is_empty());
+    assert_eq!(labels("").len(), 0);
 }
 
 #[test]
@@ -217,8 +217,8 @@ fn fetch_log_lays_out_merge_lanes_and_leaves_out_stash_entries() {
 
 #[test]
 fn parse_log_ignores_empty_entries() {
-    assert!(parse_log("").is_empty());
-    assert!(parse_log(">>>>>END<<<<<\n").is_empty());
+    assert_eq!(parse_log("").len(), 0);
+    assert_eq!(parse_log(">>>>>END<<<<<\n").len(), 0);
 }
 
 #[test]

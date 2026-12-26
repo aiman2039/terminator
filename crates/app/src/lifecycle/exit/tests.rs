@@ -616,7 +616,7 @@ fn final_checkpoint_includes_pending_created_tab_and_preserves_unknown_layouts()
             .any(|(_, layout)| serde_json::to_string(layout).unwrap().contains("editor"))
     );
     app.layout_readonly.insert("project".into());
-    assert!(app.exit_checkpoint().unwrap().layouts.is_empty());
+    assert_eq!(app.exit_checkpoint().unwrap().layouts.len(), 0);
 }
 #[test]
 fn a_drained_socket_is_not_a_successful_persistence_acknowledgment() {
@@ -725,7 +725,7 @@ fn dismissing_the_unsaved_prompt_cancels_the_quit() {
     app.accept_app_quit(&ctx);
     let prompt = app.native_close_prompts[0].clone();
     app.answer_native_close(prompt, None);
-    assert!(app.native_close_prompts.is_empty());
+    assert_eq!(app.native_close_prompts.len(), 0);
     app.continue_app_quit(&ctx);
     assert!(!app.pending_app_quit);
     assert!(!app.exit.active());
@@ -795,7 +795,7 @@ fn save_and_quit_writes_the_flow_then_quits() {
     }
     let flow = terminator_core::flow::files::load(dir.path(), "feature").unwrap();
     assert_eq!(flow.steps.len(), 3);
-    assert!(app.unsaved_flows().is_empty());
+    assert_eq!(app.unsaved_flows().len(), 0);
 }
 #[test]
 fn flow_that_cannot_be_saved_stops_the_quit() {

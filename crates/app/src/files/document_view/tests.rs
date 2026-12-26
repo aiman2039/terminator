@@ -92,7 +92,7 @@ fn filter_keeps_rows_with_a_case_insensitive_match_in_any_cell() {
     let parsed = table::parse(b"a,b\nRed,1\nblue,2\nGreen,red\n", b',', false);
     assert_eq!(table::order(&parsed, None, "RED"), [0, 2]);
     assert_eq!(table::order(&parsed, None, "  "), [0, 1, 2]);
-    assert!(table::order(&parsed, None, "violet").is_empty());
+    assert_eq!(table::order(&parsed, None, "violet").len(), 0);
 }
 
 #[test]

@@ -23,8 +23,8 @@ fn final_term_marks_are_parsed() {
         [Mark::CommandFinished { exit_code: Some(2) }]
     );
     assert_eq!(osc("133;D"), [Mark::CommandFinished { exit_code: None }]);
-    assert!(osc("133;Z").is_empty());
-    assert!(osc("7;file:///tmp").is_empty());
+    assert_eq!(osc("133;Z").len(), 0);
+    assert_eq!(osc("7;file:///tmp").len(), 0);
 }
 
 #[test]
@@ -147,7 +147,7 @@ fn a_new_prompt_without_finish_ends_the_running_block() {
 fn marks_without_a_command_start_do_not_create_blocks() {
     let mut tracker = Tracker::default();
     let done = run(&mut tracker, &["133;A", "133;B", "133;D;1", "text:junk"]);
-    assert!(done.is_empty());
+    assert_eq!(done.len(), 0);
     assert_eq!(tracker.blocks().count(), 0);
 }
 
@@ -210,7 +210,7 @@ fn command_blocks_reply_stays_under_frame_limit() {
             .iter()
             .all(|b| b.output == output || (b.output.is_empty() && b.output_truncated))
     );
-    assert!(tracker.reply_blocks(MAX_BLOCKS as u64).is_empty());
+    assert_eq!(tracker.reply_blocks(MAX_BLOCKS as u64).len(), 0);
 }
 
 #[test]

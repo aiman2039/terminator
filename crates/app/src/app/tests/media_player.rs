@@ -101,7 +101,7 @@ fn audio_open_plays_without_a_player_tab_and_keeps_original_project() {
     assert_eq!(app.selected.as_deref(), Some("b"));
     assert!(!app.layouts["a"].contains(&Tab::Player));
     assert_eq!(app.player.project.as_deref(), Some("a"));
-    assert!(app.state.sessions.is_empty());
+    assert_eq!(app.state.sessions.len(), 0);
     assert!(!requests.try_iter().any(|j|matches!(j,Job::Control(request,_) if matches!(*request,Request::Create { editor:true,.. }))));
     assert_eq!(app.preferences.selected_playlist, "Default");
     assert_eq!(
@@ -148,7 +148,7 @@ fn opening_player_seeds_sample_tracks_once() {
         .expect("playlist")
         .clear();
     app.open_player();
-    assert!(app.preferences.selected_tracks().is_empty());
+    assert_eq!(app.preferences.selected_tracks().len(), 0);
 }
 
 #[test]

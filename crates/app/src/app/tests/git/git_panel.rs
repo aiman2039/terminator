@@ -65,7 +65,7 @@ fn legacy_daemon_diff_never_sends_an_unsupported_creation_request() {
             .unwrap()
             .contains("updated session service")
     );
-    assert!(app.state.sessions.is_empty());
+    assert_eq!(app.state.sessions.len(), 0);
     assert_eq!(app.layouts["a"].tabs.len(), 2);
 }
 
@@ -89,7 +89,7 @@ fn native_menu_diff_opens_the_built_in_viewer_when_neovim_is_selected() {
     assert!(!staged);
     assert!(requests.try_recv().is_err());
     assert!(app.info.is_none());
-    assert!(app.state.sessions.is_empty());
+    assert_eq!(app.state.sessions.len(), 0);
 }
 
 #[test]
@@ -133,7 +133,7 @@ fn native_review_skips_create_review_when_the_daemon_can_review() {
     assert!(!staged);
     assert!(requests.try_recv().is_err());
     assert!(app.info.is_none());
-    assert!(app.state.sessions.is_empty());
+    assert_eq!(app.state.sessions.len(), 0);
 }
 
 #[test]
@@ -451,7 +451,7 @@ fn git_views_load_asynchronously_and_reload_after_a_commit() {
         ))
         .unwrap();
     drain_updates(&mut app, &ctx);
-    assert!(app.git_views.is_empty());
+    assert_eq!(app.git_views.len(), 0);
 }
 
 /// A commit made in a terminal changes History and Blame; their Reload asks
@@ -656,7 +656,7 @@ fn failed_commit_restores_the_draft_but_failed_push_does_not() {
     ] {
         app.git.commit = "msg".into();
         click_commit(&mut app, &ctx, push);
-        assert!(app.git.commit.is_empty());
+        assert_eq!(app.git.commit.len(), 0);
         assert!(app.git.run.is_some());
         reply(&mut app, &ctx, sent_commit(&requests), Err(error.into()));
         assert_eq!(app.git.commit == "msg", restored, "{error}");
@@ -670,7 +670,7 @@ fn failed_commit_restores_the_draft_but_failed_push_does_not() {
     assert!(app.git.commit_failure.is_none(), "a new commit clears it");
     let ok = Ok(workspace_ops::Report::Message("Committed".into()));
     reply(&mut app, &ctx, sent_commit(&requests), ok);
-    assert!(app.git.commit.is_empty());
+    assert_eq!(app.git.commit.len(), 0);
     assert!(app.git.run.is_none());
     assert_eq!(app.info.as_deref(), Some("Committed"));
 }

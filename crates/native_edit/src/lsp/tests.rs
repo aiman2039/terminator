@@ -41,7 +41,7 @@ fn decoder_waits_for_full_body() {
     let mut decoder = FrameDecoder::default();
     let split = framed.len().saturating_sub(1);
     let (head, tail) = framed.split_at(split);
-    assert!(decoder.feed(head).is_empty());
+    assert_eq!(decoder.feed(head).len(), 0);
     assert_eq!(decoder.feed(tail).len(), 1);
 }
 
@@ -76,21 +76,20 @@ fn decoder_skips_header_without_length() {
 #[test]
 fn decoder_rejects_body_length_above_cap() {
     let mut decoder = FrameDecoder::default();
-    assert!(
-        decoder
-            .feed(b"Content-Length: 99999999999\r\n\r\n{}")
-            .is_empty()
+    assert_eq!(
+        decoder.feed(b"Content-Length: 99999999999\r\n\r\n{}").len(),
+        0
     );
     assert!(decoder.overflowed());
     // Poisoned: later valid frames are ignored, nothing is buffered.
-    assert!(decoder.feed(&frame(b"{}")).is_empty());
+    assert_eq!(decoder.feed(&frame(b"{}")).len(), 0);
 }
 
 #[test]
 fn decoder_rejects_header_without_terminator_above_cap() {
     let mut decoder = FrameDecoder::default();
     let noise = vec![b'x'; MAX_HEADER_BYTES.saturating_add(1)];
-    assert!(decoder.feed(&noise).is_empty());
+    assert_eq!(decoder.feed(&noise).len(), 0);
     assert!(decoder.overflowed());
 }
 
@@ -284,7 +283,7 @@ fn references_request_and_locations_keep_utf16_positions() {
             character: 4
         }
     );
-    assert!(parse_references(&Value::Null).is_empty());
+    assert_eq!(parse_references(&Value::Null).len(), 0);
 }
 
 #[test]
@@ -358,7 +357,7 @@ fn workspace_symbol_request_and_responses_keep_file_targets() {
         "kind": 12,
         "location": { "uri": "file:///repo/src/lib.rs" }
     }]);
-    assert!(parse_workspace_symbols(&unresolved).is_empty());
+    assert_eq!(parse_workspace_symbols(&unresolved).len(), 0);
 }
 
 #[test]
@@ -442,7 +441,7 @@ fn blank_hover_answers_mean_no_docs() {
 
 #[test]
 fn definition_shapes_land_on_targets() {
-    assert!(parse_definition(&Value::Null).is_empty());
+    assert_eq!(parse_definition(&Value::Null).len(), 0);
     let single = serde_json::json!({
         "uri": "file:///repo/a.rs",
         "range": {"start": {"line": 0, "character": 0},
@@ -471,7 +470,7 @@ fn definition_shapes_land_on_targets() {
 
 #[test]
 fn document_symbols_flatten_nested_and_flat_shapes() {
-    assert!(parse_document_symbols(&Value::Null).is_empty());
+    assert_eq!(parse_document_symbols(&Value::Null).len(), 0);
     let nested = serde_json::json!([{
         "name": "main",
         "kind": 12,
@@ -540,7 +539,7 @@ fn code_actions_keep_editable_ones_preferred_first() {
                      "end": { "line": 1, "character": 2 } }, "newText": "    " }
     ]));
     assert_eq!(formatted.len(), 1);
-    assert!(parse_text_edits(&Value::Null).is_empty());
+    assert_eq!(parse_text_edits(&Value::Null).len(), 0);
 }
 
 #[test]
@@ -581,7 +580,7 @@ fn inlay_hints_parse_string_and_part_labels_in_position_order() {
             },
         ]
     );
-    assert!(parse_inlay_hints(&Value::Null).is_empty());
+    assert_eq!(parse_inlay_hints(&Value::Null).len(), 0);
 }
 
 #[test]
@@ -650,7 +649,7 @@ fn hierarchy_requests_and_answers_round_trip_items() {
     // Calls wrap items in `from` / `to`.
     let incoming = serde_json::json!([{ "from": item, "fromRanges": [] }]);
     assert_eq!(parse_hierarchy_items(&incoming)[0].name, "helper");
-    assert!(parse_hierarchy_items(&Value::Null).is_empty());
+    assert_eq!(parse_hierarchy_items(&Value::Null).len(), 0);
     let caps = serde_json::json!({ "callHierarchyProvider": true, "typeHierarchyProvider": {} });
     assert!(supports_hierarchy(&caps, HierarchyKind::Call));
     assert!(supports_hierarchy(&caps, HierarchyKind::Type));
@@ -711,7 +710,7 @@ fn completion_lists_keep_edits_snippets_and_sort_keys() {
     // Bare items fall back to their label.
     assert_eq!(items[1].insert, "len");
     assert_eq!(items[1].filter, "len");
-    assert!(parse_completion(&Value::Null).is_empty());
+    assert_eq!(parse_completion(&Value::Null).len(), 0);
 }
 
 #[test]
@@ -789,7 +788,7 @@ fn server_table_covers_rust_python_and_typescript() {
     assert_eq!(server_language(Language::JavaScript), Some("typescript"));
     assert_eq!(server_language(Language::Plain), None);
     assert_eq!(server_args(Language::TypeScript), &["--stdio"]);
-    assert!(server_args(Language::Rust).is_empty());
+    assert_eq!(server_args(Language::Rust).len(), 0);
 }
 
 #[test]
@@ -829,7 +828,10 @@ fn install_hint_follows_the_os() {
     };
     assert_eq!(hint.for_os(), expected);
     assert_eq!(InstallHint::all("same").for_os(), "same");
-    assert!(InstallHint::all("").is_empty());
+    assert!(
+        InstallHint::all("").is_empty(),
+        "no install command should be set"
+    );
 }
 
 #[test]
@@ -1024,7 +1026,7 @@ fn language_server_actions_still_skip_bare_commands() {
     let items = parse_code_actions(&serde_json::json!([
         {"title": "Run test", "command": "rust-analyzer.runSingle"},
     ]));
-    assert!(items.is_empty());
+    assert_eq!(items.len(), 0);
 }
 
 #[test]

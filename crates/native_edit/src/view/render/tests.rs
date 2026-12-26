@@ -238,7 +238,7 @@ fn error_lens_and_overview_marks_paint_without_panicking() {
             language: Language::Rust,
             id: "lens",
         });
-        assert!(outcome.effects.is_empty());
+        assert_eq!(outcome.effects.len(), 0);
     });
     output.textures_delta.clear();
 }
@@ -298,7 +298,8 @@ fn footer_reports_each_host_status_cell_in_order() {
         show_status: false,
         ..SourceOptions::default()
     });
-    assert!(hidden.is_none() && cells.is_empty());
+    assert!(hidden.is_none());
+    assert_eq!(cells.len(), 0);
 }
 
 /// One unfocused 300×200 frame of `doc` at `time` seconds (scroll

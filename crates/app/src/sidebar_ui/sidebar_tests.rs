@@ -89,7 +89,7 @@ mod tests {
             ]
         );
         assert_eq!(counters[0].color, appearance::color(&theme.status_waiting));
-        assert!(state_counters(StateCounts::default(), &theme).is_empty());
+        assert_eq!(state_counters(StateCounts::default(), &theme).len(), 0);
     }
 
     /// "waiting 2m" keeps the waiting color; other spaced trailing text
@@ -224,7 +224,7 @@ mod tests {
         assert_eq!(groups[0].notices[1].id, "n2");
         assert_eq!(groups[0].notices[2].id, "n3");
         assert_eq!(groups[1].notices[0].id, "n4");
-        assert!(group_notices(vec![]).is_empty());
+        assert_eq!(group_notices(vec![]).len(), 0);
     }
 
     #[test]
@@ -500,8 +500,8 @@ mod tests {
         let unique: std::collections::HashSet<_> = icons.iter().copied().collect();
         assert_eq!(unique.len(), icons.len());
         for state in states {
-            assert!(!attention_status_detail(state).is_empty());
-            assert!(!state.label().is_empty());
+            assert_ne!(attention_status_detail(state).len(), 0);
+            assert_ne!(state.label().len(), 0);
         }
     }
 
@@ -804,7 +804,7 @@ mod tests {
         let (groups, overflow) = group_session_ids_by_tab(&tabs, &live);
         assert_eq!(groups[0].1, vec!["s1".to_string()]);
         assert_eq!(groups[1].1, vec!["s2".to_string()]);
-        assert!(overflow.is_empty());
+        assert_eq!(overflow.len(), 0);
     }
 
     #[cfg(feature = "test-support")]

@@ -93,7 +93,7 @@ fn host_filter_matches_name_host_root_and_group() {
     assert_eq!(only("PROD"), ["db"]);
     assert_eq!(only(" beta "), ["web"]);
     assert_eq!(only("/srv/db"), ["db"]);
-    assert!(only("nothing").is_empty());
+    assert_eq!(only("nothing").len(), 0);
 }
 
 #[test]
@@ -116,5 +116,5 @@ fn import_lists_only_unsaved_aliases() {
         .map(|h| h.alias.as_str())
         .collect();
     assert_eq!(aliases, ["beta"]);
-    assert!(unsaved_aliases(&config, &projects, "zzz").is_empty());
+    assert_eq!(unsaved_aliases(&config, &projects, "zzz").len(), 0);
 }

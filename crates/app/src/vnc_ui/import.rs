@@ -354,6 +354,6 @@ mod tests {
         let profile = profiles.first().expect("one imported host");
         assert_eq!(profiles.len(), 1);
         assert_eq!(profile.port, 7939);
-        assert!(!profile.id.is_empty());
+        assert_ne!(profile.id.len(), 0);
     }
 }

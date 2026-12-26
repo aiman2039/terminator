@@ -88,7 +88,7 @@ fn perforce_panel_renders_changelists_and_confirms_submit() {
     );
     assert!(!painted.iter().any(|(_, text)| text == "Amend"));
     let (output, outcome) = draw(Vec::new(), true);
-    assert!(outcome.perforce.is_empty());
+    assert_eq!(outcome.perforce.len(), 0);
     let button = text(&output)
         .into_iter()
         .find(|(_, text)| text == "Submit")

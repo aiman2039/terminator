@@ -1078,7 +1078,7 @@ mod tests {
             ..Default::default()
         };
         clear_owned(&mut state);
-        assert!(state.presence.is_empty());
+        assert_eq!(state.presence.len(), 0);
         let (_dir, paths, catalog) = fixture();
         let g = owner(&paths, &catalog);
         let mut stored = State {
@@ -1093,7 +1093,7 @@ mod tests {
             ..Default::default()
         };
         save(&g, &stored);
-        assert!(saved(&g.paths()).unwrap().presence.is_empty());
+        assert_eq!(saved(&g.paths()).unwrap().presence.len(), 0);
         stored.presence.clear();
         save(&g, &stored);
     }
@@ -1144,7 +1144,7 @@ mod tests {
             },
         );
         let aggregate = snapshot(&paths).unwrap();
-        assert!(aggregate.presence.is_empty());
+        assert_eq!(aggregate.presence.len(), 0);
         // Sessions and hook records still merge; only presence is excluded.
         assert_eq!(aggregate.sessions.len(), 2);
         let health = aggregate

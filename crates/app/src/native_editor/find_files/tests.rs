@@ -269,7 +269,7 @@ fn a_cancelled_search_stops_and_reports_nothing() {
     )
     .unwrap();
     assert!(finish.cancelled);
-    assert!(files.is_empty());
+    assert_eq!(files.len(), 0);
 }
 
 #[test]
@@ -296,7 +296,7 @@ fn a_new_query_cancels_the_search_in_flight_and_drops_its_answers() {
     find.query.clear();
     assert!(find.next_search().is_none());
     assert!(second_cancel.load(Ordering::Relaxed));
-    assert!(find.files.is_empty());
+    assert_eq!(find.files.len(), 0);
 }
 
 #[test]
@@ -435,7 +435,7 @@ fn closing_keeps_the_query_and_reopening_selects_it() {
     find.hide();
     assert!(!find.shown && !find.running);
     assert!(cancel.load(Ordering::Relaxed));
-    assert!(find.files.is_empty());
+    assert_eq!(find.files.len(), 0);
     find.focus = false;
     find.select_query = false;
     find.reopen(scope("/p"), String::new());
@@ -793,6 +793,6 @@ fn window_keys_move_the_cursor_open_the_hit_and_close() {
     assert_ne!(ctx.memory(|memory| memory.focused()), Some(editor));
     paint(&mut app, &ctx, &[egui::Key::Escape]);
     assert!(!app.find_in_files.as_ref().unwrap().shown);
-    assert!(app.native_pending_line.is_empty());
+    assert_eq!(app.native_pending_line.len(), 0);
     assert_eq!(ctx.memory(|memory| memory.focused()), Some(editor));
 }

@@ -122,7 +122,7 @@ fn swarm_state_queues_multiple_actions_and_drains_without_dropping() {
     let first = state.poll_actions();
     assert!(first.succeeded);
     assert_eq!(first.infos, vec!["Worker limit set to 4."]);
-    assert!(first.errors.is_empty());
+    assert_eq!(first.errors.len(), 0);
     // Second in-flight action must still be tracked.
     assert!(state.has_pending_actions());
 

@@ -79,10 +79,10 @@ fn spelling_underlines_stay_out_of_problems() {
     let underlines = manager.editor_diagnostics(&path);
     assert_eq!(underlines.len(), 1);
     assert_eq!(underlines[0].severity, Some(L::Severity::Spelling));
-    assert!(manager.problems_for(&path).is_empty());
-    assert!(manager.all_problems().is_empty());
+    assert_eq!(manager.problems_for(&path).len(), 0);
+    assert_eq!(manager.all_problems().len(), 0);
     assert_eq!(manager.problem_counts(), (0, 0, 0));
-    assert!(manager.row_marks(&path).is_empty());
+    assert_eq!(manager.row_marks(&path).len(), 0);
 }
 
 #[test]
@@ -189,7 +189,7 @@ fn turning_spell_check_off_closes_spell_documents() {
     let (_, _main, spell_key, mut spell_out) = both(&mut manager, &path);
     typo(&mut manager, &spell_key, &path);
     manager.set_spell_enabled(false);
-    assert!(manager.editor_diagnostics(&path).is_empty());
+    assert_eq!(manager.editor_diagnostics(&path).len(), 0);
     assert!(!manager.spell_docs.contains_key(&path));
     let framed = spell_out.try_recv().expect("didClose");
     let bodies = L::FrameDecoder::default().feed(&framed);

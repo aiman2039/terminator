@@ -138,7 +138,7 @@ fn group_defaults_to_none_and_is_omitted_when_unset() {
 fn forwards_default_empty_are_omitted_and_validated_with_the_project() {
     let legacy = r#"{"id":"a","name":"A","ssh":{"host":"h"},"root":"/r"}"#;
     let mut p: RemoteProject = serde_json::from_str(legacy).unwrap();
-    assert!(p.forwards.is_empty());
+    assert_eq!(p.forwards.len(), 0);
     assert!(!serde_json::to_string(&p).unwrap().contains("forwards"));
     let forward = Forward {
         local_port: 8080,

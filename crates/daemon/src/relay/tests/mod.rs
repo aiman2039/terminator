@@ -347,7 +347,7 @@ fn device_changes_raise_the_list_version_and_survive_a_reload() {
         assert_eq!(mode & 0o777, 0o600);
     }
     std::fs::write(dir.path().join("relay-devices.json"), b"{damaged").unwrap();
-    assert!(Store::load(dir.path()).list().devices.is_empty());
+    assert_eq!(Store::load(dir.path()).list().devices.len(), 0);
 }
 
 #[test]
@@ -480,7 +480,7 @@ fn a_reply_is_typed_without_enter_and_a_stale_reply_types_nothing() {
     };
     let answer = ops::answer(&host, (1, stale), (false, false), ("", "iPhone"));
     assert_eq!(answer.error.as_deref(), Some(error_code::STALE));
-    assert!(f.typed().is_empty());
+    assert_eq!(f.typed().len(), 0);
     let unknown = PhoneOp::Peek {
         notice: "other".into(),
     };
@@ -655,12 +655,13 @@ fn pairing_needs_the_qr_secret_and_the_same_code_before_approve() {
     assert_eq!(name.as_str(), "Test iPhone");
     let sas = phone.sas.clone();
     // A pairing session gets no operations before Approve.
-    assert!(
+    assert_eq!(
         phone
             .ask(&mut relay, (&mut engine, &c), PhoneOp::List)
-            .is_empty()
+            .len(),
+        0
     );
-    assert!(relay.devices.devices.is_empty());
+    assert_eq!(relay.devices.devices.len(), 0);
     assert!(
         f.control(Control::Approve {
             code: "000000x".into()
@@ -722,7 +723,7 @@ fn a_wrong_qr_secret_or_cancel_ends_pairing_without_a_device() {
         Some(proof),
     );
     assert!(matches!(f.pairing(), Pairing::Failed { .. }));
-    assert!(relay.devices.devices.is_empty());
+    assert_eq!(relay.devices.devices.len(), 0);
 
     let url = f.control(Control::Pair).unwrap().pairing_url.unwrap();
     let qr = PairingUrl::parse(url.expose()).unwrap();
@@ -747,7 +748,7 @@ fn a_wrong_qr_secret_or_cancel_ends_pairing_without_a_device() {
         phone.messages(&mut relay).as_slice(),
         [DaemonMessage::Event(DaemonEvent::PairingRejected)]
     ));
-    assert!(relay.devices.devices.is_empty());
+    assert_eq!(relay.devices.devices.len(), 0);
 
     // The slot closes by itself after 10 minutes.
     f.control(Control::Pair).unwrap();
@@ -915,7 +916,7 @@ fn a_paired_iphone_lists_replies_dismisses_gets_pushes_and_revoke_kicks_it() {
         !relay.conns[phone.conn].open,
         "the relay closed the revoked socket"
     );
-    assert!(relay.devices.devices.is_empty());
+    assert_eq!(relay.devices.devices.len(), 0);
     assert!(relay.connect_device(&key).is_none());
 }
 
@@ -940,18 +941,19 @@ fn a_revoked_device_request_is_dropped_and_the_peer_is_not_reinserted() {
         state: "waiting_input".into(),
         text: "hidden".into(),
     };
-    assert!(
+    assert_eq!(
         phone
             .ask(&mut relay, (&mut engine, &c), reply.clone())
-            .is_empty()
+            .len(),
+        0
     );
     // The dropped session is not reinserted: an encrypted request is not a handshake.
-    assert!(phone.ask(&mut relay, (&mut engine, &c), reply).is_empty());
-    assert!(f.typed().is_empty());
+    assert_eq!(phone.ask(&mut relay, (&mut engine, &c), reply).len(), 0);
+    assert_eq!(f.typed().len(), 0);
     let peek = PhoneOp::Peek {
         notice: "n1".into(),
     };
-    assert!(phone.ask(&mut relay, (&mut engine, &c), peek).is_empty());
+    assert_eq!(phone.ask(&mut relay, (&mut engine, &c), peek).len(), 0);
 }
 
 #[test]
@@ -1038,7 +1040,7 @@ fn approve_codes_are_internal_and_end_after_three_wrong_tries() {
     }
     assert!(matches!(f.pairing(), Pairing::Failed { .. }));
     assert!(!relay.slot.is_open());
-    assert!(relay.devices.devices.is_empty());
+    assert_eq!(relay.devices.devices.len(), 0);
 }
 
 #[test]
@@ -1143,7 +1145,7 @@ fn push_bursts_stay_under_the_relay_control_budget_and_keep_priority_frames() {
         "push control frames must leave headroom: {}",
         relay.pushes.len()
     );
-    assert!(!relay.pushes.is_empty());
+    assert_ne!(relay.pushes.len(), 0);
     // Device-list and pairing frames still go out after the push budget is spent.
     let _ = f.control(Control::Pair).unwrap();
     let tick = ctx(&f, &host, 70_000);

@@ -245,6 +245,6 @@ fn inbox_list_keys_dismiss_snooze_open_and_quit() {
     inbox.key(Key::Down, &list);
     // The working session has no notice: nothing to dismiss.
     assert_eq!(inbox.key(Key::Char('d'), &list), Effect::None);
-    assert!(!inbox.status.is_empty());
+    assert_ne!(inbox.status.len(), 0);
     assert_eq!(inbox.key(Key::Char('q'), &list), Effect::Quit);
 }

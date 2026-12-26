@@ -439,7 +439,7 @@ fn scope_downgrade_ends_streams_at_once() {
         events(&msgs).iter().any(|e| matches!(e,
         DaemonEvent::TermEnd { stream: s, reason } if *s == stream && reason == end_reason::SCOPE))
     );
-    assert!(relock(&r.f.shared.state).phone_attachments.is_empty());
+    assert_eq!(relock(&r.f.shared.state).phone_attachments.len(), 0);
 }
 
 #[test]
@@ -452,7 +452,7 @@ fn revoke_ends_streams_and_audits_without_text() {
         .control(Control::Revoke { id: device }, &super::options())
         .unwrap();
     r.tick(0);
-    assert!(r.f.shared.remote_relay.status().attached.is_empty());
+    assert_eq!(r.f.shared.remote_relay.status().attached.len(), 0);
     let log = std::fs::read_to_string(r.f.shared.paths.data.join("relay-audit.log")).unwrap();
     assert!(
         log.contains("\"term_open\"") && log.contains("\"revoked\""),

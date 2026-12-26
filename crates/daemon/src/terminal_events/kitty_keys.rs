@@ -143,6 +143,6 @@ mod tests {
         assert_eq!(fresh, keys);
         assert!(replay.starts_with(b"\x1b[>1u"));
         keys.clear();
-        assert!(keys.replay().is_empty());
+        assert_eq!(keys.replay().len(), 0);
     }
 }

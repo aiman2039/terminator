@@ -141,7 +141,7 @@ fn diff_staging_waits_while_a_commit_runs_in_its_repository() {
     let file_stage = fixture_target(&diff.ctx, "diff-stage-file");
     assert!(file_stage.is_none(), "the file Stage button is disabled");
     diff.click("diff-hunk-action-0");
-    assert!(diff.actions().is_empty());
+    assert_eq!(diff.actions().len(), 0);
     assert!(diff.app.info.is_none(), "a disabled button refuses nothing");
     // The `s` key is refused, and the status bar says why.
     diff.key(stage_key());

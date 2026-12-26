@@ -79,7 +79,7 @@ fn loaded() -> (App, egui::Context, tempfile::TempDir, mpsc::Receiver<Job>) {
     paint(&mut app, &ctx, vec![]);
     let first = sent(&requests);
     assert_eq!(first.len(), 1, "one first load");
-    assert!(first[0].filter.is_empty());
+    assert!(first[0].filter.is_empty(), "the first load has no filter");
     assert!(matches!(
         app.git_views.get(&log_tab().key()),
         Some(GitView::Loading)
@@ -255,7 +255,7 @@ fn typing_a_filter_waits_for_a_pause_and_enter_loads_at_once() {
     assert_eq!(queries.len(), 1);
     assert_eq!(queries[0].filter.text, "fix");
     paint(&mut app, &ctx, vec![egui::Event::Text(" one".into())]);
-    assert!(sent(&requests).is_empty());
+    assert_eq!(sent(&requests).len(), 0);
     paint(&mut app, &ctx, vec![key_press(egui::Key::Enter)]);
     let queries = sent(&requests);
     assert_eq!(queries.len(), 1, "Enter loads at once");

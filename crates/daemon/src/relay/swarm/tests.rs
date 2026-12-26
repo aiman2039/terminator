@@ -289,7 +289,7 @@ fn changes_return_only_newer_tasks_and_the_revision() {
     assert!(all.revision > 0);
 
     let none = ok_changes(board_changes(temp.path(), "swarm-ios", all.revision, 2));
-    assert!(none.tasks.is_empty());
+    assert_eq!(none.tasks.len(), 0);
     assert_eq!((none.revision, none.total), (all.revision, 2));
 
     // Backdate t1 so only the later post shows up as a change.
@@ -297,7 +297,7 @@ fn changes_return_only_newer_tasks_and_the_revision() {
         let _ = conn.execute("UPDATE tasks SET updated_at = 10", []);
     }
     let old = ok_changes(board_changes(temp.path(), "swarm-ios", 10, 3));
-    assert!(old.tasks.is_empty());
+    assert_eq!(old.tasks.len(), 0);
     assert_eq!(old.revision, 10);
     assert!(post_comment(temp.path(), ("swarm-ios", "t1"), "Use v2 spec", 4).ok);
     let fresh = ok_changes(board_changes(temp.path(), "swarm-ios", 10, 5));

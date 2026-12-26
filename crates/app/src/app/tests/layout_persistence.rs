@@ -200,8 +200,8 @@ fn pane_maps_reuse_unchanged_dock_and_refresh_on_change() {
     app.pane_by_tab.clear();
     app.pane_tabs.clear();
     app.refresh_pane_maps("a", &dock);
-    assert!(app.pane_by_tab.is_empty());
-    assert!(app.pane_tabs.is_empty());
+    assert_eq!(app.pane_by_tab.len(), 0);
+    assert_eq!(app.pane_tabs.len(), 0);
     // Structural change rebuilds the maps.
     let mut changed = dock.clone();
     changed.add("other".into(), Tab::Terminal("other".into()));

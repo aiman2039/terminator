@@ -243,7 +243,7 @@ fn keyscan_and_keygen_output_is_parsed() {
     assert_eq!(resolved.hostname, "fixture.example");
     assert_eq!(resolved.port, 2222);
     assert_eq!(resolved.host_key_alias, None);
-    assert!(resolved.user_known_hosts.is_empty());
+    assert_eq!(resolved.user_known_hosts.len(), 0);
     assert!(parse_resolved("hostname -oProxyCommand=x\nport 22\n").is_err());
 }
 #[test]

@@ -113,8 +113,8 @@ fn terminal_notifications_never_create_or_change_agents_and_are_bounded() {
     state
         .terminal_notice("s", "Terminal title", "permission needed")
         .unwrap();
-    assert!(state.agents.is_empty());
-    assert!(state.notifications.is_empty());
+    assert_eq!(state.agents.len(), 0);
+    assert_eq!(state.notifications.len(), 0);
     assert!(
         state
             .terminal_notice("s", "Terminal title", "permission needed")
@@ -138,7 +138,8 @@ fn quota_notices_reach_the_inbox_without_the_terminal_notice_setting() {
         .quota_notice("s", "Claude Code: 5h limit reached")
         .unwrap();
     assert!(id.is_some());
-    assert!(state.agents.is_empty() && state.notifications.is_empty());
+    assert_eq!(state.agents.len(), 0);
+    assert_eq!(state.notifications.len(), 0);
     assert!(state.quota_notice("missing", "x").is_err());
 }
 pub(crate) fn event(n: u64, state: AgentState) -> HookEvent {
@@ -384,7 +385,7 @@ fn stale_events_and_other_invocations() {
     s.apply_hook(event(3, AgentState::Running)).unwrap();
     s.apply_hook(event(2, AgentState::WaitingPermission))
         .unwrap();
-    assert!(s.notifications.is_empty());
+    assert_eq!(s.notifications.len(), 0);
     let mut e = event(4, AgentState::Completed);
     e.agent_invocation_id = "old-agent".into();
     s.apply_hook(e).unwrap();
@@ -424,7 +425,7 @@ fn oversized_hook_identity_fields_are_rejected() {
             Err(StateError::HookTooLarge { .. })
         ));
     }
-    assert!(s.agents.is_empty());
+    assert_eq!(s.agents.len(), 0);
 }
 
 #[test]
@@ -529,7 +530,7 @@ fn prune_keeps_only_live_or_resumable_ended_sessions() {
         .collect();
     assert!(kept.contains(&"resumable-ended".to_string()));
     assert!(kept.contains(&"live".to_string()));
-    assert!(s.notifications.is_empty());
+    assert_eq!(s.notifications.len(), 0);
     assert!(s.agents.iter().all(|a| a.session_id != "plain-ended"));
 }
 
@@ -570,7 +571,7 @@ fn compact_history_bounds_records_and_keeps_pending_attention() {
     }
     s.recent_events.push("event".into());
     s.compact_history();
-    assert!(s.recent_events.is_empty());
+    assert_eq!(s.recent_events.len(), 0);
     assert!(s.notifications.iter().any(|n| n.id == "pending"));
     assert!(s.notifications.len() <= MAX_NOTIFICATIONS + 1);
     assert!(s.agents.iter().any(|a| a.session_id == "live-agent"));

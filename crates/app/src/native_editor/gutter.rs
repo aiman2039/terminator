@@ -440,7 +440,7 @@ mod tests {
             text: &second_text,
             ..first
         });
-        assert!(hunks.is_empty());
+        assert_eq!(hunks.len(), 0);
         assert_eq!(marks.len(), 1);
     }
 

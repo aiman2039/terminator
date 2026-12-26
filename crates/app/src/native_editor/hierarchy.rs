@@ -439,7 +439,7 @@ mod tests {
             }),
             None
         );
-        assert!(view.nodes.is_empty());
+        assert_eq!(view.nodes.len(), 0);
         // The root opens itself: its children are asked for next.
         assert_eq!(
             view.apply(HierarchyAnswer::Roots {

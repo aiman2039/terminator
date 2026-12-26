@@ -152,14 +152,14 @@ mod tests {
         let hunks = [hunk(1..2, 1..2), hunk(5..5, 5..7), hunk(9..10, 11..12)];
         assert_eq!(block_picks(&hunks, &(4..8)), [(1, None)]);
         assert_eq!(block_picks(&hunks, &(0..20)).len(), 3);
-        assert!(block_picks(&hunks, &(2..5)).is_empty());
+        assert_eq!(block_picks(&hunks, &(2..5)).len(), 0);
     }
 
     #[test]
     fn deleted_gutter_block_maps_to_hunk_at_its_line() {
         let hunks = [hunk(1..2, 1..2), hunk(3..5, 3..3), hunk(6..7, 4..5)];
         assert_eq!(block_picks(&hunks, &(3..3)), [(1, None)]);
-        assert!(block_picks(&hunks, &(4..4)).is_empty());
+        assert_eq!(block_picks(&hunks, &(4..4)).len(), 0);
     }
 
     #[test]

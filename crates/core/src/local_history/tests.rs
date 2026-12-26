@@ -55,7 +55,7 @@ fn entries_list_newest_first_and_read_back() {
     assert_eq!(entries[0].timestamp_ms, 20);
     assert_eq!(store.read(&entries[0].id).unwrap(), "new");
     assert_eq!(store.read(&entries[1].id).unwrap(), "old");
-    assert!(store.list(Path::new("/p/other.rs")).unwrap().is_empty());
+    assert_eq!(store.list(Path::new("/p/other.rs")).unwrap().len(), 0);
 }
 
 #[test]
@@ -225,7 +225,7 @@ fn list_page_returns_the_timeline_in_pages_with_the_total() {
     assert_eq!(page[0].timestamp_ms, 4, "newest first");
     let (last, _) = store.list_page(path, 4, 2).unwrap();
     assert_eq!(last.len(), 1);
-    assert!(store.list_page(path, 9, 2).unwrap().0.is_empty());
+    assert_eq!(store.list_page(path, 9, 2).unwrap().0.len(), 0);
 }
 
 #[test]

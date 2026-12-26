@@ -108,7 +108,6 @@ ref_option_ref = "allow"
 case_sensitive_file_extension_comparisons = "allow"
 trivially_copy_pass_by_ref = "allow"
 result_large_err = "allow"
-assert_is_empty = "allow"
 
 # Panic safety lints above are deny. cast_possible_truncation, cast_sign_loss and
 # cast_possible_wrap stay at pedantic's warn (denied by -D warnings); use T::try_from(x)?

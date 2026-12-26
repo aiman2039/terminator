@@ -276,7 +276,7 @@ fn a_menu_or_an_empty_summary_offers_deny_but_no_allow() {
         let prompt = shown(&host).unwrap();
         let refused = answer(&f, &host, true, prompt.clone());
         assert_eq!(refused.error.as_deref(), Some("truncated"), "{tool}");
-        assert!(f.typed().is_empty());
+        assert_eq!(f.typed().len(), 0);
         assert!(answer(&f, &host, false, prompt).ok, "{tool}: Deny stays");
         assert_eq!(f.wait_typed(1), ESC);
     }
@@ -292,7 +292,7 @@ fn a_newer_hook_event_makes_the_prompt_stale() {
     // A later event of the same run that keeps it waiting.
     claude.hook(AgentState::WaitingPermission, None);
     assert!(stale(&answer(&f, &host, true, prompt)));
-    assert!(f.typed().is_empty());
+    assert_eq!(f.typed().len(), 0);
 }
 
 #[test]
@@ -378,7 +378,7 @@ fn an_unknown_agent_gets_unsupported_agent_and_nothing_is_sent() {
         response.error.as_deref(),
         Some(error_code::UNSUPPORTED_AGENT)
     );
-    assert!(f.typed().is_empty());
+    assert_eq!(f.typed().len(), 0);
 }
 
 #[test]
@@ -1034,10 +1034,10 @@ fn another_tools_end_does_not_close_an_open_prompt() {
     assert!(gate.permission("n", ("s", "i"), 0).is_none());
     let close = PromptSignal::Close { key: "k1".into() };
     gate.on_hook(&mark(Some(&close), true));
-    assert!(gate.open_keys("s", "i").is_empty());
+    assert_eq!(gate.open_keys("s", "i").len(), 0);
     gate.on_hook(&mark(Some(&k1), true));
     gate.on_hook(&mark(Some(&PromptSignal::ClearAll), true));
-    assert!(gate.open_keys("s", "i").is_empty());
+    assert_eq!(gate.open_keys("s", "i").len(), 0);
 }
 
 #[test]
@@ -1377,7 +1377,7 @@ fn root_turn_end_clears_child_prompt_at_the_gate() {
         fresh: true,
     });
     assert!(gate.permission("child-notice", ("s", "child"), 0).is_none());
-    assert!(gate.open_keys("s", "child").is_empty());
+    assert_eq!(gate.open_keys("s", "child").len(), 0);
 }
 
 #[test]
@@ -1417,7 +1417,7 @@ fn a_truncated_summary_refuses_allow_but_still_allows_deny() {
     assert!(item[0].permission.as_ref().unwrap().truncated);
     let allow = answer(&f, &host, true, prompt.clone());
     assert_eq!(allow.error.as_deref(), Some(error_code::TRUNCATED));
-    assert!(f.typed().is_empty());
+    assert_eq!(f.typed().len(), 0);
     let deny = answer(&f, &host, false, prompt);
     assert!(deny.ok);
     assert_eq!(f.typed(), ESC);
@@ -1442,7 +1442,7 @@ fn allow_needs_a_valid_device_signature_against_the_current_store() {
         &ops::Caller::named("Test iPhone"),
     );
     assert_eq!(response.error.as_deref(), Some(error_code::AUTH));
-    assert!(f.typed().is_empty());
+    assert_eq!(f.typed().len(), 0);
     // The old unsigned operation does not decode.
     let old = br#"{"id":1,"op":"allow","notice":"n1","event_seq":7}"#;
     assert!(terminator_relay_proto::app::PhoneRequest::decode(old).is_err());
@@ -1509,7 +1509,7 @@ fn the_daemon_gate_sanitizes_and_bounds_prompt_fields() {
     assert!(permission.truncated);
     let allow = answer(&f, &host, true, prompt.clone());
     assert_eq!(allow.error.as_deref(), Some(error_code::TRUNCATED));
-    assert!(f.typed().is_empty());
+    assert_eq!(f.typed().len(), 0);
     let deny = answer(&f, &host, false, prompt);
     assert!(deny.ok);
     assert_eq!(f.typed(), ESC);
@@ -1553,7 +1553,7 @@ fn a_deferred_permission_answer_finishes_budget_and_audit_from_the_writer() {
         .expect("the permission write started");
     let log = std::fs::read_to_string(f.shared.paths.data.join("relay-audit.log")).unwrap();
     assert!(log.contains("\"detail\":\"queued\""), "{log}");
-    assert!(f.typed().is_empty());
+    assert_eq!(f.typed().len(), 0);
     unblock.open();
     assert_eq!(f.wait_typed(1), b"1");
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -1607,7 +1607,7 @@ fn a_deferred_reply_writer_failure_sends_stale_and_audits_final_result() {
     let response = wait_response(&mut phone, &mut relay, &mut engine, &c);
     assert!(!response.ok, "{response:?}");
     assert_eq!(response.error.as_deref(), Some(error_code::STALE));
-    assert!(f.typed().is_empty());
+    assert_eq!(f.typed().len(), 0);
     let log = std::fs::read_to_string(f.shared.paths.data.join("relay-audit.log")).unwrap();
     assert!(log.contains("\"detail\":\"queued\""), "{log}");
     let lines: Vec<&str> = log
@@ -1659,7 +1659,7 @@ fn a_deferred_permission_write_failure_audits_final_stale_result() {
     let response = wait_response(&mut phone, &mut relay, &mut engine, &c);
     assert!(!response.ok, "{response:?}");
     assert_eq!(response.error.as_deref(), Some(error_code::STALE));
-    assert!(f.typed().is_empty());
+    assert_eq!(f.typed().len(), 0);
     let log = std::fs::read_to_string(f.shared.paths.data.join("relay-audit.log")).unwrap();
     assert!(log.contains("\"detail\":\"queued\""), "{log}");
     let lines: Vec<&str> = log

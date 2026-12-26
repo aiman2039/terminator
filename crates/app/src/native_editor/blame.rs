@@ -365,7 +365,7 @@ mod tests {
             [0, 0, 1, 2]
         );
         assert_eq!(&*built[3].text, "Not committed");
-        assert!(built[3].hover.is_empty());
+        assert_eq!(built[3].hover.len(), 0);
         assert!(built[0].hover.contains("open the commit on github.com"));
     }
 
@@ -420,7 +420,7 @@ mod tests {
         // only the new line is blank until blame catches up.
         buffer.insert(0, "zero\n");
         let moved = app.editor_blame_annotations(&path, &buffer).unwrap();
-        assert!(moved[0].text.trim().is_empty());
+        assert_eq!(moved[0].text.trim().len(), 0);
         assert_eq!(moved[1].text, shown[0].text);
         assert_eq!(&*moved[2].text, "Not committed");
         app.toggle_editor_blame(&path);

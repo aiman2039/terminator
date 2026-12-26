@@ -97,6 +97,6 @@ mod tests {
     #[test]
     fn titles_from_older_daemons_deserialize_as_empty() {
         let state: State = serde_json::from_str("{}").expect("state");
-        assert!(state.terminal_titles.is_empty());
+        assert_eq!(state.terminal_titles.len(), 0);
     }
 }

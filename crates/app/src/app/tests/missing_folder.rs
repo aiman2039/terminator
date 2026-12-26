@@ -241,7 +241,7 @@ fn deleted_terminal_folder_shows_the_project_folder_with_a_note() {
             .map(|request| request.cwd.clone()),
         Some("/a".into())
     );
-    assert!(app.directory_errors.is_empty());
+    assert_eq!(app.directory_errors.len(), 0);
     refresh_root(&mut app, &ctx, true);
     for _ in 0..3 {
         explorer_frame(&mut app, &ctx, Vec::new());
@@ -281,7 +281,7 @@ fn an_ended_terminal_forgets_its_deleted_folder() {
     refresh_root(&mut app, &ctx, false);
     assert!(app.missing_folder.terminals.contains_key("shell"));
     update_shell(&mut app, |shell| shell.lifecycle = Lifecycle::Ended);
-    assert!(app.missing_folder.terminals.is_empty());
+    assert_eq!(app.missing_folder.terminals.len(), 0);
     assert_eq!(app.cwd(), Some(PathBuf::from("/a")));
 }
 
@@ -293,7 +293,7 @@ fn terminal_in_the_missing_project_folder_gets_no_note() {
     update_shell(&mut app, |shell| shell.cwd = "/a".into());
     explorer_frame(&mut app, &ctx, Vec::new());
     refresh_root(&mut app, &ctx, false);
-    assert!(app.missing_folder.terminals.is_empty());
+    assert_eq!(app.missing_folder.terminals.len(), 0);
     let text = explorer_frame(&mut app, &ctx, Vec::new());
     assert!(
         text.iter()

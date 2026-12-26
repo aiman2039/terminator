@@ -112,7 +112,7 @@ fn tail_refuses_symlinks_and_non_regular_files() {
 
     let mut fresh = Tail::new(Agent::Claude);
     assert!(fresh.poll(&link, NEVER).is_err());
-    assert!(texts(&fresh).is_empty());
+    assert_eq!(texts(&fresh).len(), 0);
 
     let folder = dir.path().join("folder");
     std::fs::create_dir(&folder).unwrap();

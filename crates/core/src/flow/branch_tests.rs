@@ -193,7 +193,7 @@ fn branch_that_was_not_chosen_is_skipped_and_the_join_runs() {
     assert_eq!(ready, ["release"]);
     state.set("release", StepStatus::Done);
     // `report` needs one done and one skipped step: it runs.
-    assert!(flow.skip(&mut state).is_empty());
+    assert_eq!(flow.skip(&mut state).len(), 0);
     assert_eq!(flow.ready(&state)[0].id, "report");
     state.set("report", StepStatus::Done);
     assert_eq!(flow.outcome(&state), Outcome::Done);

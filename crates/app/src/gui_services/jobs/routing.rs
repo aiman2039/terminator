@@ -446,7 +446,7 @@ mod tests {
                 Err(_)
             )]
         ));
-        assert!(JobRouting::rejection(&stage).is_empty());
+        assert_eq!(JobRouting::rejection(&stage).len(), 0);
     }
 
     #[test]

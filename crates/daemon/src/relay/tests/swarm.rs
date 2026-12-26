@@ -97,7 +97,7 @@ fn view_scope_reads_changes_and_hints_but_cannot_decide() {
     assert_eq!(task.options, vec!["ship".to_owned(), "wait".to_owned()]);
 
     let later = ask(&mut r, changes(delta.revision));
-    assert!(later.swarm_changes.unwrap().tasks.is_empty());
+    assert_eq!(later.swarm_changes.unwrap().tasks.len(), 0);
 
     let snap = ask(
         &mut r,
@@ -122,7 +122,7 @@ fn control_scope_approves_the_recommendation() {
     let task = delta.tasks.first().unwrap();
     assert_eq!(task.state, "done");
     assert_eq!(task.result_note.as_deref(), Some("ship"));
-    assert!(task.options.is_empty());
+    assert_eq!(task.options.len(), 0);
 }
 
 #[test]

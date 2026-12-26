@@ -128,8 +128,8 @@ fn history_rows_match_the_subject_author_or_hash_prefix() {
     assert_eq!(labels(&rows(&choices, "parser")), ["abc1234"]);
     assert_eq!(labels(&rows(&choices, "grace")), ["def5678"]);
     assert_eq!(labels(&rows(&choices, "DEF5")), ["def5678"]);
-    assert!(rows(&choices, "nothing").is_empty());
-    assert!(rows(&Choices::Loading, "main").is_empty());
+    assert_eq!(rows(&choices, "nothing").len(), 0);
+    assert_eq!(rows(&Choices::Loading, "main").len(), 0);
 }
 
 #[test]

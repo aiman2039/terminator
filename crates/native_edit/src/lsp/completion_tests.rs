@@ -173,7 +173,7 @@ fn server_trigger_characters_and_resolve_support() {
     }});
     assert_eq!(completion_triggers(&caps), [':', '.', '\'', '(']);
     assert!(completion_resolves(&caps));
-    assert!(completion_triggers(&json!({})).is_empty());
+    assert_eq!(completion_triggers(&json!({})).len(), 0);
     assert!(!completion_resolves(&json!({"completionProvider": {}})));
     assert!(!completion_resolves(&Value::Null));
 }

@@ -255,14 +255,18 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["state"], "completed");
         assert_eq!(rows[0]["age"], 30);
-        assert!(agent_rows(&state(Lifecycle::Running, None), None, 0).is_empty());
-        assert!(
+        assert_eq!(
+            agent_rows(&state(Lifecycle::Running, None), None, 0).len(),
+            0
+        );
+        assert_eq!(
             agent_rows(
                 &state(Lifecycle::Running, Some(AgentState::Running)),
                 Some("x"),
                 0
             )
-            .is_empty()
+            .len(),
+            0
         );
     }
 }

@@ -151,7 +151,7 @@ fn a_pasted_or_queued_prompt_leaves_no_draft() {
     assert!(act(&mut app, &ctx, ComposerAct::Queue));
     assert_eq!(open_text(&app), Some(""));
     paint(&mut app, &ctx, vec![key_press(egui::Key::Escape)]);
-    assert!(app.composer.drafts.is_empty());
+    assert_eq!(app.composer.drafts.len(), 0);
     // A full queue refuses the prompt and keeps the text.
     while app.queue_prompt("one", "more") {}
     write(&mut app, &ctx, "one", "one too many");
@@ -207,7 +207,7 @@ fn a_removed_session_drops_its_draft() {
     state.sessions.retain(|s| s.id != "one");
     state.revision = state.revision.saturating_add(1);
     app.apply_state(state);
-    assert!(app.composer.drafts.is_empty());
+    assert_eq!(app.composer.drafts.len(), 0);
 }
 
 fn waiting_notice(app: &mut App, sid: &str, state: AgentState) {

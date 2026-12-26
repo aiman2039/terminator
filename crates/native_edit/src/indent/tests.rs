@@ -203,9 +203,9 @@ fn save_rules_trim_lines_without_a_caret_and_end_with_a_newline() {
     }
     assert_eq!(doc.text(), "a\nb\t \nc\n");
     // Nothing set, nothing left to change, or an empty buffer: no edits.
-    assert!(EditorConfig::default().save_edits(&doc, &[]).is_empty());
-    assert!(config.save_edits(&doc, &[1]).is_empty());
-    assert!(config.save_edits(&Doc::new(""), &[]).is_empty());
+    assert_eq!(EditorConfig::default().save_edits(&doc, &[]).len(), 0);
+    assert_eq!(config.save_edits(&doc, &[1]).len(), 0);
+    assert_eq!(config.save_edits(&Doc::new(""), &[]).len(), 0);
     // CRLF breaks inside the buffer are not trailing whitespace.
     let mut crlf = Doc::new("a \r\nb\r\n");
     for (range, text) in config.save_edits(&crlf, &[]) {

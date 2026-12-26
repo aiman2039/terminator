@@ -182,7 +182,7 @@ fn many_commits_before_a_flush_give_one_frame_with_the_union() {
         &out[0].message,
         HostMessage::Frame { damage, .. } if damage == &[Rect { x: 0, y: 0, width: 3, height: 1 }]
     ));
-    assert!(state.flush(true).is_empty());
+    assert_eq!(state.flush(true).len(), 0);
 }
 
 #[test]
@@ -351,7 +351,7 @@ fn toplevel_destroy_closes_the_window_and_unknown_destroy_is_ignored() {
         out[0].message,
         HostMessage::WindowClosed { id: WindowId(1) }
     );
-    assert!(step(&mut state, destroy(1)).is_empty());
+    assert_eq!(step(&mut state, destroy(1)).len(), 0);
     assert!(state.surface_of(WindowId(1)).is_none());
 }
 
@@ -410,7 +410,10 @@ fn window_id_is_the_surface_id_so_a_new_bridge_keeps_it() {
 #[test]
 fn commit_without_raw_pixels_keeps_the_window_closed_instead_of_panicking() {
     let mut state = State::default();
-    assert!(step(&mut state, commit(1, (2, 2), Some(toplevel("t")), &[])).is_empty());
+    assert_eq!(
+        step(&mut state, commit(1, (2, 2), Some(toplevel("t")), &[])).len(),
+        0
+    );
 }
 
 #[test]
@@ -465,7 +468,7 @@ fn first_motion_enters_the_surface_and_focus_enters_the_keyboard_once() {
     assert_eq!(input.events(&focus, lookup).len(), 2);
     assert_eq!(input.events(&focus, lookup).len(), 1);
     let unknown = ClientMessage::CloseRequested { id: WindowId(9) };
-    assert!(input.events(&unknown, lookup).is_empty());
+    assert_eq!(input.events(&unknown, lookup).len(), 0);
 }
 
 #[test]
@@ -484,7 +487,7 @@ fn remote_copy_asks_for_text_and_sends_it_to_the_client() {
     ));
     let (events, frames) = clipboard.on_wprsd(offer);
     assert_eq!(events.len(), 1);
-    assert!(frames.is_empty());
+    assert_eq!(frames.len(), 0);
     let data = DataRequest::TransferData(DataSource::Selection, DataToTransfer(b"hi".to_vec()));
     let (_, frames) = clipboard.on_wprsd(data);
     assert!(matches!(

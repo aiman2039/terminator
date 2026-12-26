@@ -51,7 +51,7 @@ fn the_head_read_keeps_the_repository_root_that_the_gutter_stage_writes_in() {
     let read = (Some("base\n".to_owned()), Some(PathBuf::from("/repo")));
     app.apply_git_base(path.clone(), 3, read);
     assert_eq!(app.gutter_root(&path), Some(Path::new("/repo")));
-    assert!(app.git_base_pending.is_empty());
+    assert_eq!(app.git_base_pending.len(), 0);
     // Outside Git there is no base and no root.
     app.apply_git_base(path.clone(), 4, (None, None));
     assert_eq!(app.gutter_root(&path), None);

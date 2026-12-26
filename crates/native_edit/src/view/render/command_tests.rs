@@ -345,5 +345,5 @@ fn read_only_and_vim_views_refuse_what_their_keys_refuse() {
     editor.options.vim = true;
     let find = editor.run(Press::Queue(EditorCommand::Find));
     assert_eq!(find.mode, Mode::Command);
-    assert!(find.effects.is_empty());
+    assert_eq!(find.effects.len(), 0);
 }

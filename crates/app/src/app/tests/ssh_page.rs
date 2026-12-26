@@ -13,7 +13,7 @@ fn typed_new_address_opens_add_hosts_on_the_ssh_page() {
     let onboard = app.remote_ui.onboard.as_ref().unwrap();
     assert_eq!(onboard.address, "me@rno2-host.example.com:2222");
     assert_eq!(onboard.stage, crate::onboard::Stage::Choose);
-    assert!(app.remote_ui.hosts.address.is_empty());
+    assert_eq!(app.remote_ui.hosts.address.len(), 0);
     app.show_vnc_page();
     assert!(!app.ssh_page_visible());
     assert!(app.remote_ui.onboard.is_none(), "an unstarted page closes");
@@ -57,7 +57,7 @@ fn adding_without_a_path_probes_the_login_directory_then_saves_there() {
     assert!(!app.remote_ui.save_after_probe);
     let saving = app.remote_ui.active.clone().unwrap();
     assert_eq!(saving.root, "/home/me");
-    assert!(saving.id.is_empty());
+    assert_eq!(saving.id.len(), 0);
     assert!(app.remote_ui.busy);
 }
 

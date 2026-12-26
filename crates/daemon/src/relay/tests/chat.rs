@@ -110,7 +110,7 @@ fn chat_send_is_refused_when_terminal_access_turns_off() {
         response(&reply).error.as_deref(),
         Some(term_code::FORBIDDEN)
     );
-    assert!(r.f.typed().is_empty());
+    assert_eq!(r.f.typed().len(), 0);
 }
 
 #[test]

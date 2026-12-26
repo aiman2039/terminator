@@ -31,10 +31,10 @@ fn vnc_display_and_port_conversion_rejects_invalid_values() {
         assert_eq!(display_for_port(port), display);
     }
     for display in ["", "-1", "59636", "65536", "oops"] {
-        assert!(port_for_display(display).is_empty());
+        assert_eq!(port_for_display(display).len(), 0);
     }
     for port in ["", "0", "66", "5899", "65536", "oops"] {
-        assert!(display_for_port(port).is_empty());
+        assert_eq!(display_for_port(port).len(), 0);
     }
 }
 
@@ -62,7 +62,7 @@ fn vnc_forms_start_at_display_66_and_preserve_saved_ports() {
     };
     sidebar.begin_edit(&profile);
     assert_eq!(sidebar.port, "80");
-    assert!(sidebar.display.is_empty());
+    assert_eq!(sidebar.display.len(), 0);
     sidebar.begin_new();
     assert_eq!(sidebar.port, "5966");
     assert_eq!(sidebar.display, "66");
@@ -147,7 +147,7 @@ fn modifier_transitions_report_each_changed_key_once() {
         vec![(0xFFE1, false), (0xFFE9, false)],
         "every released modifier goes up"
     );
-    assert!(modifier_transitions(0b1010, 0b1010).is_empty());
+    assert_eq!(modifier_transitions(0b1010, 0b1010).len(), 0);
     assert_eq!(
         modifier_transitions(0b0001, 0b1000),
         vec![(0xFFE1, false), (0xFFEB, true)],
@@ -308,7 +308,7 @@ fn focused_vnc_clipboard_commands_send_remote_shortcuts() {
         none,
         true,
     );
-    assert!(blocked.is_empty());
+    assert_eq!(blocked.len(), 0);
     crate::console::Console::out(format_args!(
         "GUI_CLIPBOARD_EVENTS={}",
         serde_json::json!({"paste":paste,"copy":copy})
@@ -443,7 +443,7 @@ fn saving_a_form_connection_keeps_the_password_only_on_secure_daemons() {
     assert_eq!(profile.password, "fixture-password");
     assert!(!forget);
     let (profile, forget) = connect::connect_profile(&request, "dev", false);
-    assert!(profile.password.is_empty());
+    assert_eq!(profile.password.len(), 0);
     assert!(forget);
 }
 

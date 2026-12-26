@@ -269,7 +269,7 @@ mod tests {
         );
         let before = term.sent;
         term.reset_replay();
-        assert!(term.replay.is_empty());
+        assert_eq!(term.replay.len(), 0);
         assert_eq!((term.acked, term.sent), (0, before));
         assert_eq!(term.replay_start, before);
         let snapshot = vec![b's'; MAX_OUTPUT_CHUNK * 2];

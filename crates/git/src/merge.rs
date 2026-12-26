@@ -88,7 +88,7 @@ mod tests {
                 (3, "ccc".to_owned())
             ]
         );
-        assert!(parse_unmerged(b"100644 aaa 0\tf.txt\0").is_empty());
+        assert_eq!(parse_unmerged(b"100644 aaa 0\tf.txt\0").len(), 0);
     }
 
     #[test]

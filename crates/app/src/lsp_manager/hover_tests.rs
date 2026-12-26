@@ -78,7 +78,7 @@ fn a_spot_is_asked_once_and_its_answer_kept() {
     assert!(shown.markdown);
     // Back on the word later: the kept answer, nothing sent.
     assert_eq!(manager.request_hover(&word, at(8)), Ok(true));
-    assert!(sent(&mut outbox).is_empty());
+    assert_eq!(sent(&mut outbox).len(), 0);
     // A closed file forgets its answers.
     manager.prune(&std::collections::HashSet::new());
     assert_eq!(manager.hover_docs(&word), None);
@@ -146,7 +146,7 @@ fn files_without_a_hover_server_send_nothing_and_a_starting_one_says_so() {
     let mut outbox = manager.open_on_fake_server(&path, json!({}));
     let word = spot(&path, 1, (0, 3));
     assert_eq!(manager.request_hover(&word, at(0)), Ok(false));
-    assert!(sent(&mut outbox).is_empty());
+    assert_eq!(sent(&mut outbox).len(), 0);
     let untracked = crate::test_path("/tmp/notes.txt");
     assert_eq!(
         manager.request_hover(&spot(&untracked, 1, (0, 3)), at(0)),
@@ -158,5 +158,5 @@ fn files_without_a_hover_server_send_nothing_and_a_starting_one_says_so() {
     }
     let note = manager.request_hover(&word, at(0)).expect_err("starting");
     assert!(note.contains("Starting"), "{note}");
-    assert!(sent(&mut outbox).is_empty());
+    assert_eq!(sent(&mut outbox).len(), 0);
 }

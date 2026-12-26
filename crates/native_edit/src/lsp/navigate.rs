@@ -202,7 +202,7 @@ mod tests {
             },
         });
         assert_eq!(on_type_triggers(&caps), ['}', ';', '\n']);
-        assert!(on_type_triggers(&serde_json::json!({})).is_empty());
+        assert_eq!(on_type_triggers(&serde_json::json!({})).len(), 0);
     }
 
     #[test]
@@ -231,6 +231,6 @@ mod tests {
         let ranges = parse_document_highlights(&answer);
         assert_eq!(ranges.len(), 2);
         assert_eq!(ranges.first().map(|r| r.start.line), Some(0));
-        assert!(parse_document_highlights(&Value::Null).is_empty());
+        assert_eq!(parse_document_highlights(&Value::Null).len(), 0);
     }
 }

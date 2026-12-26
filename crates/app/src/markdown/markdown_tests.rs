@@ -701,7 +701,7 @@ mod tests {
         assert_eq!(previews.entries.len(), 1);
         previews.begin_frame();
         previews.end_frame(&ctx);
-        assert!(previews.entries.is_empty());
+        assert_eq!(previews.entries.len(), 0);
     }
 
     #[cfg(unix)]
@@ -893,7 +893,7 @@ mod tests {
             Some(Link::Web("https://example.com/".into()))
         );
         assert!(!doc.links.contains_key("#title"));
-        assert!(doc.images.is_empty());
+        assert_eq!(doc.images.len(), 0);
         assert!(doc.text.contains("Image: remote"));
     }
 
@@ -984,7 +984,7 @@ mod tests {
             "new"
         );
         previews.end_frame(&ctx);
-        assert!(previews.entries.is_empty());
+        assert_eq!(previews.entries.len(), 0);
     }
 
     #[test]
@@ -1037,7 +1037,7 @@ mod tests {
         previews.snapshot("remote-md",&crate::test_path("/__terminator_remote__/readme.md"),"![local](file:///private/secret.png) [local](file:///private/secret.txt) [web](https://example.com)");
         previews.wait_prepared();
         let doc = previews.entries["remote-md"].document.as_ref().unwrap();
-        assert!(doc.images.is_empty());
+        assert_eq!(doc.images.len(), 0);
         assert_eq!(doc.links["file:///private/secret.txt"], None);
         assert_eq!(
             doc.links["https://example.com"],

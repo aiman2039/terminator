@@ -135,7 +135,7 @@ async fn live_rust_analyzer_diagnostics() {
             .map(|item| (&item.message, item.range.start.line))
             .collect::<Vec<_>>()
     );
-    assert!(!manager.row_marks(&file).is_empty());
+    assert_ne!(manager.row_marks(&file).len(), 0);
     // Hover the `bad` binding (line 1, chars 8..11). Early answers are
     // null until analysis settles; a new key (as after an edit) asks
     // again, since an answer stays with the key it came for.

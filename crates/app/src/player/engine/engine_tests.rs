@@ -103,7 +103,7 @@ mod tests {
             },
             finished: false,
         });
-        assert!(handle.poll().is_empty());
+        assert_eq!(handle.poll().len(), 0);
     }
 
     #[test]
@@ -288,7 +288,7 @@ mod tests {
         }
         assert_eq!(handle.desired.borrow().generation, 100);
         assert_eq!(handle.controls.generation.load(Ordering::Acquire), 100);
-        assert!(handle.poll().is_empty());
+        assert_eq!(handle.poll().len(), 0);
         handle.pause();
         assert_eq!(handle.controls.generation.load(Ordering::Acquire), 101);
         handle.resume();

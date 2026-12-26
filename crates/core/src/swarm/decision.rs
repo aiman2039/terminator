@@ -224,7 +224,7 @@ mod tests {
     fn escalated_brief_yields_recommendation() {
         let hints = parse_decision(&["Deploy today?", "Deploy today?\n\nRecommendation: Yes"]);
         assert_eq!(hints.recommendation.as_deref(), Some("Yes"));
-        assert!(hints.options.is_empty());
+        assert_eq!(hints.options.len(), 0);
     }
 
     #[test]
@@ -259,7 +259,7 @@ mod tests {
             parse_decision(&["Should we ship?"]),
             DecisionHints::default()
         );
-        assert!(parse_decision(&["Options: only this"]).options.is_empty());
+        assert_eq!(parse_decision(&["Options: only this"]).options.len(), 0);
         let next_line = parse_decision(&["Recommendation:\n- Keep v1"]);
         assert_eq!(next_line.recommendation.as_deref(), Some("Keep v1"));
         let many = parse_decision(&["Options: a, b, c, d, e, f, g, h, a"]);

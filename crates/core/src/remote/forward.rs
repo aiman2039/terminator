@@ -205,6 +205,6 @@ mod tests {
         assert_eq!(status.failure("b", 1), Some("in use"));
         assert_eq!(status.failure("a", 1), None);
         let legacy: ForwardStatus = serde_json::from_str(r#"{"active":[]}"#).unwrap();
-        assert!(legacy.failures.is_empty());
+        assert_eq!(legacy.failures.len(), 0);
     }
 }

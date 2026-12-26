@@ -120,7 +120,7 @@ fn frame_lands_in_shared_memory_as_rgba_and_close_removes_the_file() {
     assert!(apply(&mut r, frame(1, 2, 2, [10, 20, 30, 255])));
     let window = r.snapshot(0).windows.remove(0);
     assert_eq!((window.width, window.height), (2, 2));
-    assert!(window.regions.is_empty());
+    assert_eq!(window.regions.len(), 0);
     let path = window.shm.unwrap();
     let reader = SharedFrameReader::open(&path).unwrap();
     let full = FrameRect {
@@ -136,7 +136,7 @@ fn frame_lands_in_shared_memory_as_rgba_and_close_removes_the_file() {
         &mut r,
         Framed::new(HostMessage::WindowClosed { id: WindowId(1) }),
     );
-    assert!(r.snapshot(0).windows.is_empty());
+    assert_eq!(r.snapshot(0).windows.len(), 0);
     assert!(!path.exists());
 }
 
@@ -158,7 +158,7 @@ fn damage_patches_the_window_and_is_reported_since_a_revision() {
     let window = r.snapshot(since).windows.remove(0);
     assert_eq!(window.regions, [rect(1, 1, 2, 2)]);
     // A viewer with nothing gets the whole window.
-    assert!(r.snapshot(0).windows[0].regions.is_empty());
+    assert_eq!(r.snapshot(0).windows[0].regions.len(), 0);
     let reader = SharedFrameReader::open(window.shm.as_ref().unwrap()).unwrap();
     let full = FrameRect {
         x: 0,
@@ -187,7 +187,7 @@ fn resize_moves_the_window_to_a_new_file_and_needs_a_whole_frame() {
     apply(&mut r, frame(1, 4, 3, [0; 4]));
     let window = &r.snapshot(since).windows[0];
     assert_eq!((window.width, window.height), (4, 3));
-    assert!(window.regions.is_empty());
+    assert_eq!(window.regions.len(), 0);
     assert_ne!(window.shm.as_ref(), Some(&first));
     assert!(!first.exists());
 }
@@ -224,7 +224,7 @@ fn bridge_error_wins_over_the_exit_reason() {
     let state = r.snapshot(0);
     assert_eq!(state.status, RemoteAppsStatus::Failed);
     assert_eq!(state.error_kind, Some(ErrorKind::XwaylandMissing));
-    assert!(state.windows.is_empty());
+    assert_eq!(state.windows.len(), 0);
 }
 
 #[test]
@@ -364,7 +364,7 @@ fn retry_keeps_the_error_and_only_ready_clears_it_and_the_backoff() {
     assert_eq!(state.status, RemoteAppsStatus::Connecting);
     assert_eq!(state.error.as_deref(), Some("Connection reset"));
     assert_eq!((state.retry_attempt, state.retry_in_seconds), (1, 1));
-    assert!(state.windows.is_empty());
+    assert_eq!(state.windows.len(), 0);
 
     // A bridge that says hello and dies still backs off further.
     r.retry_started();

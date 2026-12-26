@@ -145,10 +145,10 @@ fn run_strip_counts_skipped_steps_as_done_and_duplicate_clears_branch_and_worktr
     }
     let dup = super::canvas::duplicate(&mut editor.snarl, fix_node).unwrap();
     let copied = editor.snarl.get_node(dup).unwrap();
-    assert!(copied.branch().when.is_empty());
-    assert!(copied.branch().loop_to.is_empty());
+    assert_eq!(copied.branch().when.len(), 0);
+    assert_eq!(copied.branch().loop_to.len(), 0);
     if let super::model::Node::Step { worktree, .. } = copied {
-        assert!(worktree.is_empty());
+        assert_eq!(worktree.len(), 0);
     }
     // Undo restores the pre-duplicate state cleanly.
     editor.sync_history();

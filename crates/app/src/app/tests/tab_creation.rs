@@ -301,7 +301,7 @@ fn stale_directory_results_do_not_hide_a_project_opened_at_another_path() {
         ("unknown".into(), "/gone".into(), false),
     ]);
     assert_eq!(app.selected.as_deref(), Some("a"));
-    assert!(app.missing_projects.is_empty());
+    assert_eq!(app.missing_projects.len(), 0);
     assert!(app.visible_projects().iter().any(|p| p.id == "a"));
 }
 
@@ -363,7 +363,7 @@ fn workspace_created_inserts_at_requested_index() {
         ["t0", "mid", "t1"]
     );
     assert_eq!(app.layouts["a"].active, "mid");
-    assert!(app.workspace_insert.is_empty());
+    assert_eq!(app.workspace_insert.len(), 0);
 }
 
 #[test]
@@ -448,7 +448,7 @@ fn add_tab_to_the_left_records_insert_index() {
     let Job::Control(_, After::Workspace(id, anchors)) = received.try_recv().unwrap() else {
         panic!("Expected workspace create")
     };
-    assert!(anchors.is_empty());
+    assert_eq!(anchors.len(), 0);
     assert_eq!(app.workspace_insert.get(&id), Some(&1));
 }
 

@@ -127,7 +127,7 @@ fn a_save_skips_untracked_files_and_servers_that_did_not_ask() {
     manager.servers.get_mut(&key).expect("server").ready = true;
     manager.docs.get_mut(&path).expect("doc").opened = false;
     manager.did_save(&path, (2, "fn main() {}\n"));
-    assert!(sent(&mut outbox).is_empty());
+    assert_eq!(sent(&mut outbox).len(), 0);
 }
 
 #[test]

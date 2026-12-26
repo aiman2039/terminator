@@ -117,7 +117,7 @@ fn restore_click_opens_shells_with_saved_output_and_launches_no_agent() {
         assert!(seed.contains("Saved output"));
         assert!(!seed.contains("--resume"), "no agent command is typed");
     }
-    assert!(app.triage.restores.is_empty());
+    assert_eq!(app.triage.restores.len(), 0);
 }
 
 #[test]
@@ -142,6 +142,6 @@ fn restored_shell_takes_the_same_pane_position() {
 fn restore_with_an_older_daemon_sends_nothing() {
     let (mut app, _dir, received) = rebooted(false);
     assert_eq!(app.restore_workspace("a"), 0);
-    assert!(sent(&received).is_empty());
+    assert_eq!(sent(&received).len(), 0);
     assert!(app.info.is_some());
 }

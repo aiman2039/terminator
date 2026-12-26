@@ -14,7 +14,7 @@ fn legacy_project_playlists_merge_into_default() {
         prefs.selected_tracks(),
         [PathBuf::from("/a/one.mp3"), PathBuf::from("/b/two.mp3")].as_slice()
     );
-    assert!(prefs.player_playlists.is_empty());
+    assert_eq!(prefs.player_playlists.len(), 0);
     prefs.save(dir.path()).unwrap();
     let raw = fs::read_to_string(dir.path().join("ui-preferences.json")).unwrap();
     assert!(!raw.contains("player_playlists"));
@@ -104,7 +104,7 @@ fn hosts_tool_round_trips_and_unknown_tools_fall_back() {
     .unwrap();
     let old = UiPreferences::load(dir.path()).unwrap();
     assert_eq!(old.tool, SidebarTool::Vnc);
-    assert!(old.hosts_filter.is_empty());
+    assert_eq!(old.hosts_filter.len(), 0);
 }
 
 #[test]
@@ -202,7 +202,7 @@ fn playlists_can_be_created_renamed_and_deleted() {
     prefs.delete_selected_playlist();
     assert_eq!(prefs.selected_playlist, "Default");
     prefs.delete_selected_playlist();
-    assert!(prefs.playlists.is_empty());
+    assert_eq!(prefs.playlists.len(), 0);
     prefs.ensure_default_playlist();
     assert_eq!(prefs.selected_playlist, "Default");
 }
@@ -215,12 +215,12 @@ fn old_preferences_request_attention_migration_once() {
     assert!(old.left_visible);
     assert!(!old.left_agents);
     assert!(old.typography_migrated);
-    assert!(old.markdown_modes.is_empty());
-    assert!(old.hidden_projects.is_empty());
+    assert_eq!(old.markdown_modes.len(), 0);
+    assert_eq!(old.hidden_projects.len(), 0);
     assert_eq!(old.project_sort, ProjectSort::NameAsc);
-    assert!(old.project_activity.is_empty());
+    assert_eq!(old.project_activity.len(), 0);
     assert_eq!(old.history_sort, HistorySort::LatestActivity);
-    assert!(old.history_filter.is_empty());
+    assert_eq!(old.history_filter.len(), 0);
     assert!(old.info_process_open);
     assert!(old.info_resources_open);
     assert!(old.info_show_system);
@@ -244,7 +244,7 @@ fn load_drops_default_expanded_tab_keys_and_keeps_collapsed_ones() {
 fn restart_preserves_independent_expansion_sidebar_and_migration() {
     let dir = tempfile::tempdir().unwrap();
     let mut p = UiPreferences::default();
-    assert!(p.history_expanded.is_empty());
+    assert_eq!(p.history_expanded.len(), 0);
     p.history_expanded.insert("a".into(), true);
     p.expanded.insert("a".into(), false);
     p.expanded.insert("b".into(), true);
@@ -321,7 +321,7 @@ fn setup_waits_for_inventory_and_counts_hidden_projects() {
 fn language_server_trust_answers_survive_restart() {
     let dir = tempfile::tempdir().unwrap();
     let mut prefs = UiPreferences::load(dir.path()).unwrap();
-    assert!(prefs.lsp_trust.is_empty());
+    assert_eq!(prefs.lsp_trust.len(), 0);
     prefs.lsp_trust.insert(dir.path().join("trusted"), true);
     prefs.lsp_trust.insert(dir.path().join("refused"), false);
     prefs.save(dir.path()).unwrap();

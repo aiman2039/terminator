@@ -121,7 +121,7 @@ mod tests {
             let url = parse_stream_url(&station.url).unwrap();
             assert!(url.starts_with("https://"), "{url}");
             assert!(urls.insert(url), "duplicate {}", station.url);
-            assert!(!station.name.is_empty());
+            assert_ne!(station.name.len(), 0);
         }
     }
 

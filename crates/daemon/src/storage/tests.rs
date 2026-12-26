@@ -33,7 +33,7 @@ fn rotation_retention_clear_and_remove_ordering() {
     history.clear(Some(&sid), true).unwrap();
     history.append(&sid, b"late producer").unwrap();
     history.flush().unwrap();
-    assert!(history_files(&paths, Some(&sid)).is_empty());
+    assert_eq!(history_files(&paths, Some(&sid)).len(), 0);
 }
 #[test]
 fn idle_writer_of_ended_session_is_closed_on_flush() {
@@ -48,7 +48,7 @@ fn idle_writer_of_ended_session_is_closed_on_flush() {
     history
         .flush_closing_idle(std::time::Duration::ZERO)
         .unwrap();
-    assert!(history.writers.is_empty());
+    assert_eq!(history.writers.len(), 0);
     let files = history_files(&paths, Some(&sid));
     assert_eq!(fs::read(&files[0]).unwrap(), b"bye");
     history.append(&sid, b"again").unwrap();
@@ -118,7 +118,7 @@ fn a_history_file_deleted_by_hand_does_not_stop_pruning() {
     let mut expected = vec![gone, kept.clone()];
     expected.sort();
     assert_eq!(pruned, expected);
-    assert!(history_files(&paths, Some(&kept)).is_empty());
+    assert_eq!(history_files(&paths, Some(&kept)).len(), 0);
     assert!(
         history.per_session.is_empty(),
         "no zero entries stay behind"
@@ -164,7 +164,7 @@ fn presence_observations_are_never_persisted() {
     db.save(&s).unwrap();
     drop(db);
     let (_, t) = Store::open(&p).unwrap();
-    assert!(t.presence.is_empty());
+    assert_eq!(t.presence.len(), 0);
     let conn = Connection::open(tmp.path().join("state.sqlite3")).unwrap();
     let json: String = conn
         .query_row("SELECT json FROM app_state WHERE id=1", [], |r| r.get(0))
@@ -245,7 +245,7 @@ fn unopenable_store_fails_without_quarantine() {
     fs::create_dir(p.data.join("state.sqlite3")).unwrap();
     assert!(Store::open(&p).is_err());
     assert!(p.data.join("state.sqlite3").is_dir());
-    assert!(corrupt_names(&p.data).is_empty());
+    assert_eq!(corrupt_names(&p.data).len(), 0);
 }
 #[test]
 fn invalid_json_row_is_quarantined_not_loaded() {
@@ -304,7 +304,7 @@ fn invalid_settings_are_reset_to_defaults() {
         "settings reset must be reported: {:?}",
         state.degraded
     );
-    assert!(corrupt_names(&p.data).is_empty());
+    assert_eq!(corrupt_names(&p.data).len(), 0);
 }
 #[test]
 fn newer_database_still_fails_without_quarantine() {

@@ -235,7 +235,7 @@ mod hidden_backend_tests {
             (ago(10), "recent".to_owned()),
         ];
         assert_eq!(hidden_backends_to_drop(hidden.clone(), 2), ["old", "never"]);
-        assert!(hidden_backends_to_drop(hidden, 4).is_empty());
+        assert_eq!(hidden_backends_to_drop(hidden, 4).len(), 0);
     }
 
     /// A pruned hidden terminal leaves no attach bookkeeping, and the late
@@ -284,7 +284,7 @@ mod hidden_backend_tests {
             .unwrap();
         app.pty_tx.send((id, egui_term::PtyEvent::Exit)).unwrap();
         app.process_updates(&ctx);
-        assert!(app.attach_failed.is_empty());
+        assert_eq!(app.attach_failed.len(), 0);
         assert!(!app.attach_budget.contains_key(&pruned));
         assert!(!app.attach_error.contains_key(&pruned));
         assert_eq!(app.backends.len(), super::KEEP_HIDDEN_BACKENDS);

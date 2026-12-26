@@ -196,7 +196,7 @@ fn custom_stations_dedupe_remove_and_list_their_category() {
     assert_eq!(app.preferences.radio_stations.len(), 1);
     assert!(app.radio_categories().iter().any(|c| c == "custom"));
     app.remove_custom_station("https://radio.example/stream");
-    assert!(app.preferences.radio_stations.is_empty());
+    assert_eq!(app.preferences.radio_stations.len(), 0);
 }
 
 #[test]

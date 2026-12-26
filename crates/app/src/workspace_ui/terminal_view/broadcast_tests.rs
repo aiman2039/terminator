@@ -101,7 +101,7 @@ fn broadcast_targets_exactly_the_shells_of_the_tab_and_stops_on_tab_change() {
     }
     app.follow_broadcast_tab();
     assert!(app.broadcast_tab().is_none());
-    assert!(app.broadcast_targets().is_empty());
+    assert_eq!(app.broadcast_targets().len(), 0);
     // Another project is a tab change too.
     if let Some(workspace) = app.layouts.get_mut("a") {
         workspace.active = "one".into();

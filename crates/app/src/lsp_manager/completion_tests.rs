@@ -81,7 +81,7 @@ fn resolve_goes_only_to_servers_that_resolve_items() {
     let item = json!({"label": "len"});
     assert!(!manager.request_completion_resolve(&path, &item, target));
     assert!(sent(&mut outbox).is_empty(), "nothing is sent");
-    assert!(manager.completion_triggers(&path).is_empty());
+    assert_eq!(manager.completion_triggers(&path).len(), 0);
     let untracked = crate::test_path("/tmp/untracked.rs");
     assert!(!manager.request_completion_resolve(&untracked, &item, target));
 }
@@ -111,7 +111,7 @@ fn resolve_answers_wait_for_their_own_editor() {
     });
     answer(&mut manager, &path, (&request["id"], resolved));
     let other = crate::test_path("/tmp/other.rs");
-    assert!(manager.take_resolved_completions(&other).is_empty());
+    assert_eq!(manager.take_resolved_completions(&other).len(), 0);
     let taken = manager.take_resolved_completions(&path);
     assert_eq!(taken.len(), 1);
     assert_eq!(taken[0].target, target);
@@ -128,7 +128,7 @@ fn resolve_answers_wait_for_their_own_editor() {
     let failed = json!({"jsonrpc": "2.0", "id": request["id"],
         "error": {"code": -32801, "message": "content modified"}});
     manager.on_body(&key, failed.to_string().as_bytes());
-    assert!(manager.take_resolved_completions(&path).is_empty());
+    assert_eq!(manager.take_resolved_completions(&path).len(), 0);
 }
 
 #[test]
@@ -160,7 +160,7 @@ fn resolve_answers_for_a_closed_file_are_dropped() {
     let late = sent(&mut outbox).pop().expect("resolve");
     manager.close_path(&path);
     answer_to(&mut manager, &late);
-    assert!(manager.take_resolved_completions(&path).is_empty());
+    assert_eq!(manager.take_resolved_completions(&path).len(), 0);
 }
 
 /// One completion request at `at`: its items, or `None` when the server

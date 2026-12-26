@@ -160,7 +160,7 @@ fn check_only_preserves_staged_unstaged_deleted_and_untracked_work() {
         })
         .unwrap();
     assert_eq!(fixture.state(), before);
-    assert!(fixture.runner.commands.lock().unwrap().is_empty());
+    assert_eq!(fixture.runner.commands.lock().unwrap().len(), 0);
 }
 
 #[test]
@@ -518,7 +518,7 @@ fn rejected_atomic_push_changes_neither_remote_branch_nor_tag() {
     );
     assert!(fixture.execute(|_, _| Ok(())).is_err());
     assert_eq!(fixture.remote_head(), before);
-    assert!(git(&fixture.remote, &["tag", "--list"]).unwrap().is_empty());
+    assert_eq!(git(&fixture.remote, &["tag", "--list"]).unwrap().len(), 0);
     assert!(
         !fixture
             .runner

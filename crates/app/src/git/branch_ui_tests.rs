@@ -60,7 +60,7 @@ fn pull_runs_as_one_cancellable_sync_job_per_repository() {
     assert!(branch_ops(&requests).is_empty(), "never the quick path");
     // A second sync in the same repository is refused with a note.
     app.branch_request(BranchRequest::Run(BranchOp::Push));
-    assert!(sync_runs(&requests).is_empty());
+    assert_eq!(sync_runs(&requests).len(), 0);
     assert_eq!(app.info.as_deref(), Some(crate::workspace_ops::SYNC_BUSY));
     // Cancel from the panel reaches the job; its reply ends the run.
     let progress = app.git.sync.progress(Path::new("/a")).unwrap();
@@ -80,7 +80,7 @@ fn naming_and_destructive_actions_ask_first_and_send_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, requests) = app(&dir);
     app.branch_request(BranchRequest::Ask(BranchDialog::Delete("feature".into())));
-    assert!(branch_ops(&requests).is_empty());
+    assert_eq!(branch_ops(&requests).len(), 0);
     let pending = app.git_extras.dialog.clone().unwrap();
     assert_eq!(pending.dialog, BranchDialog::Delete("feature".into()));
     // Delete is destructive: Enter never presses it.

@@ -138,6 +138,6 @@ mod tests {
         let live = [session("parent"), session("child"), session("orphan")];
         let nested = nested_ids(&state, &live);
         assert_eq!(nested.into_iter().collect::<Vec<_>>(), ["child"]);
-        assert!(nested_ids(&State::default(), &live).is_empty());
+        assert_eq!(nested_ids(&State::default(), &live).len(), 0);
     }
 }

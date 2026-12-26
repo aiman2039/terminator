@@ -60,7 +60,7 @@ pub(super) fn verify_after_commit(h: &Harness, target: &agent::Target) -> Result
     let ready = call(Action::Preflight)?;
     assert_eq!(ready.head, target.head);
     assert_ne!(ready.current_head, target.head);
-    assert!(!ready.current_head.is_empty());
+    assert_ne!(ready.current_head.len(), 0);
     let turn = terminator_core::id();
     call(Action::Run {
         target: target.clone(),

@@ -292,11 +292,12 @@ fn a_lost_reply_never_sends_the_task_again_and_no_lease_frees_it() {
     f.tick(3);
     assert!(f.place("a").run.unwrap().turn.unknown);
     let mut conn = db::open_db(&f.dir).unwrap();
-    assert!(tasks::expire_leases(&mut conn).unwrap().is_empty());
-    assert!(
+    assert_eq!(tasks::expire_leases(&mut conn).unwrap().len(), 0);
+    assert_eq!(
         tasks::release_claims(&mut conn, &["a".into()])
             .unwrap()
-            .is_empty()
+            .len(),
+        0
     );
     assert!(f.claim_here().is_none());
     f.host.answer(Answer::Done("Finished"));
@@ -393,7 +394,7 @@ fn an_agent_that_is_not_ready_gets_nothing() {
     f.host.0.borrow_mut().unready = Some(CallError::Uncertain("busy".into()));
     f.tick(5);
     assert_eq!(f.host.0.borrow().checked.len(), 1, "not in every look");
-    assert!(f.host.prompts().is_empty());
+    assert_eq!(f.host.prompts().len(), 0);
     let told = |f: &Fixture| {
         f.snapshot()
             .recent_events
@@ -406,7 +407,7 @@ fn an_agent_that_is_not_ready_gets_nothing() {
     f.restart();
     f.host.0.borrow_mut().unready = Some(CallError::Refused("Verify the agent again".into()));
     f.tick(5);
-    assert!(f.host.prompts().is_empty());
+    assert_eq!(f.host.prompts().len(), 0);
     assert_eq!(f.claim_here().unwrap().key, "a");
 }
 

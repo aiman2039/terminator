@@ -216,7 +216,7 @@ mod tests {
         let tracks = vec![PathBuf::from("a.mp3"), PathBuf::from("b.mp3")];
         let drop = HashSet::from([0, 1]);
         let out = remove_tracks(tracks, &drop, None);
-        assert!(out.tracks.is_empty());
+        assert_eq!(out.tracks.len(), 0);
         assert!(!out.stop);
         assert_eq!(out.current, None);
     }

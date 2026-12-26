@@ -42,7 +42,7 @@ fn cancel_removes_a_queued_job_and_marks_a_running_one() {
     assert_eq!(relock(&worker.inner.queue).jobs.len(), 1);
     assert!(!flag.load(Ordering::Acquire));
     worker.cancel([1; 16], b"h", 7);
-    assert!(relock(&worker.inner.queue).jobs.is_empty());
+    assert_eq!(relock(&worker.inner.queue).jobs.len(), 0);
     assert_eq!(relock(&worker.inner.queue).pending, 0);
     assert!(!relock(&worker.inner.running).contains_key(&key));
 
@@ -77,7 +77,7 @@ fn cancel_all_and_device_clear_running_and_queued_jobs() {
         },
     );
     worker.cancel_device("a");
-    assert!(relock(&worker.inner.queue).jobs.is_empty());
+    assert_eq!(relock(&worker.inner.queue).jobs.len(), 0);
     assert!(!running.cancel.load(Ordering::Acquire));
     let done = worker.take_done();
     assert_eq!(done.len(), 1, "canceled queued job must answer the phone");

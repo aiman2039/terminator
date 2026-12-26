@@ -51,7 +51,7 @@ fn flow_files_are_listed_with_the_reason_a_file_is_refused() {
     assert!(loaded.files[1].flow.is_err(), "an unknown key");
     assert_eq!(loaded.files[2].flow, Ok(("Build".into(), 2)));
     let none = tempfile::tempdir().expect("project");
-    assert!(load_flows("p".into(), none.path().into()).files.is_empty());
+    assert_eq!(load_flows("p".into(), none.path().into()).files.len(), 0);
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn long_input_form_keeps_run_and_cancel_visible() {
     let text = painted_frames(&ctx, |ui| app.flow_inputs_dialog(ui.ctx()));
     assert_eq!(count(&text, "Run"), 1, "{text:?}");
     assert_eq!(count(&text, "Cancel"), 1, "{text:?}");
-    assert!(app.flows.launched.is_empty());
+    assert_eq!(app.flows.launched.len(), 0);
 }
 
 #[test]
@@ -213,7 +213,7 @@ fn a_flow_without_inputs_also_waits_for_review() {
     app.answer_task_trust(project.path(), true);
     app.request_flow_run(&loaded, "build", &[]);
     assert!(app.flows.inputs_form.is_some());
-    assert!(app.flows.launched.is_empty());
+    assert_eq!(app.flows.launched.len(), 0);
 }
 
 #[test]
@@ -554,7 +554,7 @@ fn panel_buttons_write_only_the_users_answers() {
 
     // No button makes a terminal or types into one.
     assert!(received.try_recv().is_err());
-    assert!(app.post_create.by_tab.is_empty());
+    assert_eq!(app.post_create.by_tab.len(), 0);
 }
 
 /// A run of FLOW in folder `name`: running, or ended with `done` steps done.
@@ -654,7 +654,7 @@ fn a_long_step_note_is_clipped_to_two_rows() {
     assert_eq!(galley.rows.len(), 2);
     assert!(galley.elided, "the full text is on hover");
     let short = painted(&ctx, |_| {});
-    assert!(short.is_empty());
+    assert_eq!(short.len(), 0);
 }
 
 /// Saves `run` as its state file.
@@ -1059,5 +1059,5 @@ fn flows_section_lists_files_and_opens_the_run_form_after_a_saved_refusal() {
     app.apply_flow_act(panel::Act::Run("build".into()));
     assert!(app.flows.inputs_form_open(), "Run asks before it starts");
     assert!(received.try_recv().is_err(), "no terminal for the runner");
-    assert!(app.post_create.by_tab.is_empty());
+    assert_eq!(app.post_create.by_tab.len(), 0);
 }

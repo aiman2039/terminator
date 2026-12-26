@@ -99,7 +99,7 @@ mod tests {
     fn output_without_marks_creates_no_blocks() {
         let mut commands = Commands::default();
         let finished = commands.process(b"plain output\r\n\x1b]0;title\x07more", 1);
-        assert!(finished.is_empty());
+        assert_eq!(finished.len(), 0);
         assert_eq!(commands.tracker().blocks().count(), 0);
     }
 

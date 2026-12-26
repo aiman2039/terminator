@@ -191,14 +191,14 @@ fn sidebar_notice_cache_updates_on_read_dismiss_and_snooze_expiry() {
         &app.cached_unread_groups()
     ));
     app.unread_selected = None;
-    assert!(app.cached_unread_groups().is_empty());
+    assert_eq!(app.cached_unread_groups().len(), 0);
     app.apply_notice_action("notice".into(), AttentionAction::Snooze);
     assert_eq!(app.attention_counts(), (0, 0));
     let deadline = app.state.notifications[0].snoozed_until;
-    assert!(app.sidebar_index_at(deadline - 1).pending.is_empty());
+    assert_eq!(app.sidebar_index_at(deadline - 1).pending.len(), 0);
     assert_eq!(app.sidebar_index_at(deadline).pending.len(), 1);
     app.apply_notice_action("notice".into(), AttentionAction::Dismiss);
-    assert!(app.sidebar_index().pending.is_empty());
+    assert_eq!(app.sidebar_index().pending.len(), 0);
 }
 
 #[test]
@@ -605,7 +605,7 @@ fn project_filter_narrows_visible_projects() {
         ["b"]
     );
     app.preferences.project_filter = "zzz".into();
-    assert!(app.cached_projects().is_empty());
+    assert_eq!(app.cached_projects().len(), 0);
     app.preferences.project_filter.clear();
     assert_eq!(app.cached_projects().len(), 2);
     let _ = &ctx;

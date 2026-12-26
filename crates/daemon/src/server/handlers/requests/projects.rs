@@ -158,6 +158,6 @@ mod tests {
         assert!(set_init_command(&mut s, "p", Some("a\nb")).is_err());
         assert!(set_init_command(&mut s, "ssh", Some("x")).is_err());
         assert!(set_init_command(&mut s, "p", Some("  ")).unwrap());
-        assert!(s.init_commands.is_empty());
+        assert_eq!(s.init_commands.len(), 0);
     }
 }

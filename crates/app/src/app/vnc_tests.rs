@@ -198,7 +198,7 @@ fn save_and_connect_uses_the_password_without_storing_it() {
     let saved_id = match requests.try_recv().unwrap() {
         Job::Control(request, _) => match *request {
             Request::VncProfileSave { profile, .. } => {
-                assert!(profile.password.is_empty());
+                assert_eq!(profile.password.len(), 0);
                 profile.id
             }
             _ => panic!("expected profile save"),
@@ -223,7 +223,7 @@ fn save_and_connect_uses_the_password_without_storing_it() {
         },
         _ => panic!("expected control request"),
     }
-    assert!(app.vnc_sidebar.password.is_empty());
+    assert_eq!(app.vnc_sidebar.password.len(), 0);
     assert!(!app.vnc_sidebar.form_open);
 }
 
@@ -308,12 +308,12 @@ fn repeated_vnc_frames_do_not_overwrite_a_new_local_clipboard() {
             .collect::<Vec<_>>()
     };
     // The first frame of a view (a reattach) only sets the baseline.
-    assert!(receive("old remote text").is_empty());
+    assert_eq!(receive("old remote text").len(), 0);
     assert_eq!(receive("remote text"), ["remote text"]);
-    assert!(receive("remote text").is_empty());
+    assert_eq!(receive("remote text").len(), 0);
     assert_eq!(receive("new remote text"), ["new remote text"]);
     assert_eq!(receive(""), [""]);
-    assert!(receive("").is_empty());
+    assert_eq!(receive("").len(), 0);
 }
 
 #[test]
