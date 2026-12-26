@@ -74,8 +74,8 @@ impl SourceRead<'_> {
     }
 
     #[cfg(windows)]
-    async fn socket_live(&self) -> Result<bool> {
-        Ok(true)
+    fn socket_live(&self) -> std::future::Ready<Result<bool>> {
+        std::future::ready(Ok(true))
     }
 
     async fn read_live(&self) -> Result<Option<Snapshot>> {

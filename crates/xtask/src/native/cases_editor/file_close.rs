@@ -15,7 +15,7 @@ pub(crate) fn file_close(o: &Options) -> Result<()> {
     // Rapid-repeat suppression has a separate unit regression; this fixture
     // checks that closing one clean editor preserves the shell layout.
     clean_open(&h, o)?;
-    clean_close(&h, o)?;
+    clean_close(&h, o, &shells)?;
     save_and_close(&h, o, &shells, &source)?;
     discard_and_close(&h, o, &shells, &root)?;
     cancel_dirty_close(&h, o, &shells, &root)?;
@@ -24,49 +24,43 @@ pub(crate) fn file_close(o: &Options) -> Result<()> {
 }
 
 fn clean_open(h: &Harness, o: &Options) -> Result<()> {
-    capture(
+    capture_when_with(
         CaptureInput {
             h,
             opts: o,
             name: "clean-file-open",
-            actions: json!([{"at_ms":1100,"target":"explorer-file:source.rs"}]),
+            actions: waiting(json!([{"target":"explorer-file:source.rs"}])),
             after: 6000,
         },
-        |_| {
-            let state = h.wait(
-                |state| {
-                    sessions(state).iter().any(|session| {
-                        session.get("kind").is_some_and(|kind| kind == "editor")
-                            && session
-                                .get("lifecycle")
-                                .is_some_and(|lifecycle| lifecycle == "running")
-                    })
-                },
-                6,
-            )?;
-            ensure!(
-                sessions(&state)
-                    .iter()
-                    .filter(|s| s["kind"] == "editor")
-                    .count()
-                    == 1,
-                "Clean open did not create exactly one editor"
-            );
-            Ok(())
+        |state| {
+            sessions(state)
+                .iter()
+                .any(|s| s["kind"] == "editor" && s["lifecycle"] == "running")
         },
+        |_| Ok(()),
     )?;
+    let state = h.state()?;
+    ensure!(
+        sessions(&state)
+            .iter()
+            .filter(|s| s["kind"] == "editor")
+            .count()
+            == 1,
+        "Clean open did not create exactly one editor"
+    );
     Ok(())
 }
 
-fn clean_close(h: &Harness, o: &Options) -> Result<()> {
-    let close_log = capture(
+fn clean_close(h: &Harness, o: &Options, shells: &[Value]) -> Result<()> {
+    let close_log = capture_when_with(
         CaptureInput {
             h,
             opts: o,
             name: "clean-file-close",
-            actions: json!([{"at_ms":1100,"target":"workspace-close:source.rs"}]),
+            actions: waiting(json!([{"target":"workspace-close:source.rs"}])),
             after: 2600,
         },
+        |state| editors_closed(state, shells),
         |_| Ok(()),
     )?;
     let state = h.state()?;
@@ -103,7 +97,7 @@ fn save_and_close(h: &Harness, o: &Options, shells: &[Value], source: &Path) -> 
             after: 6500,
         },
         |state| {
-            shell_layout_restored(state, shells)
+            editors_closed(state, shells)
                 && fs::read_to_string(source).is_ok_and(|text| text.contains("Unsaved change"))
         },
         |_| {
@@ -145,7 +139,7 @@ fn discard_and_close(h: &Harness, o: &Options, shells: &[Value], root: &Path) ->
             after: 5500,
         },
         |state| {
-            shell_layout_restored(state, shells)
+            editors_closed(state, shells)
                 && fs::read_to_string(&keep).is_ok_and(|text| text == "fn keep() {}\n")
         },
         |_| {
@@ -189,7 +183,7 @@ fn cancel_dirty_close(h: &Harness, o: &Options, shells: &[Value], root: &Path) -
             after: 5500,
         },
         |state| {
-            shell_layout_restored(state, shells)
+            editors_closed(state, shells)
                 && fs::read_to_string(&file).is_ok_and(|text| text == "fn cancel() {}\n")
         },
         |_| {
@@ -251,6 +245,13 @@ fn remove_marker(marker: &Path) -> Result<()> {
         fs::remove_file(marker)?;
     }
     Ok(())
+}
+
+fn editors_closed(state: &Value, shells: &[Value]) -> bool {
+    sessions(state)
+        .iter()
+        .all(|s| s["kind"] != "editor" || s["lifecycle"] == "ended")
+        && shell_layout_restored(state, shells)
 }
 
 fn shell_layout_restored(state: &Value, shells: &[Value]) -> bool {

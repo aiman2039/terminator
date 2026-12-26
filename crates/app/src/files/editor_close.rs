@@ -51,12 +51,8 @@ fn live_editors(state: &State, ids: &[String]) -> Result<Vec<String>> {
     Ok(live)
 }
 
-fn quit_keys(mode: Mode) -> &'static str {
-    if mode == Mode::Discard {
-        "<C-\\><C-N>:qa!<CR>"
-    } else {
-        "<C-\\><C-N>:qa<CR>"
-    }
+fn quit_command(mode: Mode) -> &'static str {
+    if mode == Mode::Discard { "qa!" } else { "qa" }
 }
 
 fn occupies_close(mode: Mode, lifecycle: &Lifecycle) -> bool {
@@ -140,23 +136,24 @@ async fn save_or_check(client: &async_client::Client, id: &str, mode: Mode) -> R
     Ok(())
 }
 
-/// Sends the quit keys. A discarding close stops an unreachable editor.
+/// Schedule quit after the RPC reply. Only discard can force an exit.
 async fn quit_editor(client: &async_client::Client, id: &str, mode: Mode) -> Result<()> {
     let socket = client.editor_socket(id.to_owned()).await?;
     let result = async {
         let mut rpc =
             crate::nvim_rpc::AsyncConnection::connect(&socket, QUIT_TIMEOUT, client.cpu.clone())
                 .await?;
-        let keys = rpc
-            .call(
-                "nvim_replace_termcodes",
-                serde_json::json!([quit_keys(mode), true, false, true]),
-                4096,
-            )
-            .await?;
-        // nvim_input acknowledges queued input; process exit is confirmed below.
-        rpc.call("nvim_input", serde_json::json!([keys]), 4096)
-            .await?;
+        // Queued keystrokes depend on the current mode and pending PTY input.
+        // Use the Ex command directly and still confirm exit in wait_closed.
+        rpc.call(
+            "nvim_exec_lua",
+            serde_json::json!([
+                "local cmd = ...; vim.schedule(function() vim.cmd(cmd) end); return true",
+                [quit_command(mode)]
+            ]),
+            4096,
+        )
+        .await?;
         Ok::<_, anyhow::Error>(())
     }
     .await;
@@ -261,10 +258,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn discard_sends_force_quit_keys() {
-        assert_eq!(quit_keys(Mode::Discard), "<C-\\><C-N>:qa!<CR>");
-        assert_eq!(quit_keys(Mode::Save), "<C-\\><C-N>:qa<CR>");
-        assert_eq!(quit_keys(Mode::Check), "<C-\\><C-N>:qa<CR>");
+    fn only_discard_forces_quit() {
+        assert_eq!(quit_command(Mode::Discard), "qa!");
+        assert_eq!(quit_command(Mode::Save), "qa");
+        assert_eq!(quit_command(Mode::Check), "qa");
     }
 
     #[test]
