@@ -113,6 +113,9 @@ struct Seeded {
 pub fn run(o: &Options) -> Result<()> {
     let h = Harness::new()?;
     h.setup()?;
+    h.update_settings(|settings| {
+        settings.insert("editor_mode".into(), json!("Embedded"));
+    })?;
     let p = seed(&h)?;
     sort_sidebar(SortSidebarInput {
         h: &h,

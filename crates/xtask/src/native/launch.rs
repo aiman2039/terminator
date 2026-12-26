@@ -9,6 +9,9 @@ pub fn run(o: &Options) -> Result<()> {
     h.env
         .insert("TERMINATOR_TEST_SIZE".into(), "[1440,684]".into());
     h.setup()?;
+    h.update_settings(|settings| {
+        settings.insert("editor_mode".into(), json!("Embedded"));
+    })?;
     let web = h.project("atlas-web")?;
     let api = h.project("atlas-api")?;
     let root = PathBuf::from(

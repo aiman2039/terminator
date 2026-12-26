@@ -70,6 +70,9 @@ fn first_tab_count(state: &Value) -> Result<usize> {
 
 pub(crate) fn browser(o: &Options) -> Result<()> {
     let (h, _, s, root) = setup("browser")?;
+    h.update_settings(|settings| {
+        settings.insert("editor_mode".into(), json!("Embedded"));
+    })?;
     write_pages(&root)?;
     capture_when(
         CaptureInput {

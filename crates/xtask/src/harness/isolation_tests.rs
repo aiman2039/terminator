@@ -48,6 +48,45 @@ fn harness_command_isolates_home_to_its_temp_folder() {
 }
 
 #[test]
+fn inherited_rustup_home_checks_non_empty_homes_when_unset() {
+    let dir = tempfile::tempdir().unwrap();
+    let empty_home = dir.path().join("no-rustup");
+    let populated = dir.path().join("with-rustup");
+    let rustup = populated.join(".rustup");
+    fs::create_dir_all(&empty_home).unwrap();
+    fs::create_dir_all(&rustup).unwrap();
+
+    assert_eq!(
+        inherited_rustup_home(
+            Some("/custom/rustup".into()),
+            [Some(populated.as_os_str().to_owned()), None],
+        ),
+        None
+    );
+    assert_eq!(
+        inherited_rustup_home(
+            Some("".into()),
+            [Some("".into()), Some(populated.as_os_str().to_owned())],
+        ),
+        Some(rustup.clone())
+    );
+    assert_eq!(
+        inherited_rustup_home(
+            None,
+            [
+                Some(empty_home.as_os_str().to_owned()),
+                Some(populated.as_os_str().to_owned()),
+            ],
+        ),
+        Some(rustup)
+    );
+    assert_eq!(
+        inherited_rustup_home(None, [Some(empty_home.as_os_str().to_owned()), None]),
+        None
+    );
+}
+
+#[test]
 fn explicit_visible_renderer_test_preserves_renderer_selection() {
     let mut command = Command::new("fixture");
     command.env("TERMINATOR_TEST_BACKGROUND", "1");

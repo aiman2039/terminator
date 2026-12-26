@@ -10,7 +10,7 @@ pub(crate) fn file_close(o: &Options) -> Result<()> {
         settings.insert("editor_mode".into(), json!("Embedded"));
         settings.insert("editor_close_timeout_secs".into(), json!(5));
     })?;
-    let source = root.join("source.rs");
+    let source = root.join("source.txt");
     fs::write(&source, "fn main() {}\n")?;
     // A native runner cannot guarantee the time between rendered clicks.
     // Rapid-repeat suppression has a separate unit regression; this fixture
@@ -30,7 +30,7 @@ fn clean_open(h: &Harness, o: &Options) -> Result<()> {
             h,
             opts: o,
             name: "clean-file-open",
-            actions: waiting(json!([{"target":"explorer-file:source.rs"}])),
+            actions: waiting(json!([{"target":"explorer-file:source.txt"}])),
             after: 6000,
         },
         |state| {
@@ -58,7 +58,7 @@ fn clean_close(h: &Harness, o: &Options, shells: &[Value]) -> Result<()> {
             h,
             opts: o,
             name: "clean-file-close",
-            actions: waiting(json!([{"target":"workspace-close:source.rs"}])),
+            actions: waiting(json!([{"target":"workspace-close:source.txt"}])),
             after: 2600,
         },
         |state| editors_closed(state, shells),
@@ -85,8 +85,8 @@ fn save_and_close(h: &Harness, o: &Options, shells: &[Value], source: &Path) -> 
     remove_marker(&marker)?;
     let marker_path = marker.to_string_lossy().into_owned();
     let actions = waiting(json!([
-        {"target":"explorer-file:source.rs"},
-        {"target":"workspace-close:source.rs","wait":{"file":{"path":marker_path}}},
+        {"target":"explorer-file:source.txt"},
+        {"target":"workspace-close:source.txt","wait":{"file":{"path":marker_path}}},
         {"target":"Save and close"}
     ]));
     capture_when_with(
@@ -102,7 +102,7 @@ fn save_and_close(h: &Harness, o: &Options, shells: &[Value], source: &Path) -> 
                 && fs::read_to_string(source).is_ok_and(|text| text.contains("Unsaved change"))
         },
         |_| {
-            h.type_into_running_editor(Some("source.rs"), "iUnsaved change ", 5)?;
+            h.type_into_running_editor(Some("source.txt"), "iUnsaved change ", 5)?;
             fs::write(&marker, "")?;
             Ok(())
         },
@@ -121,14 +121,14 @@ fn save_and_close(h: &Harness, o: &Options, shells: &[Value], source: &Path) -> 
 }
 
 fn discard_and_close(h: &Harness, o: &Options, shells: &[Value], root: &Path) -> Result<()> {
-    let keep = root.join("keep.rs");
+    let keep = root.join("keep.txt");
     fs::write(&keep, "fn keep() {}\n")?;
     let marker = h.root.join("fixture-dirty-keep.marker");
     remove_marker(&marker)?;
     let marker_path = marker.to_string_lossy().into_owned();
     let actions = waiting(json!([
-        {"target":"explorer-file:keep.rs"},
-        {"target":"workspace-close:keep.rs","wait":{"file":{"path":marker_path}}},
+        {"target":"explorer-file:keep.txt"},
+        {"target":"workspace-close:keep.txt","wait":{"file":{"path":marker_path}}},
         {"target":"Discard changes"}
     ]));
     capture_when_with(
@@ -144,7 +144,7 @@ fn discard_and_close(h: &Harness, o: &Options, shells: &[Value], root: &Path) ->
                 && fs::read_to_string(&keep).is_ok_and(|text| text == "fn keep() {}\n")
         },
         |_| {
-            h.type_into_running_editor(Some("keep.rs"), "iDiscarded change ", 5)?;
+            h.type_into_running_editor(Some("keep.txt"), "iDiscarded change ", 5)?;
             fs::write(&marker, "")?;
             Ok(())
         },
@@ -163,16 +163,16 @@ fn discard_and_close(h: &Harness, o: &Options, shells: &[Value], root: &Path) ->
 }
 
 fn cancel_dirty_close(h: &Harness, o: &Options, shells: &[Value], root: &Path) -> Result<()> {
-    let file = root.join("cancel.rs");
+    let file = root.join("cancel.txt");
     fs::write(&file, "fn cancel() {}\n")?;
     let marker = h.root.join("fixture-dirty-cancel.marker");
     remove_marker(&marker)?;
     let marker_path = marker.to_string_lossy().into_owned();
     let actions = waiting(json!([
-        {"target":"explorer-file:cancel.rs"},
-        {"target":"workspace-close:cancel.rs","wait":{"file":{"path":marker_path}}},
+        {"target":"explorer-file:cancel.txt"},
+        {"target":"workspace-close:cancel.txt","wait":{"file":{"path":marker_path}}},
         {"target":"Cancel"},
-        {"target":"workspace-close:cancel.rs","wait":{"absent":["Save and close"],"file":{"path":marker_path},"settle_ms":200}},
+        {"target":"workspace-close:cancel.txt","wait":{"absent":["Save and close"],"file":{"path":marker_path},"settle_ms":200}},
         {"target":"Discard changes"}
     ]));
     capture_when_with(
@@ -188,7 +188,7 @@ fn cancel_dirty_close(h: &Harness, o: &Options, shells: &[Value], root: &Path) -
                 && fs::read_to_string(&file).is_ok_and(|text| text == "fn cancel() {}\n")
         },
         |_| {
-            h.type_into_running_editor(Some("cancel.rs"), "iCancelled change ", 5)?;
+            h.type_into_running_editor(Some("cancel.txt"), "iCancelled change ", 5)?;
             fs::write(&marker, "")?;
             Ok(())
         },
@@ -207,14 +207,14 @@ fn cancel_dirty_close(h: &Harness, o: &Options, shells: &[Value], root: &Path) -
 }
 
 fn unsaved_close_bar(h: &Harness, o: &Options, root: &Path) -> Result<()> {
-    let bar = root.join("bar.rs");
+    let bar = root.join("bar.txt");
     fs::write(&bar, "fn bar() {}\n")?;
     let marker = h.root.join("fixture-dirty-bar.marker");
     remove_marker(&marker)?;
     let marker_path = marker.to_string_lossy().into_owned();
     let mut actions = waiting(json!([
-        {"target":"explorer-file:bar.rs"},
-        {"target":"workspace-close:bar.rs","wait":{"file":{"path":marker_path}}}
+        {"target":"explorer-file:bar.txt"},
+        {"target":"workspace-close:bar.txt","wait":{"file":{"path":marker_path}}}
     ]));
     actions.as_array_mut().unwrap().push(json!({
         "target":"fixture-bar-done","check":true,"capture":true,
@@ -229,7 +229,7 @@ fn unsaved_close_bar(h: &Harness, o: &Options, root: &Path) -> Result<()> {
             after: 4500,
         },
         |_| {
-            h.type_into_running_editor(Some("bar.rs"), "iBar change ", 5)?;
+            h.type_into_running_editor(Some("bar.txt"), "iBar change ", 5)?;
             fs::write(&marker, "")?;
             Ok(())
         },

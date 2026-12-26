@@ -123,6 +123,9 @@ fn seed(h: &Harness) -> Result<Seeded> {
     );
     let path = root.join("unsaved.md");
     fs::write(&path, "# Saved on disk\n")?;
+    h.update_settings(|settings| {
+        settings.insert("editor_mode".into(), json!("Embedded"));
+    })?;
     let editor = h.editor(&first, &path)?;
     h.dirty_editor(&editor, "gg0C# Unsaved across GUI update\u{1b}", 8)?;
     let image = root.join("preview.png");

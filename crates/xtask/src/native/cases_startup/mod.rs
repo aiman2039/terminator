@@ -19,6 +19,9 @@ pub(crate) fn smoke(opts: &Options) -> Result<()> {
     );
     let mut h = Harness::new()?;
     h.setup()?;
+    h.update_settings(|settings| {
+        settings.insert("editor_mode".into(), json!("Embedded"));
+    })?;
     h.set_setting("font_size", json!(16.0))?;
     let p = h.project("native-ui")?;
     let path = h.root.join("native-ui/hello.rs");

@@ -68,6 +68,12 @@ impl Harness {
         if !notifications {
             env.insert("TERMINATOR_NO_NOTIFICATIONS".into(), "1".into());
         }
+        if let Some(rustup) = inherited_rustup_home(
+            std::env::var_os("RUSTUP_HOME"),
+            [std::env::var_os("HOME"), std::env::var_os("USERPROFILE")],
+        ) {
+            env.insert("RUSTUP_HOME".into(), rustup.to_string_lossy().into_owned());
+        }
         if let Some(daemon) = daemon {
             ensure!(
                 daemon.is_file(),
@@ -417,5 +423,20 @@ fn clear_inherited_terminator(
         }
     }
 }
+fn inherited_rustup_home(
+    rustup_home: Option<std::ffi::OsString>,
+    homes: [Option<std::ffi::OsString>; 2],
+) -> Option<PathBuf> {
+    if rustup_home.is_some_and(|value| !value.is_empty()) {
+        return None;
+    }
+    homes
+        .into_iter()
+        .flatten()
+        .filter(|home| !home.is_empty())
+        .map(|home| PathBuf::from(home).join(".rustup"))
+        .find(|path| path.is_dir())
+}
+
 #[cfg(test)]
 mod isolation_tests;

@@ -19,6 +19,9 @@ pub fn run(o: &Options) -> Result<()> {
     let a = h.shell(&project)?;
     let file = h.root.join("generation-workspace/buffer.md");
     fs::write(&file, "# Saved\n")?;
+    h.update_settings(|settings| {
+        settings.insert("editor_mode".into(), json!("Embedded"));
+    })?;
     let editor = h.editor(&project, &file)?;
     change_editor_buffer(&h, &editor)?;
     h.layout(&project, &[a.clone(), editor.clone()])?;

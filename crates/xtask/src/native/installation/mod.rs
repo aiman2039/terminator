@@ -45,6 +45,9 @@ fn generation(state: &Value) -> Result<Value> {
 
 /// A shell and an editor holding an unsaved buffer over `<name>/unsaved.txt`.
 fn seed_dirty_editor(h: &Harness, name: &str) -> Result<PathBuf> {
+    h.update_settings(|settings| {
+        settings.insert("editor_mode".into(), json!("Embedded"));
+    })?;
     let project = h.project(name)?;
     let shell = h.shell(&project)?;
     let file = h.root.join(format!("{name}/unsaved.txt"));

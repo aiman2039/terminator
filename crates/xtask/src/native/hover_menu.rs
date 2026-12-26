@@ -28,6 +28,9 @@ pub fn run(opts: &Options) -> Result<()> {
 fn launch() -> Result<Fixture> {
     let h = Harness::new()?;
     h.setup()?;
+    h.update_settings(|settings| {
+        settings.insert("editor_mode".into(), json!("Embedded"));
+    })?;
     let project = h.project("hover-menu")?;
     let root = h.root.join("hover-menu");
     let first = root.join("first-file.rs");
