@@ -14,26 +14,33 @@ pub(crate) const BACKOFF: Duration = Duration::from_millis(50);
 
 /// Whether an `accept` error means the listener itself is unusable.
 pub(crate) fn is_fatal(error: &io::Error) -> bool {
-    if matches!(
+    let transient = matches!(
         error.kind(),
         io::ErrorKind::WouldBlock
             | io::ErrorKind::Interrupted
             | io::ErrorKind::ConnectionAborted
             | io::ErrorKind::ConnectionReset
             | io::ErrorKind::OutOfMemory
-    ) {
-        return false;
+    );
+    #[cfg(not(unix))]
+    {
+        !transient
     }
     #[cfg(unix)]
-    if let Some(code) = error.raw_os_error() {
-        use rustix::io::Errno;
-        let errno = Errno::from_raw_os_error(code);
-        return !matches!(
-            errno,
-            Errno::MFILE | Errno::NFILE | Errno::NOBUFS | Errno::NOMEM | Errno::PROTO
-        );
+    {
+        if transient {
+            return false;
+        }
+        if let Some(code) = error.raw_os_error() {
+            use rustix::io::Errno;
+            let errno = Errno::from_raw_os_error(code);
+            return !matches!(
+                errno,
+                Errno::MFILE | Errno::NFILE | Errno::NOBUFS | Errno::NOMEM | Errno::PROTO
+            );
+        }
+        true
     }
-    true
 }
 
 /// Log a transient accept failure and pause briefly before retrying.

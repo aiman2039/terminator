@@ -1,11 +1,14 @@
-use super::super::super::harness::{Harness, require_first_layout, session_ids, sessions};
-use super::super::dispatch::{CaptureInput, Options, capture, capture_when_with, setup};
+use super::super::super::harness::{Harness, id, require_first_layout, session_ids, sessions};
+use super::super::dispatch::{CaptureInput, Options, capture, capture_when_with, setup, waiting};
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
 pub(crate) fn file_close(o: &Options) -> Result<()> {
     let (h, _, shells, root) = setup("file-close")?;
+    h.update_settings(|settings| {
+        settings.insert("editor_close_timeout_secs".into(), json!(5));
+    })?;
     let source = root.join("source.rs");
     fs::write(&source, "fn main() {}\n")?;
     // A native runner cannot guarantee the time between rendered clicks.
@@ -13,8 +16,9 @@ pub(crate) fn file_close(o: &Options) -> Result<()> {
     // checks that closing one clean editor preserves the shell layout.
     clean_open(&h, o)?;
     clean_close(&h, o)?;
-    save_and_close(&h, o, &source)?;
-    discard_and_close(&h, o, &root)?;
+    save_and_close(&h, o, &shells, &source)?;
+    discard_and_close(&h, o, &shells, &root)?;
+    cancel_dirty_close(&h, o, &shells, &root)?;
     unsaved_close_bar(&h, o, &root)?;
     h.assert_pids(&shells)
 }
@@ -81,57 +85,74 @@ fn clean_close(h: &Harness, o: &Options) -> Result<()> {
     Ok(())
 }
 
-fn save_and_close(h: &Harness, o: &Options, source: &Path) -> Result<()> {
+fn save_and_close(h: &Harness, o: &Options, shells: &[Value], source: &Path) -> Result<()> {
+    let marker = h.root.join("fixture-dirty-source.marker");
+    remove_marker(&marker)?;
+    let marker_path = marker.to_string_lossy().into_owned();
+    let actions = waiting(json!([
+        {"target":"explorer-file:source.rs"},
+        {"target":"workspace-close:source.rs","wait":{"file":{"path":marker_path}}},
+        {"target":"Save and close"}
+    ]));
     capture_when_with(
         CaptureInput {
             h,
             opts: o,
             name: "dirty-file-close",
-            actions: json!([{"at_ms":1100,"target":"explorer-file:source.rs"},{"at_ms":2700,"target":"workspace-close:source.rs"},{"at_ms":3400,"target":"Cancel"},{"at_ms":4100,"target":"workspace-close:source.rs"},{"at_ms":4700,"target":"Save and close"}]),
+            actions,
             after: 6500,
         },
         |state| {
-            let editors: Vec<_> = sessions(state)
-                .iter()
-                .filter(|s| s["kind"] == "editor")
-                .collect();
-            !editors.is_empty()
-                && editors.iter().all(|s| s["lifecycle"] == "ended")
+            shell_layout_restored(state, shells)
                 && fs::read_to_string(source).is_ok_and(|text| text.contains("Unsaved change"))
         },
-        |_| h.type_into_running_editor(None, "iUnsaved change ", 5),
+        |_| {
+            h.type_into_running_editor(Some("source.rs"), "iUnsaved change ", 5)?;
+            fs::write(&marker, "")?;
+            Ok(())
+        },
     )?;
     ensure!(
         fs::read_to_string(source)?.contains("Unsaved change"),
         "Save-and-close lost buffer"
     );
     let state = h.state()?;
-    assert_editors_closed(&state, "Editor did not close", "Close removed shells")
+    assert_editors_closed(
+        &state,
+        shells,
+        "Editor did not close",
+        "Close removed shells",
+    )
 }
 
-fn discard_and_close(h: &Harness, o: &Options, root: &Path) -> Result<()> {
+fn discard_and_close(h: &Harness, o: &Options, shells: &[Value], root: &Path) -> Result<()> {
     let keep = root.join("keep.rs");
     fs::write(&keep, "fn keep() {}\n")?;
+    let marker = h.root.join("fixture-dirty-keep.marker");
+    remove_marker(&marker)?;
+    let marker_path = marker.to_string_lossy().into_owned();
+    let actions = waiting(json!([
+        {"target":"explorer-file:keep.rs"},
+        {"target":"workspace-close:keep.rs","wait":{"file":{"path":marker_path}}},
+        {"target":"Discard changes"}
+    ]));
     capture_when_with(
         CaptureInput {
             h,
             opts: o,
             name: "dirty-file-discard",
-            actions: json!([
-                {"at_ms":1100,"target":"explorer-file:keep.rs"},
-                {"at_ms":2700,"target":"workspace-close:keep.rs"},
-                {"at_ms":3600,"target":"Discard changes"}
-            ]),
+            actions,
             after: 5500,
         },
         |state| {
-            let editors: Vec<_> = sessions(state)
-                .iter()
-                .filter(|s| s["kind"] == "editor")
-                .collect();
-            !editors.is_empty() && editors.iter().all(|s| s["lifecycle"] == "ended")
+            shell_layout_restored(state, shells)
+                && fs::read_to_string(&keep).is_ok_and(|text| text == "fn keep() {}\n")
         },
-        |_| h.type_into_running_editor(Some("keep.rs"), "iDiscarded change ", 5),
+        |_| {
+            h.type_into_running_editor(Some("keep.rs"), "iDiscarded change ", 5)?;
+            fs::write(&marker, "")?;
+            Ok(())
+        },
     )?;
     ensure!(
         fs::read_to_string(&keep)? == "fn keep() {}\n",
@@ -140,26 +161,83 @@ fn discard_and_close(h: &Harness, o: &Options, root: &Path) -> Result<()> {
     let state = h.state()?;
     assert_editors_closed(
         &state,
+        shells,
         "Discard did not close the editor",
         "Discard close removed shells",
+    )
+}
+
+fn cancel_dirty_close(h: &Harness, o: &Options, shells: &[Value], root: &Path) -> Result<()> {
+    let file = root.join("cancel.rs");
+    fs::write(&file, "fn cancel() {}\n")?;
+    let marker = h.root.join("fixture-dirty-cancel.marker");
+    remove_marker(&marker)?;
+    let marker_path = marker.to_string_lossy().into_owned();
+    let actions = waiting(json!([
+        {"target":"explorer-file:cancel.rs"},
+        {"target":"workspace-close:cancel.rs","wait":{"file":{"path":marker_path}}},
+        {"target":"Cancel"},
+        {"target":"workspace-close:cancel.rs","wait":{"absent":["Save and close"],"file":{"path":marker_path},"settle_ms":200}},
+        {"target":"Discard changes"}
+    ]));
+    capture_when_with(
+        CaptureInput {
+            h,
+            opts: o,
+            name: "dirty-file-cancel",
+            actions,
+            after: 5500,
+        },
+        |state| {
+            shell_layout_restored(state, shells)
+                && fs::read_to_string(&file).is_ok_and(|text| text == "fn cancel() {}\n")
+        },
+        |_| {
+            h.type_into_running_editor(Some("cancel.rs"), "iCancelled change ", 5)?;
+            fs::write(&marker, "")?;
+            Ok(())
+        },
+    )?;
+    ensure!(
+        fs::read_to_string(&file)? == "fn cancel() {}\n",
+        "Cancel wrote the buffer"
+    );
+    let state = h.state()?;
+    assert_editors_closed(
+        &state,
+        shells,
+        "Cancel and Discard did not close the editor",
+        "Cancel and Discard removed shells",
     )
 }
 
 fn unsaved_close_bar(h: &Harness, o: &Options, root: &Path) -> Result<()> {
     let bar = root.join("bar.rs");
     fs::write(&bar, "fn bar() {}\n")?;
+    let marker = h.root.join("fixture-dirty-bar.marker");
+    remove_marker(&marker)?;
+    let marker_path = marker.to_string_lossy().into_owned();
+    let mut actions = waiting(json!([
+        {"target":"explorer-file:bar.rs"},
+        {"target":"workspace-close:bar.rs","wait":{"file":{"path":marker_path}}}
+    ]));
+    actions.as_array_mut().unwrap().push(json!({
+        "target":"fixture-bar-done","check":true,"capture":true,
+        "wait":{"present":["Save and close"],"settle_ms":200}
+    }));
     capture(
         CaptureInput {
             h,
             opts: o,
             name: "unsaved-close-bar",
-            actions: json!([
-                {"at_ms":1100,"target":"explorer-file:bar.rs"},
-                {"at_ms":2700,"target":"workspace-close:bar.rs"}
-            ]),
-            after: 3400,
+            actions,
+            after: 4500,
         },
-        |_| h.type_into_running_editor(Some("bar.rs"), "iBar change ", 5),
+        |_| {
+            h.type_into_running_editor(Some("bar.rs"), "iBar change ", 5)?;
+            fs::write(&marker, "")?;
+            Ok(())
+        },
     )?;
     ensure!(
         fs::read_to_string(&bar)? == "fn bar() {}\n",
@@ -168,8 +246,30 @@ fn unsaved_close_bar(h: &Harness, o: &Options, root: &Path) -> Result<()> {
     Ok(())
 }
 
+fn remove_marker(marker: &Path) -> Result<()> {
+    if marker.exists() {
+        fs::remove_file(marker)?;
+    }
+    Ok(())
+}
+
+fn shell_layout_restored(state: &Value, shells: &[Value]) -> bool {
+    let mut actual = require_first_layout(state)
+        .map(session_ids)
+        .unwrap_or_default();
+    actual.sort();
+    let mut expected: Vec<String> = shells.iter().map(|s| id(s).to_owned()).collect();
+    expected.sort();
+    actual == expected
+}
+
 /// Every editor ended and the six shell panes remain in the first layout.
-fn assert_editors_closed(state: &Value, editor_message: &str, shells_message: &str) -> Result<()> {
+fn assert_editors_closed(
+    state: &Value,
+    shells: &[Value],
+    editor_message: &str,
+    shells_message: &str,
+) -> Result<()> {
     ensure!(
         sessions(state)
             .iter()
@@ -177,9 +277,6 @@ fn assert_editors_closed(state: &Value, editor_message: &str, shells_message: &s
             .all(|s| s["lifecycle"] == "ended"),
         "{editor_message}"
     );
-    ensure!(
-        session_ids(require_first_layout(state)?).len() == 6,
-        "{shells_message}"
-    );
+    ensure!(shell_layout_restored(state, shells), "{shells_message}");
     Ok(())
 }
