@@ -127,7 +127,7 @@ fn seed(h: &Harness) -> Result<Seeded> {
         settings.insert("editor_mode".into(), json!("Embedded"));
     })?;
     let editor = h.editor(&first, &path)?;
-    h.dirty_editor(&editor, "gg0C# Unsaved across GUI update\u{1b}", 8)?;
+    h.dirty_editor(&editor, "# Unsaved across GUI update", 8)?;
     let image = root.join("preview.png");
     image::RgbaImage::from_pixel(64, 64, image::Rgba([30, 130, 210, 255])).save(&image)?;
     let shell_layout = h.layout(&first, &[shell.clone(), split.clone()])?;

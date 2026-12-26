@@ -143,7 +143,7 @@ fn seed(h: &Harness) -> Result<Seeded> {
     .join("kept.md");
     fs::write(&path, "# Saved project file\n")?;
     let editor = h.editor(&first, &path)?;
-    h.dirty_editor(&editor, "gg0C# Unsaved project file\u{1b}", 5)?;
+    h.dirty_editor(&editor, "# Unsaved project file", 5)?;
     let shell_layout = h.layout(&first, std::slice::from_ref(&shell))?;
     let editor_layout = h.layout(&first, std::slice::from_ref(&editor))?;
     h.rpc(json!({"SaveLayout":{"project":id(&first),"layout":{

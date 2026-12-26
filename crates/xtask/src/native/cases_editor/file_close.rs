@@ -99,16 +99,17 @@ fn save_and_close(h: &Harness, o: &Options, shells: &[Value], source: &Path) -> 
         },
         |state| {
             editors_closed(state, shells)
-                && fs::read_to_string(source).is_ok_and(|text| text.contains("Unsaved change"))
+                && fs::read_to_string(source)
+                    .is_ok_and(|text| text == "Unsaved change fn main() {}\n")
         },
         |_| {
-            h.type_into_running_editor(Some("source.txt"), "iUnsaved change ", 5)?;
+            h.type_into_running_editor(Some("source.txt"), "Unsaved change fn main() {}", 5)?;
             fs::write(&marker, "")?;
             Ok(())
         },
     )?;
     ensure!(
-        fs::read_to_string(source)?.contains("Unsaved change"),
+        fs::read_to_string(source)? == "Unsaved change fn main() {}\n",
         "Save-and-close lost buffer"
     );
     let state = h.state()?;
@@ -144,7 +145,7 @@ fn discard_and_close(h: &Harness, o: &Options, shells: &[Value], root: &Path) ->
                 && fs::read_to_string(&keep).is_ok_and(|text| text == "fn keep() {}\n")
         },
         |_| {
-            h.type_into_running_editor(Some("keep.txt"), "iDiscarded change ", 5)?;
+            h.type_into_running_editor(Some("keep.txt"), "Discarded change fn keep() {}", 5)?;
             fs::write(&marker, "")?;
             Ok(())
         },
@@ -188,7 +189,7 @@ fn cancel_dirty_close(h: &Harness, o: &Options, shells: &[Value], root: &Path) -
                 && fs::read_to_string(&file).is_ok_and(|text| text == "fn cancel() {}\n")
         },
         |_| {
-            h.type_into_running_editor(Some("cancel.txt"), "iCancelled change ", 5)?;
+            h.type_into_running_editor(Some("cancel.txt"), "Cancelled change fn cancel() {}", 5)?;
             fs::write(&marker, "")?;
             Ok(())
         },
@@ -229,7 +230,7 @@ fn unsaved_close_bar(h: &Harness, o: &Options, root: &Path) -> Result<()> {
             after: 4500,
         },
         |_| {
-            h.type_into_running_editor(Some("bar.txt"), "iBar change ", 5)?;
+            h.type_into_running_editor(Some("bar.txt"), "Bar change fn bar() {}", 5)?;
             fs::write(&marker, "")?;
             Ok(())
         },

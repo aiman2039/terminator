@@ -66,7 +66,7 @@ impl Md<'_> {
                 actions: json!([{"at_ms":1000,"target":"explorer-file:discard.md"}]),
                 after: 3200,
             },
-            |_| h.type_into_running_editor(Some("discard.md"), "iDiscarded\n", 8),
+            |_| h.type_into_running_editor(Some("discard.md"), "Discarded", 8),
         )?;
         let discard_editor = sessions(&h.state()?)
             .iter()

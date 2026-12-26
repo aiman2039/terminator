@@ -1,12 +1,13 @@
-use super::{Harness, id, sessions};
-use anyhow::Result;
+use super::{Harness, id, output, sessions};
+use anyhow::{Result, ensure};
 use serde_json::{Value, json};
+use terminator_core::{Paths, transport};
 
 impl Harness {
-    /// Wait for the editor to answer status requests, type `keys`, then wait
-    /// until it reports exactly one modified buffer.
+    /// Wait for the editor RPC socket, replace line 1 with `line` over RPC,
+    /// and confirm the buffer is marked modified.
     #[track_caller]
-    pub fn dirty_editor(&self, editor: &Value, keys: &str, seconds: u64) -> Result<()> {
+    pub fn dirty_editor(&self, editor: &Value, line: &str, seconds: u64) -> Result<()> {
         self.wait(
             |_| {
                 self.rpc(json!({"EditorStatus":{"session":id(editor)}}))
@@ -14,7 +15,20 @@ impl Harness {
             },
             seconds,
         )?;
-        self.write(&mut self.attach(editor)?, keys)?;
+        let socket = Paths::at(self.root.clone()).editor_socket(id(editor));
+        let escaped = line.replace('\'', "''");
+        let mut command = std::process::Command::new("nvim");
+        command
+            .envs(&self.env)
+            .arg("--server")
+            .arg(transport::nvim_listen_arg(&socket))
+            .args(["--remote-expr", &format!("setline(1, '{escaped}')")]);
+        let out = output(command)?;
+        ensure!(
+            String::from_utf8_lossy(&out).trim() == "0",
+            "setline failed: {}",
+            String::from_utf8_lossy(&out)
+        );
         self.wait(
             |_| {
                 self.rpc(json!({"EditorStatus":{"session":id(editor)}}))
@@ -25,12 +39,13 @@ impl Harness {
         Ok(())
     }
     /// Wait up to `seconds` for a running editor (labelled `label` when given),
-    /// wait for its RPC endpoint, type `keys`, then confirm the modified buffer.
+    /// wait for its RPC endpoint, replace line 1 with `line` over RPC, then
+    /// confirm the modified buffer.
     #[track_caller]
     pub fn type_into_running_editor(
         &self,
         label: Option<&str>,
-        keys: &str,
+        line: &str,
         seconds: u64,
     ) -> Result<()> {
         let running = |s: &Value| {
@@ -40,6 +55,6 @@ impl Harness {
         };
         let state = self.wait(|st| sessions(st).iter().any(running), seconds)?;
         let editor = sessions(&state).iter().find(|s| running(s)).unwrap();
-        self.dirty_editor(editor, keys, seconds)
+        self.dirty_editor(editor, line, seconds)
     }
 }

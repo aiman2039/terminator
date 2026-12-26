@@ -54,7 +54,7 @@ fn seed_dirty_editor(h: &Harness, name: &str) -> Result<PathBuf> {
     fs::create_dir_all(file.parent().unwrap())?;
     fs::write(&file, "saved file\n")?;
     let editor = h.editor(&project, &file)?;
-    h.dirty_editor(&editor, "gg0Cunsaved buffer\u{1b}", 8)?;
+    h.dirty_editor(&editor, "unsaved buffer", 8)?;
     h.layout(&project, &[shell, editor])?;
     Ok(file)
 }
