@@ -211,8 +211,7 @@ impl<'a> Idle<'a> {
         let idle = h.shell(&self.project)?;
         wait_prompt(h, &busy)?;
         wait_prompt(h, &idle)?;
-        h.write(&mut h.attach(&busy)?, "sleep 30\r")?;
-        thread::sleep(Duration::from_millis(300));
+        start_foreground_sleep(h, &busy, "BUSY_SIBLING")?;
         let outcome = self.close(&[&idle, &busy])?;
         ensure!(
             !closed(&outcome),
@@ -236,9 +235,15 @@ impl<'a> Idle<'a> {
         wait_prompt(h, &background)?;
         let mut bg = h.attach(&background)?;
         h.write(&mut bg, "sleep 30 &\r")?;
-        thread::sleep(Duration::from_millis(300));
-        let outcome = self.close(&[&background])?;
-        ensure!(!closed(&outcome), "Background job mistaken for idle");
+        h.write(&mut bg, "printf '%s\\n' 'IDLE_BG_''JOB'\r")?;
+        h.wait(
+            |_| {
+                h.history(id(&background))
+                    .is_ok_and(|s| s.contains("IDLE_BG_JOB"))
+            },
+            5,
+        )?;
+        assert_busy_with_jobs(h, &background, &self.generation, "Background job")?;
         h.assert_pids(std::slice::from_ref(&background))?;
         let last_pid = if self.name == "fish" {
             "$last_pid"
@@ -256,18 +261,14 @@ impl<'a> Idle<'a> {
             },
             5,
         )?;
-        ensure!(
-            !closed(&self.close(&[&background])?),
-            "Stopped job mistaken for idle"
-        );
+        assert_busy_with_jobs(h, &background, &self.generation, "Stopped job")?;
         Ok(())
     }
     fn foreground_job(&self) -> Result<()> {
         let h = &self.h;
         let foreground = h.shell(&self.project)?;
         wait_prompt(h, &foreground)?;
-        h.write(&mut h.attach(&foreground)?, "sleep 30\r")?;
-        thread::sleep(Duration::from_millis(300));
+        start_foreground_sleep(h, &foreground, "FG_JOB")?;
         ensure!(
             !closed(&self.close(&[&foreground])?),
             "Foreground job mistaken for idle"
@@ -381,8 +382,7 @@ fn zsh_prompt_framework() -> Result<()> {
     );
     let busy = h.shell(&project)?;
     wait_prompt(&h, &busy)?;
-    h.write(&mut h.attach(&busy)?, "sleep 30\r")?;
-    thread::sleep(Duration::from_millis(300));
+    start_foreground_sleep(&h, &busy, "ZSH_FRAMEWORK_FG")?;
     let outcome = close(&h, &[&busy], &generation)?;
     ensure!(
         !closed(&outcome),
@@ -391,4 +391,45 @@ fn zsh_prompt_framework() -> Result<()> {
     h.assert_pids(std::slice::from_ref(&busy))?;
     println!("PASS idle-close zsh prompt framework: idle prompt closed, foreground child retained");
     Ok(())
+}
+
+/// Start a foreground `sleep 30` and wait for a marker printed by that child
+/// process, so `CloseIdle` cannot race ahead of shell fork/`tcsetpgrp`.
+#[track_caller]
+fn start_foreground_sleep(h: &Harness, session: &Value, tag: &str) -> Result<()> {
+    h.write(
+        &mut h.attach(session)?,
+        &format!("sh -c 'printf \"IDLE_%s\\n\" {tag}; sleep 30'\r"),
+    )?;
+    let expected = format!("IDLE_{tag}");
+    h.wait(
+        |_| h.history(id(session)).is_ok_and(|s| s.contains(&expected)),
+        5,
+    )?;
+    Ok(())
+}
+
+/// Confirm `CloseIdle` refuses specifically for live child jobs (`Busy`), not
+/// merely because the shell is still finishing `printf` or its prompt hook.
+#[track_caller]
+fn assert_busy_with_jobs(h: &Harness, target: &Value, generation: &str, label: &str) -> Result<()> {
+    let end = Instant::now()
+        .checked_add(Duration::from_secs(5))
+        .ok_or_else(|| anyhow!("busy deadline overflow"))?;
+    loop {
+        let outcome = close(h, &[target], generation)?;
+        ensure!(!closed(&outcome), "{label} mistaken for idle: {outcome}");
+        let reason = outcome
+            .get(0)
+            .and_then(|entry| entry.get("reason"))
+            .and_then(Value::as_str);
+        if reason == Some("Shell has live descendants or jobs") {
+            return Ok(());
+        }
+        ensure!(
+            Instant::now() < end,
+            "{label} was not refused for live jobs within 5 s: {outcome}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
 }
