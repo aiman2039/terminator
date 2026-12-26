@@ -39,6 +39,7 @@ enum InputAction {
 #[derive(Clone, Default)]
 pub struct TerminalViewState {
     is_dragged: bool,
+    app_drag: bool,
     scroll_pixels: f32,
     scroll_lines: f32,
     scroll_time: Option<f64>,
@@ -198,6 +199,9 @@ impl<'a> TerminalView<'a> {
             .ctx
             .input(|i| i.pointer.button_down(PointerButton::Primary));
         state.is_dragged = drag_still_down(state.is_dragged, primary_down);
+        if state.app_drag && !crate::backend::tracks_drag(self.backend.term_mode()) {
+            state.app_drag = false;
+        }
         // An active selection drag owns the gesture: wheel input extends the
         // selection even after the pointer leaves the pane.
         let wheel_active = wheel_target || (layout.enabled() && state.is_dragged);
@@ -215,10 +219,13 @@ impl<'a> TerminalView<'a> {
         let events = layout.ctx.input(|i| i.events.clone());
         let ctrl_text = ctrl_text_mask(&events, modifiers);
         for event in events {
-            if !input_event_applies(&event, layout, state.is_dragged, wheel_target) {
+            let captured = state.is_dragged
+                || (state.app_drag && !matches!(event, egui::Event::MouseWheel { .. }));
+            if !input_event_applies(&event, layout, captured, wheel_target) {
                 continue;
             }
             if self.external_links
+                && !state.app_drag
                 && matches!(&event, egui::Event::PointerButton {button: PointerButton::Primary, modifiers, ..} if if cfg!(target_os = "macos") { modifiers.mac_cmd } else {modifiers.ctrl})
             {
                 continue;
@@ -355,6 +362,7 @@ impl<'a> TerminalView<'a> {
             }
         }
 
+        state.app_drag &= primary_down;
         if state.is_dragged && layout.enabled() {
             self.hold_drag_scroll(layout, state);
         }
@@ -1084,6 +1092,10 @@ fn process_button_click(
     }
 }
 
+fn report_drag(mode: TermMode, modifiers: Modifiers, offset: usize) -> bool {
+    offset == 0 && !modifiers.shift && !modifiers.command && crate::backend::tracks_drag(mode)
+}
+
 fn process_left_button(
     state: &mut TerminalViewState,
     layout: &Response,
@@ -1094,6 +1106,28 @@ fn process_left_button(
     pressed: bool,
 ) -> InputAction {
     refresh_pointer_cell(state, layout, backend, position);
+    if pressed {
+        state.app_drag = report_drag(
+            backend.term_mode(),
+            *modifiers,
+            backend.last_content().display_offset,
+        );
+    }
+    if state.app_drag {
+        state.app_drag = pressed;
+        state.is_dragged = false;
+        return InputAction::BackendCall(BackendCommand::MouseReport(
+            MouseButton::LeftButton,
+            *modifiers,
+            TerminalBackend::selection_point(
+                position.x - layout.rect.min.x,
+                position.y - layout.rect.min.y,
+                &backend.last_content().terminal_size,
+                0,
+            ),
+            pressed,
+        ));
+    }
     state.is_dragged = pressed;
     if pressed {
         process_left_button_pressed(state, layout, position)
@@ -1175,7 +1209,19 @@ fn process_mouse_move(
     );
 
     let mut actions = Vec::new();
-    if state.is_dragged {
+    if state.app_drag {
+        actions.push(InputAction::BackendCall(BackendCommand::MouseReport(
+            MouseButton::LeftMove,
+            *modifiers,
+            TerminalBackend::selection_point(
+                cursor_x,
+                cursor_y,
+                &terminal_content.terminal_size,
+                0,
+            ),
+            true,
+        )));
+    } else if state.is_dragged {
         let report_point = TerminalBackend::selection_point(
             cursor_x,
             cursor_y,
@@ -1824,7 +1870,23 @@ mod pointer_tests {
     }
 
     #[test]
-    fn drag_selects_even_when_the_application_wants_mouse_reports() {
+    fn motion_modes_receive_live_drags_unless_reserved() {
+        assert!(!crate::backend::tracks_drag(TermMode::empty()));
+        for mode in [TermMode::MOUSE_DRAG, TermMode::MOUSE_MOTION] {
+            assert!(report_drag(mode, Modifiers::NONE, 0));
+            assert!(!report_drag(mode, Modifiers::SHIFT, 0));
+            assert!(!report_drag(mode, Modifiers::COMMAND, 0));
+            assert!(!report_drag(mode, Modifiers::NONE, 1));
+        }
+        assert!(!report_drag(
+            TermMode::MOUSE_REPORT_CLICK,
+            Modifiers::NONE,
+            0
+        ));
+    }
+
+    #[test]
+    fn click_only_mode_keeps_host_drag() {
         let actions = drag_at(
             4.0,
             8.0,

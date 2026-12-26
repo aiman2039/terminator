@@ -72,6 +72,10 @@ fn repaint_budget(ctx: &egui::Context) -> Arc<Mutex<RepaintBudget>> {
 }
 
 pub type TerminalMode = TermMode;
+
+pub(crate) fn tracks_drag(mode: TermMode) -> bool {
+    mode.intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION)
+}
 pub type PtyEvent = Event;
 pub type SelectionType = AlacrittySelectionType;
 
@@ -451,6 +455,11 @@ impl TerminalBackend {
                 self.process_link_action(&term, link_action, point);
             }
             BackendCommand::MouseReport(button, modifiers, point, pressed) => {
+                if matches!(button, MouseButton::LeftButton | MouseButton::LeftMove)
+                    && !tracks_drag(*term.mode())
+                {
+                    return;
+                }
                 // A wheel parked in local history never moves the agent, and
                 // the live screen stays hidden. Return to it, then report.
                 if matches!(button, MouseButton::ScrollUp | MouseButton::ScrollDown) {

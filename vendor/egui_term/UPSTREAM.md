@@ -122,8 +122,9 @@ mapping; the host PTY is created at the painted size instead of 80×50.
 
 ## Mouse-mode selection and copy (2026-09-17)
 
-Left-drag always selects host text, even when the application enables mouse
-reporting. Wheel still sends mouse reports (Shift bypasses to local scroll).
+Live left drags go to programs requesting button or any motion (1002/1003).
+Shift keeps host selection. Click-only mode and scrollback keep host selection.
+Wheel still sends mouse reports (Shift bypasses to local scroll).
 Pointer release outside the pane ends the drag. Empty Copy does not write an
 empty clipboard (Linux Ctrl+C still interrupts when there is no selection).
 `sync()` snapshots the visible grid only after PTY/output/scroll/resize;
@@ -268,7 +269,7 @@ user clicks it. Regression: `terminal_focus_does_not_steal_from_another_widget`.
 
 ## Wheel scrolls during a selection drag (2026-10-01)
 
-Left-drag always selects host text. Pinning the moving end to a stationary
+For host selection, pinning the moving end to a stationary
 pointer does not select the line that enters at the far edge of the viewport.
 A drag wheel grows the selection by the lines the viewport actually moved.
 Primary history, including mouse-reporting terminals that are not on the
