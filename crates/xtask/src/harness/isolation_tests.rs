@@ -40,7 +40,7 @@ fn gui_defaults_to_glow_without_inherited_foreground_or_native_input() {
 
 #[test]
 fn harness_command_isolates_home_to_its_temp_folder() {
-    let harness = Harness::unstarted(Path::new("/tmp"), None, true).unwrap();
+    let harness = Harness::unstarted(&std::env::temp_dir(), None, true).unwrap();
     let command = harness.command("terminator");
     let home = gui_env(&command, "HOME").expect("HOME is set");
     assert!(Path::new(&home).is_dir());

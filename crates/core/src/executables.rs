@@ -91,17 +91,14 @@ pub fn find_executable_in(program: &str, paths: &[PathBuf]) -> Option<PathBuf> {
 
 pub(crate) fn is_executable_file(path: &Path) -> bool {
     path.metadata().is_ok_and(|m| {
-        if !m.is_file() {
-            return false;
-        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            m.permissions().mode() & 0o111 != 0
+            m.is_file() && m.permissions().mode() & 0o111 != 0
         }
         #[cfg(not(unix))]
         {
-            true
+            m.is_file()
         }
     })
 }

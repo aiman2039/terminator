@@ -1,5 +1,5 @@
 use super::super::super::harness::{Harness, require_first_layout, session_ids, sessions};
-use super::super::dispatch::{CaptureInput, Options, capture, setup};
+use super::super::dispatch::{CaptureInput, Options, capture, capture_when_with, setup};
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
@@ -82,13 +82,22 @@ fn clean_close(h: &Harness, o: &Options) -> Result<()> {
 }
 
 fn save_and_close(h: &Harness, o: &Options, source: &Path) -> Result<()> {
-    capture(
+    capture_when_with(
         CaptureInput {
             h,
             opts: o,
             name: "dirty-file-close",
             actions: json!([{"at_ms":1100,"target":"explorer-file:source.rs"},{"at_ms":2700,"target":"workspace-close:source.rs"},{"at_ms":3400,"target":"Cancel"},{"at_ms":4100,"target":"workspace-close:source.rs"},{"at_ms":4700,"target":"Save and close"}]),
             after: 6500,
+        },
+        |state| {
+            let editors: Vec<_> = sessions(state)
+                .iter()
+                .filter(|s| s["kind"] == "editor")
+                .collect();
+            !editors.is_empty()
+                && editors.iter().all(|s| s["lifecycle"] == "ended")
+                && fs::read_to_string(source).is_ok_and(|text| text.contains("Unsaved change"))
         },
         |_| h.type_into_running_editor(None, "iUnsaved change ", 5),
     )?;
@@ -103,7 +112,7 @@ fn save_and_close(h: &Harness, o: &Options, source: &Path) -> Result<()> {
 fn discard_and_close(h: &Harness, o: &Options, root: &Path) -> Result<()> {
     let keep = root.join("keep.rs");
     fs::write(&keep, "fn keep() {}\n")?;
-    capture(
+    capture_when_with(
         CaptureInput {
             h,
             opts: o,
@@ -114,6 +123,13 @@ fn discard_and_close(h: &Harness, o: &Options, root: &Path) -> Result<()> {
                 {"at_ms":3600,"target":"Discard changes"}
             ]),
             after: 5500,
+        },
+        |state| {
+            let editors: Vec<_> = sessions(state)
+                .iter()
+                .filter(|s| s["kind"] == "editor")
+                .collect();
+            !editors.is_empty() && editors.iter().all(|s| s["lifecycle"] == "ended")
         },
         |_| h.type_into_running_editor(Some("keep.rs"), "iDiscarded change ", 5),
     )?;

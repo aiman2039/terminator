@@ -1,7 +1,12 @@
 # syntax=docker/dockerfile:1
 ARG RUST_VERSION=1.101.0
 ARG TARGETARCH
-FROM rust:${RUST_VERSION}-slim-bookworm AS rust-toolchain
+FROM rust:slim-bookworm AS rust-toolchain
+ARG RUST_VERSION
+# Official rust images can lag a new release; install the pinned toolchain
+# explicitly instead of expecting its tag to exist.
+RUN rustup toolchain install "${RUST_VERSION}" --profile minimal --no-self-update \
+    && rustup default "${RUST_VERSION}"
 
 # Keep the same Linux distribution as CI, importing only the official Rust tools.
 FROM ubuntu:24.04 AS toolchain

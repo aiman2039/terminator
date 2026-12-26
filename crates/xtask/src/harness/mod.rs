@@ -34,7 +34,12 @@ impl Harness {
     /// OS notifications enabled. Notification benchmarks need the real
     /// notification path, so they opt out of the quiet default.
     pub fn configured(daemon: Option<PathBuf>, notifications: bool) -> Result<Self> {
-        let mut harness = Self::unstarted(Path::new("/tmp"), daemon, notifications)?;
+        let parent = if cfg!(windows) {
+            std::env::temp_dir()
+        } else {
+            PathBuf::from("/tmp")
+        };
+        let mut harness = Self::unstarted(&parent, daemon, notifications)?;
         harness.start()?;
         Ok(harness)
     }

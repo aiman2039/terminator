@@ -108,8 +108,16 @@ pub(crate) fn plain(input: CaptureInput<'_>) -> Result<String> {
 /// `after`, which stays the upper bound. The driver writes a marker once the
 /// daemon state passes; a final check action waits for it and captures.
 pub(crate) fn capture_when(
+    input: CaptureInput<'_>,
+    done: impl FnMut(&Value) -> bool,
+) -> Result<String> {
+    capture_when_with(input, done, |_| Ok(()))
+}
+
+pub(crate) fn capture_when_with(
     mut input: CaptureInput<'_>,
     done: impl FnMut(&Value) -> bool,
+    during: impl FnOnce(&mut Child) -> Result<()>,
 ) -> Result<String> {
     let h = input.h;
     let marker = h.root.join(format!("fixture-{}.done", input.name));
@@ -125,7 +133,8 @@ pub(crate) fn capture_when(
             "wait":{"file":{"path":marker}}
         }));
     let seconds = input.after.div_ceil(1000).saturating_add(10);
-    capture(input, |_| {
+    capture(input, |gui| {
+        during(gui)?;
         h.wait(done, seconds)?;
         fs::write(&marker, "")?;
         Ok(())

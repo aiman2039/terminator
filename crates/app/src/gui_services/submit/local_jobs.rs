@@ -197,6 +197,17 @@ impl Services {
                 })
                 .await
             }
+            job => self.file_platform_job(job, cancel, updates).await,
+        }
+    }
+
+    async fn file_platform_job(
+        &self,
+        job: Job,
+        cancel: CancellationToken,
+        updates: &mut Vec<Update>,
+    ) -> Result<()> {
+        match job {
             Job::PasteClipboard(session) => self.paste_clipboard(session, cancel, updates).await,
             Job::PastePrimary(session) => self.paste_primary(session, cancel, updates).await,
             Job::Browser(url) => self.open_browser(url, cancel).await,
