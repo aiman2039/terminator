@@ -8,7 +8,7 @@ use terminator_core::{
     State,
     agents::{
         self,
-        command::{AgentCommand, check_model, model_aliases, takes_model},
+        command::{AgentCommand, check_agent_model, model_aliases, takes_model},
     },
 };
 
@@ -27,7 +27,7 @@ pub(crate) fn reported_models(state: &State) -> ReportedModels {
         if let Some(model) = usage.and_then(|usage| usage.model.as_deref())
             && takes_model(&agent.kind)
             && !model.contains(char::is_whitespace)
-            && check_model(model).is_ok()
+            && check_agent_model(&agent.kind, model).is_ok()
         {
             let known = models.entry(agent.kind.clone()).or_default();
             known.insert(model.to_owned());
@@ -158,7 +158,11 @@ impl AgentChoice<'_> {
         ui.horizontal(|ui| {
             let field = ui.add(
                 appearance::singleline(&mut name)
-                    .hint_text("Type another model name…")
+                    .hint_text(if agent.kind == "opencode" {
+                        "provider/model"
+                    } else {
+                        "Type another model name…"
+                    })
                     .desired_width(190.0),
             );
             used = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));

@@ -633,6 +633,7 @@ In the flow editor, **Runs as** shows the command.
 | Claude Code | `--model` | `fable`, `opus`, `sonnet` (from `claude --help`) |
 | Codex | `--model` (reads `-m` too) | none of its own |
 | Cursor | `--model` | none of its own |
+| OpenCode | `mini --model` | none of its own; type `provider/model` |
 | Others | not known | no Model list |
 
 - **Default** writes no flag: the agent uses its own settings. The list also
@@ -640,6 +641,13 @@ In the flow editor, **Runs as** shows the command.
   field for another name. Terminator does not look up or check model names.
   A name cannot be empty, start with `-` or `=`, or have control characters.
   Each name is one quoted shell word.
+- **OpenCode** 2 takes a model only in its `mini` screen, so a model gives
+  `opencode mini --model provider/model`. Default gives `opencode`.
+  `opencode models` lists the names. A command with `--auto` is custom:
+  `mini` does not have that flag. Swarms, and flow steps with a prompt, add
+  `--standalone` when `opencode --help` names it: OpenCode 2 otherwise runs
+  the Terminator plugin in one server for all terminals, and an agent's state
+  goes to the wrong one.
 - **Custom command** shows the command as text, for shell steps and other
   programs. A command with shell syntax, a placeholder, a subcommand or an
   unclear model flag is always custom, and nothing rewrites it.
@@ -657,6 +665,10 @@ In the flow editor, **Runs as** shows the command.
   `--reviewer-model`. They set the model in the `--lead`, `--worker` and
   `--reviewer` commands. `--reviewer-model` without `--reviewer` uses the
   worker's agent. A model that cannot apply stops the start.
+- Claude Code workers and steps run in the background, without a terminal.
+  Their PATH is the one that your login shell (`$SHELL -l -i`) sets, then the
+  usual install folders. When the program is not there, the swarm does not
+  start. Shell aliases do not apply.
 - Swarm workers can also run on verified remote agents: see
   [Remote agents as swarm workers](REMOTE_PROJECTS.md#remote-agents-as-swarm-workers).
 

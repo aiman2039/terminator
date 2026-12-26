@@ -1,5 +1,20 @@
 # Validation evidence — 2026-09-08
 
+## Agent swarm start, screens and OpenCode models — 2026-12-26
+
+- Cause of the reported failure: all six workers ended with `sh: claude:
+  command not found`. The runner had the PATH of a desktop app, and `claude`
+  was in `~/.local/bin`.
+- `cargo xtask gui swarm` starts a real swarm runner with that short PATH and a
+  fake `claude` in `~/.local/bin`: the runner finds it, and the card shows the
+  agent's own error. The captures of the form, board, task thread and sidebar
+  row were read at 1440x900 and 900x650.
+- With the old form height, or without the scroll to an opened task, the
+  screen tests failed.
+- OpenCode 2.6.5: the main screen rejects `--model`; `opencode mini --model
+  provider/model --prompt …` starts and stays open.
+- Not tested: a swarm with real agents, a full swarm with OpenCode, Linux.
+
 ## Terminal link clicks and rust-analyzer tests — 2026-12-24
 
 - Workspace on macOS arm64: format, `sarah`, Clippy with both feature sets,

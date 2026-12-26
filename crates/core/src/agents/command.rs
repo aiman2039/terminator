@@ -23,6 +23,8 @@ pub enum ModelError {
     Placeholder,
     /// The command is not a plain agent command.
     Custom,
+    /// OpenCode names a model together with its provider.
+    Provider,
     /// The agent has no known model flag.
     NoFlag(&'static str),
 }
@@ -40,6 +42,9 @@ impl fmt::Display for ModelError {
             Self::Custom => {
                 f.write_str("A model needs a plain agent command, for example claude or codex.")
             }
+            Self::Provider => {
+                f.write_str("OpenCode needs provider/model. `opencode models` lists the names.")
+            }
             Self::NoFlag(kind) => write!(
                 f,
                 "{} has no known model flag. Set the model in its own settings.",
@@ -56,10 +61,17 @@ impl std::error::Error for ModelError {}
 fn model_flags(kind: &str) -> &'static [&'static str] {
     match kind {
         "claude" | "cursor" => &["--model"],
-        "codex" => &["--model", "-m"],
+        // OpenCode: only its `mini` screen has the flag, see [`MINI`].
+        "codex" | "opencode" => &["--model", "-m"],
         _ => &[],
     }
 }
+
+/// The interactive OpenCode screen that takes `--model`. The full screen
+/// (`opencode`) refuses the flag and has no other way to set a model.
+const MINI: &str = "mini";
+/// A flag of the full OpenCode screen that `mini` refuses.
+const FULL_SCREEN_ONLY: &str = "--auto";
 
 /// Whether agent `kind` has a known model flag.
 #[must_use]
@@ -98,12 +110,29 @@ pub fn check_model(model: &str) -> Result<&str, ModelError> {
     }
 }
 
+/// [`check_model`] and the form that agent `kind` needs.
+///
+/// # Errors
+/// As [`check_model`], and an OpenCode model without its provider.
+pub fn check_agent_model<'a>(kind: &str, model: &'a str) -> Result<&'a str, ModelError> {
+    let model = check_model(model)?;
+    let full = model
+        .split_once('/')
+        .is_some_and(|(provider, name)| !provider.is_empty() && !name.is_empty());
+    if kind == "opencode" && !full {
+        return Err(ModelError::Provider);
+    }
+    Ok(model)
+}
+
 /// A plain agent command: the program and flags, with no shell syntax.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentCommand {
     pub kind: &'static str,
     pub model: Option<String>,
-    /// The words without the model flag.
+    /// OpenCode only: the command starts its `mini` screen.
+    mini: bool,
+    /// The words without the model flag and `mini`.
     words: Vec<String>,
     /// Where the model flag goes in `words`.
     at: usize,
@@ -122,6 +151,13 @@ impl AgentCommand {
             return None;
         }
         let kind = crate::flow::job::agent_kind(command)?;
+        let mini = kind == "opencode" && words.get(1).is_some_and(|word| word == MINI);
+        if mini {
+            words.remove(1);
+        }
+        if kind == "opencode" && words.iter().any(|word| word == FULL_SCREEN_ONLY) {
+            return None;
+        }
         if words.get(1).is_some_and(|word| !word.starts_with('-')) {
             return None;
         }
@@ -144,6 +180,7 @@ impl AgentCommand {
             return Some(Self {
                 kind,
                 model: None,
+                mini,
                 words,
                 at: 1,
             });
@@ -162,6 +199,7 @@ impl AgentCommand {
         (check_model(&value) == Ok(value.as_str())).then_some(Self {
             kind,
             model: Some(value),
+            mini,
             words,
             at,
         })
@@ -175,11 +213,16 @@ impl AgentCommand {
     pub fn with_model(&self, model: Option<&str>) -> Result<String, ModelError> {
         let mut words = self.words.clone();
         if let Some(model) = model {
-            let model = check_model(model)?;
+            let model = check_agent_model(self.kind, model)?;
             let flag = model_flags(self.kind)
                 .first()
                 .ok_or(ModelError::NoFlag(self.kind))?;
             words.splice(self.at..self.at, [(*flag).to_owned(), model.to_owned()]);
+        }
+        // `mini` came with the model, so it goes away with it.
+        let takes_mini = model.is_some() || (self.mini && self.model.is_none());
+        if self.kind == "opencode" && takes_mini {
+            words.insert(1, MINI.to_owned());
         }
         Ok(shell_words::join(words))
     }
@@ -282,13 +325,35 @@ mod tests {
 
     #[test]
     fn an_agent_without_a_known_flag_takes_no_model() {
-        assert_eq!(model_of("opencode --model x"), "default");
-        assert_eq!(
-            with_model("opencode", "x"),
-            Err(ModelError::NoFlag("opencode"))
-        );
+        assert_eq!(model_of("gemini --model x"), "default");
+        assert_eq!(with_model("gemini", "x"), Err(ModelError::NoFlag("gemini")));
         assert_eq!(with_model("make", "x"), Err(ModelError::Custom));
         assert!(takes_model("cursor") && !takes_model("gemini"));
+    }
+
+    #[test]
+    fn an_opencode_model_uses_the_screen_that_takes_the_flag() {
+        let command = with_model("opencode --agent build", "openai/gpt-x#high").unwrap();
+        assert_eq!(
+            command,
+            "opencode mini --model 'openai/gpt-x#high' --agent build"
+        );
+        let agent = AgentCommand::parse(&command).unwrap();
+        assert_eq!(agent.model.as_deref(), Some("openai/gpt-x#high"));
+        assert_eq!(agent.with_model(None).unwrap(), "opencode --agent build");
+        // The user's own `mini` stays without a model.
+        let mini = AgentCommand::parse("opencode mini").unwrap();
+        assert_eq!(mini.with_model(None).unwrap(), "opencode mini");
+        for name in ["gpt-x", "/x", "openai/"] {
+            assert_eq!(
+                with_model("opencode", name),
+                Err(ModelError::Provider),
+                "{name}"
+            );
+        }
+        for command in ["opencode run x", "opencode --auto", "opencode mini x"] {
+            assert_eq!(model_of(command), "custom", "{command}");
+        }
     }
 
     #[test]

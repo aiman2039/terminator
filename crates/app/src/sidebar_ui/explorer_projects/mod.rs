@@ -3,6 +3,7 @@ mod init_command;
 mod list;
 mod project_dnd;
 mod style;
+mod swarm_rows;
 mod tab_row;
 mod tab_tree;
 mod tree_dnd;

@@ -1,6 +1,6 @@
 //! Smart owner decision parsing, recommendation chips, clickable option chips,
 //! and the escalated owner-decisions banner for the Swarm Board.
-use super::{DecideSource, SwarmAct};
+use super::{DecideSource, SwarmAct, columns::paint_elided_lines};
 use crate::appearance;
 use eframe::egui;
 use std::collections::HashMap;
@@ -11,6 +11,9 @@ use terminator_core::{
         decision::{DecisionHints, parse_decision},
     },
 };
+
+/// Lines of a question in the banner; hover shows all of it.
+const QUESTION_LINES: usize = 6;
 
 /// Parses recommendation and option hints from a task's block reason and brief.
 pub(super) fn decision_hints(task: &Task) -> DecisionHints {
@@ -124,19 +127,22 @@ pub(super) fn paint_decisions_banner(
         return;
     }
     let warn = appearance::color(&theme.status_waiting);
-    egui::Frame::new()
+    let _banner = egui::Frame::new()
         .fill(warn.gamma_multiply(0.10))
         .stroke(egui::Stroke::new(1.0, warn.gamma_multiply(0.75)))
         .corner_radius(egui::CornerRadius::same(appearance::RADIUS_MEDIUM))
         .inner_margin(10)
         .show(ui, |ui| {
             ui.colored_label(warn, format!("Owner decisions waiting ({})", open.len()));
+            ui.set_width(ui.available_width());
             for task in open {
                 ui.push_id(&task.key, |ui| {
                     paint_decision_row(ui, (theme, board, task), drafts, act);
                 });
             }
         });
+    #[cfg(feature = "test-support")]
+    crate::diagnostics::record(ui.ctx(), "swarm-decisions", _banner.response.rect);
     ui.add_space(8.0);
 }
 
@@ -147,19 +153,19 @@ fn paint_decision_row(
     act: &mut Option<SwarmAct>,
 ) {
     ui.add_space(6.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.strong(&task.key);
-        ui.label(&task.brief);
-    });
+    ui.strong(&task.key);
+    // The recommendation has its own chip below.
+    let question = task.block_reason.as_ref().unwrap_or(&task.brief);
+    paint_elided_lines(ui, question, QUESTION_LINES, ui.visuals().text_color());
     let hints = decision_hints(task);
     let draft = drafts.entry(task.key.clone()).or_default();
     paint_decision_hints(ui, theme, &hints, draft);
     ui.add_space(4.0);
     let can_submit = !draft.trim().is_empty();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let edit = ui.add(
             appearance::singleline(draft)
-                .desired_width(320.0)
+                .desired_width((ui.available_width() - 24.0).clamp(80.0, 320.0))
                 .hint_text("Type or pick your decision…"),
         );
         let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));

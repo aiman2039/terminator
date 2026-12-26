@@ -123,6 +123,14 @@ fn lists_rewrite_only_the_agent_and_the_model() {
     form.click("Codex");
     form.click("OpenCode");
     assert_eq!(form.command, "opencode");
+    form.click("Default");
+    form.click("provider/model");
+    form.frame(vec![egui::Event::Text("openai/gpt-x".into())]);
+    form.click("Use");
+    assert_eq!(form.command, "opencode mini --model openai/gpt-x");
+    form.click("OpenCode");
+    form.click("Gemini CLI");
+    assert_eq!(form.command, "gemini");
     assert!(!form.shows("Default"), "no known model flag");
 }
 

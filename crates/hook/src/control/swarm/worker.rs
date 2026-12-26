@@ -1,6 +1,7 @@
 //! Launches and polls Lead and Worker/Reviewer sessions using existing agent CLIs.
 use super::super::{
     agents::{WaitFor, WaitStep, latest_mark, wait_step},
+    launch_env,
     lookup::{Ctl, NewSession},
 };
 use anyhow::{Context, Result};
@@ -9,10 +10,11 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use terminator_core::{
     AgentState, Paths, Project, State,
+    flow::Job,
     flow::job::{headless_claude, prompt_command},
-    quote,
+    one_line, quote,
     signals::{ProcSignal, signal_group},
-    swarm::{BoardConfig, RuntimeInfo, Task, db, prompts, tasks, transitions},
+    swarm::{BoardConfig, RuntimeInfo, Task, db, prompts, tasks, transitions, worktree},
     ui_control,
 };
 
@@ -35,15 +37,47 @@ pub(super) struct ActiveWorker {
 enum WorkerKind {
     Job {
         child: Child,
-        out_path: std::path::PathBuf,
-        /// Where this job's output starts in the appended log.
-        out_start: u64,
+        out: JobLog,
+        err: JobLog,
     },
     Session {
         session_id: String,
         started: Instant,
         hook_seen: bool,
     },
+}
+
+/// One appended log of a background job, and where this job's part starts.
+struct JobLog {
+    path: std::path::PathBuf,
+    start: u64,
+}
+
+impl JobLog {
+    /// Opens `path` for appending, so a reused name never loses old output.
+    fn open(path: std::path::PathBuf) -> std::io::Result<(Self, std::fs::File)> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)?;
+        let start = file.metadata().map_or(0, |m| m.len());
+        Ok((Self { path, start }, file))
+    }
+
+    /// The agent's own answer in its JSON result, else the last line.
+    fn note(&self) -> Option<String> {
+        const MAX_NOTE: usize = 280;
+        let bytes = std::fs::read(&self.path).ok()?;
+        let skip = usize::try_from(self.start).unwrap_or(usize::MAX);
+        let raw = String::from_utf8_lossy(bytes.get(skip..)?).into_owned();
+        let last = raw.trim().lines().last()?;
+        let text = Job::default()
+            .take_result(last)
+            .map(|result| result.text)
+            .filter(|text| !text.trim().is_empty())
+            .unwrap_or_else(|| last.to_owned());
+        Some(one_line(&text).chars().take(MAX_NOTE).collect())
+    }
 }
 
 impl ActiveWorker {
@@ -64,11 +98,7 @@ impl ActiveWorker {
         snapshot: Option<&State>,
     ) -> Option<Result<Option<String>, String>> {
         match &mut self.kind {
-            WorkerKind::Job {
-                child,
-                out_path,
-                out_start,
-            } => poll_job(child, out_path, *out_start),
+            WorkerKind::Job { child, out, err } => poll_job(child, (out, err)),
             WorkerKind::Session {
                 session_id,
                 started,
@@ -97,19 +127,20 @@ impl ActiveWorker {
 
 fn poll_job(
     child: &mut Child,
-    out_path: &Path,
-    out_start: u64,
+    (out, err): (&JobLog, &JobLog),
 ) -> Option<Result<Option<String>, String>> {
     match child.try_wait() {
         Ok(None) => None,
         Ok(Some(status)) => {
-            let note = read_short_output(out_path, out_start);
             if status.success() {
-                Some(Ok(note))
+                Some(Ok(out.note()))
             } else {
-                Some(Err(note.unwrap_or_else(|| {
-                    format!("Worker exited with status {status}")
-                })))
+                // A shell error such as "command not found" is only here.
+                let reason = out.note().or_else(|| err.note());
+                Some(Err(reason.map_or_else(
+                    || format!("Worker ended with {status}"),
+                    |reason| format!("{reason} ({status})"),
+                )))
             }
         }
         Err(err) => Some(Err(format!("Worker poll failed: {err}"))),
@@ -154,21 +185,6 @@ fn poll_session(
     }
 }
 
-fn read_short_output(path: &Path, start: u64) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
-    let skip = usize::try_from(start)
-        .unwrap_or(usize::MAX)
-        .min(bytes.len());
-    let raw = String::from_utf8_lossy(bytes.get(skip..)?);
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let last = trimmed.lines().last().unwrap_or(trimmed);
-    let short: String = last.chars().take(280).collect();
-    Some(short)
-}
-
 /// Starts the Lead agent in a new interactive Terminator terminal.
 /// `remote` names the other computers that have workers.
 pub(super) fn launch_lead(
@@ -208,7 +224,7 @@ pub(super) fn launch_lead(
     let line = format!(
         "TERMINATOR_SWARM_BOARD={} TERMINATOR_SWARM_ACTOR=lead {}",
         quote(&ctx.config.id),
-        prompt_command(command, &prompt_file),
+        prompt_command(&launch_env::own_server(command), &prompt_file),
     );
     send_command_and_show(ctx.paths, &session.id, &line)?;
     Ok(session.id)
@@ -218,7 +234,7 @@ pub(super) fn launch_lead(
 pub(super) fn launch_worker(ctx: &LaunchCtx<'_>, task: &Task, actor: &str) -> Result<ActiveWorker> {
     let ctl = Ctl::connect(ctx.paths)?;
     let (target_project, wt_name) = if ctx.config.auto_worktree {
-        let name = worktree_slug(&ctx.config.id, &task.key);
+        let name = worktree::worktree_name(&ctx.config.id, &task.key);
         let project = ctl.step_worktree(ctx.project, &name)?;
         (project, Some(name))
     } else {
@@ -306,7 +322,7 @@ fn spawn_terminal_worker(
         quote(&ctx.config.id),
         quote(task_key),
         quote(actor),
-        prompt_command(base_cmd, prompt_file),
+        prompt_command(&launch_env::own_server(base_cmd), prompt_file),
     );
     send_command_and_show(ctx.paths, &session.id, &line)?;
     Ok(ActiveWorker {
@@ -334,17 +350,16 @@ fn spawn_headless_job(
 ) -> Result<ActiveWorker> {
     let jobs_dir = ctx.dir.join("jobs");
     std::fs::create_dir_all(&jobs_dir)?;
-    let out_path = jobs_dir.join(format!("{task_key}-{actor}.out"));
-    let err_path = jobs_dir.join(format!("{task_key}-{actor}.err"));
     let line = prompt_command(command, prompt_file);
-    let out = append(&out_path)?;
-    let out_start = out.metadata().map_or(0, |m| m.len());
+    let (out, out_file) = JobLog::open(jobs_dir.join(format!("{task_key}-{actor}.out")))?;
+    let (err, err_file) = JobLog::open(jobs_dir.join(format!("{task_key}-{actor}.err")))?;
     let mut proc = Command::new("sh");
     proc.args(["-c", &line])
         .current_dir(cwd)
         .stdin(Stdio::null())
-        .stdout(out)
-        .stderr(append(&err_path)?)
+        .stdout(out_file)
+        .stderr(err_file)
+        .env("PATH", launch_env::path())
         .env_remove("TERMINATOR_SESSION_ID")
         .env_remove("TERMINATOR_SESSION_TOKEN")
         .env("TERMINATOR_DATA_DIR", &ctx.paths.data)
@@ -358,20 +373,8 @@ fn spawn_headless_job(
     Ok(ActiveWorker {
         actor: actor.to_owned(),
         last_renew: Instant::now(),
-        kind: WorkerKind::Job {
-            child,
-            out_path,
-            out_start,
-        },
+        kind: WorkerKind::Job { child, out, err },
     })
-}
-
-/// Opens a job log for appending, so a reused name never loses old output.
-fn append(path: &Path) -> std::io::Result<std::fs::File> {
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
 }
 
 /// This runner's own `terminator-hook`, shell-quoted. Agent terminals do not
@@ -391,34 +394,6 @@ fn write_prompt_file(dir: &Path, stem: &str, text: &str) -> Result<std::path::Pa
     Ok(path)
 }
 
-fn worktree_slug(board_id: &str, task_key: &str) -> String {
-    const MAX_BOARD: usize = 18;
-    const MAX_TASK: usize = 32;
-    let short_board: String = board_id.chars().take(MAX_BOARD).collect();
-    let short_task: String = task_key.chars().take(MAX_TASK).collect();
-    if board_id.chars().count() > MAX_BOARD || task_key.chars().count() > MAX_TASK {
-        let suffix = fnv1a_32_hex(board_id, task_key);
-        format!("swarm-{short_board}-{short_task}-{suffix}")
-    } else {
-        format!("swarm-{short_board}-{short_task}")
-    }
-}
-
-fn fnv1a_32_hex(board_id: &str, task_key: &str) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in board_id
-        .as_bytes()
-        .iter()
-        .chain(std::iter::once(&0u8))
-        .chain(task_key.as_bytes())
-    {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    let folded = u32::try_from((hash ^ (hash >> 32)) & 0xffff_ffff).unwrap_or(0);
-    format!("{folded:08x}")
-}
-
 fn send_command_and_show(paths: &Paths, session_id: &str, line: &str) -> Result<()> {
     Ctl::connect(paths)?.type_and_enter(session_id, line.as_bytes().to_vec())?;
     let _ = ui_control::rpc(
@@ -435,19 +410,28 @@ fn send_command_and_show(paths: &Paths, session_id: &str, line: &str) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use super::worktree_slug;
+    use super::JobLog;
+
+    fn note(text: &str) -> Option<String> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("job.out");
+        std::fs::write(&path, "an earlier worker\n").unwrap();
+        let (log, _file) = JobLog::open(path.clone()).unwrap();
+        let old = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, format!("{old}{text}")).unwrap();
+        log.note()
+    }
 
     #[test]
-    fn long_task_keys_with_same_prefix_get_distinct_slugs() {
-        let prefix = "a".repeat(32);
-        let key_a = format!("{prefix}-alpha01");
-        let key_b = format!("{prefix}-bravo02");
-        assert_eq!(key_a.len(), 40);
-        assert_eq!(key_b.len(), 40);
-        let slug_a = worktree_slug("board-1", &key_a);
-        let slug_b = worktree_slug("board-1", &key_b);
-        assert_ne!(slug_a, slug_b);
-        assert_eq!(slug_a, worktree_slug("board-1", &key_a));
-        assert_eq!(worktree_slug("board-1", "short"), "swarm-board-1-short");
+    fn a_job_note_is_the_reason_and_never_raw_json_or_older_output() {
+        assert_eq!(note(""), None);
+        assert_eq!(
+            note("sh: claude: command not found\n").as_deref(),
+            Some("sh: claude: command not found")
+        );
+        assert_eq!(
+            note(r#"{"type":"result","is_error":true,"result":"Not logged in"}"#).as_deref(),
+            Some("Not logged in")
+        );
     }
 }

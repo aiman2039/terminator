@@ -12,9 +12,16 @@ mod decisions;
 mod inspector;
 mod launch;
 mod new_form;
+#[cfg(test)]
+#[cfg(feature = "test-support")]
+mod screen_tests;
+mod sidebar;
 mod submit;
+mod summary;
 #[cfg(test)]
 mod swarm_tests;
+pub(crate) use sidebar::{Glance, Seen, SwarmWorktrees, group_swarm_worktrees};
+use sidebar::{Glances, Reveal, board_title};
 use submit::{ActionResult, DraftRestore, merge_refresh, read_board};
 
 use crate::*;
@@ -87,6 +94,8 @@ pub(crate) struct SwarmState {
     pub(crate) boards: Vec<BoardSnapshot>,
     pub(crate) selected_board: Option<String>,
     pub(crate) selected_task: Option<String>,
+    /// The task whose thread showed in the last frame.
+    shown_task: Option<String>,
     pub(crate) new_form: NewSwarmDraft,
     pub(crate) quick_task: QuickTaskDraft,
     pub(crate) reply_drafts: HashMap<String, String>,
@@ -97,6 +106,10 @@ pub(crate) struct SwarmState {
     actions: Vec<Receiver<ActionResult>>,
     refreshing: Option<Receiver<Vec<Refreshed>>>,
     last_poll: Option<Instant>,
+    /// What the sidebar rows of the task worktrees show.
+    glances: Glances,
+    /// The board and task to select when their board is read.
+    reveal: Option<Reveal>,
     dirty: bool,
 }
 
@@ -134,6 +147,7 @@ pub(super) enum SwarmAct {
     UnblockTask(PathBuf, String),
     Decide(PathBuf, String, DecideSource),
     ReopenTask(PathBuf, String),
+    RetryFailed(PathBuf, Vec<String>),
     FocusSession(String),
     PeekSession(String),
     OpenWorktreeDiff(PathBuf),
@@ -238,6 +252,7 @@ impl App {
     }
 
     fn ensure_selected_board(&mut self) {
+        self.swarm.apply_reveal();
         let current_valid = self
             .swarm
             .selected_board
@@ -305,6 +320,7 @@ impl App {
             SwarmAct::RemoteSetup => self.open_agent_setup(),
             SwarmAct::StartSwarm => self.start_new_swarm(),
             SwarmAct::SelectBoard(id) => {
+                self.swarm.reveal = None;
                 self.swarm.selected_board = Some(id);
                 self.swarm.selected_task = None;
             }
@@ -336,22 +352,8 @@ impl App {
             SwarmAct::PostComment(dir, key) => self.submit_comment(dir, key, false),
             SwarmAct::UnblockTask(dir, key) => self.submit_comment(dir, key, true),
             SwarmAct::Decide(dir, key, source) => self.submit_decision(dir, key, source),
-            SwarmAct::ReopenTask(dir, key) => {
-                self.run_swarm_job(move || {
-                    let mut conn = db::open_db(&dir).map_err(|e| e.to_string())?;
-                    transitions::unblock_or_reopen(
-                        &mut conn,
-                        &UnblockInput {
-                            task_key: &key,
-                            actor: "owner",
-                            answer: Some("Reopened by owner"),
-                            mark_done: false,
-                        },
-                    )
-                    .map_err(|e| e.to_string())?;
-                    Ok(Some(format!("Task {key} returned to Ready.")))
-                });
-            }
+            SwarmAct::ReopenTask(dir, key) => self.reopen_tasks(dir, vec![key]),
+            SwarmAct::RetryFailed(dir, keys) => self.reopen_tasks(dir, keys),
             SwarmAct::FocusSession(sid) => self.go_session(&sid),
             SwarmAct::PeekSession(sid) => self.open_session_peek(&sid),
             SwarmAct::OpenWorktreeDiff(cwd) => {

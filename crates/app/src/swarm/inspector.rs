@@ -58,15 +58,13 @@ pub(super) fn paint_inspector(
     ui.separator();
 
     let hints = (task.state == TaskState::Blocked).then(|| decisions::decision_hints(task));
-    let has_hints = hints
-        .as_ref()
-        .is_some_and(|h| h.recommendation.is_some() || !h.options.is_empty());
-    let composer_h = if has_hints { 156.0 } else { 104.0 };
-    let scroll_h = (ui.available_height() - composer_h).max(120.0);
+    let footer =
+        appearance::PinnedFooter::new(ui, ui.scope_id().with(("swarm-composer", &task.key)));
 
     egui::ScrollArea::vertical()
         .id_salt(("swarm-inspector-scroll", &task.key))
-        .max_height(scroll_h)
+        .max_height(footer.body_height(ui))
+        .min_scrolled_height(0.0)
         .auto_shrink([false, false])
         .show(ui, |ui| {
             paint_task_details(ui, board, task);
@@ -79,8 +77,10 @@ pub(super) fn paint_inspector(
             }
         });
 
-    ui.separator();
-    paint_composer(ui, (input, hints.as_ref()), reply_draft, act);
+    footer.show(ui, |ui| {
+        ui.separator();
+        paint_composer(ui, (input, hints.as_ref()), reply_draft, act);
+    });
 }
 
 fn paint_inspector_header(ui: &mut egui::Ui, task: &Task, act: &mut Option<SwarmAct>) {
@@ -191,6 +191,8 @@ fn paint_composer_footer(
         let post = ui
             .add_enabled_ui(has_text, |ui| appearance::secondary_button(ui, "Post"))
             .inner;
+        #[cfg(feature = "test-support")]
+        crate::diagnostics::record(ui.ctx(), "swarm-post", post.rect);
         if post.clicked() {
             *act = Some(SwarmAct::PostComment(board.dir.clone(), task.key.clone()));
         }

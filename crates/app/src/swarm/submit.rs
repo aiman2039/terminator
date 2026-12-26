@@ -93,6 +93,33 @@ fn apply_action_result(res: ActionResult, poll: &mut ActionPoll, restores: &mut 
 }
 
 impl App {
+    /// Returns failed tasks to Ready.
+    pub(super) fn reopen_tasks(&mut self, dir: PathBuf, keys: Vec<String>) {
+        self.run_swarm_job(move || {
+            let mut conn = db::open_db(&dir).map_err(|e| e.to_string())?;
+            for key in &keys {
+                transitions::unblock_or_reopen(
+                    &mut conn,
+                    &UnblockInput {
+                        task_key: key,
+                        actor: "owner",
+                        answer: Some("Reopened by owner"),
+                        mark_done: false,
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            let mut note = match keys.as_slice() {
+                [key] => format!("Task {key} returned to Ready."),
+                keys => format!("{} tasks returned to Ready.", keys.len()),
+            };
+            if !events::runner_alive(&dir) {
+                note.push_str(" Resume the swarm to run it.");
+            }
+            Ok(Some(note))
+        });
+    }
+
     pub(super) fn submit_quick_task(&mut self, dir: PathBuf) {
         let draft = &mut self.swarm.quick_task;
         let key = draft.key.trim().to_owned();

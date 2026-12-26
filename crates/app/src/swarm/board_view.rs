@@ -1,9 +1,16 @@
 //! Swarm Board workspace tab: unified summary card, owner decisions banner,
 //! quick-add bar, 5-column task board, and thread inspector.
-use super::columns::{paint_columns, state_color};
-use super::{SWARM_TAB_TITLE, SwarmAct, decisions, inspector, new_form};
+use super::columns::paint_columns;
+use super::{SWARM_TAB_TITLE, SwarmAct, board_title, decisions, inspector, new_form, summary};
 use crate::*;
 use terminator_core::swarm::{BoardSnapshot, MAX_WORKERS, RunnerStatus, Task, TaskState};
+
+/// Below this width the board controls get their own row.
+const WIDE_HEADER: f32 = 760.0;
+/// Least height of the columns and the task thread.
+const MIN_BODY_HEIGHT: f32 = 320.0;
+/// Below this width an open task takes the place of the columns.
+const WIDE_BODY: f32 = 640.0;
 
 impl App {
     /// Renders the Agent Swarm Board workspace tab (`DocumentKind::Swarm`).
@@ -24,11 +31,17 @@ impl App {
             new_form::paint_new_form(ui, &mut self.swarm.new_form, &input, &mut act);
         } else {
             egui::Frame::new().inner_margin(12).show(ui, |ui| {
-                ui.set_min_size(ui.available_size());
-                let current = self.current_swarm().cloned();
-                self.paint_summary_card(ui, current.as_ref(), &mut act);
-                ui.add_space(8.0);
-                self.paint_swarm_body(ui, current.as_ref(), &mut act);
+                // A short pane scrolls the page: the columns keep a usable
+                // height below the summary and the decisions.
+                egui::ScrollArea::vertical()
+                    .id_salt("swarm-page-scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let current = self.current_swarm().cloned();
+                        self.paint_summary_card(ui, current.as_ref(), &mut act);
+                        ui.add_space(8.0);
+                        self.paint_swarm_body(ui, current.as_ref(), &mut act);
+                    });
             });
         }
         self.swarm_remove_dialog(ui.ctx(), &mut act);
@@ -87,9 +100,10 @@ impl App {
                 self.paint_swarm_header(ui, current, act);
                 if let Some(board) = current {
                     ui.add_space(6.0);
-                    paint_progress_row(ui, &self.theme, board);
+                    let adding = &mut self.swarm.quick_task.open;
+                    summary::paint_progress_row(ui, (&self.theme, board), adding, act);
                     ui.add_space(6.0);
-                    self.paint_goal_row(ui, board, act);
+                    summary::paint_goal(ui, board);
                     ui.add_space(4.0);
                     self.paint_swarm_activity(ui, board, act);
                 }
@@ -106,14 +120,23 @@ impl App {
             .swarm
             .boards
             .iter()
-            .map(|b| (b.config.id.clone(), b.config.name.clone(), b.status))
+            .map(|b| (b.config.id.clone(), board_title(&b.config), b.status))
             .collect();
-        ui.horizontal(|ui| {
+        let wide = ui.available_width() >= WIDE_HEADER;
+        let row = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
+            if wide {
+                ui.horizontal(|ui| add(ui));
+            } else {
+                ui.horizontal_wrapped(|ui| add(ui));
+            }
+        };
+        row(ui, &mut |ui| {
             ui.strong(SWARM_TAB_TITLE);
             if !boards.is_empty() {
                 let active_label =
-                    current.map_or_else(|| "Select board".to_owned(), |b| b.config.name.clone());
+                    current.map_or_else(|| "Select board".to_owned(), |b| board_title(&b.config));
                 egui::ComboBox::from_id_salt("swarm-board-picker")
+                    .truncate()
                     .selected_text(active_label)
                     .show_ui(ui, |ui| {
                         for (id, name, status) in &boards {
@@ -127,6 +150,9 @@ impl App {
                     });
             }
             if let Some(board) = current {
+                if !wide {
+                    ui.end_row();
+                }
                 paint_status_badge(ui, &self.theme, board.status);
                 if board.config.auto_worktree {
                     ui.weak("· Auto worktree");
@@ -138,39 +164,33 @@ impl App {
                     ));
                 }
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                paint_more_menu(ui, current, act);
-                if appearance::sidebar_action(ui, "RefreshCw", "Refresh board").clicked() {
-                    *act = Some(SwarmAct::Refresh);
-                }
-                if let Some(board) = current {
-                    ui.add_space(8.0);
-                    let busy = self.swarm.starting.is_some();
-                    paint_board_controls(ui, board, busy, act);
-                }
-            });
+            if wide {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.paint_header_controls(ui, current, act);
+                });
+            }
         });
+        if !wide {
+            appearance::footer_row(ui, |ui| self.paint_header_controls(ui, current, act));
+        }
     }
 
-    fn paint_goal_row(
-        &mut self,
+    /// Right-to-left: the menu, Refresh, then the board controls.
+    fn paint_header_controls(
+        &self,
         ui: &mut egui::Ui,
-        board: &BoardSnapshot,
+        current: Option<&BoardSnapshot>,
         act: &mut Option<SwarmAct>,
     ) {
-        ui.horizontal_wrapped(|ui| {
-            ui.weak("Goal:");
-            ui.label(&board.config.goal);
-            if let Some(lead_sid) = &board.config.lead_session
-                && appearance::secondary_button(ui, "Lead terminal").clicked()
-            {
-                *act = Some(SwarmAct::FocusSession(lead_sid.clone()));
-            }
-            // The lead plans tasks; adding one by hand is the exception.
-            if !self.swarm.quick_task.open && appearance::secondary_button(ui, "+ Task").clicked() {
-                self.swarm.quick_task.open = true;
-            }
-        });
+        paint_more_menu(ui, current, act);
+        if appearance::sidebar_action(ui, "RefreshCw", "Refresh board").clicked() {
+            *act = Some(SwarmAct::Refresh);
+        }
+        if let Some(board) = current {
+            ui.add_space(8.0);
+            let busy = self.swarm.starting.is_some();
+            paint_board_controls(ui, board, busy, act);
+        }
     }
 
     fn paint_swarm_body(
@@ -192,7 +212,7 @@ impl App {
         );
 
         if self.swarm.quick_task.open {
-            paint_quick_add(ui, board, &mut self.swarm.quick_task, act);
+            summary::paint_quick_add(ui, board, &mut self.swarm.quick_task, act);
             ui.add_space(8.0);
         }
 
@@ -203,94 +223,62 @@ impl App {
 
         let total_w = ui.available_width();
         let show_inspector = inspector_task.is_some();
-        let inspector_w = if show_inspector {
+        let only_inspector = show_inspector && total_w < WIDE_BODY;
+        let inspector_w = if only_inspector {
+            total_w
+        } else if show_inspector {
             (total_w * 0.34).clamp(280.0, 420.0)
         } else {
             0.0
         };
-        let columns_w =
-            (total_w - inspector_w - if show_inspector { 12.0 } else { 0.0 }).max(320.0);
+        let columns_w = (total_w - inspector_w - if show_inspector { 24.0 } else { 0.0 }).max(0.0);
 
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui(egui::vec2(columns_w, ui.available_height()), |ui| {
-                paint_columns(ui, (&self.theme, board), selected_task.as_deref(), act);
-            });
+        // The task can be below the fold: a click must show its thread.
+        let opened = inspector_task.is_some() && self.swarm.shown_task != selected_task;
+        self.swarm.shown_task = inspector_task.map(|task| task.key.clone());
+        let height = ui.available_height().max(MIN_BODY_HEIGHT);
+        // `allocate_ui` would keep the row's left-to-right layout.
+        let column = egui::Layout::top_down(egui::Align::Min);
+        let body = ui.horizontal_top(|ui| {
+            if !only_inspector {
+                ui.allocate_ui_with_layout(egui::vec2(columns_w, height), column, |ui| {
+                    paint_columns(ui, (&self.theme, board), selected_task.as_deref(), act);
+                });
+            }
             if let Some(task) = inspector_task {
-                ui.separator();
-                ui.allocate_ui(egui::vec2(inspector_w, ui.available_height()), |ui| {
-                    let msgs = board
-                        .messages
-                        .get(&task.key)
-                        .map(Vec::as_slice)
-                        .unwrap_or_default();
-                    let draft = self.swarm.reply_drafts.entry(task.key.clone()).or_default();
-                    inspector::paint_inspector(
-                        ui,
-                        &inspector::InspectorInput {
-                            theme: &self.theme,
-                            board,
-                            task,
-                            messages: msgs,
-                        },
-                        draft,
-                        act,
-                    );
+                if !only_inspector {
+                    ui.separator();
+                }
+                ui.allocate_ui_with_layout(egui::vec2(inspector_w, height), column, |ui| {
+                    ui.set_max_size(egui::vec2(inspector_w, height));
+                    self.paint_task_thread(ui, (board, task), act);
                 });
             }
         });
-    }
-}
-
-fn paint_progress_row(ui: &mut egui::Ui, theme: &AppearanceConfig, board: &BoardSnapshot) {
-    let total = board.tasks.len();
-    let count = |state| board.tasks.iter().filter(|t| t.state == state).count();
-    let done = count(TaskState::Done);
-    let claimed = count(TaskState::Claimed);
-    let blocked = count(TaskState::Blocked);
-    let failed = count(TaskState::Failed);
-    let ready = count(TaskState::Ready);
-
-    let mut summary = format!("{done} of {total} done · {claimed} active · {blocked} blocked");
-    if failed > 0 {
-        summary.push_str(&format!(" · {failed} failed"));
-    }
-    ui.horizontal(|ui| {
-        ui.weak(summary);
-    });
-    ui.add_space(3.0);
-    let bar_h = 6.0;
-    let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width().max(40.0), bar_h),
-        egui::Sense::hover(),
-    );
-    let radius = egui::CornerRadius::same(appearance::RADIUS_XSMALL);
-    ui.painter()
-        .rect_filled(rect, radius, ui.visuals().faint_bg_color);
-    if total == 0 {
-        return;
-    }
-    let segments = [
-        (done, state_color(theme, TaskState::Done)),
-        (claimed, state_color(theme, TaskState::Claimed)),
-        (blocked, state_color(theme, TaskState::Blocked)),
-        (failed, state_color(theme, TaskState::Failed)),
-        (
-            ready,
-            state_color(theme, TaskState::Ready).gamma_multiply(0.45),
-        ),
-    ];
-    let mut x = rect.min.x;
-    for (n, color) in segments {
-        if n == 0 {
-            continue;
+        if opened {
+            body.response.scroll_to_me(None);
         }
-        let w = rect.width() * (n as f32 / total as f32);
-        let seg = egui::Rect::from_min_max(
-            egui::pos2(x, rect.min.y),
-            egui::pos2((x + w).min(rect.max.x), rect.max.y),
-        );
-        ui.painter().rect_filled(seg, radius, color);
-        x += w;
+    }
+
+    fn paint_task_thread(
+        &mut self,
+        ui: &mut egui::Ui,
+        (board, task): (&BoardSnapshot, &Task),
+        act: &mut Option<SwarmAct>,
+    ) {
+        let messages = board
+            .messages
+            .get(&task.key)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let draft = self.swarm.reply_drafts.entry(task.key.clone()).or_default();
+        let input = inspector::InspectorInput {
+            theme: &self.theme,
+            board,
+            task,
+            messages,
+        };
+        inspector::paint_inspector(ui, &input, draft, act);
     }
 }
 
@@ -358,6 +346,8 @@ fn paint_board_controls(
             .on_hover_text(
                 "Run this board again: claimed tasks return to the queue and the lead restarts.",
             );
+        #[cfg(feature = "test-support")]
+        diagnostics::record(ui.ctx(), "swarm-resume", btn.rect);
         if btn.clicked() {
             *act = Some(SwarmAct::Resume(board.config.id.clone()));
         }
@@ -445,53 +435,15 @@ fn paint_status_badge(ui: &mut egui::Ui, theme: &AppearanceConfig, status: Runne
         RunnerStatus::RunnerGone => "▲ Runner exited",
         RunnerStatus::Stopped => "■ Stopped",
     };
-    egui::Frame::new()
+    let _badge = egui::Frame::new()
         .fill(color.gamma_multiply(0.18))
         .stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.6)))
         .corner_radius(egui::CornerRadius::same(appearance::RADIUS_SMALL))
         .inner_margin(egui::Margin::symmetric(6, 2))
         .show(ui, |ui| {
-            ui.colored_label(color, label);
+            let text = egui::RichText::new(label).color(color);
+            ui.add(egui::Label::new(text).extend());
         });
-}
-
-fn paint_quick_add(
-    ui: &mut egui::Ui,
-    board: &BoardSnapshot,
-    draft: &mut super::QuickTaskDraft,
-    act: &mut Option<SwarmAct>,
-) {
-    if draft.role.is_empty() {
-        "worker".clone_into(&mut draft.role);
-    }
-    ui.horizontal(|ui| {
-        ui.add(
-            appearance::singleline(&mut draft.key)
-                .desired_width(110.0)
-                .hint_text("task-key"),
-        );
-        egui::ComboBox::from_id_salt("swarm-quick-role")
-            .width(86.0)
-            .selected_text(&draft.role)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut draft.role, "worker".to_owned(), "worker");
-                ui.selectable_value(&mut draft.role, "reviewer".to_owned(), "reviewer");
-            });
-        ui.add(
-            appearance::singleline(&mut draft.brief)
-                .desired_width(280.0)
-                .hint_text("Brief: what to build + test command"),
-        );
-        ui.add(
-            appearance::singleline(&mut draft.needs)
-                .desired_width(110.0)
-                .hint_text("needs: a,b"),
-        );
-        if appearance::primary_button(ui, "Add task").clicked() {
-            *act = Some(SwarmAct::AddTask(board.dir.clone()));
-        }
-        if appearance::secondary_button(ui, "Cancel").clicked() {
-            draft.open = false;
-        }
-    });
+    #[cfg(feature = "test-support")]
+    diagnostics::record(ui.ctx(), "swarm-status", _badge.response.rect);
 }

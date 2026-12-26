@@ -3,7 +3,7 @@
 //! read it as before.
 use super::StartArgs;
 use anyhow::{Context, Result, ensure};
-use terminator_core::agents::command::with_model;
+use terminator_core::{agents::command::with_model, swarm::prompts::PromptTask};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Commands {
@@ -44,6 +44,24 @@ fn role(flag: &str, command: &str, model: Option<&str>) -> Result<String> {
     match model {
         Some(model) => with_model(command, model).with_context(|| format!("{flag} {model:?}")),
         None => Ok(command.to_owned()),
+    }
+}
+
+/// A background worker whose program is missing would fail every task.
+pub(super) fn check_programs(worker: &str, reviewer: Option<&str>) -> Result<()> {
+    for command in [Some(worker), reviewer].into_iter().flatten() {
+        super::super::launch_env::check_background_program(command)?;
+    }
+    Ok(())
+}
+
+/// The placeholders of `swarm skill --role`.
+pub(super) fn sample_task(actor: &str) -> PromptTask<'_> {
+    PromptTask {
+        board_id: "<BOARD_ID>",
+        task_key: "<TASK_KEY>",
+        actor,
+        brief: "<BRIEF>",
     }
 }
 
@@ -99,7 +117,8 @@ mod tests {
         for flags in [
             ["--lead", "", "--lead-model", "opus"],
             ["--worker", "make work", "--worker-model", "opus"],
-            ["--worker", "opencode", "--worker-model", "x"],
+            ["--worker", "opencode", "--worker-model", "no-provider"],
+            ["--worker", "gemini", "--worker-model", "x"],
             ["--worker", "claude", "--worker-model=-p", "--no-worktree"],
         ] {
             assert!(commands(&flags).is_err(), "{flags:?}");

@@ -363,7 +363,7 @@ impl App {
 
     /// Starts the worktree's read-only Git job when due (rate-limited per
     /// worktree). SSH and missing checkouts ask nothing.
-    fn ask_worktree_stats(&mut self, project: &Project, missing: bool) {
+    pub(in crate::sidebar_ui) fn ask_worktree_stats(&mut self, project: &Project, missing: bool) {
         let remote = self
             .state
             .remote_projects
@@ -388,7 +388,7 @@ impl App {
 
     /// The worktree row's second line: the newest agent state in its
     /// color, then `+added −deleted` in the Git colors.
-    fn worktree_detail(
+    pub(in crate::sidebar_ui) fn worktree_detail(
         &self,
         project: &Project,
         git: Option<&crate::worktree_stats::WorktreeGit>,

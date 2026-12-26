@@ -344,6 +344,7 @@ fn run_case(case: &str, mut opts: Options) -> Result<()> {
         "vnc" => super::vnc::run(&opts)?,
         "ui-review" => super::ui_review::run(&opts)?,
         "feature-review" => super::feature_review::run(&opts)?,
+        "swarm" => super::swarm_review::run(&opts)?,
         _ => anyhow::bail!("Unknown native fixture: {case}"),
     }
     println!(
