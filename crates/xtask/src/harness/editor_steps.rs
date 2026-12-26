@@ -25,7 +25,7 @@ impl Harness {
         Ok(())
     }
     /// Wait up to `seconds` for a running editor (labelled `label` when given),
-    /// type `keys`, then wait up to 3 seconds for at least one modified buffer.
+    /// wait for its RPC endpoint, type `keys`, then confirm the modified buffer.
     #[track_caller]
     pub fn type_into_running_editor(
         &self,
@@ -40,19 +40,6 @@ impl Harness {
         };
         let state = self.wait(|st| sessions(st).iter().any(running), seconds)?;
         let editor = sessions(&state).iter().find(|s| running(s)).unwrap();
-        self.write(&mut self.attach(editor)?, keys)?;
-        self.wait(
-            |_| {
-                self.rpc(json!({"EditorStatus":{"session":id(editor)}}))
-                    .is_ok_and(|r| {
-                        r.get("Text")
-                            .and_then(Value::as_str)
-                            .and_then(|s| s.trim().parse::<u32>().ok())
-                            .is_some_and(|n| n > 0)
-                    })
-            },
-            3,
-        )?;
-        Ok(())
+        self.dirty_editor(editor, keys, seconds)
     }
 }

@@ -66,6 +66,8 @@ impl App {
         target: editor_close::Target,
         ids: Vec<String>,
     ) {
+        #[cfg(feature = "test-support")]
+        crate::console::Console::err(format_args!("Editor close choice received: {choice:?}"));
         match choice {
             appearance::UnsavedCloseChoice::Cancel => {
                 self.editor_close_prompts
@@ -89,6 +91,8 @@ impl App {
         ids: Vec<String>,
         result: Result<(), String>,
     ) {
+        #[cfg(feature = "test-support")]
+        crate::console::Console::err(format_args!("Editor close result: {result:?}"));
         for id in &ids {
             self.editor_close_sessions.remove(id);
         }

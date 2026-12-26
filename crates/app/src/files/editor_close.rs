@@ -82,9 +82,13 @@ pub async fn close_async(input: CloseAsyncInput<'_>) -> Result<()> {
     let live = live_editors(&state, ids)?;
     for id in &live {
         save_or_check(client, id, mode).await?;
+        #[cfg(feature = "test-support")]
+        crate::console::Console::err(format_args!("Editor close preflight passed: {mode:?}"));
     }
     for id in &live {
         quit_editor(client, id, mode).await?;
+        #[cfg(feature = "test-support")]
+        crate::console::Console::err(format_args!("Editor quit scheduled"));
     }
     for attempt in 0..2 {
         if wait_closed(WaitClosedInput {
