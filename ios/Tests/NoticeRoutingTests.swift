@@ -213,6 +213,13 @@ struct NoticeInboxTests {
         #expect(merged.map(\.id) == ["n4", "n2", "n1", "n3"])
     }
 
+    @Test func dismissedNoticeStaysOutOfAStaleList() {
+        let first = notice("n1", createdMs: 30)
+        let second = notice("n2", createdMs: 20)
+        #expect(DismissedNotices.filter([second, first], dismissed: ["n1"]).map(\.id) == ["n2"])
+        #expect(DismissedNotices.filter([second, first], dismissed: []).map(\.id) == ["n2", "n1"])
+    }
+
     @Test func plainStateWords() {
         #expect(NoticeStateText.text("waiting_permission") == "Needs permission")
         #expect(NoticeStateText.text("waiting_input") == "Needs input")

@@ -1,4 +1,5 @@
 import ActivityKit
+import Foundation
 import Testing
 @testable import TerminatorRemote
 
@@ -15,6 +16,33 @@ struct NowTests {
             ready: 1, claimed: 2, blocked: 1, done: done, failed: 0,
             decisionsWaiting: decisions, createdAt: createdAt
         )
+    }
+
+    @Test func dismissedSwarmStaysHiddenAcrossLoads() {
+        let suite = "dismissed-swarms-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = DismissedSwarms(defaults: defaults)
+        #expect(store.all().isEmpty)
+        #expect(store.hide("h/board-1") == ["h/board-1"])
+        #expect(DismissedSwarms(defaults: defaults).all() == ["h/board-1"])
+        // A running board with the same id shows its new run.
+        #expect(store.sync(listed: ["h/board-1", "h/board-2"], active: ["h/board-1"]).isEmpty)
+        store.hide("h/board-1")
+        store.hide("other/board-2")
+        #expect(store.removeHost("h") == ["other/board-2"])
+        store.clear()
+        #expect(store.all().isEmpty)
+    }
+
+    @Test func earlierBoardsSkipDismissedStoppedBoards() {
+        let running = NowBoard(host: "h", board: board(id: "run", status: "running", done: 0))
+        let stopped = NowBoard(host: "h", board: board(id: "stop", status: "stopped", done: 0))
+        let shown = NowBoard(host: "h", board: board(id: "shown", status: "stopped", done: 0))
+        let earlier = NowBoardFilter.earlier(
+            [running, stopped, shown], hidden: ["h/run", "h/stop"]
+        )
+        #expect(earlier.map(\.board.id) == ["shown"])
     }
 
     @Test func liveActivitySummaryShowsCountsOnly() {

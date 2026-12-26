@@ -37,6 +37,8 @@ final class HostClient: ObservableObject, Identifiable {
     private var chatDrafts: [String: ChatDraft] = [:]
     @Published private(set) var status: LinkStatus = .idle
     @Published private(set) var notices: [Notice] = []
+    /// Notice ids dismissed here: a stale list answer or event cannot show them again.
+    private var dismissedNoticeIDs: Set<String> = []
     /// True after the first `notices`/`list` answer; views show loading before it.
     @Published private(set) var hasLoadedNotices = false
     /// Capabilities the computer sent with its notices.
@@ -387,7 +389,7 @@ final class HostClient: ObservableObject, Identifiable {
     func setNotices(
         _ items: [Notice], capabilities: [String]?, policy: ManagedPolicy = ManagedPolicy.load()
     ) {
-        notices = items.map {
+        notices = DismissedNotices.filter(items, dismissed: dismissedNoticeIDs).map {
             Self.sanitizedNotice(
                 $0, allowingText: policy.allowsNoticeText, allowingTerminal: policy.allowsTerminal
             )
@@ -563,8 +565,26 @@ final class HostClient: ObservableObject, Identifiable {
 
     /// Removes the notice at once; restores it at its old index on error.
     func dismiss(_ notice: Notice) async throws {
-        try await removeOptimistically(notice) { [self] in
+        try await dismiss(notice) { [self] in
             _ = try await call(.dismiss(notice: notice.id))
+        }
+    }
+
+    /// Dismiss with a custom send, so tests drive success and failure without a socket.
+    /// A `not_found` refusal means the computer already removed the notice.
+    func dismiss(_ notice: Notice, send: () async throws -> Void) async throws {
+        dismissedNoticeIDs.insert(notice.id)
+        do {
+            try await removeOptimistically(notice) {
+                do {
+                    try await send()
+                } catch let error as RPCError where error.code == "not_found" {
+                    // The computer already removed it: it stays dismissed.
+                }
+            }
+        } catch {
+            dismissedNoticeIDs.remove(notice.id)
+            throw error
         }
     }
 
@@ -657,6 +677,8 @@ final class HostClient: ObservableObject, Identifiable {
         chatDrafts = [:]
         store.forget(pairing.roomId)
         ProjectPins(host: pairing.roomId).clear()
+        DismissedSwarms().removeHost(pairing.roomId)
         notices = []
+        dismissedNoticeIDs = []
     }
 }

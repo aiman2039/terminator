@@ -199,6 +199,44 @@ struct HostClientOptimisticRemoveTests {
         }
         #expect(host.notices.map(\.id) == ["n4", "n2", "n1", "n3"])
     }
+
+    @Test func dismissKeepsTheNoticeHiddenFromAStaleList() async throws {
+        let host = try makeTestHost()
+        let first = testNotice("n1")
+        let second = testNotice("n2")
+        let third = testNotice("n3")
+        host.setNoticesForTesting([first, second, third], capabilities: [])
+
+        try await host.dismiss(second) {}
+        host.setNoticesForTesting([first, second, third], capabilities: [])
+        #expect(host.notices.map(\.id) == ["n1", "n3"])
+    }
+
+    @Test func notFoundDismissStaysHiddenAndAnotherErrorRestores() async throws {
+        let host = try makeTestHost()
+        let first = testNotice("n1")
+        let second = testNotice("n2")
+        let third = testNotice("n3")
+        host.setNoticesForTesting([first, second, third], capabilities: [])
+
+        try await host.dismiss(second) {
+            throw RPCError.refusedMessage(code: "not_found", message: "gone")
+        }
+        host.setNoticesForTesting([first, second, third], capabilities: [])
+        #expect(host.notices.map(\.id) == ["n1", "n3"])
+
+        do {
+            try await host.dismiss(third) { throw RPCError.timeout }
+            Issue.record("expected the failed dismiss to throw")
+        } catch let error as RPCError {
+            #expect(error == .timeout)
+        }
+        host.setNoticesForTesting([first, second, third], capabilities: [])
+        #expect(
+            host.notices.map(\.id) == ["n1", "n3"],
+            "a failed dismiss restores the notice while the first dismiss stays hidden"
+        )
+    }
 }
 
 @MainActor

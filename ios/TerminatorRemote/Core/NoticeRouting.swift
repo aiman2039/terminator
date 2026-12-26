@@ -232,6 +232,15 @@ enum NoticeList {
     }
 }
 
+/// Keeps dismissed notice ids out of a list that a stale response or event
+/// still carries.
+enum DismissedNotices {
+    static func filter(_ notices: [Notice], dismissed: Set<String>) -> [Notice] {
+        guard !dismissed.isEmpty else { return notices }
+        return notices.filter { !dismissed.contains($0.id) }
+    }
+}
+
 /// Plain words for an agent state badge. Never color-only.
 enum NoticeStateText {
     static func text(_ state: String) -> String {

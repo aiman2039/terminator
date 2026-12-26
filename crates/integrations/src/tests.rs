@@ -50,6 +50,101 @@ fn remove_without_config_creates_no_files() {
     }
 }
 #[test]
+fn update_installed_repairs_configured_hooks_only_when_content_changes() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = Paths::at(home.path().join("data"));
+    let helper = home.path().join("terminator-hook");
+    fs::write(&helper, "#!/bin/sh\n").unwrap();
+    for kind in ["claude", "opencode", "muse"] {
+        install_at(InstallAtInput {
+            home: home.path(),
+            kind,
+            helper: &helper,
+            remove: false,
+            paths: &paths,
+        })
+        .unwrap();
+    }
+    // Simulate hooks from an older build with the same helper and paths.
+    let claude = config_path(home.path(), "claude").unwrap();
+    let mut doc: Value = serde_json::from_str(&fs::read_to_string(&claude).unwrap()).unwrap();
+    let hooks = doc["hooks"].as_object_mut().unwrap();
+    assert!(hooks.len() > 1);
+    let removed_claude = hooks.keys().next().cloned().unwrap();
+    hooks.remove(&removed_claude);
+    fs::write(&claude, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();
+    let opencode = config_path(home.path(), "opencode").unwrap();
+    fs::write(
+        &opencode,
+        format!(
+            "// {MARKER}\nconst helper = {};\n",
+            json!(helper.to_string_lossy())
+        ),
+    )
+    .unwrap();
+    let muse = config_path(home.path(), "muse").unwrap();
+    let mut doc: Value = serde_json::from_str(&fs::read_to_string(&muse).unwrap()).unwrap();
+    let hooks = doc["hooks"].as_object_mut().unwrap();
+    let removed_muse = hooks.keys().next().cloned().unwrap();
+    hooks.remove(&removed_muse);
+    fs::write(&muse, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();
+
+    let updated = update_installed(home.path(), &helper, &paths);
+    assert!(updated.kinds.contains(&"claude"), "{:?}", updated.kinds);
+    assert!(updated.kinds.contains(&"opencode"));
+    assert!(updated.kinds.contains(&"muse"));
+    assert_eq!(updated.errors.len(), 0, "{:?}", updated.errors);
+    let doc: Value = serde_json::from_str(&fs::read_to_string(&claude).unwrap()).unwrap();
+    assert!(
+        doc["hooks"]
+            .as_object()
+            .unwrap()
+            .contains_key(&removed_claude)
+    );
+    let doc: Value = serde_json::from_str(&fs::read_to_string(&muse).unwrap()).unwrap();
+    assert!(
+        doc["hooks"]
+            .as_object()
+            .unwrap()
+            .contains_key(&removed_muse)
+    );
+    assert!(
+        fs::read_to_string(&opencode)
+            .unwrap()
+            .contains("async setup(ctx)")
+    );
+    assert!(!config_path(home.path(), "codex").unwrap().exists());
+    let again = update_installed(home.path(), &helper, &paths);
+    assert_eq!(again.kinds.len(), 0, "{:?}", again.kinds);
+    assert_eq!(again.errors.len(), 0, "{:?}", again.errors);
+
+    // Another installation path or a missing helper leaves hooks alone.
+    let other = tempfile::tempdir().unwrap();
+    let other_helper = other.path().join("terminator-hook");
+    fs::write(&other_helper, "#!/bin/sh\n").unwrap();
+    let moved = install_at(InstallAtInput {
+        home: other.path(),
+        kind: "claude",
+        helper: Path::new("/tmp/different-install/terminator-hook"),
+        remove: false,
+        paths: &paths,
+    })
+    .unwrap();
+    let before = fs::read_to_string(&moved).unwrap();
+    let skipped = update_installed(other.path(), &other_helper, &paths);
+    assert_eq!(skipped.kinds.len(), 0, "{:?}", skipped.kinds);
+    assert_eq!(fs::read_to_string(&moved).unwrap(), before);
+    let missing = update_installed(home.path(), &home.path().join("missing"), &paths);
+    assert_eq!(missing.kinds.len(), 0);
+    assert!(
+        missing
+            .errors
+            .iter()
+            .any(|error| error.contains("helper not found"))
+    );
+}
+
+#[test]
 fn backups_within_one_second_do_not_overwrite_each_other() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("settings.json");
@@ -372,6 +467,8 @@ fn opencode_plugin_forwards_permission_and_question_events() {
     assert!(once.contains("export default"));
     assert!(once.contains("async setup(ctx)"));
     assert!(once.contains("async function server"));
+    assert!(once.contains("terminator-opencode-"));
+    assert!(once.contains("terminator_event: randomUUID()"));
     assert!(once.contains("/tmp/space dir/hook"));
     install(InstallInput {
         home: home.path(),

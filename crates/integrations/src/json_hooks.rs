@@ -137,14 +137,14 @@ fn add_groups(
     Ok(())
 }
 
-pub(crate) fn sync_muse_settings(home: &Path, command: &str, remove: bool) -> Result<()> {
+pub(crate) fn sync_muse_settings(home: &Path, command: &str, remove: bool) -> Result<bool> {
     let path = muse_settings_path(home);
     if path.is_symlink() {
         return Err(Error::SymlinkedMuseSettings { path });
     }
     let before = read_existing(&path)?;
     if before.is_empty() && remove {
-        return Ok(());
+        return Ok(false);
     }
     let mut doc = json_doc(
         &before,
@@ -180,8 +180,9 @@ pub(crate) fn sync_muse_settings(home: &Path, command: &str, remove: bool) -> Re
     }
     if before != after {
         write_config(&path, after.as_bytes())?;
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
 
 fn clean_json_groups(groups: &mut Value) -> Result<()> {

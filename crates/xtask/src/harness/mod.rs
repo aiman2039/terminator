@@ -46,8 +46,11 @@ impl Harness {
             .prefix("term-")
             .tempdir_in(parent)?;
         let root = temp.path().canonicalize()?;
+        let home = root.join("home");
+        fs::create_dir_all(&home)?;
         let mut env = BTreeMap::new();
         for (key, path) in [
+            ("HOME", home),
             ("TERMINATOR_DATA_DIR", root.clone()),
             ("XDG_CONFIG_HOME", root.join("config")),
             ("XDG_DATA_HOME", root.join("data")),

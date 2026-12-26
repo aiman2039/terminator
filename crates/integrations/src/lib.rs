@@ -1,4 +1,6 @@
-//! Managed hook configuration. Installers only run on explicit user action.
+//! Managed hook configuration. New hooks install only on explicit user
+//! action; already installed hook files are refreshed when their managed
+//! content differs from the current build.
 #![forbid(unsafe_code)]
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -120,6 +122,70 @@ pub struct InstallAtInput<'a> {
 }
 
 pub fn install_at(input: InstallAtInput<'_>) -> Result<PathBuf> {
+    Ok(install_with_changes(input)?.0)
+}
+
+/// Re-applies the managed hook configuration to every agent that already
+/// has Terminator hooks installed, so a new app version repairs old hook
+/// commands and plugins. Unchanged files are not rewritten, and each changed
+/// file keeps a backup of its previous content.
+#[derive(Default)]
+pub struct UpdatedHooks {
+    pub kinds: Vec<&'static str>,
+    pub errors: Vec<String>,
+}
+
+pub fn update_installed(home: &Path, helper: &Path, paths: &Paths) -> UpdatedHooks {
+    let mut result = UpdatedHooks::default();
+    if !helper.is_file() {
+        result
+            .errors
+            .push(format!("helper not found: {}", helper.display()));
+        return result;
+    }
+    let helper_text = helper.to_string_lossy().into_owned();
+    let data_text = paths.data.to_string_lossy().into_owned();
+    let runtime_text = paths.runtime.to_string_lossy().into_owned();
+    let contains = |text: &str, value: &str| {
+        text.contains(value) || text.contains(&value.replace('\\', "\\\\"))
+    };
+    for kind in AGENTS {
+        if !installed(home, kind) {
+            continue;
+        }
+        let Ok(path) = config_path(home, kind) else {
+            continue;
+        };
+        let Ok(before) = read_existing(&path) else {
+            continue;
+        };
+        // Only refresh hooks installed by this same installation path and
+        // data directory. A dev build, a moved app or an isolated fixture
+        // must not rewrite the user's real agent configuration.
+        if !contains(&before, &helper_text) {
+            continue;
+        }
+        if kind != "opencode"
+            && !(contains(&before, &data_text) && contains(&before, &runtime_text))
+        {
+            continue;
+        }
+        match install_with_changes(InstallAtInput {
+            home,
+            kind,
+            helper,
+            remove: false,
+            paths,
+        }) {
+            Ok((_, true)) => result.kinds.push(kind),
+            Ok((_, false)) => {}
+            Err(error) => result.errors.push(format!("{kind}: {error}")),
+        }
+    }
+    result
+}
+
+fn install_with_changes(input: InstallAtInput<'_>) -> Result<(PathBuf, bool)> {
     let InstallAtInput {
         home,
         kind,
@@ -143,10 +209,8 @@ pub fn install_at(input: InstallAtInput<'_>) -> Result<PathBuf> {
     if remove && !before.contains(MARKER) {
         // Nothing of ours is installed: leave the file, and its backups,
         // exactly as they are.
-        if kind == "muse" {
-            sync_muse_settings(home, &command, remove)?;
-        }
-        return Ok(path);
+        let settings_changed = kind == "muse" && sync_muse_settings(home, &command, remove)?;
+        return Ok((path, settings_changed));
     }
     let after = Rewrite {
         path: &path,
@@ -158,21 +222,22 @@ pub fn install_at(input: InstallAtInput<'_>) -> Result<PathBuf> {
         remove,
     }
     .after()?;
-    if !before.is_empty() && before != after {
-        atomic_write(&backup_path(&path), before.as_bytes())?;
-    }
-    if remove && kind == "opencode" {
-        if path.exists() {
-            fs::remove_file(&path)?;
+    let changed = before != after;
+    if changed {
+        if !before.is_empty() {
+            atomic_write(&backup_path(&path), before.as_bytes())?;
         }
-    } else if path.exists() || !(remove || after.is_empty()) {
-        // Remove on a missing file is a no-op: never create a config there.
-        write_config(&path, after.as_bytes())?;
+        if remove && kind == "opencode" {
+            if path.exists() {
+                fs::remove_file(&path)?;
+            }
+        } else if path.exists() || !(remove || after.is_empty()) {
+            // Remove on a missing file is a no-op: never create a config there.
+            write_config(&path, after.as_bytes())?;
+        }
     }
-    if kind == "muse" {
-        sync_muse_settings(home, &command, remove)?;
-    }
-    Ok(path)
+    let settings_changed = kind == "muse" && sync_muse_settings(home, &command, remove)?;
+    Ok((path, changed || settings_changed))
 }
 
 /// One agent configuration rewrite: the current text and the managed hook to

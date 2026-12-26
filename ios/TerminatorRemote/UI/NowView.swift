@@ -23,6 +23,7 @@ struct NowView: View {
     @State private var query = ""
     @State private var filter: NowFilter?
     @State private var visible = false
+    @State private var dismissedBoards: Set<String> = []
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -86,7 +87,8 @@ struct NowView: View {
 
     private var earlierBoards: [NowBoard] {
         guard filter == nil else { return [] }
-        return now.boards.filter { !$0.isActive && boardMatches($0) }
+        return NowBoardFilter.earlier(now.boards, hidden: dismissedBoards)
+            .filter(boardMatches)
     }
 
     private var isEmpty: Bool {
@@ -168,7 +170,7 @@ struct NowView: View {
                             noticeRow(item)
                         }
                         ForEach(earlierBoards) { board in
-                            boardRow(board)
+                            boardRow(board, dismissible: true)
                         }
                     } header: {
                         SectionHeader(
@@ -221,7 +223,13 @@ struct NowView: View {
             .sensoryFeedback(.impact(weight: .light), trigger: now.counts.needsYou) { old, new in
                 visible && scenePhase == .active && new > old
             }
-            .onAppear { visible = true }
+            .onAppear {
+                visible = true
+                syncDismissedBoards(now.boards)
+            }
+            .onChange(of: now.boards) { _, boards in
+                syncDismissedBoards(boards)
+            }
             .onDisappear { visible = false }
             .task { await push.refresh() }
             .onChange(of: showSettings) { _, open in
@@ -397,14 +405,33 @@ struct NowView: View {
     }
 
     @ViewBuilder
-    private func boardRow(_ item: NowBoard) -> some View {
+    private func boardRow(_ item: NowBoard, dismissible: Bool = false) -> some View {
         if let host = hosts.host(item.host) {
-            NavigationLink {
+            let row = NavigationLink {
                 SwarmBoardScreen(host: host, boardId: item.board.id, title: item.board.name)
             } label: {
                 NowBoardRow(item: item, computer: computerTag(host))
             }
+            if dismissible {
+                row.swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button(role: .destructive) {
+                        dismissedBoards = DismissedSwarms().hide(item.id)
+                        Announce.say("Swarm dismissed.")
+                    } label: {
+                        Label("Dismiss", systemImage: "trash")
+                    }
+                }
+            } else {
+                row
+            }
         }
+    }
+
+    private func syncDismissedBoards(_ boards: [NowBoard]) {
+        let listed = Set(boards.map(\.id))
+        let active = Set(boards.filter(\.isActive).map(\.id))
+        let kept = DismissedSwarms().sync(listed: listed, active: active)
+        if kept != dismissedBoards { dismissedBoards = kept }
     }
 
     // MARK: Helpers

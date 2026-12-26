@@ -4,6 +4,7 @@ use crate::preferences::UiPreferences;
 use crate::{Update, notify_test};
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use terminator_core::appearance::{AppearanceConfig, AppearanceFile, config_path};
 use terminator_core::async_service::CancellationToken;
 use terminator_core::{Request, Response};
@@ -29,6 +30,9 @@ pub(crate) struct TestNtfyInput<'a> {
     pub(in crate::gui_services) cancel: CancellationToken,
     pub(in crate::gui_services) updates: &'a mut Vec<Update>,
 }
+
+/// Refresh installed hooks at most once per app process.
+static HOOKS_REFRESHED: AtomicBool = AtomicBool::new(false);
 
 impl Services {
     pub(in crate::gui_services) async fn save_preferences(
@@ -120,12 +124,24 @@ impl Services {
         updates: &mut Vec<Update>,
     ) -> Result<()> {
         let client = self.client();
-        let (status, statusline, installed) = client
+        let paths = client.paths.clone();
+        let (status, statusline, installed, refreshed) = client
             .catalog
             .run(&cancel, move || {
                 let home = std::env::var_os("HOME")
                     .map(PathBuf::from)
                     .unwrap_or_default();
+                let refreshed = if home.as_os_str().is_empty()
+                    || std::env::var_os("TERMINATOR_DATA_DIR").is_some()
+                    || HOOKS_REFRESHED.swap(true, Ordering::AcqRel)
+                {
+                    terminator_integrations::UpdatedHooks::default()
+                } else if let Ok(exe) = std::env::current_exe() {
+                    let helper = terminator_core::sibling_exe(&exe, "terminator-hook");
+                    terminator_integrations::update_installed(Path::new(&home), &helper, &paths)
+                } else {
+                    terminator_integrations::UpdatedHooks::default()
+                };
                 anyhow::Ok((
                     terminator_integrations::AGENTS
                         .iter()
@@ -138,11 +154,26 @@ impl Services {
                         .collect(),
                     terminator_integrations::statusline::installed(&home),
                     crate::agent_launch::installed_agents(),
+                    refreshed,
                 ))
             })
             .await?;
         updates.push(Update::HookStatus(status, statusline));
         updates.push(Update::InstalledAgents(installed));
+        let mut feedback = Vec::new();
+        if !refreshed.kinds.is_empty() {
+            let message = format!("Updated hooks for {}.", refreshed.kinds.join(", "));
+            updates.push(Update::Info(message.clone()));
+            feedback.push(message);
+        }
+        if !refreshed.errors.is_empty() {
+            let message = format!("Could not update hooks: {}", refreshed.errors.join("; "));
+            updates.push(Update::Info(message.clone()));
+            feedback.push(message);
+        }
+        if !feedback.is_empty() {
+            updates.push(Update::HookFeedback(feedback.join(" ")));
+        }
         Ok(())
     }
 
