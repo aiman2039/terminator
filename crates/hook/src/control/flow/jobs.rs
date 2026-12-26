@@ -86,6 +86,7 @@ impl Runner {
         process
             .args(["-c", &line])
             .current_dir(folder)
+            .env("PATH", crate::control::launch_env::path())
             .stdin(Stdio::null())
             .stdout(std::fs::File::create(Job::file(&self.dir, &key, "json"))?)
             .stderr(std::fs::File::create(Job::file(&self.dir, &key, "err"))?)

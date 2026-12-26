@@ -158,7 +158,8 @@ impl Runner {
         std::fs::create_dir_all(&dir)?;
         let file = dir.join(format!("{name}.txt"));
         std::fs::write(&file, prompt)?;
-        Ok(prompt_command(command, &file))
+        let command = crate::control::launch_env::own_server(command);
+        Ok(prompt_command(&command, &file))
     }
 
     pub(super) fn session_of(&self, id: &str) -> String {

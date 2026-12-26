@@ -2,6 +2,7 @@
 mod agents;
 pub(crate) mod flow;
 pub(crate) mod inbox;
+mod launch_env;
 mod lookup;
 #[cfg(test)]
 mod mcp_parity_tests;

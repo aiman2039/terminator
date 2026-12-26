@@ -124,11 +124,19 @@ impl App {
             ui.spacing_mut().indent += project_left - ui.next_widget_position().x;
             ui.indent(&p.id, |ui| {
                 self.project_sessions_tree(ui, &p.id);
-                for child in children.unwrap_or_default() {
-                    // A worktree removed from the sidebar leaves it here too.
-                    if !self.preferences.hidden_projects.contains(&child.id) {
-                        self.worktree_card(ui, child);
-                    }
+                // A worktree removed from the sidebar leaves it here too.
+                let shown: Vec<Arc<Project>> = children
+                    .unwrap_or_default()
+                    .iter()
+                    .filter(|child| !self.preferences.hidden_projects.contains(&child.id))
+                    .cloned()
+                    .collect();
+                let (others, swarms) = crate::swarm::group_swarm_worktrees(&shown);
+                for swarm in &swarms {
+                    self.swarm_worktrees(ui, &p.id, swarm);
+                }
+                for child in others {
+                    self.worktree_card(ui, child);
                 }
             });
         });

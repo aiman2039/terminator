@@ -298,15 +298,6 @@ fn program_args(args: &[String]) -> impl Iterator<Item = String> {
     std::iter::once("terminator-hook swarm".to_owned()).chain(args.iter().cloned())
 }
 
-fn sample_task(actor: &str) -> prompts::PromptTask<'_> {
-    prompts::PromptTask {
-        board_id: "<BOARD_ID>",
-        task_key: "<TASK_KEY>",
-        actor,
-        brief: "<BRIEF>",
-    }
-}
-
 pub fn run(args: &[String]) -> Result<()> {
     let cli = Cli::parse_from(program_args(args));
     match cli.command {
@@ -316,11 +307,12 @@ pub fn run(args: &[String]) -> Result<()> {
                     prompts::lead_prompt("terminator-hook", "<BOARD_ID>", "<GOAL>", true)
                 }
                 Some("worker") => {
-                    prompts::worker_prompt("terminator-hook", &sample_task("worker-1"))
+                    prompts::worker_prompt("terminator-hook", &commands::sample_task("worker-1"))
                 }
-                Some("reviewer") => {
-                    prompts::reviewer_prompt("terminator-hook", &sample_task("reviewer-1"))
-                }
+                Some("reviewer") => prompts::reviewer_prompt(
+                    "terminator-hook",
+                    &commands::sample_task("reviewer-1"),
+                ),
                 _ => SKILL.to_owned(),
             };
             Output::text(&text);
@@ -391,6 +383,7 @@ fn start_swarm(paths: Paths, args: StartArgs) -> Result<()> {
         bail!("This project is not trusted; swarms stay off");
     }
     let commands = commands::Commands::of(&args)?;
+    commands::check_programs(&commands.worker, commands.reviewer.as_deref())?;
     let remote = remote_start::select(&paths, &project, (args.remote.as_deref(), &commands))?;
     let now = terminator_core::now();
     let id = args.board.unwrap_or_else(|| format!("swarm-{now}"));
@@ -440,6 +433,7 @@ fn resume_swarm(paths: Paths, board: &str) -> Result<()> {
     if ui_preferences::trust_answer(&paths.data, &project.path) == Some(false) {
         bail!("This project is not trusted; swarms stay off");
     }
+    commands::check_programs(&config.worker_command, config.reviewer_command.as_deref())?;
     // Hold the lock before touching the board, so a failed resume leaves
     // it as it was. `hold_runner` rides out brief status probes.
     let lock = events::hold_runner(&dir)

@@ -26,6 +26,10 @@ pub(super) enum Phase {
         ready: usize,
         blocked: usize,
     },
+    /// Nothing can run until the user retries the failed tasks.
+    Stalled {
+        failed: usize,
+    },
     /// Every task is done or failed.
     Finished,
     Stopped,
@@ -63,7 +67,10 @@ pub(super) fn phase(board: &BoardSnapshot, lead: Option<AgentState>) -> Phase {
         count(TaskState::Ready),
         count(TaskState::Blocked),
     );
-    if claimed == 0 && ready == 0 && blocked == 0 {
+    let failed = count(TaskState::Failed);
+    if failed > 0 && claimed == 0 && !can_claim(board) {
+        Phase::Stalled { failed }
+    } else if claimed == 0 && ready == 0 && blocked == 0 {
         Phase::Finished
     } else {
         Phase::Working {
@@ -72,6 +79,20 @@ pub(super) fn phase(board: &BoardSnapshot, lead: Option<AgentState>) -> Phase {
             blocked,
         }
     }
+}
+
+/// Whether a worker can take a task now: it is ready and its needs are done.
+fn can_claim(board: &BoardSnapshot) -> bool {
+    let done = |key: &String| {
+        board
+            .tasks
+            .iter()
+            .any(|t| t.key == *key && t.state == TaskState::Done)
+    };
+    board
+        .tasks
+        .iter()
+        .any(|t| t.state == TaskState::Ready && t.needs.iter().all(done))
 }
 
 /// True when this run's lead launch failed: a lead failure is newer than
@@ -114,6 +135,12 @@ fn describe(phase: &Phase, age: &str) -> String {
             }
             parts.join(" · ")
         }
+        Phase::Stalled { failed } => {
+            let noun = if *failed == 1 { "task" } else { "tasks" };
+            format!(
+                "{failed} {noun} failed and no other task can start. The cards show why; fix it, then retry."
+            )
+        }
         Phase::Finished => "All tasks finished. Lead is reviewing the results.".to_owned(),
         Phase::Stopped => "Swarm stopped.".to_owned(),
     }
@@ -140,7 +167,7 @@ impl App {
         );
         let warn = matches!(
             phase,
-            Phase::LeadWaiting | Phase::LeadIdleNoTasks | Phase::LeadFailed
+            Phase::LeadWaiting | Phase::LeadIdleNoTasks | Phase::LeadFailed | Phase::Stalled { .. }
         );
         ui.horizontal_wrapped(|ui| {
             if busy {
@@ -158,17 +185,16 @@ impl App {
             {
                 *act = Some(SwarmAct::FocusSession(sid.clone()));
             }
+            // Newest board event (the list is oldest first), so progress
+            // shows between column moves.
+            if let Some(event) = board.recent_events.last() {
+                ui.weak(format!(
+                    "Latest: {} · {} ago",
+                    terminator_core::one_line(&event.summary),
+                    agent_presence::short_age(event.created_at, now)
+                ));
+            }
         });
-        // Newest board event (the list is oldest first), so progress shows
-        // between column moves.
-        if let Some(event) = board.recent_events.last() {
-            ui.weak(format!(
-                "Latest: {} · {} ago",
-                terminator_core::one_line(&event.summary),
-                agent_presence::short_age(event.created_at, now)
-            ));
-        }
-        ui.add_space(6.0);
     }
 }
 
@@ -282,7 +308,14 @@ mod tests {
             }
         );
         let done = board(Some("s"), &[TaskState::Done, TaskState::Failed]);
+        assert_eq!(phase(&done, None), Phase::Stalled { failed: 1 });
+        let done = board(Some("s"), &[TaskState::Done]);
         assert_eq!(phase(&done, None), Phase::Finished);
+        // A ready task that needs a failed one cannot start.
+        let mut stuck = board(Some("s"), &[TaskState::Failed, TaskState::Ready]);
+        assert!(matches!(phase(&stuck, None), Phase::Working { .. }));
+        stuck.tasks[1].needs = vec!["t0".into()];
+        assert_eq!(phase(&stuck, None), Phase::Stalled { failed: 1 });
         let mut stopped = board(Some("s"), &[]);
         stopped.status = RunnerStatus::Stopped;
         assert_eq!(phase(&stopped, None), Phase::Stopped);

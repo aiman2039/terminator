@@ -19,6 +19,7 @@ pub mod tasks;
 #[cfg(test)]
 mod tests;
 pub mod transitions;
+pub mod worktree;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

@@ -104,6 +104,36 @@ pub fn footer_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) ->
         .inner
 }
 
+/// The space of a footer that stays visible below a scroll area. It uses
+/// the footer's real height from the last pass, so no guess can cut it off.
+#[derive(Clone, Copy)]
+pub struct PinnedFooter {
+    id: egui::Id,
+    height: f32,
+}
+
+impl PinnedFooter {
+    pub fn new(ui: &egui::Ui, id: egui::Id) -> Self {
+        let height = ui.data(|data| data.get_temp(id)).unwrap_or(48.0);
+        Self { id, height }
+    }
+
+    /// The height that is left for the content above the footer.
+    pub fn body_height(self, ui: &egui::Ui) -> f32 {
+        (ui.available_height() - self.height - ui.spacing().item_spacing.y).max(0.0)
+    }
+
+    pub fn show<R>(self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+        let shown = ui.vertical(add);
+        let height = shown.response.rect.height();
+        if (height - self.height).abs() > 0.5 {
+            ui.data_mut(|data| data.insert_temp(self.id, height));
+            ui.ctx().request_discard("footer height");
+        }
+        shown.inner
+    }
+}
+
 /// A primary click this frame in `outer` but outside `card`, on this
 /// layer (so a popup or dialog above it does not count).
 fn margin_clicked(ui: &egui::Ui, outer: egui::Rect, card: egui::Rect) -> bool {

@@ -7,7 +7,7 @@ use terminator_core::{
     swarm::{BoardSnapshot, CHANNEL_WORK, Task, TaskState},
 };
 
-/// Width of an empty Blocked or Failed column.
+/// Width of an empty column, so the ones with tasks stay in view.
 const COLLAPSED_W: f32 = 84.0;
 const ACCENT_BAR_W: f32 = 3.0;
 
@@ -53,8 +53,9 @@ pub(super) fn paint_columns(
     let collapsed: Vec<bool> = COLUMNS
         .iter()
         .map(|(state, _)| {
-            matches!(state, TaskState::Blocked | TaskState::Failed)
-                && !board.tasks.iter().any(|t| t.state == *state)
+            let empty = !board.tasks.iter().any(|t| t.state == *state);
+            // Ready is where the first task shows.
+            empty && *state != TaskState::Ready
         })
         .collect();
     let narrow = collapsed.iter().filter(|c| **c).count() as f32;
@@ -163,7 +164,7 @@ fn paint_column_cards(ui: &mut egui::Ui, col: &ColumnInput<'_>, act: &mut Option
                     .and_then(|place| place.run.as_ref())
                     .map(|run| run.worker.name.as_str());
                 let selected = col.selected == Some(task.key.as_str());
-                paint_task_card(ui, (col.theme, selected), (task, computer), act);
+                paint_task_card(ui, (col.theme, col.board, selected), (task, computer), act);
                 ui.add_space(6.0);
             }
         });
@@ -174,7 +175,7 @@ type Card<'a> = (&'a Task, Option<&'a str>);
 
 fn paint_task_card(
     ui: &mut egui::Ui,
-    (theme, is_selected): (&AppearanceConfig, bool),
+    (theme, board, is_selected): (&AppearanceConfig, &BoardSnapshot, bool),
     card: Card<'_>,
     act: &mut Option<SwarmAct>,
 ) {
@@ -186,8 +187,14 @@ fn paint_task_card(
     };
     // The card senses clicks before its children, so icon buttons inside still get theirs.
     let painted = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
-        paint_card_body(ui, (theme, stroke), card, act);
+        paint_card_body(ui, (theme, board, stroke), card, act);
     });
+    #[cfg(feature = "test-support")]
+    crate::diagnostics::record(
+        ui.ctx(),
+        &format!("swarm-card:{}", task.key),
+        painted.response.rect,
+    );
     if painted.response.clicked() && act.is_none() {
         *act = Some(SwarmAct::SelectTask(Some(task.key.clone())));
     }
@@ -195,7 +202,7 @@ fn paint_task_card(
 
 fn paint_card_body(
     ui: &mut egui::Ui,
-    (theme, stroke): (&AppearanceConfig, egui::Stroke),
+    (theme, board, stroke): (&AppearanceConfig, &BoardSnapshot, egui::Stroke),
     (task, computer): Card<'_>,
     act: &mut Option<SwarmAct>,
 ) {
@@ -214,7 +221,7 @@ fn paint_card_body(
             paint_card_header(ui, task);
             paint_elided_lines(ui, &task.brief, 2, ui.visuals().text_color());
             paint_card_meta(ui, task, computer);
-            paint_card_footer(ui, task, act);
+            paint_card_footer(ui, (board, task), act);
         });
     let card_rect = resp.response.rect;
     let bar = egui::Rect::from_min_max(
@@ -234,7 +241,7 @@ fn paint_card_body(
 }
 
 fn paint_card_header(ui: &mut egui::Ui, task: &Task) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if task.state == TaskState::Claimed {
             ui.add(egui::Spinner::new().size(appearance::FONT_SMALL));
         }
@@ -261,13 +268,26 @@ fn paint_card_meta(ui: &mut egui::Ui, task: &Task, computer: Option<&str>) {
     if let Some(computer) = computer {
         ui.weak(format!("on {computer}"));
     }
-    if let Some(reason) = &task.block_reason {
+    // The brief of a decision starts with its question, the reason.
+    if let Some(reason) = &task.block_reason
+        && !task.brief.starts_with(reason.as_str())
+    {
         paint_elided_lines(ui, reason, 2, ui.visuals().warn_fg_color);
+    }
+    if task.state == TaskState::Failed
+        && let Some(note) = &task.result_note
+    {
+        paint_elided_lines(ui, note, 3, ui.visuals().error_fg_color);
     }
 }
 
-fn paint_card_footer(ui: &mut egui::Ui, task: &Task, act: &mut Option<SwarmAct>) {
-    let has_actions = task.session_id.is_some() || task.worktree_path.is_some();
+fn paint_card_footer(
+    ui: &mut egui::Ui,
+    (board, task): (&BoardSnapshot, &Task),
+    act: &mut Option<SwarmAct>,
+) {
+    let failed = task.state == TaskState::Failed;
+    let has_actions = failed || task.session_id.is_some() || task.worktree_path.is_some();
     if !has_actions && task.worktree_name.is_none() {
         return;
     }
@@ -290,11 +310,20 @@ fn paint_card_footer(ui: &mut egui::Ui, task: &Task, act: &mut Option<SwarmAct>)
             {
                 *act = Some(SwarmAct::OpenWorktreeDiff(wt.clone()));
             }
+            if failed && appearance::sidebar_action(ui, "RefreshCw", "Retry this task").clicked() {
+                *act = Some(SwarmAct::ReopenTask(board.dir.clone(), task.key.clone()));
+            }
         });
     });
 }
 
-fn paint_elided_lines(ui: &mut egui::Ui, full_text: &str, max_rows: usize, color: egui::Color32) {
+/// `full_text` on at most `max_rows` lines; hover shows the rest.
+pub(super) fn paint_elided_lines(
+    ui: &mut egui::Ui,
+    full_text: &str,
+    max_rows: usize,
+    color: egui::Color32,
+) {
     let single = terminator_core::one_line(full_text);
     let width = ui.available_width().max(24.0);
     let font = egui::TextStyle::Small.resolve(ui.style());

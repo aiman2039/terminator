@@ -19,6 +19,7 @@ mod renderer_perf;
 mod responsiveness;
 mod reviews;
 mod ssh_hostkey;
+mod swarm_review;
 mod ui_review;
 mod updates;
 mod vnc;
