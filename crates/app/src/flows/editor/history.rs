@@ -202,8 +202,7 @@ impl super::FlowEditor {
                     && !force
                     && expected_mtime.is_some()
                     && terminator_core::flow::files::path_of(&root, &file)
-                        .ok()
-                        .is_some_and(|path| file_mtime(&path) != expected_mtime);
+                        .is_ok_and(|path| file_mtime(&path) != expected_mtime);
                 let result = if changed {
                     SaveResult::ChangedOnDisk
                 } else {

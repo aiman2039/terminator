@@ -15,5 +15,5 @@ docker run --rm --platform linux/amd64 \
     -v terminator-remote-apps-amd64:/build \
     -v terminator-remote-apps-amd64-cargo:/usr/local/cargo/registry \
     -e CARGO_TARGET_DIR=/build -w /src \
-    rust:1.97.1-alpine sh crates/remote-apps/dev/build-host-inside.sh
+    rust:1.101.0-alpine sh crates/remote-apps/dev/build-host-inside.sh
 echo "built: target/host-x86_64/{terminator-remote-bridge,wprsd,xwayland-xdg-shell}"

@@ -17,15 +17,17 @@ pub fn commit_web_base(root: &Path) -> Option<String> {
 
 /// The lower-case host of a remote URL (ssh, scp-like or https).
 pub fn remote_host(remote: &str) -> Option<String> {
-    let url = git_url_parse::GitUrl::parse(remote).ok()?;
+    let url = gix_url::parse(remote).ok()?;
     Some(url.host()?.to_ascii_lowercase())
 }
 
 /// The commit page prefix for a remote URL on a known host.
 pub fn commit_url_base(remote: &str) -> Option<String> {
-    let url = git_url_parse::GitUrl::parse(remote).ok()?;
+    let url = gix_url::parse(remote).ok()?;
     let host = url.host()?.to_ascii_lowercase();
-    let path = url.path().trim_matches('/');
+    let path = std::str::from_utf8(url.path.as_ref())
+        .ok()?
+        .trim_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
     if path.is_empty() {
         return None;

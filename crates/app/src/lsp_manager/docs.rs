@@ -37,11 +37,7 @@ impl LspManager {
             self.close_path(path);
             false
         };
-        let spell = if self.spell_enabled {
-            self.sync_slot(Slot::Spell, path, revision)
-        } else {
-            false
-        };
+        let spell = self.spell_enabled && self.sync_slot(Slot::Spell, path, revision);
         main || spell
     }
 

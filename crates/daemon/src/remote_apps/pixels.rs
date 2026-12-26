@@ -27,7 +27,7 @@ pub(super) fn cursor(
     if rgba.len() != expected {
         rgba.clear();
     }
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Some(RemoteCursor {

@@ -51,7 +51,7 @@ pub(super) async fn read(input: ReadInput<'_>) -> Result<Vec<u8>> {
             && metadata.len().is_some_and(|n| n <= MAX_FILE_BYTES as u64),
         "Remote preview requires a regular file no larger than 2 MiB"
     );
-    let mut reader = Box::pin(TokioCompatFile::from(file));
+    let mut reader = std::pin::pin!(TokioCompatFile::from(file));
     let mut bytes = Vec::new();
     reader
         .as_mut()

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Portable Linux build: AlmaLinux 8 toolchain, linked for glibc 2.17 (RHEL/CentOS 7)
 # through cargo-zigbuild, no WebKitGTK.
-ARG RUST_VERSION=1.97.1
+ARG RUST_VERSION=1.101.0
 
 FROM almalinux:8 AS toolchain
 ARG RUST_VERSION

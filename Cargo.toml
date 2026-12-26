@@ -5,10 +5,10 @@ resolver = "2"
 [workspace.package]
 # Release version; the app, daemon and hook inherit it. Internal crates stay at
 # a fixed package version so a release bump does not rebuild the whole workspace.
-version = "0.243.0"
+version = "0.244.0"
 edition = "2024"
 license = "MIT"
-rust-version = "1.97.1"
+rust-version = "1.101.0"
 [workspace.dependencies]
 terminator-core = { path = "crates/core" }
 terminator-git = { path = "crates/git" }
@@ -108,6 +108,7 @@ ref_option_ref = "allow"
 case_sensitive_file_extension_comparisons = "allow"
 trivially_copy_pass_by_ref = "allow"
 result_large_err = "allow"
+assert_is_empty = "allow"
 
 # Panic safety lints above are deny. cast_possible_truncation, cast_sign_loss and
 # cast_possible_wrap stay at pedantic's warn (denied by -D warnings); use T::try_from(x)?

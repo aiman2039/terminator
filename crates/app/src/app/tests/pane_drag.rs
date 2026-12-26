@@ -256,7 +256,7 @@ fn strip_tab_drag_lands_in_the_main_pane() {
     let strip = app
         .fixture_rect(&ctx, "ide-terminal-strip")
         .expect("strip geometry");
-    let drop_at = egui::pos2(caption.x, (caption.y + strip[1]) * 0.5);
+    let drop_at = egui::pos2(caption.x, f32::midpoint(caption.y, strip[1]));
     cross_dock_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(start)]);
     cross_dock_frame(&mut app, &ctx, vec![frame_press(start, true)]);
     cross_glide(CrossGlideInput {

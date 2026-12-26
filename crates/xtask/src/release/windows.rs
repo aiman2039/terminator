@@ -233,8 +233,10 @@ pub(super) fn decoded_script(command: &Command) -> String {
     let encoded = command.get_args().last().unwrap().to_str().unwrap();
     let bytes = STANDARD.decode(encoded).unwrap();
     let words = bytes
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes(pair.try_into().unwrap()))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&pair| u16::from_le_bytes(pair))
         .collect::<Vec<_>>();
     String::from_utf16(&words).unwrap()
 }

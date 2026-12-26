@@ -65,11 +65,10 @@ pub(crate) fn tray_tooltip(waiting: usize) -> String {
 /// RGBA8 pixels to the ARGB32 network byte order that
 /// StatusNotifierItem pixmaps use. A trailing partial pixel is dropped.
 pub(crate) fn rgba_to_argb(rgba: &[u8]) -> Vec<u8> {
-    rgba.chunks_exact(4)
-        .flat_map(|pixel| match *pixel {
-            [r, g, b, a] => [a, r, g, b],
-            _ => [0, 0, 0, 0],
-        })
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|&[r, g, b, a]| [a, r, g, b])
         .collect()
 }
 

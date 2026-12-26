@@ -137,10 +137,8 @@ impl VncRuntime {
             .saturating_mul(4);
         self.rgba.clear();
         self.rgba.resize(len, 0);
-        for chunk in self.rgba.chunks_exact_mut(4) {
-            if let Some(alpha) = chunk.get_mut(3) {
-                *alpha = 255;
-            }
+        for [_, _, _, alpha] in self.rgba.as_chunks_mut::<4>().0 {
+            *alpha = 255;
         }
         // Every pixel changed: only a full frame can describe this now.
         self.dirty = None;
@@ -190,10 +188,8 @@ impl VncRuntime {
                 self.rgba.get_mut(dst_start..dst_end),
             ) {
                 dst_slice.copy_from_slice(src_slice);
-                for pixel in dst_slice.chunks_exact_mut(4) {
-                    if let Some(alpha) = pixel.get_mut(3) {
-                        *alpha = 255;
-                    }
+                for [_, _, _, alpha] in dst_slice.as_chunks_mut::<4>().0 {
+                    *alpha = 255;
                 }
             }
         }

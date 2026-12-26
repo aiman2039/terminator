@@ -189,11 +189,7 @@ fn stopped_runner_releases_live_claims() {
     assert!(tasks::claim_next(&mut conn, &req).ok().flatten().is_some());
 
     // The lease is still valid, so expiry leaves it alone.
-    assert!(
-        tasks::expire_leases(&mut conn)
-            .ok()
-            .is_some_and(|v| v.is_empty())
-    );
+    assert!(tasks::expire_leases(&mut conn).is_ok_and(|v| v.is_empty()));
     // An agent outside the runner pool holds t2; only named claims go back.
     let other = ClaimRequest {
         actor: "helper".to_owned(),
@@ -236,9 +232,7 @@ fn runner_status_reports_stopped_immediately_on_cancel() {
     // With the lock still held, request_stop leaves ended to the live runner.
     assert!(events::request_stop(&dir).is_ok());
     let while_held = db::open_db(&dir).ok().map(|conn| {
-        let ended = db::read_config(&conn)
-            .ok()
-            .is_some_and(|config| config.ended);
+        let ended = db::read_config(&conn).is_ok_and(|config| config.ended);
         let stops = events::recent_events(&conn, 10)
             .ok()
             .unwrap_or_default()
@@ -264,11 +258,7 @@ fn mark_ended_records_one_stopped_event() {
         return;
     };
     assert!(matches!(events::mark_ended(&mut conn), Ok(true)));
-    assert!(
-        db::read_config(&conn)
-            .ok()
-            .is_some_and(|config| config.ended)
-    );
+    assert!(db::read_config(&conn).is_ok_and(|config| config.ended));
     assert!(matches!(events::mark_ended(&mut conn), Ok(false)));
     let stops = events::recent_events(&conn, 20)
         .ok()
@@ -461,11 +451,7 @@ fn cycles_and_unknown_needs_are_rejected() {
     let missing = vec![task_input("c", "worker", &["ghost"])];
     let err2 = tasks::create_tasks(&mut conn, &missing).err();
     assert!(matches!(err2, Some(SwarmError::BadDependency(_))));
-    assert!(
-        tasks::list_tasks(&conn, &TaskFilter::default())
-            .ok()
-            .is_some_and(|list| list.is_empty())
-    );
+    assert!(tasks::list_tasks(&conn, &TaskFilter::default()).is_ok_and(|list| list.is_empty()));
 }
 
 #[test]
@@ -544,9 +530,5 @@ fn escalate_decision_rejects_empty_question_without_dangling_task() {
     )
     .err();
     assert!(matches!(err, Some(SwarmError::InvalidValue(_))));
-    assert!(
-        tasks::list_tasks(&conn, &TaskFilter::default())
-            .ok()
-            .is_some_and(|list| list.is_empty())
-    );
+    assert!(tasks::list_tasks(&conn, &TaskFilter::default()).is_ok_and(|list| list.is_empty()));
 }

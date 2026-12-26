@@ -270,8 +270,7 @@ impl App {
                     .service_owner
                     .snapshot
                     .try_lock()
-                    .ok()
-                    .is_some_and(|state| state.is_none());
+                    .is_ok_and(|state| state.is_none());
             if matches!(self.exit, Exit::Waiting(_))
                 && !self.picker.is_open()
                 && services.idle()

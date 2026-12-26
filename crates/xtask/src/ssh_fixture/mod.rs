@@ -430,11 +430,11 @@ fn write_big(path: &Path) -> Result<()> {
     let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
     let mut chunk = vec![0u8; 1 << 20];
     for _ in 0..BIG_BYTES.checked_div(chunk.len()).unwrap_or(0) {
-        for word in chunk.chunks_exact_mut(8) {
+        for word in chunk.as_chunks_mut::<8>().0 {
             state ^= state << 13;
             state ^= state >> 7;
             state ^= state << 17;
-            word.copy_from_slice(&state.to_le_bytes());
+            *word = state.to_le_bytes();
         }
         file.write_all(&chunk)?;
     }

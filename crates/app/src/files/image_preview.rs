@@ -72,13 +72,13 @@ pub fn decode_bytes(bytes: Vec<u8>, svg: bool) -> Result<ColorImage> {
         let embedded = std::sync::Arc::clone(&omitted);
         let resolver = resvg::usvg::ImageHrefResolver::default().resolve_data;
         options.image_href_resolver.resolve_data = Box::new(move |mime, data, options| {
-            let valid = raster(&data).ok().is_some_and(|image| {
+            let valid = raster(&data).is_ok_and(|image| {
                 let Some(pixels) = u64::from(image.width()).checked_mul(u64::from(image.height()))
                 else {
                     return false;
                 };
                 remaining
-                    .fetch_update(
+                    .try_update(
                         std::sync::atomic::Ordering::Relaxed,
                         std::sync::atomic::Ordering::Relaxed,
                         |n| n.checked_sub(pixels),

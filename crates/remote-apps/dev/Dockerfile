@@ -2,7 +2,7 @@
 # xwayland-xdg-shell and the host bridge, and runs X11 test apps.
 # The repository is mounted at run time (scripts/remote-apps-dev.sh), so the
 # image holds only the toolchain and system packages.
-FROM rust:1.97.1-trixie
+FROM rust:1.101.0-trixie
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libxkbcommon-dev libwayland-dev pkg-config \

@@ -84,7 +84,7 @@ ignore = { version = "0.4.33", default-features = false }
 flate2 = "1"
 base64.workspace = true
 linkify = "0.12"
-git-url-parse = "0.6"
+gix-url = "0.41"
 biquad = "0.5"
 encoding_rs = "0.8"
 chardetng = "1.0"

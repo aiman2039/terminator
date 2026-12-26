@@ -109,7 +109,7 @@ before host tests. The old x64 image cannot be used on Apple Silicon. Containers
 use `--pull never`. This option conflicts with `--rebuild-linux-image`.
 
 The built-in Windows runner uses `ssh` and `scp` with existing SSH key access.
-Configure the Windows OpenSSH server and install Git Bash, Rust 1.97.1 with
+Configure the Windows OpenSSH server and install Git Bash, Rust 1.101.0 with
 rustfmt/Clippy, Neovim, `cargo-audit`, `cargo-deny`, and `cargo-nextest` 0.9.140. The remote SSH user
 must be able to run these tools. `TERMINATOR_WINDOWS_BASH` can override
 `C:/Program Files/Git/bin/bash.exe`. The runner transfers a Git source archive
@@ -196,7 +196,7 @@ fixtures must pass on macOS and Linux before release assets are uploaded.
 The CI wrapper
 (`bash scripts/native-gui-ci.sh CASE`) keeps logs and screenshots under
 `$RUNNER_TEMP/terminator-native-gui`; CI uploads them even on failure. Linux uses
-Xvfb and Openbox, and both runners explicitly select Glow. Local checks, CI, and releases use Rust 1.97.1, pinned locally by
+Xvfb and Openbox, and both runners explicitly select Glow. Local checks, CI, and releases use Rust 1.101.0, pinned locally by
 `rust-toolchain.toml` with rustfmt and Clippy.
 
 `sh scripts/test.sh` runs workspace tests, builds all fixture binaries and
@@ -367,7 +367,7 @@ removes/restores active projects and tests an empty sidebar
 across GUI restarts while retaining the same shell/editor PIDs, unsaved buffers,
 file bytes and project layouts. Both cases run as part of `gui all`.
 
-Build first with Rust 1.97.1+ and a C compiler. Editor/review fixtures require
+Build first with Rust 1.101.0+ and a C compiler. Editor/review fixtures require
 Neovim 0.10+ on PATH, Git, and a native desktop. Run GUI cases serially:
 
 `cargo xtask integration` also covers worktree use across projects and descendant

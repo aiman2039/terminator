@@ -1,7 +1,7 @@
 # Native GitHub releases
 
 `.github/workflows/release.yaml` builds directly on GitHub-hosted machines with
-Rust 1.97.1 and the committed Cargo.lock. It does not use Docker.
+Rust 1.101.0 and the committed Cargo.lock. It does not use Docker.
 
 | Platform | Runner | Release asset |
 | --- | --- | --- |
@@ -123,7 +123,7 @@ manifest/main/harness files, `ios_core.rs`, and the vendored Askama derive
 macro; a hit skips the Rust toolchain and Cargo work, and only `master` saves
 it. On a RelayCore cache miss, the fixed Rust toolchain (`~/.rustup/toolchains`)
 is restored from a cache keyed by `rust-toolchain.toml`, so
-rustup does not download Rust 1.97.1 and the iOS targets on every run; only
+rustup does not download Rust 1.101.0 and the iOS targets on every run; only
 `master` saves it. Pull requests use `pull_request` and the release
 `ios-testflight` job saves the same RelayCore cache key on `master` releases;
 master pushes do not start a duplicate iOS workflow. It does not cache Xcode

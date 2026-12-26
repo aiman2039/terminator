@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-ARG RUST_VERSION=1.97.1
+ARG RUST_VERSION=1.101.0
 ARG TARGETARCH
 FROM rust:${RUST_VERSION}-slim-bookworm AS rust-toolchain
 

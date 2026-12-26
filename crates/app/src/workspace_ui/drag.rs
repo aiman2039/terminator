@@ -64,7 +64,7 @@ impl App {
                 .unwrap_or_else(|| strip.left())
         } else {
             match (tabs.get(index.saturating_sub(1)), tabs.get(index)) {
-                (Some(prev), Some(next)) => (prev.1.right() + next.1.left()) * 0.5,
+                (Some(prev), Some(next)) => f32::midpoint(prev.1.right(), next.1.left()),
                 _ => strip.left(),
             }
         };

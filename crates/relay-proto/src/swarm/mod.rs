@@ -214,6 +214,100 @@ pub fn validate(op: &mut PhoneOp) -> Result<()> {
     }
 }
 
+/// What one swarm write signs: [`crate::term::OpenAuth`] with `kind` the
+/// operation name (`swarm_decide`, `swarm_post`, `swarm_unblock`,
+/// `swarm_stop`), `session` the target, mode `control` and the phone's
+/// growing open counter. The target is `board/task#<hex SHA-256 of the
+/// answer or comment>` (`board/task` for an unblock without answer, `board`
+/// for stop), so a signature never covers different text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WriteAuth<'a> {
+    pub kind: &'static str,
+    pub target: String,
+    pub auth: &'a str,
+    pub open_ctr: u64,
+}
+
+impl WriteAuth<'_> {
+    #[must_use]
+    pub fn open_auth(&self) -> crate::term::OpenAuth<'_> {
+        crate::term::OpenAuth {
+            kind: self.kind,
+            session: &self.target,
+            mode: crate::term::Mode::Control,
+            open_ctr: self.open_ctr,
+        }
+    }
+}
+
+/// The signature fields of a swarm write; `None` for reads and other ops.
+#[must_use]
+pub fn write_auth(op: &PhoneOp) -> Option<WriteAuth<'_>> {
+    let (kind, target, auth, open_ctr) = match op {
+        PhoneOp::SwarmDecide {
+            board,
+            task,
+            answer,
+            auth,
+            open_ctr,
+        } => (
+            "swarm_decide",
+            text_target(board, task, Some(answer)),
+            auth,
+            open_ctr,
+        ),
+        PhoneOp::SwarmPost {
+            board,
+            task,
+            text,
+            auth,
+            open_ctr,
+        } => (
+            "swarm_post",
+            text_target(board, task, Some(text)),
+            auth,
+            open_ctr,
+        ),
+        PhoneOp::SwarmUnblock {
+            board,
+            task,
+            answer,
+            auth,
+            open_ctr,
+        } => (
+            "swarm_unblock",
+            text_target(board, task, answer.as_deref()),
+            auth,
+            open_ctr,
+        ),
+        PhoneOp::SwarmStop {
+            board,
+            auth,
+            open_ctr,
+        } => ("swarm_stop", board.clone(), auth, open_ctr),
+        _ => return None,
+    };
+    Some(WriteAuth {
+        kind,
+        target,
+        auth,
+        open_ctr: *open_ctr,
+    })
+}
+
+/// `board/task`, plus `#` and the lowercase hex SHA-256 of `text`.
+fn text_target(board: &str, task: &str, text: Option<&str>) -> String {
+    use std::fmt::Write as _;
+    let mut target = format!("{board}/{task}");
+    if let Some(text) = text {
+        target.push('#');
+        for byte in crate::keys::sha256(text.as_bytes()) {
+            let _ = write!(target, "{byte:02x}");
+        }
+    }
+    target
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,98 +455,4 @@ mod tests {
         assert!(json.contains(r#""recommendation":"Yes""#), "{json}");
         assert!(json.contains(r#""options":["Yes","No"]"#), "{json}");
     }
-}
-
-/// What one swarm write signs: [`crate::term::OpenAuth`] with `kind` the
-/// operation name (`swarm_decide`, `swarm_post`, `swarm_unblock`,
-/// `swarm_stop`), `session` the target, mode `control` and the phone's
-/// growing open counter. The target is `board/task#<hex SHA-256 of the
-/// answer or comment>` (`board/task` for an unblock without answer, `board`
-/// for stop), so a signature never covers different text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WriteAuth<'a> {
-    pub kind: &'static str,
-    pub target: String,
-    pub auth: &'a str,
-    pub open_ctr: u64,
-}
-
-impl WriteAuth<'_> {
-    #[must_use]
-    pub fn open_auth(&self) -> crate::term::OpenAuth<'_> {
-        crate::term::OpenAuth {
-            kind: self.kind,
-            session: &self.target,
-            mode: crate::term::Mode::Control,
-            open_ctr: self.open_ctr,
-        }
-    }
-}
-
-/// The signature fields of a swarm write; `None` for reads and other ops.
-#[must_use]
-pub fn write_auth(op: &PhoneOp) -> Option<WriteAuth<'_>> {
-    let (kind, target, auth, open_ctr) = match op {
-        PhoneOp::SwarmDecide {
-            board,
-            task,
-            answer,
-            auth,
-            open_ctr,
-        } => (
-            "swarm_decide",
-            text_target(board, task, Some(answer)),
-            auth,
-            open_ctr,
-        ),
-        PhoneOp::SwarmPost {
-            board,
-            task,
-            text,
-            auth,
-            open_ctr,
-        } => (
-            "swarm_post",
-            text_target(board, task, Some(text)),
-            auth,
-            open_ctr,
-        ),
-        PhoneOp::SwarmUnblock {
-            board,
-            task,
-            answer,
-            auth,
-            open_ctr,
-        } => (
-            "swarm_unblock",
-            text_target(board, task, answer.as_deref()),
-            auth,
-            open_ctr,
-        ),
-        PhoneOp::SwarmStop {
-            board,
-            auth,
-            open_ctr,
-        } => ("swarm_stop", board.clone(), auth, open_ctr),
-        _ => return None,
-    };
-    Some(WriteAuth {
-        kind,
-        target,
-        auth,
-        open_ctr: *open_ctr,
-    })
-}
-
-/// `board/task`, plus `#` and the lowercase hex SHA-256 of `text`.
-fn text_target(board: &str, task: &str, text: Option<&str>) -> String {
-    use std::fmt::Write as _;
-    let mut target = format!("{board}/{task}");
-    if let Some(text) = text {
-        target.push('#');
-        for byte in crate::keys::sha256(text.as_bytes()) {
-            let _ = write!(target, "{byte:02x}");
-        }
-    }
-    target
 }

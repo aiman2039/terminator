@@ -224,7 +224,7 @@ windows has focus.
 docker build -t terminator-remote-apps-dev crates/remote-apps/dev
 docker volume create terminator-remote-apps-build
 docker run --rm -v "$PWD":/src:ro -v terminator-remote-apps-build:/build \
-  -e RUSTUP_TOOLCHAIN=1.97.1 -w /src/vendor/wprs \
+  -e RUSTUP_TOOLCHAIN=1.101.0 -w /src/vendor/wprs \
   terminator-remote-apps-dev cargo build --release --bins
 ```
 

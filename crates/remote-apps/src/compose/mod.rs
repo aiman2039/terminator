@@ -21,7 +21,7 @@ pub fn zstd_bgra_to_rgba(payload: &[u8], rects: &[Rect]) -> Option<Vec<Vec<u8>>>
     if pixels.len() != total {
         return None;
     }
-    for pixel in pixels.chunks_exact_mut(BPP) {
+    for pixel in pixels.as_chunks_mut::<BPP>().0 {
         pixel.swap(0, 2);
     }
     if let [_] = lens.as_slice() {
@@ -272,7 +272,12 @@ fn offset(stride: usize, row: usize, col: usize) -> Option<usize> {
 }
 
 fn blend_row(dst: &mut [u8], src: &[u8], opaque: bool) {
-    for (d, s) in dst.chunks_exact_mut(BPP).zip(src.chunks_exact(BPP)) {
+    for (d, s) in dst
+        .as_chunks_mut::<BPP>()
+        .0
+        .iter_mut()
+        .zip(src.as_chunks::<BPP>().0.iter())
+    {
         let alpha = if opaque {
             255
         } else {

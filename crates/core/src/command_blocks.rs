@@ -162,11 +162,10 @@ fn hex_text(value: &[u8]) -> Option<String> {
         return None;
     }
     let bytes = value
-        .chunks_exact(2)
-        .map(|pair| match pair {
-            [high, low] => hex_byte(*high, *low),
-            _ => None,
-        })
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[high, low]| hex_byte(high, low))
         .collect::<Option<Vec<u8>>>()?;
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }

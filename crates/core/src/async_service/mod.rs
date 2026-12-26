@@ -185,7 +185,7 @@ impl<T: Send + 'static, E: Into<Box<dyn std::error::Error + Send + Sync>> + 'sta
         self.0
             .counters
             .queued
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < QUEUE_LIMIT).then_some(n.saturating_add(1))
             })
             .map_err(|_| Failure::Overloaded)?;
