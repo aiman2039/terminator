@@ -106,42 +106,35 @@ impl Viewer<'_> {
     /// Whether the user asked for the target's file menu, now or while the
     /// target was still resolving. Typing, Esc, a pointer press or a lost
     /// window focus drops a request that still waits.
+    /// `Some(true)` when a Cmd/Ctrl click asked.
     fn file_menu_requested(
         &self,
         ui: &egui::Ui,
         frame: &TerminalFrame<'_>,
         hover: &HoverTarget,
-    ) -> bool {
+    ) -> Option<bool> {
         let response = &frame.response;
         let pending = response.id.with("pending-file-menu");
-        // Keep plain clicks in mouse mode limited to resolved web links.
-        let web_only = hover.mouse_reporting && !ui.input(|i| i.modifiers.command);
-        let activate = response.clicked() || (!hover.mouse_reporting && frame.modifier_pressed);
+        // The widget sends no clicks to the PTY, so a click is free in every
+        // app. A bare modifier is not: in a TUI it can start Ctrl+C.
+        let activate = response.clicked() || (frame.modifier_pressed && !hover.mouse_reporting);
+        let modified = response.clicked() && ui.input(|i| i.modifiers.command);
         let cancelled = link_menu_cancelled(ui.ctx()) || ui.input(|i| i.pointer.any_down());
         let previous = ui
             .ctx()
-            .data_mut(|data| data.remove_temp::<(String, bool)>(pending));
-        let web_only = if activate {
-            web_only
-        } else if let Some((_, web_only)) = previous.filter(|(key, _)| key == &hover.key) {
-            web_only
-        } else {
-            return false;
-        };
+            .data_mut(|data| data.remove_temp::<(String, bool)>(pending))
+            .filter(|(key, _)| *key == hover.key);
         let requested = !cancelled
             && hover.target.is_some()
             && self.app.hover_popup.is_none()
-            && !self.app.text_input_focused(ui.ctx());
+            && !self.app.text_input_focused(ui.ctx())
+            && (activate || previous.is_some());
+        let modified = modified || (!activate && previous.is_some_and(|(_, modified)| modified));
         if requested && self.app.loading.contains(&hover.key) {
             ui.ctx()
-                .data_mut(|data| data.insert_temp(pending, (hover.key.clone(), web_only)));
+                .data_mut(|data| data.insert_temp(pending, (hover.key.clone(), modified)));
         }
-        requested
-            && (!web_only
-                || matches!(
-                    self.app.targets.get(&hover.key),
-                    Some(Some(services::Target::Url(_)))
-                ))
+        requested.then_some(modified)
     }
 
     /// A Cmd/Ctrl click in a mouse-mode app on a link that is no file or web
@@ -176,7 +169,7 @@ impl Viewer<'_> {
         let response = &frame.response;
         let requested = self.file_menu_requested(ui, frame, hover);
         let resolved = self.app.targets.get(&hover.key).cloned();
-        if requested && hover.mouse_reporting && matches!(resolved, Some(None)) {
+        if requested == Some(true) && hover.mouse_reporting && matches!(resolved, Some(None)) {
             self.open_unresolved_link(frame);
         }
         let (Some(target), Some(resolved)) = (&hover.target, &resolved.flatten()) else {
@@ -211,7 +204,7 @@ impl Viewer<'_> {
                 .clone()
                 .on_hover_text_at_pointer(resolved.display());
         }
-        if requested {
+        if requested.is_some() {
             let rect = target
                 .rects
                 .first()

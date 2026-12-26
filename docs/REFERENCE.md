@@ -224,7 +224,8 @@ refresh work. The app leaves Git fsmonitor configuration alone.
 Hover an HTTP(S) URL or existing file path for 400 ms to show actions. Paths are
 resolved against the originating session directory, including `~/`, quoted spaces,
 and `file:line:column`. Cmd-click (macOS) or Ctrl-click (Linux) opens the default
-action. Terminal mouse-reporting applications keep their input behavior. No
+action. A plain click on a path opens the same menu, also in
+applications that use the mouse; there, a modifier press alone does not. No
 Tree-sitter dependency is needed for these targets; Neovim owns editor syntax.
 OSC 8 hyperlinks (for example `ls --hyperlink` or `gcc -fdiagnostics-urls`) use
 their URI, not the text on screen: hover shows the URI, and Cmd/Ctrl-click opens
