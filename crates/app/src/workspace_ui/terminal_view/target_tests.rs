@@ -177,11 +177,14 @@ fn plain_click_opens_web_menu_in_mouse_mode() {
 }
 
 #[test]
-fn a_mouse_mode_app_needs_a_modified_click_for_the_file_menu() {
+fn a_mouse_mode_app_opens_the_file_menu_on_a_click_but_not_a_bare_modifier() {
     let mut pane = Pane::new("src/main.rs", true);
     pane.resolve(file());
     pane.click();
-    assert!(!pane.menu_open(), "a plain click belongs to the app");
+    assert!(pane.menu_open(), "a plain click works as in a shell");
+
+    let mut pane = Pane::new("src/main.rs", true);
+    pane.resolve(file());
     pane.modifier(link_modifier());
     assert!(!pane.menu_open(), "a bare modifier can start Ctrl+C");
     assert!(pane.app.terminal_input_enabled(SID));
@@ -191,11 +194,13 @@ fn a_mouse_mode_app_needs_a_modified_click_for_the_file_menu() {
 
 #[test]
 fn a_click_on_a_slow_target_opens_its_menu_when_it_resolves() {
-    let mut pane = Pane::new("src/main.rs", false);
-    pane.click();
-    assert!(!pane.menu_open());
-    pane.resolve(file());
-    assert!(pane.menu_open());
+    for mouse_mode in [false, true] {
+        let mut pane = Pane::new("src/main.rs", mouse_mode);
+        pane.click();
+        assert!(!pane.menu_open());
+        pane.resolve(file());
+        assert!(pane.menu_open());
+    }
 }
 
 #[test]
@@ -237,5 +242,20 @@ fn a_modified_click_in_a_mouse_mode_app_opens_links_that_are_no_file() {
         assert_eq!(pane.opened_urls(), [url]);
         pane.frame(vec![]);
         assert!(pane.opened_urls().is_empty(), "the link opens once");
+    }
+}
+
+#[test]
+fn a_waiting_click_opens_an_unresolved_link_only_with_the_modifier() {
+    for (modifiers, urls) in [
+        (egui::Modifiers::NONE, vec![]),
+        (link_modifier(), vec!["mailto:a@example.com"]),
+    ] {
+        let mut pane = Pane::new("mailto:a@example.com", true);
+        pane.modifier(modifiers);
+        pane.click();
+        pane.modifier(egui::Modifiers::NONE);
+        pane.resolve(None);
+        assert_eq!(pane.opened_urls(), urls);
     }
 }
