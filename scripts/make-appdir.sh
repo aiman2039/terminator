@@ -18,15 +18,33 @@ done
 ln -s ../lib/terminator-workspace/terminator "$dest/usr/bin/terminator-workspace"
 ln -s ../lib/terminator-workspace/terminator-hook "$dest/usr/bin/terminator-workspace-hook"
 
+is_host_library() {
+    case "${1##*/}" in
+        ld-linux*|libc.so.*|libpthread.so.*|libdl.so.*|librt.so.*|libm.so.*|libresolv.so.*|libutil.so.*|libnsl.so.*|libcrypt.so.*) return 0 ;;
+        libGL.so.*|libGLX*.so.*|libEGL.so.*|libGLdispatch.so.*|libOpenGL.so.*|libdrm.so.*|libgbm.so.*|libvulkan.so.*|libnvidia*|libcuda*) return 0 ;;
+    esac
+    return 1
+}
+
+unresolved="$(for name in terminator terminator-daemon terminator-hook; do
+    ldd "$src/$name" | awk '$2 == "=>" && $3 == "not" && $4 == "found" { print $1 }'
+done | sed '/^$/d' | sort -u)"
+for lib in $unresolved; do
+    if is_host_library "$lib"; then
+        continue
+    fi
+    echo "make-appdir: required library not found: $lib" >&2
+    exit 1
+done
+
 libs="$(for name in terminator terminator-daemon terminator-hook; do
-    ldd "$src/$name" | awk '{ if ($2 == "=>") { print $3 } else if ($1 ~ /^\//) { print $1 } }'
+    ldd "$src/$name" | awk '{ if ($2 == "=>" && $3 ~ /^\//) { print $3 } else if ($1 ~ /^\//) { print $1 } }'
 done | sed '/^$/d' | sort -u)"
 for lib in $libs; do
+    if is_host_library "$lib"; then
+        continue
+    fi
     base="${lib##*/}"
-    case "$base" in
-        ld-linux*|libc.so.*|libpthread.so.*|libdl.so.*|librt.so.*|libm.so.*|libresolv.so.*|libutil.so.*|libnsl.so.*|libcrypt.so.*) continue ;;
-        libGL.so.*|libGLX*.so.*|libEGL.so.*|libGLdispatch.so.*|libOpenGL.so.*|libdrm.so.*|libgbm.so.*|libvulkan.so.*|libnvidia*|libcuda*) continue ;;
-    esac
     cp -L "$lib" "$dest/usr/lib/$base"
 done
 cp -p "$src/terminator.png" "$dest/terminator-workspace.png"
