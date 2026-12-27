@@ -40,6 +40,10 @@ enum InputAction {
 pub struct TerminalViewState {
     is_dragged: bool,
     app_drag: bool,
+    /// Last cell sent to a motion-mode app during the current drag.
+    last_mouse_report: Option<TerminalGridPoint>,
+    /// Cell of a middle press that the app got and that is not released yet.
+    middle_press: Option<TerminalGridPoint>,
     scroll_pixels: f32,
     scroll_lines: f32,
     scroll_time: Option<f64>,
@@ -218,6 +222,7 @@ impl<'a> TerminalView<'a> {
         }
         if state.app_drag && !crate::backend::tracks_drag(self.backend.term_mode()) {
             state.app_drag = false;
+            state.last_mouse_report = None;
         }
         // An active selection drag owns the gesture: wheel input extends the
         // selection even after the pointer leaves the pane.
@@ -235,7 +240,7 @@ impl<'a> TerminalView<'a> {
         let modifiers = layout.ctx.input(|i| i.modifiers);
         let events = layout.ctx.input(|i| i.events.clone());
         let ctrl_text = ctrl_text_mask(&events, modifiers);
-        for event in events {
+        for event in coalesce_pointer_moves(events) {
             let captured = state.is_dragged
                 || (state.app_drag && !matches!(event, egui::Event::MouseWheel { .. }));
             if !input_event_applies(&event, layout, captured, wheel_target) {
@@ -341,13 +346,24 @@ impl<'a> TerminalView<'a> {
                     pos,
                     ..
                 } => {
-                    if button == PointerButton::Middle
-                        && pressed
-                        && !self.backend.term_mode().intersects(TermMode::MOUSE_MODE)
-                    {
-                        if let Some(flag) = self.middle_click_paste.as_deref_mut() {
-                            *flag = true;
+                    if button == PointerButton::Middle {
+                        let mode = self.backend.term_mode();
+                        if pressed && !mode.intersects(TermMode::MOUSE_MODE) {
+                            if let Some(flag) = self.middle_click_paste.as_deref_mut() {
+                                *flag = true;
+                            }
                         }
+                        let content = self.backend.last_content();
+                        let point = TerminalBackend::selection_point(
+                            pos.x - layout.rect.min.x,
+                            pos.y - layout.rect.min.y,
+                            &content.terminal_size,
+                            0,
+                        );
+                        let live = content.display_offset == 0;
+                        input_actions.push(middle_button_action(
+                            state, mode, live, modifiers, point, pressed,
+                        ));
                     }
                     if button == PointerButton::Primary
                         && !pressed
@@ -388,7 +404,12 @@ impl<'a> TerminalView<'a> {
             }
         }
 
-        state.app_drag &= primary_down;
+        let middle_down = layout
+            .ctx
+            .input(|i| i.pointer.button_down(PointerButton::Middle));
+        for action in missed_releases(state, primary_down, middle_down) {
+            dispatch_input_action(self.backend, &layout.ctx, action);
+        }
         if state.is_dragged && layout.enabled() {
             self.hold_drag_scroll(layout, state);
         }
@@ -1142,15 +1163,17 @@ fn process_left_button(
     if state.app_drag {
         state.app_drag = pressed;
         state.is_dragged = false;
+        let point = TerminalBackend::selection_point(
+            position.x - layout.rect.min.x,
+            position.y - layout.rect.min.y,
+            &backend.last_content().terminal_size,
+            0,
+        );
+        state.last_mouse_report = pressed.then_some(point);
         return InputAction::BackendCall(BackendCommand::MouseReport(
             MouseButton::LeftButton,
             *modifiers,
-            TerminalBackend::selection_point(
-                position.x - layout.rect.min.x,
-                position.y - layout.rect.min.y,
-                &backend.last_content().terminal_size,
-                0,
-            ),
+            point,
             pressed,
         ));
     }
@@ -1217,6 +1240,103 @@ fn build_start_select_command(layout: &Response, cursor_position: Pos2) -> Backe
     )
 }
 
+/// Report a middle click to an app that enables mouse reporting. A view
+/// parked in history does not show the app's cells, so its press is dropped.
+fn middle_button_action(
+    state: &mut TerminalViewState,
+    mode: TermMode,
+    live: bool,
+    modifiers: Modifiers,
+    point: TerminalGridPoint,
+    pressed: bool,
+) -> InputAction {
+    if pressed {
+        if !live || !mode.intersects(TermMode::MOUSE_MODE) {
+            return InputAction::Ignore;
+        }
+        state.middle_press = Some(point);
+    } else if state.middle_press.take().is_none() {
+        return InputAction::Ignore;
+    }
+    InputAction::BackendCall(BackendCommand::MouseReport(
+        MouseButton::MiddleButton,
+        modifiers,
+        point,
+        pressed,
+    ))
+}
+
+/// Release buttons that the app still holds but that are physically up. The
+/// release event is lost when the pane is disabled or the pointer left it.
+fn missed_releases(
+    state: &mut TerminalViewState,
+    primary_down: bool,
+    middle_down: bool,
+) -> Vec<InputAction> {
+    let mut lost = Vec::new();
+    if !primary_down {
+        let held = std::mem::take(&mut state.app_drag);
+        let cell = state.last_mouse_report.take();
+        if let Some(cell) = cell.filter(|_| held) {
+            lost.push((MouseButton::LeftButton, cell));
+        }
+    }
+    if !middle_down {
+        if let Some(cell) = state.middle_press.take() {
+            lost.push((MouseButton::MiddleButton, cell));
+        }
+    }
+    lost.into_iter()
+        .map(|(button, cell)| {
+            InputAction::BackendCall(BackendCommand::MouseReport(
+                button,
+                Modifiers::NONE,
+                cell,
+                false,
+            ))
+        })
+        .collect()
+}
+
+fn app_drag_move_action(
+    state: &mut TerminalViewState,
+    modifiers: Modifiers,
+    point: TerminalGridPoint,
+) -> Option<InputAction> {
+    if state.last_mouse_report == Some(point) {
+        return None;
+    }
+    state.last_mouse_report = Some(point);
+    Some(InputAction::BackendCall(BackendCommand::MouseReport(
+        MouseButton::LeftMove,
+        modifiers,
+        point,
+        true,
+    )))
+}
+
+/// Keep only the last of each consecutive run of pointer moves. Raw
+/// `MouseMoved` deltas arrive between those moves and the terminal does not use
+/// them, so they are dropped and do not split a run. Event order around
+/// clicks, keys and wheels is kept, so a move before a release still
+/// updates the selection.
+fn coalesce_pointer_moves(events: Vec<egui::Event>) -> Vec<egui::Event> {
+    let mut out: Vec<egui::Event> = Vec::with_capacity(events.len());
+    for event in events {
+        if matches!(event, egui::Event::MouseMoved(_)) {
+            continue;
+        }
+        if matches!(event, egui::Event::PointerMoved(_))
+            && matches!(out.last(), Some(egui::Event::PointerMoved(_)))
+        {
+            *out.last_mut().unwrap() = event;
+        } else {
+            out.push(event);
+        }
+    }
+    out
+}
+
 fn process_mouse_move(
     state: &mut TerminalViewState,
     layout: &Response,
@@ -1236,17 +1356,15 @@ fn process_mouse_move(
 
     let mut actions = Vec::new();
     if state.app_drag {
-        actions.push(InputAction::BackendCall(BackendCommand::MouseReport(
-            MouseButton::LeftMove,
-            *modifiers,
-            TerminalBackend::selection_point(
-                cursor_x,
-                cursor_y,
-                &terminal_content.terminal_size,
-                0,
-            ),
-            true,
-        )));
+        let point = TerminalBackend::selection_point(
+            cursor_x,
+            cursor_y,
+            &terminal_content.terminal_size,
+            0,
+        );
+        if let Some(action) = app_drag_move_action(state, *modifiers, point) {
+            actions.push(action);
+        }
     } else if state.is_dragged {
         let report_point = TerminalBackend::selection_point(
             cursor_x,
@@ -1893,6 +2011,108 @@ mod pointer_tests {
             Modifiers::NONE,
             TerminalGridPoint::new(Line(0), Column(0)),
         )
+    }
+
+    #[test]
+    fn consecutive_pointer_moves_coalesce_to_the_last_position() {
+        let first = Pos2::new(1.0, 2.0);
+        let moved = Pos2::new(8.0, 9.0);
+        let hover = Pos2::new(30.0, 40.0);
+        let events = vec![
+            egui::Event::PointerMoved(first),
+            egui::Event::MouseMoved(Vec2::new(7.0, 7.0)),
+            egui::Event::PointerMoved(moved),
+            egui::Event::MouseMoved(Vec2::ZERO),
+            egui::Event::PointerButton {
+                pos: moved,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            },
+            egui::Event::PointerMoved(first),
+            egui::Event::PointerMoved(hover),
+        ];
+        let out = coalesce_pointer_moves(events);
+        assert_eq!(out.len(), 3, "moves across a click must not merge: {out:?}");
+        assert!(matches!(&out[0], egui::Event::PointerMoved(p) if *p == moved));
+        assert!(matches!(&out[1], egui::Event::PointerButton { .. }));
+        assert!(matches!(&out[2], egui::Event::PointerMoved(p) if *p == hover));
+    }
+
+    fn button_reports(actions: &[InputAction]) -> Vec<(u8, TerminalGridPoint, bool)> {
+        actions
+            .iter()
+            .filter_map(|action| match action {
+                InputAction::BackendCall(BackendCommand::MouseReport(button, _, point, down)) => {
+                    Some((button.clone() as u8, *point, *down))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_missed_release_is_reported_once_at_the_last_cell() {
+        let left = TerminalGridPoint::new(Line(2), Column(4));
+        let middle = TerminalGridPoint::new(Line(1), Column(3));
+        let mut state = TerminalViewState {
+            app_drag: true,
+            last_mouse_report: Some(left),
+            middle_press: Some(middle),
+            ..Default::default()
+        };
+        assert!(missed_releases(&mut state, true, true).is_empty());
+        assert!(state.app_drag, "a held button keeps its drag");
+        let actions = missed_releases(&mut state, false, false);
+        assert_eq!(
+            button_reports(&actions),
+            [(0, left, false), (1, middle, false)]
+        );
+        assert!(!state.app_drag);
+        assert!(missed_releases(&mut state, false, false).is_empty());
+    }
+
+    #[test]
+    fn middle_click_reports_only_to_a_live_mouse_app() {
+        let cell = TerminalGridPoint::new(Line(1), Column(3));
+        let mouse = TermMode::MOUSE_REPORT_CLICK;
+        let mut state = TerminalViewState::default();
+        let mut click = |mode, live, pressed| {
+            let action =
+                middle_button_action(&mut state, mode, live, Modifiers::NONE, cell, pressed);
+            button_reports(&[action])
+        };
+        assert!(click(TermMode::empty(), true, true).is_empty());
+        assert!(click(mouse, false, true).is_empty());
+        assert!(click(mouse, true, false).is_empty(), "no press was sent");
+        assert_eq!(click(mouse, true, true), [(1, cell, true)]);
+        assert_eq!(click(mouse, true, false), [(1, cell, false)]);
+        assert!(click(mouse, true, false).is_empty());
+    }
+
+    #[test]
+    fn app_drag_reports_only_a_new_cell() {
+        let start = TerminalGridPoint::new(Line(0), Column(1));
+        let end = TerminalGridPoint::new(Line(2), Column(4));
+        let mut state = TerminalViewState {
+            app_drag: true,
+            last_mouse_report: Some(start),
+            ..Default::default()
+        };
+        assert!(app_drag_move_action(&mut state, Modifiers::NONE, start).is_none());
+        let action =
+            app_drag_move_action(&mut state, Modifiers::NONE, end).expect("new cell reports");
+        match action {
+            InputAction::BackendCall(BackendCommand::MouseReport(
+                MouseButton::LeftMove,
+                _,
+                point,
+                true,
+            )) => assert_eq!(point, end),
+            other => panic!("expected a left move report, got {other:?}"),
+        }
+        assert!(app_drag_move_action(&mut state, Modifiers::NONE, end).is_none());
+        assert!(app_drag_move_action(&mut state, Modifiers::NONE, start).is_some());
     }
 
     #[test]

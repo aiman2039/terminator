@@ -76,6 +76,14 @@ pub type TerminalMode = TermMode;
 pub(crate) fn tracks_drag(mode: TermMode) -> bool {
     mode.intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION)
 }
+
+fn accepts_button_report(button: &MouseButton, mode: TermMode) -> bool {
+    match button {
+        MouseButton::LeftButton | MouseButton::LeftMove => tracks_drag(mode),
+        MouseButton::MiddleButton => mode.intersects(TermMode::MOUSE_MODE),
+        _ => true,
+    }
+}
 pub type PtyEvent = Event;
 pub type SelectionType = AlacrittySelectionType;
 
@@ -402,6 +410,12 @@ impl TerminalBackend {
                 return;
             }
         }
+        // Mouse reports lock the terminal only to read the mode (and to leave
+        // history for a wheel), so the lock is free while the bytes are sent.
+        if let BackendCommand::MouseReport(button, modifiers, point, pressed) = &cmd {
+            self.process_mouse_report_command(button.clone(), *modifiers, *point, *pressed);
+            return;
+        }
         if Self::command_dirties_grid(&cmd) {
             self.grid_dirty.store(true, Ordering::Relaxed);
         }
@@ -454,21 +468,34 @@ impl TerminalBackend {
             BackendCommand::ProcessLink(link_action, point) => {
                 self.process_link_action(&term, link_action, point);
             }
-            BackendCommand::MouseReport(button, modifiers, point, pressed) => {
-                if matches!(button, MouseButton::LeftButton | MouseButton::LeftMove)
-                    && !tracks_drag(*term.mode())
-                {
-                    return;
-                }
-                // A wheel parked in local history never moves the agent, and
-                // the live screen stays hidden. Return to it, then report.
-                if matches!(button, MouseButton::ScrollUp | MouseButton::ScrollDown) {
-                    self.reveal_live_screen(&mut term);
-                }
-                let mode = *term.mode();
-                self.process_mouse_report(button, modifiers, point, pressed, mode);
-            }
+            BackendCommand::MouseReport(..) => unreachable!("mouse reports return before the lock"),
         };
+    }
+
+    fn process_mouse_report_command(
+        &mut self,
+        button: MouseButton,
+        modifiers: Modifiers,
+        point: Point,
+        pressed: bool,
+    ) {
+        if matches!(button, MouseButton::ScrollUp | MouseButton::ScrollDown) {
+            // A wheel parked in local history never moves the agent, and the
+            // live screen stays hidden. Return to it, then report.
+            let term = self.term.clone();
+            let mut term = term.lock();
+            self.reveal_live_screen(&mut term);
+            let mode = *term.mode();
+            drop(term);
+            self.process_mouse_report(button, modifiers, point, pressed, mode);
+            return;
+        }
+        // One read: the application can leave mouse mode between two reads, and
+        // the report would then reach the shell in the wrong encoding.
+        let mode = self.term_mode();
+        if accepts_button_report(&button, mode) {
+            self.process_mouse_report(button, modifiers, point, pressed, mode);
+        }
     }
 
     fn resize_is_noop(&self, layout_size: Size, font_size: Size) -> bool {
@@ -2414,6 +2441,26 @@ mod search_row_tests {
 #[cfg(test)]
 #[path = "link_resize_tests.rs"]
 mod link_resize_tests;
+
+#[cfg(test)]
+mod button_report_tests {
+    use super::{accepts_button_report, MouseButton, TermMode};
+
+    #[test]
+    fn button_reports_need_a_mode_that_asks_for_them() {
+        let click = TermMode::MOUSE_REPORT_CLICK;
+        let drag = TermMode::MOUSE_DRAG;
+        for button in [MouseButton::LeftButton, MouseButton::LeftMove] {
+            assert!(!accepts_button_report(&button, TermMode::empty()));
+            assert!(!accepts_button_report(&button, click));
+            assert!(accepts_button_report(&button, drag));
+        }
+        let middle = MouseButton::MiddleButton;
+        assert!(!accepts_button_report(&middle, TermMode::empty()));
+        assert!(accepts_button_report(&middle, click));
+        assert!(accepts_button_report(&middle, drag));
+    }
+}
 
 #[cfg(test)]
 mod wakeup_tests {

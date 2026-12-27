@@ -4,6 +4,20 @@ Local integration changes: expose a path token lookup for the context menu; allo
 
 External link handling reserves Cmd/Ctrl primary clicks even in mouse mode so the widget does not also open the link. `TerminalBackend::url_at` gives the embedding app the URL under the pointer, so it can open links that it does not resolve itself.
 
+## Coalesced drag reports (2026-12-27)
+
+A motion-mode application receives one left-move report per uninterrupted run
+of moves in a frame: `PointerMoved` events merge to the last position, and raw
+`MouseMoved` deltas between them are dropped. Reports keep their order around
+clicks, keys and wheels. A repeat of the last reported grid cell is skipped; a
+press sets that cell and a release clears it. A report locks the terminal only
+to read the mode, once, so the lock is free while the bytes are written.
+
+If a button goes up without a release event (the pane was disabled, or a middle
+button went up outside it), the application gets the release at the last
+reported cell. Middle clicks go to an application that enables mouse reporting,
+unless the viewport is parked in history.
+
 ## Selection settle request (2026-12-27)
 
 `TerminalView::selection_settled` sets a flag when a left-button selection
