@@ -144,7 +144,7 @@ pub fn range_formatting(
         serde_json::json!({
             "textDocument": { "uri": uri.as_str() },
             "range": { "start": position_json(range.start), "end": position_json(range.end) },
-            "options": options.json(),
+            "options": format_options_json(options),
         }),
     )
 }
@@ -165,7 +165,7 @@ pub fn on_type_formatting(
             "textDocument": { "uri": uri.as_str() },
             "position": position_json(position),
             "ch": ch.to_string(),
-            "options": options.json(),
+            "options": format_options_json(options),
         }),
     )
 }

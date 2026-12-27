@@ -4,6 +4,7 @@
 
 use crate::doc::Buffer;
 use crate::highlight::Language;
+use ::highlight::BracketLexer;
 use std::collections::BTreeSet;
 
 /// Regions recompute on edits; `folded` holds the start lines the user
@@ -305,55 +306,6 @@ impl Regions {
 struct BracketScan {
     stack: Vec<(char, usize)>,
     lexer: BracketLexer,
-}
-
-/// Finds bracket characters outside `"` strings, `//` comments and
-/// `/* */` comments. Block comments continue across lines.
-#[derive(Default)]
-pub(crate) struct BracketLexer {
-    block_comment: bool,
-}
-
-impl BracketLexer {
-    /// Calls `found(column, bracket)` for each `{[()]}` in code on this line.
-    pub(crate) fn line(&mut self, text: &[char], mut found: impl FnMut(usize, char)) {
-        let mut in_string = false;
-        let mut index = 0usize;
-        while let Some(&c) = text.get(index) {
-            let column = index;
-            let next = text.get(index.saturating_add(1)).copied();
-            index = index.saturating_add(1);
-            if self.block_comment {
-                if c == '*' && next == Some('/') {
-                    self.block_comment = false;
-                    index = index.saturating_add(1);
-                }
-                continue;
-            }
-            if in_string {
-                match c {
-                    '\\' => index = index.saturating_add(1),
-                    '"' => in_string = false,
-                    _ => {}
-                }
-                continue;
-            }
-            match (c, next) {
-                ('/', Some('/')) => break,
-                ('/', Some('*')) => {
-                    self.block_comment = true;
-                    index = index.saturating_add(1);
-                    continue;
-                }
-                ('"', _) => {
-                    in_string = true;
-                    continue;
-                }
-                ('{' | '[' | '(' | '}' | ']' | ')', _) => found(column, c),
-                _ => {}
-            }
-        }
-    }
 }
 
 impl BracketScan {

@@ -1,33 +1,15 @@
 //! Formatting and code actions: requests and their edit results.
 use super::*;
 
-/// `FormattingOptions` for format requests: the buffer's indentation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FormatOptions {
-    pub tab_size: u32,
-    pub insert_spaces: bool,
-}
-
-impl Default for FormatOptions {
-    fn default() -> Self {
-        Self {
-            tab_size: 4,
-            insert_spaces: true,
-        }
-    }
-}
-
-impl FormatOptions {
-    /// The JSON `options` object of a format request.
-    #[must_use]
-    pub fn json(self) -> Value {
-        serde_json::to_value(lsp_types::FormattingOptions {
-            tab_size: self.tab_size,
-            insert_spaces: self.insert_spaces,
-            ..lsp_types::FormattingOptions::default()
-        })
-        .unwrap_or_default()
-    }
+/// The JSON `options` object of a format request.
+#[must_use]
+pub fn format_options_json(options: FormatOptions) -> Value {
+    serde_json::to_value(lsp_types::FormattingOptions {
+        tab_size: options.tab_size,
+        insert_spaces: options.insert_spaces,
+        ..lsp_types::FormattingOptions::default()
+    })
+    .unwrap_or_default()
 }
 
 /// `textDocument/formatting` for a whole document.
@@ -38,7 +20,7 @@ pub fn formatting(id: &RequestId, uri: &Url, options: FormatOptions) -> Vec<u8> 
         "textDocument/formatting",
         serde_json::json!({
             "textDocument": { "uri": uri.as_str() },
-            "options": options.json(),
+            "options": format_options_json(options),
         }),
     )
 }

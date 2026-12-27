@@ -1,6 +1,6 @@
 //! Outline from the syntax tree, for when no language server answers.
-use super::grammar;
-use crate::highlight::{Language, MAX_HIGHLIGHT_BYTES};
+use ::highlight::treesitter::grammar;
+use ::highlight::{Language, MAX_HIGHLIGHT_BYTES};
 
 /// Declarations worth listing in an outline, per language: node kind to
 /// symbol kind label (labels match the LSP outline's, so badges agree).

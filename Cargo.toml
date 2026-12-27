@@ -18,6 +18,8 @@ terminator-relay-proto = { path = "crates/relay-proto" }
 terminator-remote-apps = { path = "crates/remote-apps" }
 terminator-sys = { path = "crates/sys" }
 terminator-updater = { path = "crates/updater" }
+editor = { package = "editor-si", version = "0.1" }
+highlight = { package = "highlight-si", version = "0.1" }
 anyhow = "1"
 thiserror = "2"
 rustix = { version = "1.1.4", features = ["fs", "process", "termios", "event"] }

@@ -1,11 +1,10 @@
 //! Revision-keyed highlight cache shared by a buffer's views.
-use super::{
-    Language, MAX_HIGHLIGHT_BYTES, SYNC_HIGHLIGHT_BYTES, Span, highlight_lf_kept, rainbow,
-};
+use super::{Language, MAX_HIGHLIGHT_BYTES, SYNC_HIGHLIGHT_BYTES, Span};
+use ::highlight::{apply_rainbow, highlight_lf_kept};
 
 /// The buffer's last highlighted text and syntax tree, shared with the
 /// highlight worker, so an edit re-parses only what changed.
-type Syntax = std::sync::Arc<std::sync::Mutex<Option<crate::treesitter::SyntaxState>>>;
+type Syntax = std::sync::Arc<std::sync::Mutex<Option<::highlight::treesitter::SyntaxState>>>;
 use crate::doc::Buffer;
 use crate::doc::normalize_breaks;
 use crate::rows::{RowCache, VisualRow};
@@ -61,7 +60,7 @@ fn compute_lines_capped(
     match highlight_lf_kept(language, text, dark, Some(&mut kept)) {
         Some(mut lines) => {
             if rainbow {
-                rainbow::apply(&mut lines, text, dark);
+                apply_rainbow(&mut lines, text, dark);
             }
             lines
         }

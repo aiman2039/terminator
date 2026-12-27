@@ -13,6 +13,7 @@ The native macOS/Linux, a Rust 2024 workspace requiring Rust 1.97.1+. Root docum
 - `daemon`: persistent PTYs, SQLite, scrollback, notifications, and editor ownership.
 - `integrations`: agent hook installers and event normalization.
 - `hook`: hook delivery and terminal attachment executable.
+- `native_edit`: egui view, LSP, folding and caches of the native editor. Its vim engine, buffer and indentation are the published crate `editor-si`, its syntax highlighting `highlight-si` (github.com/aiman2039/editor and /highlight).
 
 Rust tests are colocated in `#[cfg(test)]` modules. Rust integration tests and packaging tasks live in `crates/xtask/`; GUI fixtures include `crates/app/examples/layout.rs`.
 
