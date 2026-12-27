@@ -3,7 +3,6 @@
 //! file pool with the 20-second cap and never prompts.
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 use terminator_core::{CommandOptions, git, run_command};
 
@@ -73,7 +72,7 @@ pub(crate) fn parse_reference(input: &str) -> Option<Reference> {
 }
 
 fn call(program: &Path, root: &Path, args: &[String]) -> Result<Value, String> {
-    let mut command = Command::new(program);
+    let mut command = terminator_core::command(program);
     command
         .current_dir(root)
         .args(args)
@@ -172,7 +171,7 @@ pub(crate) fn fetch(root: &Path, input: &str, program: Option<&Path>) -> Result<
     let cli = crate::workspace_ops::review_cli(&remote);
     let program = program
         .map(PathBuf::from)
-        .or_else(|| terminator_core::find_executable(cli))
+        .or_else(|| terminator_core::find_command(cli))
         .filter(|path| path.is_file())
         .ok_or_else(|| format!("Install {cli} to fetch issues and pull requests."))?;
     let kinds: &[bool] = match reference.pull {

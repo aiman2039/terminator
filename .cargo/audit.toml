@@ -10,4 +10,5 @@ ignore = [
     "RUSTSEC-2024-0429", # glib 0.18 via wry/gtk3
     "RUSTSEC-2024-0370", # proc-macro-error via gtk3-macros
     "RUSTSEC-2026-0196", # cgmath via smithay; unmaintained, no fixed version
+    "RUSTSEC-2026-0197", # cgmath via smithay; unsound swap_columns not called, no fixed version
 ]

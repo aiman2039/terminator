@@ -5,7 +5,7 @@ use std::{
     collections::HashSet,
     io::Read,
     path::{Component, Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::mpsc,
     time::Duration,
 };
@@ -89,7 +89,7 @@ fn unresolved(alias: &str) -> ConfigHost {
 
 /// Runs `ssh -G <alias>`; an alias it cannot resolve in time is still listed.
 fn resolve(alias: &str) -> ConfigHost {
-    let mut command = Command::new("ssh");
+    let mut command = crate::command("ssh");
     command
         .args(["-G", "--", alias])
         .stdin(Stdio::null())

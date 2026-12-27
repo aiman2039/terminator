@@ -3,7 +3,7 @@
 //! host counts as configured when its resolved settings differ from those
 //! of a name no config matches. Runs off the GUI thread.
 use std::{
-    process::{Command, Stdio},
+    process::Stdio,
     sync::mpsc::{Receiver, TryRecvError, channel},
     time::{Duration, Instant},
 };
@@ -140,7 +140,7 @@ fn probe(host: &str) -> Option<SshHostConfig> {
 
 /// `ssh -G host` as key/value pairs. `None` when ssh is missing or fails.
 fn resolve(host: &str) -> Option<Vec<(String, String)>> {
-    let output = Command::new("ssh")
+    let output = terminator_core::command("ssh")
         .args(["-G", "--", host])
         .stdin(Stdio::null())
         .stderr(Stdio::null())

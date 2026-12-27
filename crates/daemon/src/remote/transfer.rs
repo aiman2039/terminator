@@ -74,6 +74,7 @@ pub(crate) async fn with_sftp<T>(
 ) -> Result<T> {
     let mut command = tokio::process::Command::new("ssh");
     command
+        .env("PATH", terminator_core::command_path())
         .args(terminator_core::ssh::arguments(ssh, false, control)?)
         .kill_on_drop(true);
     for key in terminator_core::ssh::private_environment_keys() {

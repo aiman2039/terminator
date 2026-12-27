@@ -96,6 +96,7 @@ impl TaskState {
 pub enum BlockKind {
     NeedsInput,
     AwaitingApproval,
+    Paused,
 }
 
 impl BlockKind {
@@ -103,6 +104,7 @@ impl BlockKind {
         match self {
             Self::NeedsInput => "needs_input",
             Self::AwaitingApproval => "awaiting_approval",
+            Self::Paused => "paused",
         }
     }
 
@@ -110,6 +112,7 @@ impl BlockKind {
         match raw {
             "needs_input" => Ok(Self::NeedsInput),
             "awaiting_approval" => Ok(Self::AwaitingApproval),
+            "paused" => Ok(Self::Paused),
             other => Err(SwarmError::InvalidValue(format!(
                 "Unknown block kind \"{other}\""
             ))),

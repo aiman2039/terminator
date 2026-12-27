@@ -105,7 +105,7 @@ impl App {
                     ui.add_space(6.0);
                     summary::paint_goal(ui, board);
                     ui.add_space(4.0);
-                    self.paint_swarm_activity(ui, board, act);
+                    self.paint_swarm_activity(ui, board);
                 }
             });
     }
@@ -154,9 +154,6 @@ impl App {
                     ui.end_row();
                 }
                 paint_status_badge(ui, &self.theme, board.status);
-                if board.config.auto_worktree {
-                    ui.weak("· Auto worktree");
-                }
                 if board.status == RunnerStatus::RunnerGone {
                     ui.weak(format!(
                         "· Runner exited; see swarm-logs/{}.log",
@@ -204,12 +201,7 @@ impl App {
             return;
         };
 
-        decisions::paint_decisions_banner(
-            ui,
-            (&self.theme, board),
-            &mut self.swarm.decision_drafts,
-            act,
-        );
+        decisions::paint_decisions_banner(ui, (&self.theme, board), act);
 
         if self.swarm.quick_task.open {
             summary::paint_quick_add(ui, board, &mut self.swarm.quick_task, act);
@@ -271,13 +263,25 @@ impl App {
             .get(&task.key)
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let draft = self.swarm.reply_drafts.entry(task.key.clone()).or_default();
+        let agent = task.session_id.as_ref().and_then(|sid| {
+            let session = self.state.sessions.iter().find(|s| s.id == *sid)?;
+            let presented = self.present_session(sid);
+            Some(inspector::AgentSummary {
+                label: session.label.clone(),
+                kind: presented.brand_label.clone(),
+                status: presented.status_label.clone(),
+                session_live: session.lifecycle.live(),
+                live: session.lifecycle.live() && presented.live,
+            })
+        });
         let input = inspector::InspectorInput {
             theme: &self.theme,
             board,
             task,
             messages,
+            agent: agent.as_ref(),
         };
+        let draft = self.swarm.reply_drafts.entry(task.key.clone()).or_default();
         inspector::paint_inspector(ui, &input, draft, act);
     }
 }
@@ -367,7 +371,7 @@ fn paint_board_controls(
     }
     ui.add_space(8.0);
     let limit = board.config.max_workers;
-    // Right-to-left, so the stepper reads "Workers 1 active · − 3 +".
+    // Right-to-left, so it reads "Workers − 0 / 3 +".
     if ui
         .add_enabled(limit < MAX_WORKERS, egui::Button::new("+").small())
         .on_hover_text("Allow one more worker")
@@ -378,8 +382,14 @@ fn paint_board_controls(
             limit.saturating_add(1),
         ));
     }
-    ui.label(egui::RichText::new(limit.to_string()).strong())
-        .on_hover_text("Most workers running at once");
+    let (local, remote, hover) = workers_hover(board);
+    let label = if remote == 0 {
+        format!("{local} / {limit}")
+    } else {
+        format!("{local} / {limit} · +{remote} remote")
+    };
+    ui.label(egui::RichText::new(label).strong())
+        .on_hover_text(hover);
     if ui
         .add_enabled(limit > 1, egui::Button::new("−").small())
         .on_hover_text("Allow one fewer worker")
@@ -390,38 +400,43 @@ fn paint_board_controls(
             limit.saturating_sub(1),
         ));
     }
-    paint_active_workers(ui, board);
+    ui.weak("Workers").on_hover_text("Workers active / max");
 }
 
-/// Right-to-left: the workers here, then the remote agents.
-fn paint_active_workers(ui: &mut egui::Ui, board: &BoardSnapshot) {
-    let (remote, local): (Vec<&Task>, Vec<&Task>) = board
+/// Local active count, remote active count, and the tooltip. Only local
+/// workers count against `max_workers`.
+fn workers_hover(board: &BoardSnapshot) -> (usize, usize, String) {
+    let claimed: Vec<&Task> = board
         .tasks
         .iter()
         .filter(|t| t.state == TaskState::Claimed)
-        .partition(|t| {
-            board
-                .placements
-                .get(&t.key)
-                .is_some_and(|p| p.run.is_some())
-        });
+        .collect();
+    let (remote, local): (Vec<&Task>, Vec<&Task>) = claimed.into_iter().partition(|t| {
+        board
+            .placements
+            .get(&t.key)
+            .is_some_and(|p| p.run.is_some())
+    });
     if board.remote_workers.is_empty() {
-        ui.weak(format!("Workers {} active · max", local.len()));
-        return;
+        return (local.len(), 0, "Local workers active / max".to_owned());
     }
-    ui.weak(format!("This computer {} active · max", local.len()));
     let names: std::collections::BTreeSet<&str> = board
         .remote_workers
         .iter()
         .map(|worker| worker.name.as_str())
         .collect();
-    let names: Vec<&str> = names.into_iter().collect();
-    ui.weak(format!(
-        "Remote {} of {} active ·",
+    (
+        local.len(),
         remote.len(),
-        board.remote_workers.len()
-    ))
-    .on_hover_text(names.join(", "));
+        format!(
+            "Local {} active / {} max · remote {} of {} active · {}",
+            local.len(),
+            board.config.max_workers,
+            remote.len(),
+            board.remote_workers.len(),
+            names.into_iter().collect::<Vec<_>>().join(", ")
+        ),
+    )
 }
 
 fn paint_status_badge(ui: &mut egui::Ui, theme: &AppearanceConfig, status: RunnerStatus) {

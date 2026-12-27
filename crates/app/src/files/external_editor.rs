@@ -70,7 +70,7 @@ fn command(program: &str, args: &[String], path: &Path) -> Result<Command> {
     let executable = find_executable(program)
         .with_context(|| format!("External editor executable not found: {program}"))?;
     let path = std::path::absolute(path).context("Resolve external editor file path")?;
-    let mut command = Command::new(executable);
+    let mut command = terminator_core::command(executable);
     command
         .args(args)
         .arg(path)

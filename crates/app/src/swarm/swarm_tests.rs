@@ -2,7 +2,7 @@
 //! multi-action queue + draft restore.
 use super::*;
 use std::sync::mpsc::channel;
-use terminator_core::swarm::{CHANNEL_DECISIONS, CHANNEL_WORK, Task, TaskState};
+use terminator_core::swarm::{BlockKind, CHANNEL_DECISIONS, CHANNEL_WORK, Task, TaskState};
 
 fn sample_task(key: &str, channel: &str, state: TaskState, brief: &str) -> Task {
     Task {
@@ -70,7 +70,7 @@ fn inspector_dispatches_decide_for_blocked_decisions_and_unblock_for_work() {
     let decision = sample_task("dec-2", CHANNEL_DECISIONS, TaskState::Blocked, "Ship now?");
     assert_eq!(
         inspector::unblock_action(dir.clone(), &decision),
-        SwarmAct::Decide(dir.clone(), "dec-2".to_owned(), DecideSource::Inspector)
+        SwarmAct::Decide(dir.clone(), "dec-2".to_owned())
     );
     assert_eq!(
         inspector::unblock_button_label(&decision, false),
@@ -141,10 +141,8 @@ fn swarm_state_queues_multiple_actions_and_drains_without_dropping() {
 fn swarm_state_restores_drafts_on_failed_write_without_clobbering_new_input() {
     let mut state = SwarmState::default();
     let (tx_reply, rx_reply) = channel();
-    let (tx_dec, rx_dec) = channel();
     let (tx_task, rx_task) = channel();
     state.push_action(rx_reply);
-    state.push_action(rx_dec);
     state.push_action(rx_task);
 
     // User already typed a new reply for task-2, so restore must not clobber it.
@@ -160,15 +158,6 @@ fn swarm_state_restores_drafts_on_failed_write_without_clobbering_new_input() {
             restore: Some(DraftRestore::Reply {
                 key: "task-1".to_owned(),
                 text: "keep this reply".to_owned(),
-            }),
-        })
-        .unwrap();
-    tx_dec
-        .send(ActionResult {
-            outcome: Err("db locked".to_owned()),
-            restore: Some(DraftRestore::Decision {
-                key: "dec-1".to_owned(),
-                text: "SQLite".to_owned(),
             }),
         })
         .unwrap();
@@ -196,7 +185,7 @@ fn swarm_state_restores_drafts_on_failed_write_without_clobbering_new_input() {
 
     let poll = state.poll_actions();
     assert!(!poll.succeeded);
-    assert_eq!(poll.errors.len(), 4);
+    assert_eq!(poll.errors.len(), 3);
     assert_eq!(
         state.reply_drafts.get("task-1").map(String::as_str),
         Some("keep this reply")
@@ -205,11 +194,34 @@ fn swarm_state_restores_drafts_on_failed_write_without_clobbering_new_input() {
         state.reply_drafts.get("task-2").map(String::as_str),
         Some("newer draft")
     );
-    assert_eq!(
-        state.decision_drafts.get("dec-1").map(String::as_str),
-        Some("SQLite")
-    );
     assert!(state.quick_task.open);
     assert_eq!(state.quick_task.key, "api");
     assert_eq!(state.quick_task.brief, "Build API");
+}
+
+#[test]
+fn paused_task_offers_resume_and_live_instruction_needs_a_running_agent() {
+    let mut task = sample_task("task-3", CHANNEL_WORK, TaskState::Blocked, "Fix bug");
+    task.block_kind = Some(BlockKind::Paused);
+    assert!(inspector::is_paused(&task));
+    assert_eq!(inspector::unblock_button_label(&task, false), "Resume task");
+
+    let mut claimed = sample_task("task-4", CHANNEL_WORK, TaskState::Claimed, "Fix bug");
+    claimed.session_id = Some("session-1".into());
+    let agent = inspector::AgentSummary {
+        label: "worker".into(),
+        kind: Some("OpenCode".into()),
+        status: "Working".into(),
+        session_live: true,
+        live: true,
+    };
+    assert!(inspector::can_instruct(&claimed, Some(&agent)));
+    let stopped = inspector::AgentSummary {
+        live: false,
+        ..agent.clone()
+    };
+    assert!(!inspector::can_instruct(&claimed, Some(&stopped)));
+    assert!(!inspector::can_instruct(&claimed, None));
+    claimed.state = TaskState::Ready;
+    assert!(!inspector::can_instruct(&claimed, Some(&agent)));
 }

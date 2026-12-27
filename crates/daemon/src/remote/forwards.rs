@@ -160,7 +160,7 @@ fn local_port_free(port: u16) -> bool {
 /// agent; otherwise the classified `AuthFailed` tells the GUI to sign in
 /// through an SSH terminal first.
 fn start_master(project: &RemoteProject, control: &Path) -> Result<()> {
-    let mut command = Command::new("ssh");
+    let mut command = terminator_core::command("ssh");
     command.args(terminator_core::ssh::forward_master_arguments(
         &project.ssh,
         control,

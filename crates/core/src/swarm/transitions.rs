@@ -99,6 +99,48 @@ pub fn block_task(conn: &mut Connection, input: &BlockInput<'_>) -> Result<Task,
     block(conn, input, false)
 }
 
+/// Pauses a claimed local task: stops it in Blocked with kind `paused` so the
+/// runner can stop its worker. Failed, Ready, Blocked and remote tasks are
+/// refused; a stale owner click never changes their state.
+pub fn pause_task(
+    conn: &mut Connection,
+    task_key: &str,
+    actor: &str,
+    reason: &str,
+) -> Result<Task, SwarmError> {
+    let actor = check_id(actor)?;
+    let reason = check_text("pause reason", reason)?;
+    let now_i = i64::try_from(crate::now()).unwrap_or(0);
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let task = get_task_conn(&tx, task_key)?
+        .ok_or_else(|| SwarmError::TaskNotFound(task_key.to_owned()))?;
+    if task.state != TaskState::Claimed {
+        return Err(SwarmError::InvalidTransition(format!(
+            "Task \"{}\" is {}, not claimed; only a claimed task can be paused",
+            task_key,
+            task.state.as_str()
+        )));
+    }
+    let place = placement::read(&tx, task_key)?;
+    if place.run.is_some() {
+        return Err(SwarmError::InvalidTransition(format!(
+            "Task \"{task_key}\" runs on a remote agent and cannot be paused"
+        )));
+    }
+    let updated = apply_block(
+        &tx,
+        BlockWrite {
+            task: &task,
+            actor: &actor,
+            reason: &reason,
+            kind: BlockKind::Paused,
+            now_i,
+        },
+    )?;
+    tx.commit()?;
+    Ok(updated)
+}
+
 /// Blocks a task that only the owner can continue: a remote agent may have
 /// changed files for it, or its files are on another computer. Its turn is
 /// not read again. When the owner unblocks it, it runs on this computer.

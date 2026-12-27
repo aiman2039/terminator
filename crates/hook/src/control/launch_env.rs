@@ -2,109 +2,16 @@
 //! runner that the app starts has the PATH of the desktop session, which
 //! on macOS has none of the folders where agent CLIs are.
 use anyhow::{Result, ensure};
-use std::{
-    borrow::Cow,
-    ffi::{OsStr, OsString},
-    io::{BufRead, BufReader, IsTerminal},
-    path::PathBuf,
-    process::{Command, Stdio},
-    sync::{OnceLock, mpsc},
-    time::Duration,
-};
+use std::{borrow::Cow, ffi::OsStr};
 use terminator_core::{
-    find_executable_in,
+    command_lines, find_command,
     flow::job::{agent_program, headless_claude},
-    install_dirs,
-    signals::{ProcSignal, signal_group},
+    probe_limit,
 };
-
-/// Shell startup files and `--help` get this long.
-const PROBE_LIMIT: Duration = Duration::from_secs(10);
-const BEGIN: &str = "terminator-env-begin";
-const END: &str = "terminator-env-end";
 
 /// PATH for agents that run without a terminal. Read once for each runner.
 pub(super) fn path() -> &'static OsStr {
-    static PATH: OnceLock<OsString> = OnceLock::new();
-    PATH.get_or_init(|| {
-        // A runner in a terminal already has the user's PATH.
-        let shell = (!std::io::stdin().is_terminal())
-            .then(|| std::env::var_os("SHELL"))
-            .flatten()
-            .and_then(|shell| shell_path(&shell, PROBE_LIMIT));
-        merge(shell, std::env::var_os("PATH"))
-    })
-}
-
-/// `shell`, then `current`, then the usual install folders, each once.
-fn merge(shell: Option<OsString>, current: Option<OsString>) -> OsString {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    let known = [shell, current.clone()];
-    let mut found: Vec<PathBuf> = known
-        .iter()
-        .flatten()
-        .flat_map(std::env::split_paths)
-        .collect();
-    found.extend(install_dirs());
-    for dir in found {
-        if !dir.as_os_str().is_empty() && !dirs.contains(&dir) {
-            dirs.push(dir);
-        }
-    }
-    std::env::join_paths(dirs).unwrap_or_else(|_| current.unwrap_or_default())
-}
-
-/// PATH after the startup files of a login, interactive `shell`: the PATH
-/// of the user's own terminals. `None` when it gives no answer in `limit`.
-fn shell_path(shell: &OsStr, limit: Duration) -> Option<OsString> {
-    let mut command = Command::new(shell);
-    command
-        .args(["-l", "-i", "-c"])
-        .arg(format!("echo {BEGIN}; /usr/bin/env; echo {END}"))
-        .env("TERM", "dumb");
-    let lines = output_lines(command, limit, |line| line == END)?;
-    lines
-        .iter()
-        .skip_while(|line| *line != BEGIN)
-        .find_map(|line| line.strip_prefix("PATH="))
-        .filter(|path| !path.is_empty())
-        .map(OsString::from)
-}
-
-/// Output lines of `command` until `last` or its end. The process and its
-/// children are stopped then. `None` after `limit`.
-fn output_lines(
-    mut command: Command,
-    limit: Duration,
-    last: impl Fn(&str) -> bool + Send + 'static,
-) -> Option<Vec<String>> {
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .env_remove("TERMINATOR_SESSION_ID")
-        .env_remove("TERMINATOR_SESSION_TOKEN");
-    // Its own session: an interactive shell cannot take the terminal.
-    terminator_sys::detach_session(&mut command);
-    let mut child = command.spawn().ok()?;
-    let stdout = child.stdout.take()?;
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut lines = Vec::new();
-        for line in BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
-            let line = String::from_utf8_lossy(&line).trim_end().to_owned();
-            let done = last(&line);
-            lines.push(line);
-            if done {
-                break;
-            }
-        }
-        let _ = tx.send(lines);
-    });
-    let lines = rx.recv_timeout(limit).ok();
-    let _ = signal_group(child.id(), ProcSignal::Kill);
-    let _ = child.wait();
-    lines
+    terminator_core::command_path()
 }
 
 /// Refuses a background command whose program is not on [`path`]. A
@@ -123,9 +30,8 @@ pub(super) fn check_background_program(command: &str) -> Result<()> {
     Ok(())
 }
 
-fn find(program: &str) -> Option<PathBuf> {
-    let dirs: Vec<PathBuf> = std::env::split_paths(path()).collect();
-    find_executable_in(program, &dirs)
+fn find(program: &str) -> Option<std::path::PathBuf> {
+    find_command(program)
 }
 
 /// `command` with a private OpenCode server. OpenCode 2 runs plugins in one
@@ -140,9 +46,9 @@ pub(super) fn own_server(command: &str) -> Cow<'_, str> {
         return unchanged;
     }
     let has_flag = find(&program).is_some_and(|program| {
-        let mut help = Command::new(program);
-        help.arg("--help").env("PATH", path());
-        output_lines(help, PROBE_LIMIT, |_| false)
+        let mut help = terminator_core::command(program);
+        help.arg("--help");
+        command_lines(help, probe_limit(), |_| false)
             .is_some_and(|lines| lines.iter().any(|line| line.contains("--standalone")))
     });
     if has_flag {
@@ -161,43 +67,8 @@ fn with_own_server<'a>(command: &'a str, program: &str) -> Cow<'a, str> {
 }
 
 #[cfg(test)]
-#[cfg(unix)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
-
-    fn script(dir: &std::path::Path, text: &str) -> OsString {
-        let path = dir.join("shell");
-        std::fs::write(&path, format!("#!/bin/sh\n{text}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path.into()
-    }
-
-    #[test]
-    fn the_users_shell_gives_the_path_and_its_other_output_is_ignored() {
-        let dir = tempfile::tempdir().unwrap();
-        // A child that keeps the pipe open must not hold the runner.
-        let shell = script(
-            dir.path(),
-            "echo PATH=/wrong; sleep 60 & export PATH=/agents/bin:/bin; eval \"$4\"",
-        );
-        let path = shell_path(&shell, PROBE_LIMIT).unwrap();
-        assert_eq!(path, "/agents/bin:/bin");
-        let merged = merge(Some(path), Some("/usr/bin:/bin".into()));
-        let merged = merged.to_string_lossy();
-        assert!(merged.starts_with("/agents/bin:/bin:/usr/bin:"), "{merged}");
-        assert!(merged.contains("/.local/bin"), "{merged}");
-    }
-
-    #[test]
-    fn a_shell_that_hangs_or_fails_gives_no_path() {
-        let dir = tempfile::tempdir().unwrap();
-        let hang = script(dir.path(), "sleep 60");
-        assert_eq!(shell_path(&hang, Duration::from_millis(300)), None);
-        assert_eq!(shell_path(OsStr::new("/no/shell"), PROBE_LIMIT), None);
-        let fail = script(dir.path(), "exit 1");
-        assert_eq!(shell_path(&fail, PROBE_LIMIT), None);
-    }
 
     #[test]
     fn a_missing_background_program_stops_the_start() {

@@ -30,3 +30,7 @@ reason = "proc-macro-error via gtk3-macros; unmaintained, no CVE"
 id = "RUSTSEC-2026-0196"
 reason = "cgmath via smithay 0.7; unmaintained, no fixed version"
 
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0197"
+reason = "cgmath via smithay 0.7; unsound swap_columns not called, no fixed version"
+

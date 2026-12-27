@@ -3,13 +3,8 @@ use super::{
     lookup::{Ctl, NewSession},
 };
 use anyhow::{Context, Result, ensure};
-use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use serde_json::{Value, json};
-use std::{
-    io::{Read, Write},
-    path::PathBuf,
-    time::Duration,
-};
+use std::{io::Read, path::PathBuf};
 use terminator_core::*;
 
 impl Ctl {
@@ -105,18 +100,10 @@ impl Ctl {
         }
         Ok(json!({"sent":true}))
     }
-    /// Types `text`, then presses Enter in a second write. An agent's input
-    /// box (Claude Code) takes text and Enter in one write as a paste, and
-    /// that Enter becomes a line break, not a submit.
+    /// Types `text`, then presses Enter in a second write. The shared core
+    /// helper keeps the same input path for `ctl send` and swarm instructions.
     pub(super) fn type_and_enter(&self, sid: &str, text: Vec<u8>) -> Result<()> {
-        let mut writes = enter_writes(text).into_iter();
-        if let Some(first) = writes.next() {
-            self.attach_and_input(sid.to_owned(), first)?;
-        }
-        for write in writes {
-            std::thread::sleep(ENTER_GAP);
-            self.attach_and_input(sid.to_owned(), write)?;
-        }
+        terminator_core::type_and_enter_session(&self.paths, sid, &text)?;
         Ok(())
     }
     fn send_bytes(stdin: bool, text: Option<String>) -> Result<Vec<u8>> {
@@ -132,50 +119,7 @@ impl Ctl {
             .into_bytes())
     }
     pub(super) fn attach_and_input(&self, sid: String, bytes: Vec<u8>) -> Result<()> {
-        let rec = self.session(&sid)?;
-        let owner = generations::owner_for(
-            &self.paths,
-            &Request::History {
-                session: sid.clone(),
-            },
-        )?;
-        let mut stream = transport::Stream::connect_ipc(&owner.socket())?;
-        stream.set_timeouts(Duration::from_secs(5), Duration::from_secs(5))?;
-        write_frame(
-            &mut stream,
-            &Envelope {
-                version: PROTOCOL_VERSION,
-                auth: owner.token()?,
-                request: Request::Attach {
-                    session: sid,
-                    rows: rec.rows.max(1),
-                    cols: rec.cols.max(1),
-                },
-                snapshot_hint: None,
-                snapshot_chunks: false,
-                ssh_errors: false,
-            },
-        )?;
-        read_frame::<Response>(&mut stream)?.checked()?;
-        write_frame(
-            &mut stream,
-            &Request::Input {
-                data: B64.encode(bytes),
-            },
-        )?;
-        stream.flush()?;
-        // Read the frames the daemon streams back before closing. A close
-        // that leaves unread output in the socket resets the connection,
-        // and a reset discards the input frames the daemon has not read
-        // yet, so the text would silently never reach the terminal. Five
-        // 100 ms reads bound the wait to half a second.
-        stream.set_read_timeout(Some(Duration::from_millis(100)))?;
-        for _ in 0..5 {
-            match read_frame::<Response>(&mut stream) {
-                Ok(Response::End) | Err(_) => break,
-                Ok(_) => {}
-            }
-        }
+        terminator_core::attach_and_input(&self.paths, &sid, &bytes)?;
         Ok(())
     }
     pub(super) fn read(&self, session: String, screen: bool) -> Result<String> {
@@ -244,20 +188,6 @@ impl Ctl {
     }
 }
 
-/// Time between typed text and its Enter (see `type_and_enter`).
-const ENTER_GAP: Duration = Duration::from_millis(300);
-
-/// The writes for text followed by Enter: the text (when there is some),
-/// then Enter alone.
-fn enter_writes(text: Vec<u8>) -> Vec<Vec<u8>> {
-    let enter = b"\r".to_vec();
-    if text.is_empty() {
-        vec![enter]
-    } else {
-        vec![text, enter]
-    }
-}
-
 /// True when typed text holds a character that a terminal can act on as a
 /// key (CR, LF, ESC, Ctrl-C and the like). Tab is plain text. Enter comes
 /// only from `--enter`, so a line break in the text must not run it.
@@ -269,17 +199,7 @@ fn has_control_chars(bytes: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{enter_writes, has_control_chars};
-
-    #[test]
-    fn send_with_enter_never_puts_text_and_enter_in_one_write() {
-        assert_eq!(
-            enter_writes(b"fix the test".to_vec()),
-            [b"fix the test".to_vec(), b"\r".to_vec()]
-        );
-        // Enter alone (`ctl send SESSION '' --enter`) is one write.
-        assert_eq!(enter_writes(Vec::new()), [b"\r".to_vec()]);
-    }
+    use super::has_control_chars;
 
     #[test]
     fn send_text_with_line_break_or_escape_is_refused() {

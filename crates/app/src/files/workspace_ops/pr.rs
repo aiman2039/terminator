@@ -27,7 +27,7 @@ pub(super) fn create_pr(root: &Path) -> Result<Report> {
     let remote = git_text(root, &["remote", "get-url", "origin"])
         .context("Create PR needs an origin remote")?;
     let cli = review_cli(&remote);
-    let mut command = std::process::Command::new(cli);
+    let mut command = terminator_core::command(cli);
     command
         .current_dir(root)
         .args(review_args(cli))

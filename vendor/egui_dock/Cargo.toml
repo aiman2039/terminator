@@ -77,9 +77,10 @@ version = "2.0.18"
 [dev-dependencies.eframe]
 version = "0.38"
 features = [
-    "default",
     "default_fonts",
     "glow",
+    "wayland",
+    "x11",
 ]
 default-features = false
 

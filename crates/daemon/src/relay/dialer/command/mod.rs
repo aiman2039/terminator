@@ -51,6 +51,7 @@ fn spawn(settings: Settings<'_>) -> Result<ChildIo> {
         Some(verified) => verified.command(program)?,
         None => Command::new(program),
     };
+    terminator_core::apply_command_path(&mut command);
     command
         .arg(host)
         .arg(port.to_string())

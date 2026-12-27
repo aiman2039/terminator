@@ -7,7 +7,7 @@ use super::{
     text_ok,
 };
 use serde::{Deserialize, Serialize};
-use std::{path::Path, process::Command, time::Duration};
+use std::{path::Path, time::Duration};
 
 /// File in a run folder locked around objective state updates.
 const OBJECTIVES_LOCK: &str = "objectives.lock";
@@ -123,7 +123,7 @@ fn check_one(index: usize, obj: &Objective) -> Result<Objective, FlowError> {
 
 /// Run a shell objective command in `cwd` with a strict 30-second timeout.
 pub fn run_shell_objective(cwd: &Path, command: &str) -> (ObjectiveStatus, Option<String>) {
-    let mut cmd = Command::new("sh");
+    let mut cmd = crate::command("sh");
     cmd.args(["-c", command]).current_dir(cwd);
     let options = crate::process::CommandOptions {
         timeout: SHELL_TIMEOUT,

@@ -118,6 +118,7 @@ fn manifests_refuse_a_missing_checksum_or_placeholder() {
     );
 }
 
+#[cfg(unix)]
 fn all_files(root: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(root: &Path, dir: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
         let mut entries: Vec<_> = std::fs::read_dir(dir)

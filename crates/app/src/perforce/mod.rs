@@ -12,7 +12,6 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
 use terminator_core::{CommandOptions, async_service::CancellationToken};
@@ -99,7 +98,7 @@ async fn run_with(input: RunInput<'_>, long: Option<&CancellationToken>) -> Resu
         args,
         json,
     } = input;
-    let mut command = Command::new("p4");
+    let mut command = terminator_core::command("p4");
     command.current_dir(cwd).arg("-d").arg(cwd);
     if json {
         command.args(["-ztag", "-Mj"]);

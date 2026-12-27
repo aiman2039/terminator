@@ -79,6 +79,7 @@ pub(super) fn operation(
             async {
                 let mut command = tokio::process::Command::new("ssh");
                 command
+                    .env("PATH", terminator_core::command_path())
                     .args(terminator_core::ssh::arguments(
                         &project.ssh,
                         false,

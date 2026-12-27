@@ -5,7 +5,9 @@
 //! in the status bar. The branch is never deleted and nothing is forced.
 use crate::*;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+#[cfg(test)]
+use std::process::Command;
+use std::process::Stdio;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 /// What Git reports for the checkout. `None` fields could not be read.
@@ -88,7 +90,7 @@ fn git_preflight(path: &Path) -> GitPreflight {
 }
 
 fn git_lines(path: &Path, args: &[&str]) -> Option<Vec<String>> {
-    let output = Command::new("git")
+    let output = terminator_core::command("git")
         .arg("--no-optional-locks")
         .arg("-C")
         .arg(path)

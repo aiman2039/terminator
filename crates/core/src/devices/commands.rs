@@ -70,7 +70,7 @@ pub struct Call {
 }
 
 fn call(program: &Path, args: &[&str], timeout: std::time::Duration) -> Call {
-    let mut command = Command::new(program);
+    let mut command = crate::command(program);
     command.args(args);
     Call {
         command,

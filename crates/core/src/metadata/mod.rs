@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    process::Command,
     time::{Duration, Instant},
 };
 
@@ -141,7 +140,7 @@ pub fn http_url(value: &str) -> Result<String> {
     Ok(url.into())
 }
 fn pull_request(cwd: &Path) -> Result<Option<PullRequest>> {
-    let mut c = Command::new(find_executable("gh").ok_or(MetadataError::GhNotInstalled)?);
+    let mut c = crate::command(find_executable("gh").ok_or(MetadataError::GhNotInstalled)?);
     c.current_dir(cwd)
         .args(["pr", "view", "--json", "number,title,url,state"])
         .env("GH_PROMPT_DISABLED", "1");
@@ -195,7 +194,7 @@ pub fn listening_ports(identity: (u32, u64)) -> Result<Vec<ListeningPort>> {
         .map(std::string::ToString::to_string)
         .collect::<Vec<_>>()
         .join(",");
-    let mut c = Command::new(find_executable("lsof").ok_or(MetadataError::LsofNotInstalled)?);
+    let mut c = crate::command(find_executable("lsof").ok_or(MetadataError::LsofNotInstalled)?);
     c.args(["-nP", "-a", "-p", &pids, "-iTCP", "-sTCP:LISTEN", "-Fpn"]);
     let out = run_command(
         c,
@@ -274,7 +273,7 @@ async fn listening_sockets(
     processes: &crate::async_process::Processes,
     pids: &str,
 ) -> Result<Vec<u8>> {
-    let mut command = Command::new("lsof");
+    let mut command = crate::command("lsof");
     command.args(["-nP", "-a", "-p", pids, "-iTCP", "-sTCP:LISTEN", "-Fpn"]);
     let output = processes
         .run(

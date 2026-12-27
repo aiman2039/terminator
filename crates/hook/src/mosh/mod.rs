@@ -130,7 +130,7 @@ fn parse_connect(line: &str) -> Option<(u16, String)> {
 #[cfg(unix)]
 fn connect(client: &std::path::Path, address: IpAddr, port: u16, key: &str) -> Result<()> {
     use std::os::unix::process::CommandExt;
-    let mut command = Command::new(client);
+    let mut command = terminator_core::command(client);
     command
         .arg(address.to_string())
         .arg(port.to_string())

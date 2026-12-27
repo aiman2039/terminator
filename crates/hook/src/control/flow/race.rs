@@ -13,7 +13,6 @@ use anyhow::{Result, bail};
 use std::{
     collections::VecDeque,
     path::Path,
-    process::Command,
     time::{Duration, Instant},
 };
 use terminator_core::{
@@ -426,14 +425,14 @@ fn failed_racer(step: &Step, index: u32, agent: Option<String>, note: &str) -> R
 /// Read-only `git diff --numstat` of a racer worktree against the source
 /// checkout's HEAD (falling back to working tree diff). Best-effort.
 fn racer_diffstat(source: &Path, worktree: &Path) -> Option<(u32, u32)> {
-    let base = Command::new("git")
+    let base = terminator_core::command("git")
         .args(["-C", &source.to_string_lossy(), "rev-parse", "HEAD"])
         .output()
         .ok()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
         .filter(|s| !s.is_empty());
-    let mut cmd = Command::new("git");
+    let mut cmd = terminator_core::command("git");
     cmd.args(["-C", &worktree.to_string_lossy(), "diff", "--numstat"]);
     if let Some(rev) = &base {
         cmd.arg(rev);

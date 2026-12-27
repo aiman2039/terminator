@@ -2,7 +2,6 @@
 //! Read-only: a CLI lookup runs only when the phone asks for a summary and
 //! never prompts; any failure just leaves the chips out.
 use super::run::{Repo, remaining};
-use std::process::Command;
 use std::time::Duration;
 use terminator_core::{CommandOptions, run_command};
 use terminator_relay_proto::review::{Chip, MAX_CHIPS};
@@ -91,7 +90,7 @@ fn origin(repo: &Repo) -> Option<Remote> {
 fn cli(repo: &Repo, program: &str, args: &[&str]) -> Option<Vec<u8>> {
     let path = terminator_core::find_executable(program)?;
     let timeout = remaining(repo.deadline_ms).ok()?.min(CLI_CAP);
-    let mut command = Command::new(path);
+    let mut command = terminator_core::command(path);
     command
         .current_dir(&repo.root)
         .args(args)

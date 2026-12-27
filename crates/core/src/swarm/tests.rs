@@ -532,3 +532,43 @@ fn escalate_decision_rejects_empty_question_without_dangling_task() {
     assert!(matches!(err, Some(SwarmError::InvalidValue(_))));
     assert!(tasks::list_tasks(&conn, &TaskFilter::default()).is_ok_and(|list| list.is_empty()));
 }
+
+#[test]
+fn paused_block_kind_round_trips() {
+    assert_eq!(BlockKind::Paused.as_str(), "paused");
+    assert_eq!(BlockKind::parse("paused").unwrap(), BlockKind::Paused);
+}
+
+#[test]
+fn pause_task_only_accepts_a_claimed_local_task() {
+    let Ok(temp) = tempfile::tempdir() else {
+        return;
+    };
+    let Ok(dir) = db::create_board(temp.path(), &sample_config("swarm-pause")) else {
+        return;
+    };
+    let Ok(mut conn) = db::open_db(&dir) else {
+        return;
+    };
+    assert!(tasks::create_task(&mut conn, &task_input("a", "worker", &[])).is_ok());
+    assert!(transitions::pause_task(&mut conn, "a", "owner", "Paused by owner").is_err());
+    let req = ClaimRequest {
+        channel: CHANNEL_WORK.to_owned(),
+        role: None,
+        actor: "worker-1".to_owned(),
+        lease_secs: 60,
+        worktree_name: None,
+        remote: None,
+    };
+    assert!(tasks::claim_next(&mut conn, &req).ok().flatten().is_some());
+    let paused = transitions::pause_task(&mut conn, "a", "owner", "Paused by owner");
+    assert_eq!(
+        paused.as_ref().ok().map(|t| t.state),
+        Some(TaskState::Blocked)
+    );
+    assert_eq!(
+        paused.as_ref().ok().and_then(|t| t.block_kind),
+        Some(BlockKind::Paused)
+    );
+    assert!(transitions::pause_task(&mut conn, "a", "owner", "again").is_err());
+}

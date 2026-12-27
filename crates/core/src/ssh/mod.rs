@@ -257,7 +257,7 @@ pub fn forward_control(
 }
 
 fn control_command(operation: &str, control: &Path, local: Option<&str>) -> std::process::Command {
-    let mut command = std::process::Command::new("ssh");
+    let mut command = crate::command("ssh");
     command.args(["-F", "none", "-O", operation]).arg(format!(
         "-oControlPath={}",
         quoted(control).replace('%', "%%")
@@ -451,6 +451,8 @@ pub fn scrubbed(mut command: std::process::Command) -> std::process::Command {
     for key in private_environment_keys() {
         command.env_remove(key);
     }
+    crate::apply_command_path(&mut command);
+    command.env_remove(crate::PATH_READY_ENV);
     command
 }
 

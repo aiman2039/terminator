@@ -488,7 +488,8 @@ mod request_meta;
 pub use error::{FrameError, IpcError};
 type Result<T, E = IpcError> = std::result::Result<T, E>;
 pub use client::{
-    SnapshotHint, conditional_snapshot, connect, read_frame, rpc, sanitize_layout, write_frame,
+    SnapshotHint, attach_and_input, conditional_snapshot, connect, read_frame, rpc,
+    sanitize_layout, send_session_text, type_and_enter_session, write_frame,
 };
 #[cfg(feature = "async-client")]
 pub(crate) use client::{archived_owner, redirect_allowed};
