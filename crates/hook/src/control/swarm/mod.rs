@@ -29,7 +29,7 @@ use terminator_core::{
         BoardConfig, CHANNEL_WORK, DEFAULT_LEASE_SECS, DEFAULT_WORKERS, MAX_LEASE_SECS,
         MAX_WORKERS, db, events, placement, prompts,
     },
-    ui_preferences,
+    ui_preferences, worktrees,
 };
 
 const SKILL: &str = include_str!("../../../assets/swarm-skill.md");
@@ -385,6 +385,11 @@ fn start_swarm(paths: Paths, args: StartArgs) -> Result<()> {
     let commands = commands::Commands::of(&args)?;
     commands::check_programs(&commands.worker, commands.reviewer.as_deref())?;
     let remote = remote_start::select(&paths, &project, (args.remote.as_deref(), &commands))?;
+    // Remote workers make worktrees on their own host. Local tasks still
+    // check the local repository when their worktree is created.
+    if !args.no_worktree && remote.is_empty() {
+        worktrees::preflight(&project.path)?;
+    }
     let now = terminator_core::now();
     let id = args.board.unwrap_or_else(|| format!("swarm-{now}"));
     let name = args
@@ -434,6 +439,9 @@ fn resume_swarm(paths: Paths, board: &str) -> Result<()> {
         bail!("This project is not trusted; swarms stay off");
     }
     commands::check_programs(&config.worker_command, config.reviewer_command.as_deref())?;
+    if config.auto_worktree && placement::workers(&conn)?.is_empty() {
+        worktrees::preflight(&project.path)?;
+    }
     // Hold the lock before touching the board, so a failed resume leaves
     // it as it was. `hold_runner` rides out brief status probes.
     let lock = events::hold_runner(&dir)

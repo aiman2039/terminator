@@ -1,7 +1,7 @@
 //! Detached launcher for `terminator-hook swarm start`: runs in its own
 //! session so the swarm worker pool continues when the GUI closes.
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 use terminator_core::{
     remote::agent::Target,
@@ -116,7 +116,7 @@ pub(crate) fn start(launch: &SwarmLaunch, data: &Path, ready: Ready) -> Result<C
     let log = logs.join(format!("{}.log", launch.board_id));
     let output = std::fs::File::create(&log).map_err(|err| err.to_string())?;
     let errors = output.try_clone().map_err(|err| err.to_string())?;
-    let mut command = Command::new(&launch.program);
+    let mut command = terminator_core::command(&launch.program);
     command
         .args(&launch.args)
         .current_dir(&launch.root)

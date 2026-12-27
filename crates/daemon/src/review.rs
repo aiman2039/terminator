@@ -7,7 +7,6 @@ use std::{
     fs,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
 use terminator_core::*;
@@ -76,7 +75,7 @@ fn review_nvim() -> Result<PathBuf> {
     let nvim = find_executable("nvim").context(
         "Git review requires Neovim 0.10 or newer on PATH; the CodeDiff plugin is bundled",
     )?;
-    let mut probe = Command::new(&nvim);
+    let mut probe = terminator_core::command(&nvim);
     probe.arg("--version");
     let version = bounded_output(probe, Duration::from_secs(2))?;
     let version = String::from_utf8_lossy(&version.stdout);
@@ -157,6 +156,7 @@ pub fn prepare(input: PrepareInput<'_>) -> Result<portable_pty::CommandBuilder> 
         atomic_write(&dir.join("config.json"), &serde_json::to_vec(&config)?)?;
         atomic_write(&dir.join("init.lua"), include_bytes!("review.lua"))?;
         let mut cmd = portable_pty::CommandBuilder::new(nvim);
+        cmd.env("PATH", terminator_core::command_path());
         cmd.args(["-u"]);
         cmd.arg(dir.join("init.lua"));
         cmd.args(["-i", "NONE", "--noplugin", "-n", "--listen"]);
@@ -178,6 +178,7 @@ pub fn prepare(input: PrepareInput<'_>) -> Result<portable_pty::CommandBuilder> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
     fn command(root: &Path, args: &[&str]) {
         let output = Command::new("git")
             .arg("-C")

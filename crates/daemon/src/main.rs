@@ -57,6 +57,7 @@ use server::{Shared, relock};
 use startup::{Bootstrap, StartInput, bootstrap, open_state};
 
 fn main() -> Result<()> {
+    let _ = terminator_core::command_path();
     accept::raise_fd_limit();
     notifications::initialize();
     let Bootstrap {

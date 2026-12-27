@@ -7,7 +7,6 @@ use super::*;
 pub(super) enum DraftRestore {
     QuickTask(QuickTaskDraft),
     Reply { key: String, text: String },
-    Decision { key: String, text: String },
 }
 
 /// Completion payload for one background swarm mutation.
@@ -61,12 +60,6 @@ impl SwarmState {
             }
             DraftRestore::Reply { key, text } => {
                 let entry = self.reply_drafts.entry(key).or_default();
-                if entry.trim().is_empty() {
-                    *entry = text;
-                }
-            }
-            DraftRestore::Decision { key, text } => {
-                let entry = self.decision_drafts.entry(key).or_default();
                 if entry.trim().is_empty() {
                     *entry = text;
                 }
@@ -196,26 +189,71 @@ impl App {
         });
     }
 
-    pub(super) fn submit_decision(&mut self, dir: PathBuf, key: String, source: DecideSource) {
-        let raw = match source {
-            DecideSource::Banner => self.swarm.decision_drafts.remove(&key).unwrap_or_default(),
-            DecideSource::Inspector => self.swarm.reply_drafts.remove(&key).unwrap_or_default(),
-        };
+    /// Stops the running worker and holds the task in Blocked as paused.
+    /// The runner stops the worker on its next poll; Resume returns it to Ready.
+    pub(super) fn pause_task(&mut self, dir: PathBuf, key: String) {
+        self.run_swarm_job(move || {
+            let mut conn = db::open_db(&dir).map_err(|e| e.to_string())?;
+            transitions::pause_task(&mut conn, &key, "owner", "Paused by owner")
+                .map_err(|e| e.to_string())?;
+            Ok(Some(format!(
+                "Paused {key}. Resume it when you want it to run again."
+            )))
+        });
+    }
+
+    /// Sends one line to the running terminal worker and records it in the thread.
+    /// It presses Enter only on this explicit click.
+    pub(super) fn submit_instruct(&mut self, dir: PathBuf, key: String, session: String) {
+        let raw = self.swarm.reply_drafts.remove(&key).unwrap_or_default();
+        let text = terminator_core::one_line(&raw);
+        if text.is_empty() {
+            self.swarm.reply_drafts.insert(key, raw);
+            self.error.set("Write an instruction first.");
+            return;
+        }
+        let restore = Some(DraftRestore::Reply {
+            key: key.clone(),
+            text: raw,
+        });
+        let paths = self.paths.clone();
+        self.run_swarm_job_with_restore(restore, move || {
+            let mut conn = db::open_db(&dir).map_err(|e| e.to_string())?;
+            let task = tasks::get_task(&conn, &key).map_err(|e| e.to_string())?;
+            if task.state != terminator_core::swarm::TaskState::Claimed {
+                return Err(format!(
+                    "Task {key} is {}, not claimed; nothing was sent.",
+                    task.state.as_str()
+                ));
+            }
+            if task.session_id.as_deref() != Some(session.as_str()) {
+                return Err(format!(
+                    "The running session for {key} changed. Refresh the board and try again."
+                ));
+            }
+            transitions::post_message(&mut conn, &key, "owner", &text)
+                .map_err(|e| e.to_string())?;
+            drop(conn);
+            terminator_core::send_session_text(&paths, &session, &text, true).map_err(|e| {
+                format!("Saved to the thread, but could not send the instruction: {e}")
+            })?;
+            Ok(Some(format!(
+                "Instruction sent to the running agent for {key}."
+            )))
+        });
+    }
+
+    pub(super) fn submit_decision(&mut self, dir: PathBuf, key: String) {
+        let raw = self.swarm.reply_drafts.remove(&key).unwrap_or_default();
         let answer = raw.trim().to_owned();
         if answer.is_empty() {
             self.error
                 .set("Enter an answer before approving the decision.");
             return;
         }
-        let restore = match source {
-            DecideSource::Banner => DraftRestore::Decision {
-                key: key.clone(),
-                text: raw,
-            },
-            DecideSource::Inspector => DraftRestore::Reply {
-                key: key.clone(),
-                text: raw,
-            },
+        let restore = DraftRestore::Reply {
+            key: key.clone(),
+            text: raw,
         };
         self.run_swarm_job_with_restore(Some(restore), move || {
             let mut conn = db::open_db(&dir).map_err(|e| e.to_string())?;

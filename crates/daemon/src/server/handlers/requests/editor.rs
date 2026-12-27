@@ -81,7 +81,7 @@ impl Shared {
             // `--listen` address from `editor::prepare` on every platform.
             let server = transport::nvim_listen_arg(&socket);
             let editor = find_executable(&program).context("Editor executable not found")?;
-            let mut command = std::process::Command::new(editor);
+            let mut command = terminator_core::command(editor);
             command
                 .args(["--server"])
                 .arg(server)

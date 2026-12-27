@@ -5,7 +5,6 @@ use crate::*;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    process::Command,
     sync::mpsc::{Receiver, TryRecvError, channel},
     time::Duration,
 };
@@ -167,7 +166,7 @@ fn collect_checks(worktree: &Path, fetch_pr: bool) -> RunChecks {
 }
 
 fn origin_is_gitlab(worktree: &Path) -> bool {
-    let mut cmd = Command::new("git");
+    let mut cmd = terminator_core::command("git");
     cmd.args([
         "-C",
         &worktree.to_string_lossy(),
@@ -192,7 +191,7 @@ fn origin_is_gitlab(worktree: &Path) -> bool {
 }
 
 fn read_gh_pr(worktree: &Path) -> Result<RunChecks, String> {
-    let mut cmd = Command::new("gh");
+    let mut cmd = terminator_core::command("gh");
     cmd.current_dir(worktree).args([
         "pr",
         "view",
@@ -257,7 +256,7 @@ fn read_gh_pr(worktree: &Path) -> Result<RunChecks, String> {
 }
 
 fn read_glab_mr(worktree: &Path) -> Result<RunChecks, String> {
-    let mut cmd = Command::new("glab");
+    let mut cmd = terminator_core::command("glab");
     cmd.current_dir(worktree).args(["mr", "view", "-F", "json"]);
     let output = terminator_core::run_command(
         cmd,
@@ -302,7 +301,7 @@ fn read_glab_mr(worktree: &Path) -> Result<RunChecks, String> {
 }
 
 fn diff_todos(worktree: &Path) -> Vec<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = terminator_core::command("git");
     cmd.args(["-C", &worktree.to_string_lossy(), "diff", "-U0", "HEAD"]);
     let Ok(output) = terminator_core::run_command(
         cmd,

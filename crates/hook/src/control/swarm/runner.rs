@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 use terminator_core::{
     Paths, Project, Request, rpc,
     swarm::{
-        BoardConfig, CHANNEL_WORK, ClaimRequest, NewEvent, SettleInput, Task, TaskFilter,
-        TaskState, db, events, placement, tasks, transitions,
+        BlockKind, BoardConfig, CHANNEL_WORK, ClaimRequest, NewEvent, SettleInput, Task,
+        TaskFilter, TaskState, db, events, placement, tasks, transitions,
     },
 };
 
@@ -284,7 +284,13 @@ impl SwarmRunner {
         };
         if task.state != TaskState::Claimed {
             if let Some(active) = self.workers.get_mut(key) {
-                active.stop_job_if_any();
+                if task.state == TaskState::Blocked && task.block_kind == Some(BlockKind::Paused) {
+                    if !active.stop_for_pause(&self.paths) {
+                        return false;
+                    }
+                } else {
+                    active.stop_job_if_any();
+                }
             }
             return true;
         }
@@ -377,18 +383,12 @@ impl SwarmRunner {
     /// Ends every agent this runner started: background jobs, worker
     /// terminals, and the lead. Their worktrees and terminal output stay.
     fn stop_background_jobs(&mut self) {
-        let mut sessions: Vec<String> = self
-            .workers
-            .values()
-            .filter_map(ActiveWorker::session_id)
-            .map(str::to_owned)
-            .collect();
-        sessions.extend(self.config.lead_session.clone());
+        let lead = self.config.lead_session.clone();
         for active in self.workers.values_mut() {
-            active.stop_job_if_any();
+            active.stop(&self.paths);
         }
         self.workers.clear();
-        for session in sessions {
+        if let Some(session) = lead {
             // An agent the user already closed answers "Session ended".
             let _ = rpc(&self.paths, Request::Stop { session });
         }

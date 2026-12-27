@@ -1,4 +1,5 @@
 use super::*;
+use std::process::Command;
 fn git(root: &Path, args: &[&str]) {
     assert!(
         Command::new("git")
@@ -227,4 +228,96 @@ fn remove_succeeds_when_checkout_folder_is_missing() {
     remove(&common, &path).unwrap();
     assert!(!list(&common).unwrap().iter().any(|w| w.path == path));
     git(&repo, &["show-ref", "--verify", "refs/heads/gone-fixture"]);
+}
+
+fn commit(repo: &Path, args: &[&str]) {
+    git(
+        repo,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            args[0],
+        ]
+        .into_iter()
+        .chain(args[1..].iter().copied())
+        .collect::<Vec<_>>(),
+    );
+}
+
+#[test]
+fn preflight_reports_missing_git_lfs_for_an_lfs_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    std::fs::write(repo.join(".gitattributes"), "*.glb filter=lfs -text\n").unwrap();
+    git(&repo, &["add", "."]);
+    commit(&repo, &["commit", "-qm", "attributes"]);
+    let common = common_dir(&repo).unwrap();
+    let error = preflight_with(&common, "HEAD", &[]).unwrap_err();
+    assert!(error.to_string().contains("git-lfs"), "{error}");
+    assert!(error.to_string().contains("Git LFS"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn preflight_accepts_git_lfs_when_it_is_on_the_command_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    std::fs::write(repo.join(".gitattributes"), "*.glb filter=lfs -text\n").unwrap();
+    git(&repo, &["add", "."]);
+    commit(&repo, &["commit", "-qm", "attributes"]);
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let lfs = bin.join("git-lfs");
+    std::fs::write(&lfs, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&lfs, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let common = common_dir(&repo).unwrap();
+    preflight_with(&common, "HEAD", &[bin]).unwrap();
+}
+
+#[test]
+fn preflight_finds_nested_and_branch_added_lfs_attributes() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    std::fs::write(repo.join("file"), "plain\n").unwrap();
+    git(&repo, &["add", "."]);
+    commit(&repo, &["commit", "-qm", "base"]);
+    std::fs::create_dir_all(repo.join("assets")).unwrap();
+    std::fs::write(
+        repo.join("assets/.gitattributes"),
+        "*.bin filter=lfs -text\n",
+    )
+    .unwrap();
+    git(&repo, &["add", "assets/.gitattributes"]);
+    commit(&repo, &["commit", "-qm", "nested attributes"]);
+    let common = common_dir(&repo).unwrap();
+    assert!(needs_lfs(&common, "HEAD").unwrap());
+    let error = preflight_with(&common, "HEAD", &[]).unwrap_err();
+    assert!(error.to_string().contains("git-lfs"), "{error}");
+}
+
+#[test]
+fn preflight_ignores_orphan_lfs_config_without_lfs_attributes() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    std::fs::write(repo.join("file"), "plain\n").unwrap();
+    git(&repo, &["add", "."]);
+    commit(&repo, &["commit", "-qm", "base"]);
+    git(
+        &repo,
+        &["config", "filter.lfs.process", "git-lfs filter-process"],
+    );
+    let common = common_dir(&repo).unwrap();
+    assert!(!needs_lfs(&common, "HEAD").unwrap());
+    preflight_with(&common, "HEAD", &[]).unwrap();
 }

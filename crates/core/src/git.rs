@@ -18,7 +18,7 @@ pub fn command<A: AsRef<OsStr>>(cwd: &Path, args: &[A]) -> Command {
 /// Same as [`command`], with an explicit program (e.g. a resolved absolute
 /// path instead of a `PATH` lookup at spawn time).
 pub fn command_with<A: AsRef<OsStr>>(program: &OsStr, cwd: &Path, args: &[A]) -> Command {
-    let mut command = Command::new(program);
+    let mut command = crate::command(program);
     command
         .env("GIT_OPTIONAL_LOCKS", "0")
         .arg("-C")

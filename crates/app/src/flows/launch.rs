@@ -4,7 +4,7 @@
 //! state files, and Cancel there stops it.
 use std::path::{Path, PathBuf};
 #[cfg(any(not(test), unix))]
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 #[cfg(any(not(test), unix))]
@@ -108,7 +108,7 @@ pub(crate) fn start(launch: &Launch, data: &Path) -> Result<Child, String> {
     let log = logs.join(format!("{}.log", launch.run));
     let output = std::fs::File::create(&log).map_err(|error| error.to_string())?;
     let errors = output.try_clone().map_err(|error| error.to_string())?;
-    let mut command = Command::new(&launch.program);
+    let mut command = terminator_core::command(&launch.program);
     command
         .args(&launch.args)
         .current_dir(&launch.root)
@@ -165,6 +165,7 @@ fn wait_for_start(child: &mut Child, state: &Path, limit: Duration) -> Result<bo
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn shell(data: &Path, script: &str) -> Launch {
         Launch {

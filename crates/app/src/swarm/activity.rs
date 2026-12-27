@@ -1,6 +1,5 @@
 //! One status line under the goal that says what the swarm is doing right
 //! now, so an empty or quiet board never looks stuck.
-use super::SwarmAct;
 use crate::*;
 use terminator_core::AgentState;
 use terminator_core::swarm::{BoardSnapshot, RunnerStatus, TaskState, events};
@@ -109,18 +108,11 @@ fn lead_failed(board: &BoardSnapshot) -> bool {
 fn describe(phase: &Phase, age: &str) -> String {
     match phase {
         Phase::StartingLead => "Starting the lead agent…".to_owned(),
-        Phase::LeadFailed => {
-            "The lead agent did not start. Add tasks below or stop and resume the swarm.".to_owned()
-        }
-        Phase::Planning => {
-            format!("Lead is planning the work ({age}). Tasks appear here as it creates them.")
-        }
-        Phase::LeadWaiting => "Lead is waiting for your answer in its terminal.".to_owned(),
-        Phase::LeadIdleNoTasks => {
-            "Lead stopped without creating tasks. Check its terminal or add a task below."
-                .to_owned()
-        }
-        Phase::NoLead => "No lead agent. Add tasks below; workers pick them up.".to_owned(),
+        Phase::LeadFailed => "The lead agent did not start. Stop and Resume to retry.".to_owned(),
+        Phase::Planning => format!("Lead is planning the work ({age})…"),
+        Phase::LeadWaiting => "Lead needs your answer in its terminal.".to_owned(),
+        Phase::LeadIdleNoTasks => "Lead stopped without creating tasks.".to_owned(),
+        Phase::NoLead => "No lead agent. Tasks wait in Ready.".to_owned(),
         Phase::Working {
             claimed,
             ready,
@@ -137,22 +129,15 @@ fn describe(phase: &Phase, age: &str) -> String {
         }
         Phase::Stalled { failed } => {
             let noun = if *failed == 1 { "task" } else { "tasks" };
-            format!(
-                "{failed} {noun} failed and no other task can start. The cards show why; fix it, then retry."
-            )
+            format!("{failed} {noun} failed · no other task can start")
         }
-        Phase::Finished => "All tasks finished. Lead is reviewing the results.".to_owned(),
+        Phase::Finished => "All tasks finished. Lead is reviewing.".to_owned(),
         Phase::Stopped => "Swarm stopped.".to_owned(),
     }
 }
 
 impl App {
-    pub(super) fn paint_swarm_activity(
-        &self,
-        ui: &mut egui::Ui,
-        board: &BoardSnapshot,
-        act: &mut Option<SwarmAct>,
-    ) {
+    pub(super) fn paint_swarm_activity(&self, ui: &mut egui::Ui, board: &BoardSnapshot) {
         let lead = board
             .config
             .lead_session
@@ -169,7 +154,7 @@ impl App {
             phase,
             Phase::LeadWaiting | Phase::LeadIdleNoTasks | Phase::LeadFailed | Phase::Stalled { .. }
         );
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
             if busy {
                 ui.add(egui::Spinner::new().size(crate::appearance::FONT_SMALL));
             }
@@ -179,20 +164,19 @@ impl App {
             } else {
                 ui.label(text);
             }
-            if warn
-                && let Some(sid) = &board.config.lead_session
-                && ui.small_button("Open lead terminal").clicked()
-            {
-                *act = Some(SwarmAct::FocusSession(sid.clone()));
-            }
             // Newest board event (the list is oldest first), so progress
-            // shows between column moves.
+            // shows between column moves. One muted line; hover shows all.
             if let Some(event) = board.recent_events.last() {
-                ui.weak(format!(
+                let full = format!(
                     "Latest: {} · {} ago",
                     terminator_core::one_line(&event.summary),
                     agent_presence::short_age(event.created_at, now)
-                ));
+                );
+                ui.add_space(4.0);
+                let short = format!("· {}", terminator_core::one_line(&event.summary));
+                let response =
+                    ui.add(egui::Label::new(egui::RichText::new(short).small().weak()).truncate());
+                response.on_hover_text(full);
             }
         });
     }

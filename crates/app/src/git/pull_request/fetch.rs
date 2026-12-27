@@ -3,7 +3,6 @@
 //! file pool, never on the GUI thread, and never prompts.
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 use terminator_core::{CommandOptions, git, run_command};
 
@@ -61,7 +60,7 @@ pub(crate) struct Thread {
 
 /// The CLI output of one call: stdout, or why it failed.
 fn call(program: &Path, root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let mut command = Command::new(program);
+    let mut command = terminator_core::command(program);
     command
         .current_dir(root)
         .args(args)
@@ -118,7 +117,7 @@ pub(crate) fn fetch(root: &Path, program: Option<&Path>) -> PrState {
     let cli = crate::workspace_ops::review_cli(&remote);
     let program = program
         .map(PathBuf::from)
-        .or_else(|| terminator_core::find_executable(cli));
+        .or_else(|| terminator_core::find_command(cli));
     let Some(program) = program.filter(|path| path.is_file()) else {
         let name = if cli == "glab" {
             "GitLab CLI"

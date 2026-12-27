@@ -24,6 +24,7 @@ pub fn prepare(input: PrepareInput<'_>) -> Result<CommandBuilder> {
         "Editor executable not found; install Neovim or select another editor in Settings",
     )?;
     let mut command = CommandBuilder::new(&editor);
+    command.env("PATH", command_path());
     if settings.editor_mode == EditorMode::Embedded {
         command.arg("--listen");
         command.arg(transport::nvim_listen_arg(&paths.editor_socket(sid)));

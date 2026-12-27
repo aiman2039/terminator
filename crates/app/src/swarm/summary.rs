@@ -6,7 +6,7 @@ use crate::*;
 use terminator_core::swarm::{BoardSnapshot, TaskState};
 
 /// Lines of the goal on the card; hover shows all of it.
-const GOAL_LINES: usize = 2;
+const GOAL_LINES: usize = 1;
 
 /// Task counts, the quick actions, and the segmented bar. `adding`: the
 /// quick task fields show.
@@ -24,12 +24,17 @@ pub(super) fn paint_progress_row(
     let failed = count(TaskState::Failed);
     let ready = count(TaskState::Ready);
 
-    let mut summary = format!("{done} of {total} done · {claimed} active · {blocked} blocked");
-    if failed > 0 {
-        summary.push_str(&format!(" · {failed} failed"));
-    }
-    ui.horizontal_wrapped(|ui| {
-        ui.weak(summary);
+    let wide = ui.available_width() >= 620.0;
+    let paint_counts = |ui: &mut egui::Ui| {
+        ui.label(egui::RichText::new(format!("{done}/{total}")).strong());
+        ui.weak("done");
+        ui.weak(format!("· {claimed} active"));
+        ui.weak(format!("· {blocked} blocked"));
+        if failed > 0 {
+            ui.colored_label(ui.visuals().error_fg_color, format!("· {failed} failed"));
+        }
+    };
+    let mut paint_actions = |ui: &mut egui::Ui| {
         if failed > 0
             && ui
                 .small_button(format!("Retry {failed} failed"))
@@ -53,9 +58,22 @@ pub(super) fn paint_progress_row(
         if !*adding && ui.small_button("+ Task").clicked() {
             *adding = true;
         }
-    });
-    ui.add_space(3.0);
-    let bar_h = 6.0;
+    };
+    if wide {
+        ui.horizontal(|ui| {
+            paint_counts(ui);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                paint_actions(ui);
+            });
+        });
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            paint_counts(ui);
+            paint_actions(ui);
+        });
+    }
+    ui.add_space(4.0);
+    let bar_h = 4.0;
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width().max(40.0), bar_h),
         egui::Sense::hover(),
@@ -93,7 +111,7 @@ pub(super) fn paint_progress_row(
 
 pub(super) fn paint_goal(ui: &mut egui::Ui, board: &BoardSnapshot) {
     let goal = format!("Goal: {}", board.config.goal);
-    paint_elided_lines(ui, &goal, GOAL_LINES, ui.visuals().text_color());
+    paint_elided_lines(ui, &goal, GOAL_LINES, ui.visuals().weak_text_color());
 }
 
 pub(super) fn paint_quick_add(

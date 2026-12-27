@@ -9,10 +9,10 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use terminator_core::{
-    AgentState, Paths, Project, State,
+    AgentState, Paths, Project, Request, State,
     flow::Job,
     flow::job::{headless_claude, prompt_command},
-    one_line, quote,
+    one_line, quote, rpc,
     signals::{ProcSignal, signal_group},
     swarm::{BoardConfig, RuntimeInfo, Task, db, prompts, tasks, transitions, worktree},
     ui_control,
@@ -85,13 +85,6 @@ impl ActiveWorker {
         matches!(self.kind, WorkerKind::Session { .. })
     }
 
-    pub(super) fn session_id(&self) -> Option<&str> {
-        match &self.kind {
-            WorkerKind::Session { session_id, .. } => Some(session_id),
-            WorkerKind::Job { .. } => None,
-        }
-    }
-
     /// Returns `None` while running, `Some(Ok(note))` when done, `Some(Err(reason))` on failure.
     pub(super) fn poll(
         &mut self,
@@ -105,6 +98,49 @@ impl ActiveWorker {
                 hook_seen,
             } => poll_session(snapshot, session_id, *started, hook_seen),
         }
+    }
+
+    /// Stops this worker during runner shutdown: a background job gets SIGINT
+    /// and then SIGKILL, and a terminal session is stopped.
+    pub(super) fn stop(&mut self, paths: &Paths) {
+        if let WorkerKind::Session { session_id, .. } = &self.kind {
+            let _ = rpc(
+                paths,
+                Request::Stop {
+                    session: session_id.clone(),
+                },
+            );
+            return;
+        }
+        self.stop_job_if_any();
+    }
+
+    /// Stops a paused worker. Returns false when a terminal Stop failed and
+    /// the session still looks live, so the runner keeps the record and retries
+    /// on the next poll instead of starting a second worker on the same task.
+    pub(super) fn stop_for_pause(&mut self, paths: &Paths) -> bool {
+        let WorkerKind::Session { session_id, .. } = &self.kind else {
+            self.stop_job_if_any();
+            return true;
+        };
+        let sid = session_id.clone();
+        if rpc(
+            paths,
+            Request::Stop {
+                session: sid.clone(),
+            },
+        )
+        .is_ok()
+        {
+            return true;
+        }
+        Ctl::snapshot(paths).is_ok_and(|state| {
+            state
+                .sessions
+                .iter()
+                .find(|session| session.id == sid)
+                .is_none_or(|session| !session.lifecycle.live())
+        })
     }
 
     pub(super) fn stop_job_if_any(&mut self) {

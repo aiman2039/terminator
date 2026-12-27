@@ -186,3 +186,31 @@ fn waiting_terminal_notices_match_needs_you_filter() {
     assert!(InboxFilter::All.matches_terminal("codex is waiting"));
     assert!(InboxFilter::Problems.matches_terminal("Long command finished"));
 }
+
+#[test]
+fn peek_failure_keeps_the_last_screen_and_skips_duplicate_reads() {
+    let (mut app, _ctx, _dir, received) = inbox(true);
+    app.texts
+        .insert("peek:live-shell".into(), "last screen".into());
+    app.open_session_peek("live-shell");
+    assert_eq!(requests(&received).len(), 1);
+    app.open_session_peek("live-shell");
+    assert_eq!(requests(&received).len(), 0, "a read is already in flight");
+    app.handle_load_failed("peek:live-shell".into(), "boom".into());
+    assert_eq!(
+        app.texts.get("peek:live-shell").map(String::as_str),
+        Some("last screen")
+    );
+    assert!(!app.loading.contains("peek:live-shell"));
+}
+
+#[test]
+fn ended_peek_reads_saved_history_not_a_live_screen() {
+    let (mut app, _ctx, _dir, received) = inbox(true);
+    app.state.sessions[0].lifecycle = terminator_core::Lifecycle::Ended;
+    app.open_session_peek("live-shell");
+    assert!(matches!(
+        requests(&received).as_slice(),
+        [Request::History { .. }]
+    ));
+}

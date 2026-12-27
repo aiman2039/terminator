@@ -204,6 +204,124 @@ pub(crate) fn archived_owner(
         .map(|g| g.id))
 }
 
+/// Sends one line of user text into a live terminal session, then optionally
+/// presses Enter as a separate write. Text and Enter in one write look like a
+/// paste with a line break to agent input boxes, not a submit. This shares
+/// the input path of `terminator-hook ctl send`.
+pub fn send_session_text(
+    paths: &Paths,
+    session: &str,
+    text: &str,
+    enter: bool,
+) -> Result<(), IpcError> {
+    if text.len() > 1024 * 1024 {
+        return Err(IpcError::InvalidInput {
+            message: "Input exceeds 1 MiB".to_owned(),
+        });
+    }
+    if text.chars().any(|c| c.is_control() && c != '\t') {
+        return Err(IpcError::InvalidInput {
+            message: "Text must not contain line breaks or control characters".to_owned(),
+        });
+    }
+    if enter {
+        type_and_enter_session(paths, session, text.as_bytes())
+    } else {
+        attach_and_input(paths, session, text.as_bytes())
+    }
+}
+
+/// Types `bytes` into a live terminal session without pressing Enter.
+pub fn attach_and_input(paths: &Paths, session: &str, bytes: &[u8]) -> Result<(), IpcError> {
+    send_attach_input(paths, session, bytes)
+}
+
+/// Types `bytes`, then presses Enter in a second write. The gap grows with
+/// text length so a busy agent input box processes all of it first.
+pub fn type_and_enter_session(paths: &Paths, session: &str, bytes: &[u8]) -> Result<(), IpcError> {
+    if !bytes.is_empty() {
+        send_attach_input(paths, session, bytes)?;
+        std::thread::sleep(type_gap(bytes));
+    }
+    send_attach_input(paths, session, b"\r")
+}
+
+fn type_gap(bytes: &[u8]) -> Duration {
+    let extra = u64::try_from(bytes.len() / 64)
+        .unwrap_or(u64::MAX)
+        .saturating_mul(10)
+        .min(700);
+    Duration::from_millis(300).saturating_add(Duration::from_millis(extra))
+}
+
+fn session_geometry(paths: &Paths, session: &str) -> Result<(u16, u16), IpcError> {
+    let state = match rpc(paths, Request::Snapshot)? {
+        Response::State(state) => state,
+        _ => {
+            return Err(IpcError::InvalidInput {
+                message: "Expected daemon snapshot".to_owned(),
+            });
+        }
+    };
+    let record = state
+        .sessions
+        .iter()
+        .find(|s| s.id == session)
+        .ok_or_else(|| IpcError::InvalidInput {
+            message: "Unknown session ID".to_owned(),
+        })?;
+    if !record.lifecycle.live() {
+        return Err(IpcError::InvalidInput {
+            message: "Session ended".to_owned(),
+        });
+    }
+    Ok((record.rows.max(1), record.cols.max(1)))
+}
+
+fn send_attach_input(paths: &Paths, session: &str, bytes: &[u8]) -> Result<(), IpcError> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+    let (rows, cols) = session_geometry(paths, session)?;
+    let mut stream = connect(
+        paths,
+        Request::Attach {
+            session: session.to_owned(),
+            rows,
+            cols,
+        },
+        None,
+    )?;
+    stream.set_timeouts(Duration::from_secs(5), Duration::from_secs(5))?;
+    read_frame::<Response>(&mut stream)?.checked()?;
+    write_frame(
+        &mut stream,
+        &Request::Input {
+            data: B64.encode(bytes),
+        },
+    )?;
+    stream.flush().map_err(FrameError::Io)?;
+    // Read what the daemon streams back before closing. A close that leaves
+    // unread output in the socket can reset the connection and discard the
+    // input frame the daemon has not read yet. Keep draining until a fixed
+    // deadline, even while a busy agent writes.
+    let started = std::time::Instant::now();
+    let limit = Duration::from_millis(500);
+    loop {
+        let elapsed = started.elapsed();
+        if elapsed >= limit {
+            break;
+        }
+        let wait = limit
+            .saturating_sub(elapsed)
+            .min(Duration::from_millis(100));
+        stream.set_read_timeout(Some(wait))?;
+        match read_frame::<Response>(&mut stream) {
+            Ok(Response::End) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapshotHint {
     pub generation: String,
@@ -278,4 +396,39 @@ pub fn sanitize_layout(mut value: serde_json::Value) -> serde_json::Value {
     }
     walk(&mut value);
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_paths() -> (tempfile::TempDir, Paths) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().join("data"));
+        (dir, paths)
+    }
+
+    #[test]
+    fn send_session_text_rejects_control_characters_before_ipc() {
+        let (_dir, paths) = temp_paths();
+        for text in ["a\nb", "a\rb", "a\x1bb", "a\x03b"] {
+            let error = send_session_text(&paths, "s", text, true).unwrap_err();
+            assert!(error.to_string().contains("control characters"), "{error}");
+        }
+    }
+
+    #[test]
+    fn send_session_text_rejects_oversize_text_before_ipc() {
+        let (_dir, paths) = temp_paths();
+        let text = "a".repeat(1024 * 1024 + 1);
+        let error = send_session_text(&paths, "s", &text, false).unwrap_err();
+        assert!(error.to_string().contains("1 MiB"), "{error}");
+    }
+
+    #[test]
+    fn type_gap_grows_with_text_and_stays_bounded() {
+        assert_eq!(type_gap(b""), Duration::from_millis(300));
+        assert!(type_gap(&[b'a'; 640]) > Duration::from_millis(300));
+        assert!(type_gap(&[b'a'; 100_000]) <= Duration::from_millis(1000));
+    }
 }

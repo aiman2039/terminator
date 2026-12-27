@@ -81,13 +81,6 @@ pub(crate) struct QuickTaskDraft {
     pub(crate) needs: String,
 }
 
-/// Where a decision submission originated (determines which draft map to read/restore).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum DecideSource {
-    Banner,
-    Inspector,
-}
-
 /// GUI-only state for the Swarm Board tab.
 #[derive(Default)]
 pub(crate) struct SwarmState {
@@ -99,7 +92,6 @@ pub(crate) struct SwarmState {
     pub(crate) new_form: NewSwarmDraft,
     pub(crate) quick_task: QuickTaskDraft,
     pub(crate) reply_drafts: HashMap<String, String>,
-    pub(crate) decision_drafts: HashMap<String, String>,
     /// The board whose removal waits for confirmation.
     pub(crate) confirm_remove: Option<String>,
     pub(crate) starting: Option<Receiver<Result<String, String>>>,
@@ -145,11 +137,13 @@ pub(super) enum SwarmAct {
     AddTask(PathBuf),
     PostComment(PathBuf, String),
     UnblockTask(PathBuf, String),
-    Decide(PathBuf, String, DecideSource),
+    Decide(PathBuf, String),
     ReopenTask(PathBuf, String),
     RetryFailed(PathBuf, Vec<String>),
     FocusSession(String),
     PeekSession(String),
+    InstructTask(PathBuf, String, String),
+    PauseTask(PathBuf, String),
     OpenWorktreeDiff(PathBuf),
     CopySkill,
 }
@@ -351,11 +345,13 @@ impl App {
             SwarmAct::AddTask(dir) => self.submit_quick_task(dir),
             SwarmAct::PostComment(dir, key) => self.submit_comment(dir, key, false),
             SwarmAct::UnblockTask(dir, key) => self.submit_comment(dir, key, true),
-            SwarmAct::Decide(dir, key, source) => self.submit_decision(dir, key, source),
+            SwarmAct::Decide(dir, key) => self.submit_decision(dir, key),
             SwarmAct::ReopenTask(dir, key) => self.reopen_tasks(dir, vec![key]),
             SwarmAct::RetryFailed(dir, keys) => self.reopen_tasks(dir, keys),
             SwarmAct::FocusSession(sid) => self.go_session(&sid),
             SwarmAct::PeekSession(sid) => self.open_session_peek(&sid),
+            SwarmAct::InstructTask(dir, key, session) => self.submit_instruct(dir, key, session),
+            SwarmAct::PauseTask(dir, key) => self.pause_task(dir, key),
             SwarmAct::OpenWorktreeDiff(cwd) => {
                 self.open_git_tab(Tab::ChangesDiff { cwd, staged: false });
             }

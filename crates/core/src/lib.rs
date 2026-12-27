@@ -45,11 +45,15 @@ pub mod vnc;
 pub mod worktrees;
 
 pub use error::{AtomicWriteError, ErrorChain, ErrorReport, NoShellError, PathsError};
-pub(crate) use executables::is_executable_file;
-pub use executables::{find_executable, find_executable_in, install_dirs};
+pub(crate) use executables::{PATH_READY_ENV, is_executable_file};
+pub use executables::{
+    apply_command_path, command, command_lines, command_path, find_command, find_executable,
+    find_executable_in, install_dirs, probe_limit,
+};
 pub use ipc::{
-    Envelope, FrameError, IpcError, Request, Response, SnapshotHint, conditional_snapshot, connect,
-    read_frame, rpc, sanitize_layout, write_frame,
+    Envelope, FrameError, IpcError, Request, Response, SnapshotHint, attach_and_input,
+    conditional_snapshot, connect, read_frame, rpc, sanitize_layout, send_session_text,
+    type_and_enter_session, write_frame,
 };
 pub use model::{
     AGENT_PRESENCE_CAPABILITY, AGENT_QUOTA_CAPABILITY, Agent, AgentState, AlertTrace,

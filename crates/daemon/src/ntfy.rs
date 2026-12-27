@@ -6,7 +6,6 @@ use crate::ntfy_token::{Keychain, TokenStore};
 use std::{
     collections::HashMap,
     path::PathBuf,
-    process::Command,
     sync::{Arc, Mutex, Weak, mpsc},
     thread,
     time::{Duration, Instant},
@@ -180,7 +179,7 @@ impl Ping {
 
     fn send(&self, token: Option<&str>) -> anyhow::Result<()> {
         // Disable curlrc: user defaults must not add retries, redirects or extra recipients.
-        let mut command = Command::new("curl");
+        let mut command = terminator_core::command("curl");
         command.args([
             "--disable",
             "--silent",

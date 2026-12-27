@@ -41,7 +41,7 @@ fn command_with_args(
     ssh: &terminator_core::ssh::SshOptions,
     args: Vec<std::ffi::OsString>,
 ) -> Command {
-    let mut command = Command::new("ssh");
+    let mut command = terminator_core::command("ssh");
     command.args(args);
     for key in terminator_core::ssh::private_environment_keys() {
         command.env_remove(key);

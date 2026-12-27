@@ -31,7 +31,7 @@ pub(super) fn master_peer(options: &[String], host: &str, port: u16) -> Option<I
 /// The first established TCP peer of process `pid` on `port`. The SSH
 /// connection is the master's first socket; forwarded connections come later.
 pub(super) fn tcp_peer(pid: u32, port: u16) -> Option<IpAddr> {
-    let output = Command::new(lsof()?)
+    let output = terminator_core::command(lsof()?)
         .args(["-a", "-n", "-P", "-iTCP", "-sTCP:ESTABLISHED", "-Fn", "-p"])
         .arg(pid.to_string())
         .stdin(Stdio::null())

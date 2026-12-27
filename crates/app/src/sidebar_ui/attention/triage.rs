@@ -1,6 +1,7 @@
 //! Inbox triage state: the session peek, the last undoable dismiss or
 //! snooze, session pins, and the snooze durations.
 use crate::App;
+use std::time::Instant;
 use terminator_core::{Request, agent_workflow, now};
 
 /// Category filter for the Agents inbox (#350). GUI memory only.
@@ -48,6 +49,8 @@ impl InboxFilter {
 pub(crate) struct Triage {
     /// Session whose read-only screen snapshot shows in the peek popup.
     pub peek: Option<String>,
+    /// When the peek last sent a screen read; it refreshes while open.
+    pub peek_poll: Option<Instant>,
     /// The last dismiss or snooze, for Undo.
     pub undo: Option<TriageUndo>,
     /// Interrupted shells waiting for their saved output before a restore.

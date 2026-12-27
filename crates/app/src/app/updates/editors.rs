@@ -33,14 +33,21 @@ impl App {
     /// frame; Refresh clears it and asks again.
     pub(crate) fn handle_load_failed(&mut self, key: String, error: String) {
         self.loading.remove(&key);
+        let peek = key.starts_with("peek:");
         if let Some(sid) = key.strip_prefix("commands:") {
             self.command_blocks.entry(sid.to_owned()).or_default();
+        } else if peek {
+            self.texts
+                .entry(key)
+                .or_insert_with(|| format!("Could not read the screen: {error}"));
         } else {
             self.texts
                 .insert(key, format!("Could not load scrollback: {error}"));
         }
         self.continue_restores();
-        self.handle_error(error);
+        if !peek {
+            self.handle_error(error);
+        }
     }
 
     pub(super) fn handle_open_native_editor(

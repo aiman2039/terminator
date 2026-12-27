@@ -59,6 +59,7 @@ pub(super) type Stream = Box<dyn Io>;
 pub(super) fn ssh_command(ssh: &SshOptions, control: Option<&Path>) -> Result<Command> {
     let mut command = Command::new("ssh");
     command
+        .env("PATH", terminator_core::command_path())
         .args(terminator_core::ssh::arguments(ssh, false, control)?)
         .kill_on_drop(true);
     for key in terminator_core::ssh::private_environment_keys() {

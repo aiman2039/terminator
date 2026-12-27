@@ -97,7 +97,7 @@ async fn pull_request_async(
     processes: &crate::async_process::Processes,
     cwd: &Path,
 ) -> Result<Option<PullRequest>> {
-    let mut command = Command::new("gh");
+    let mut command = crate::command("gh");
     command
         .current_dir(cwd)
         .args(["pr", "view", "--json", "number,title,url,state"])

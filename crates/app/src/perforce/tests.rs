@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::json;
+use std::process::Command;
 
 #[test]
 fn empty_queries_are_distinct_from_login_and_permission_errors() {

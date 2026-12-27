@@ -19,6 +19,8 @@ pub enum IpcError {
     /// The daemon answered `Response::Error`; the text is the daemon's.
     #[error("{message}")]
     Daemon { message: String },
+    #[error("{message}")]
+    InvalidInput { message: String },
     /// The daemon answered `Response::SshError`.
     #[error(transparent)]
     Ssh(crate::ssh::SshError),

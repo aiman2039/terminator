@@ -30,6 +30,7 @@ pub(super) async fn run_server_actor(input: RunServerActorInput) -> anyhow::Resu
     } = input;
     let mut command = tokio::process::Command::new(&binary);
     command
+        .env("PATH", terminator_core::command_path())
         .args(L::family_args(key.language))
         .current_dir(&root)
         .stdin(std::process::Stdio::piped())
@@ -197,6 +198,7 @@ pub(super) fn spawn_server_direct(
     pump: tokio::sync::mpsc::UnboundedSender<PumpEvent>,
 ) -> Result<Server, String> {
     let mut command = tokio::process::Command::new(binary);
+    command.env("PATH", terminator_core::command_path());
     if key.language == "rust" {
         ignore_user_rust_config(&mut command, &key.root);
     }
