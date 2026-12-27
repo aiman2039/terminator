@@ -70,9 +70,13 @@ final class NowModel: ObservableObject {
     @Published private(set) var loaded: Set<String> = []
     /// Incremented after each full foreground refresh and rebuild.
     @Published private(set) var refreshRevision: UInt64 = 0
+    /// Stopped swarm boards hidden on this iPhone (`host/board`).
+    @Published private(set) var dismissedBoards: Set<String> = DismissedSwarms().all()
 
     private weak var model: HostsModel?
     private var boardsByHost: [String: [SwarmBoardSummary]] = [:]
+    /// Computers whose swarm list loaded at least once.
+    private var swarmLoadedHosts: Set<String> = []
     private var modelWatchers: [AnyCancellable] = []
     private var hostWatchers: [AnyCancellable] = []
     private var online: Set<String> = []
@@ -133,6 +137,7 @@ final class NowModel: ObservableObject {
             if host.swarmAccess {
                 do {
                     boardsByHost[host.id] = try await host.loadSwarmBoards()
+                    swarmLoadedHosts.insert(host.id)
                 } catch {
                     failure = failure ?? RemoteError.describe(error)
                 }
@@ -244,6 +249,7 @@ final class NowModel: ObservableObject {
         }
         working.sort { ($0.updated ?? .distantPast) > ($1.updated ?? .distantPast) }
         boards = NowBoard.sorted(boards)
+        syncDismissedBoards(boards)
         let running = boards.filter(\.board.isRunning)
         let counts = NowCounts(
             working: working.count,
@@ -262,6 +268,24 @@ final class NowModel: ObservableObject {
             self.counts = counts
             if badge { model.applyBadge?(counts.needsYou) }
         }
+    }
+
+    /// Hides one stopped board until it runs again or the computer stops listing it.
+    func dismissBoard(_ id: String) {
+        let hidden = DismissedSwarms().hide(id)
+        if hidden != dismissedBoards { dismissedBoards = hidden }
+    }
+
+    /// Drops dismissals for boards a loaded online computer no longer lists,
+    /// and keeps dismissals for offline or not-yet-loaded computers.
+    private func syncDismissedBoards(_ boards: [NowBoard]) {
+        let ready = swarmLoadedHosts.intersection(online)
+        let kept = DismissedSwarms().sync(
+            listed: Set(boards.map(\.id)),
+            active: Set(boards.filter(\.isActive).map(\.id)),
+            loadedHosts: ready
+        )
+        if kept != dismissedBoards { dismissedBoards = kept }
     }
 
     nonisolated static func isConnecting(_ status: LinkStatus) -> Bool {

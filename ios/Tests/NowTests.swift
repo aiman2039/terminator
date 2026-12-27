@@ -27,7 +27,13 @@ struct NowTests {
         #expect(store.hide("h/board-1") == ["h/board-1"])
         #expect(DismissedSwarms(defaults: defaults).all() == ["h/board-1"])
         // A running board with the same id shows its new run.
-        #expect(store.sync(listed: ["h/board-1", "h/board-2"], active: ["h/board-1"]).isEmpty)
+        #expect(store.sync(listed: ["h/board-1", "h/board-2"], active: ["h/board-1"], loadedHosts: ["h"]).isEmpty)
+        // A list that has not loaded, or a computer that is offline, keeps the dismissal.
+        store.hide("h/board-1")
+        #expect(store.sync(listed: [], active: [], loadedHosts: []) == ["h/board-1"])
+        #expect(store.sync(listed: [], active: [], loadedHosts: ["other"]) == ["h/board-1"])
+        // A loaded computer that no longer lists the board drops its dismissal.
+        #expect(store.sync(listed: [], active: [], loadedHosts: ["h"]).isEmpty)
         store.hide("h/board-1")
         store.hide("other/board-2")
         #expect(store.removeHost("h") == ["other/board-2"])

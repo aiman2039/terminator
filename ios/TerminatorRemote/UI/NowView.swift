@@ -23,7 +23,6 @@ struct NowView: View {
     @State private var query = ""
     @State private var filter: NowFilter?
     @State private var visible = false
-    @State private var dismissedBoards: Set<String> = []
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -87,7 +86,7 @@ struct NowView: View {
 
     private var earlierBoards: [NowBoard] {
         guard filter == nil else { return [] }
-        return NowBoardFilter.earlier(now.boards, hidden: dismissedBoards)
+        return NowBoardFilter.earlier(now.boards, hidden: now.dismissedBoards)
             .filter(boardMatches)
     }
 
@@ -223,13 +222,7 @@ struct NowView: View {
             .sensoryFeedback(.impact(weight: .light), trigger: now.counts.needsYou) { old, new in
                 visible && scenePhase == .active && new > old
             }
-            .onAppear {
-                visible = true
-                syncDismissedBoards(now.boards)
-            }
-            .onChange(of: now.boards) { _, boards in
-                syncDismissedBoards(boards)
-            }
+            .onAppear { visible = true }
             .onDisappear { visible = false }
             .task { await push.refresh() }
             .onChange(of: showSettings) { _, open in
@@ -415,7 +408,7 @@ struct NowView: View {
             if dismissible {
                 row.swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button(role: .destructive) {
-                        dismissedBoards = DismissedSwarms().hide(item.id)
+                        now.dismissBoard(item.id)
                         Announce.say("Swarm dismissed.")
                     } label: {
                         Label("Dismiss", systemImage: "trash")
@@ -425,13 +418,6 @@ struct NowView: View {
                 row
             }
         }
-    }
-
-    private func syncDismissedBoards(_ boards: [NowBoard]) {
-        let listed = Set(boards.map(\.id))
-        let active = Set(boards.filter(\.isActive).map(\.id))
-        let kept = DismissedSwarms().sync(listed: listed, active: active)
-        if kept != dismissedBoards { dismissedBoards = kept }
     }
 
     // MARK: Helpers

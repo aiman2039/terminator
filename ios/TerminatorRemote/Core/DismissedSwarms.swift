@@ -31,11 +31,17 @@ struct DismissedSwarms {
         return ids
     }
 
-    /// Keeps only ids a computer still lists, and stops hiding any running board:
-    /// an id reused by a new task must show its new run.
+    /// Keeps only ids a loaded computer still lists, keeps ids of computers
+    /// whose list is not loaded yet, and stops hiding any running board: an id
+    /// reused by a new task must show its new run.
     @discardableResult
-    func sync(listed: Set<String>, active: Set<String>) -> Set<String> {
-        let kept = all().intersection(listed).subtracting(active)
+    func sync(listed: Set<String>, active: Set<String>, loadedHosts: Set<String>) -> Set<String> {
+        let kept = all().filter { id in
+            guard !active.contains(id) else { return false }
+            if listed.contains(id) { return true }
+            let host = id.split(separator: "/", maxSplits: 1).first.map(String.init) ?? ""
+            return !loadedHosts.contains(host)
+        }
         save(kept)
         return kept
     }

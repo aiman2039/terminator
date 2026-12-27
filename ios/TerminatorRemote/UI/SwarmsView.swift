@@ -30,6 +30,7 @@ struct SwarmsView: View {
 
 private struct SwarmBoardListView: View {
     @ObservedObject var host: HostClient
+    @ObservedObject private var now = NowModel.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var boards: [SwarmBoardSummary] = []
     @State private var loaded = false
@@ -47,7 +48,10 @@ private struct SwarmBoardListView: View {
     }
 
     private var runningBoards: [SwarmBoardSummary] { boards.filter(\.isRunning) }
-    private var stoppedBoards: [SwarmBoardSummary] { boards.filter { !$0.isRunning } }
+    /// Stopped boards that are not dismissed; a running id always shows.
+    private var stoppedBoards: [SwarmBoardSummary] {
+        boards.filter { !$0.isRunning && !now.dismissedBoards.contains("\(host.id)/\($0.id)") }
+    }
 
     var body: some View {
         content
@@ -138,7 +142,7 @@ private struct SwarmBoardListView: View {
                 .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                 .listRowBackground(Color.clear)
             }
-            if boards.isEmpty {
+            if runningBoards.isEmpty && stoppedBoards.isEmpty {
                 EmptyStateView(
                     icon: "square.grid.3x3",
                     title: "No swarms",
@@ -306,6 +310,7 @@ struct SwarmBoardScreen: View {
     @State private var loadGeneration: UInt64 = 0
     @State private var loadingBoard = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dismiss) private var dismiss
 
     private var tasks: [SwarmTask] { detail?.tasks ?? [] }
     private static let pollInterval: Duration = .seconds(4)
@@ -333,6 +338,15 @@ struct SwarmBoardScreen: View {
                         Menu {
                             Button(role: .destructive) { confirmStop = true } label: {
                                 Label("Stop swarm…", systemImage: "stop.circle")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .accessibilityLabel("More actions")
+                    } else if let detail, !detail.isRunning {
+                        Menu {
+                            Button(role: .destructive) { dismissBoard() } label: {
+                                Label("Dismiss stopped swarm", systemImage: "trash")
                             }
                         } label: {
                             Image(systemName: "ellipsis.circle")
@@ -544,6 +558,12 @@ struct SwarmBoardScreen: View {
             pollFailures += 1
             if pollFailures == 2 { await load() }
         }
+    }
+
+    private func dismissBoard() {
+        NowModel.shared.dismissBoard("\(host.id)/\(boardId)")
+        Announce.say("Swarm dismissed.")
+        dismiss()
     }
 
     private func stopSwarm() async {
