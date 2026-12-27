@@ -19,7 +19,7 @@ one of the conditions in "Revisit when" is true.
      Doing the same here adds a large vendored engine that we must keep in
      step with upstream. That is more cost than the expected benefit below.
 2. **Little grammar coverage.** Terminator has tree-sitter grammars only for
-   Rust, Python and JavaScript (`crates/native_edit/src/treesitter/mod.rs`).
+   Rust, Python and JavaScript (`highlight-si` crate).
    Markdown and all other languages would always fall back to text.
 3. **The common cases already have a text answer.**
    - Re-indentation and whitespace-only formatting: the Ignore whitespace

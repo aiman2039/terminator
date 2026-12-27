@@ -1,24 +1,20 @@
-//! Native editing core: buffer plus minimal vim-modal engine.
+//! Native editing host: vim engine and buffer come from the `editor` crate,
+//! syntax highlighting from `highlight`. This crate keeps the egui view,
+//! LSP protocol, folding, row layout, highlight cache and the remaining
+//! native-editor pieces.
+
 #![forbid(unsafe_code)]
-//!
-//! All consumers program against [`doc::Buffer`] and [`vim::ModalEngine`]:
-//! `ropey` replaces [`doc::Doc`] and `hjkl` replaces [`vim::VimEngine`
-//! without touching callers once the sandbox allows new crates.
 
 pub mod blocks;
 pub mod clipboard;
-pub mod doc;
+pub use editor::{cells, doc, indent, vim};
 pub mod finder;
 pub mod fold;
 pub mod highlight;
-pub mod indent;
 pub mod inlay;
-mod journal;
 pub mod lsp;
 mod row_edits;
 mod rows;
 pub mod spacers;
 pub mod treesitter;
-mod undo;
 pub mod view;
-pub mod vim;

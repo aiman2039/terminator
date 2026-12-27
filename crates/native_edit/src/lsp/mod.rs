@@ -25,7 +25,6 @@ mod parsing;
 mod requests;
 mod server;
 mod servers;
-mod snippet;
 mod types;
 mod wire;
 
@@ -34,6 +33,8 @@ pub use custom::{
     CUSTOM_PREFIX, CustomServer, custom_families, custom_languages, parse_custom_servers,
     set_custom_servers, store_custom_servers,
 };
+pub use editor::indent::FormatOptions;
+pub use editor::snippet::*;
 pub use edits::*;
 pub use hierarchy::*;
 pub use navigate::*;
@@ -41,13 +42,10 @@ pub use parsing::*;
 pub use requests::*;
 pub use server::*;
 pub use servers::*;
-pub use snippet::*;
 pub use types::*;
 pub use wire::*;
 
 #[cfg(test)]
 mod completion_tests;
-#[cfg(test)]
-mod snippet_tests;
 #[cfg(test)]
 mod tests;
