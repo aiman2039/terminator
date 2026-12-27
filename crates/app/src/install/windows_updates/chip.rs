@@ -5,9 +5,16 @@ use super::chip_version;
 use crate::*;
 
 /// True when the running binary was installed by a Linux package manager
-/// (`.deb`, `.rpm`, AUR).
+/// (`.deb`, `.rpm`, AUR, Snap, Nix, Homebrew on Linux).
 pub(crate) fn package_managed_install() -> bool {
     std::env::current_exe().is_ok_and(|exe| terminator_core::distribution::package_managed(&exe))
+}
+
+/// Whether this Linux copy runs from an AppImage mount. AppImageUpdate owns
+/// updates; the GUI offers the AppImage download link instead.
+#[cfg(any(not(any(target_os = "macos", windows)), test))]
+pub(crate) fn appimage_install() -> bool {
+    cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_some()
 }
 
 /// True when a Linux package manager installed this GUI (`.deb`, `.rpm`,
@@ -61,8 +68,8 @@ pub(crate) fn chip_hint(version: &str, package_managed: bool) -> String {
     if package_managed {
         format!(
             "Terminator {version} is available. This copy was installed by a package \
-             manager: update it with apt, dnf or your AUR helper. Click to open \
-             Settings → Updates."
+             manager: update it with apt, dnf, snap, nix, Homebrew on Linux or your \
+             AUR helper. Click to open Settings → Updates."
         )
     } else {
         format!("Terminator {version} is available. Click to open Settings → Updates.")

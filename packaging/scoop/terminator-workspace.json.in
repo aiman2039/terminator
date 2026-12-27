@@ -1,0 +1,33 @@
+{
+  "version": "@VERSION@",
+  "description": "Native terminal workspace with persistent sessions and agent hooks",
+  "homepage": "@HOMEPAGE@",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "@WINDOWS_ZIP_URL@",
+      "hash": "@WINDOWS_ZIP_SHA256@"
+    }
+  },
+  "bin": [
+    ["terminator/terminator.exe", "terminator-workspace"],
+    ["terminator/terminator-hook.exe", "terminator-workspace-hook"]
+  ],
+  "shortcuts": [
+    ["terminator/terminator.exe", "Terminator"]
+  ],
+  "checkver": {
+    "github": "@HOMEPAGE@"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "@HOMEPAGE@/releases/download/v$version/terminator-v$version-x86_64-pc-windows-msvc.zip",
+        "hash": {
+          "url": "@HOMEPAGE@/releases/download/v$version/SHA256SUMS.txt",
+          "regex": "$sha256\\s+\\./terminator-v$version-x86_64-pc-windows-msvc\\.zip"
+        }
+      }
+    }
+  }
+}

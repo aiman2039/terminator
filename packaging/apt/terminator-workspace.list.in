@@ -1,0 +1,1 @@
+deb [signed-by=/usr/share/keyrings/terminator-archive-keyring.gpg] @REPO_URL@/apt stable main

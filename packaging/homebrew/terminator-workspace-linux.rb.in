@@ -1,0 +1,53 @@
+# Generated from packaging/homebrew/terminator-workspace-linux.rb.in in
+# @HOMEPAGE@ by the release workflow (or
+# `cargo xtask package-manifests`). Edit the template, not this file.
+class TerminatorWorkspaceLinux < Formula
+  desc "Native terminal workspace with persistent sessions and agent hooks"
+  homepage "@HOMEPAGE@"
+  version "@VERSION@"
+  license "MIT"
+
+  on_linux do
+    depends_on "alsa-lib"
+    depends_on "dbus"
+    depends_on "fontconfig"
+    depends_on "libx11"
+    depends_on "libxcb"
+    depends_on "libxcursor"
+    depends_on "libxi"
+    depends_on "libxinerama"
+    depends_on "libxkbcommon"
+    depends_on "libxrandr"
+    depends_on "mesa"
+    depends_on "patchelf" => :build
+    depends_on "wayland"
+
+    on_intel do
+      url "@LINUX_X86_64_PORTABLE_URL@"
+      sha256 "@LINUX_X86_64_PORTABLE_SHA256@"
+    end
+    on_arm do
+      url "@LINUX_AARCH64_PORTABLE_URL@"
+      sha256 "@LINUX_AARCH64_PORTABLE_SHA256@"
+    end
+  end
+
+  def install
+    libexec.install Dir["terminator/*"]
+    bin.install_symlink libexec/"terminator" => "terminator-workspace"
+    bin.install_symlink libexec/"terminator-hook" => "terminator-workspace-hook"
+    inreplace libexec/"terminator.desktop", "Exec=terminator", "Exec=terminator-workspace"
+    inreplace libexec/"terminator.desktop", "Icon=terminator", "Icon=terminator-workspace"
+    (share/"applications").install libexec/"terminator.desktop" => "terminator-workspace.desktop"
+    (share/"icons/hicolor/512x512/apps").install libexec/"terminator.png" => "terminator-workspace.png"
+    rpaths = ([lib, libexec] + %w[alsa-lib dbus fontconfig libx11 libxcb libxcursor libxi libxinerama libxkbcommon libxrandr mesa wayland].map { |name| Formula[name].opt_lib }).uniq
+    %w[terminator terminator-daemon terminator-hook].each do |name|
+      system "patchelf", "--set-rpath", rpaths.join(":"), libexec/name
+    end
+  end
+
+  test do
+    assert_predicate libexec/"terminator", :executable?
+    assert_predicate bin/"terminator-workspace", :symlink?
+  end
+end

@@ -8,10 +8,10 @@ Rust 1.101.0 and the committed Cargo.lock. It does not use Docker.
 | macOS Apple Silicon | `macos-15` | `terminator-vVERSION-macos.dmg` |
 | Linux x86-64 | `ubuntu-24.04` | `terminator-vVERSION-x86_64-unknown-linux-gnu.tar.gz` |
 | Linux ARM64 | `ubuntu-24.04-arm` | `terminator-vVERSION-aarch64-unknown-linux-gnu.tar.gz` |
-| Linux x86-64 portable | `ubuntu-24.04` (AlmaLinux 8 container) | `terminator-vVERSION-x86_64-unknown-linux-gnu-portable.tar.gz` |
-| Linux ARM64 portable | `ubuntu-24.04-arm` (AlmaLinux 8 container) | `terminator-vVERSION-aarch64-unknown-linux-gnu-portable.tar.gz` |
-| Debian and Ubuntu packages | the two Linux runners | `terminator-workspace_VERSION_amd64.deb`, `terminator-workspace_VERSION_arm64.deb` |
-| Fedora, RHEL and openSUSE packages | the two Linux runners | `terminator-workspace-VERSION-1.x86_64.rpm`, `terminator-workspace-VERSION-1.aarch64.rpm` |
+| Linux x86-64 portable | `ubuntu-24.04` (AlmaLinux 8 container) | `terminator-vVERSION-x86_64-unknown-linux-gnu-portable.tar.gz`, portable `.deb`/`.rpm`, AppImage + zsync |
+| Linux ARM64 portable | `ubuntu-24.04-arm` (AlmaLinux 8 container) | `terminator-vVERSION-aarch64-unknown-linux-gnu-portable.tar.gz`, portable `.deb`/`.rpm`, AppImage + zsync |
+| Debian and Ubuntu packages | the two Linux runners | `terminator-workspace_VERSION_amd64.deb`, `terminator-workspace_VERSION_arm64.deb`, and `terminator-workspace_VERSION+portable1_ARCH.deb` |
+| Fedora, RHEL and openSUSE packages | the two Linux runners | `terminator-workspace-VERSION-1.x86_64.rpm`, `terminator-workspace-VERSION-1.aarch64.rpm`, and `terminator-workspace-VERSION+portable1-1.ARCH.rpm` |
 | Windows x86-64 | `windows-2025` | `terminator-vVERSION-x86_64-pc-windows-msvc-setup.exe` and compatibility `.zip` |
 
 Each package includes the GUI, daemon, hook executable, and the existing
@@ -21,9 +21,12 @@ Linux archives contain a `terminator/` directory, and so does the Windows zip
 (portable install: unzip anywhere, run `terminator.exe`). Windows Setup detects
 and installs selected missing tools with WinGet. WinSparkle verifies update
 signatures from `appcast-windows.xml`; Authenticode is not yet configured.
-`SHA256SUMS.txt` covers all 13 assets: the DMG, four Linux archives, two
-`.deb` and two `.rpm` packages, Windows zip and setup executable, and both appcasts.
+`SHA256SUMS.txt` covers all 21 assets: the DMG, both appcasts, four Linux
+archives, two normal and two portable `.deb` packages, two normal and two
+portable `.rpm` packages, two AppImages and their zsync files, the Windows zip
+and setup executable. A release without Windows assets has 18 assets.
 Neovim is not bundled; Windows Setup offers Neovim 0.10+ for CodeDiff reviews.
+The committed Nix flake builds the same source on Linux without a release asset.
 
 ## Build dependencies and caches
 
@@ -77,8 +80,9 @@ saves kache only on trusted `master` runs. The release workflow has no
 
 Every release job that references release secrets uses the `production-release`
 environment: `build-macos`, `build-linux`, `build-linux-portable`,
-`build-windows`, `assemble-macos`, `ios-testflight`, `publish`, `homebrew`, and
-`relay`.
+`build-windows`, `sign-windows`, `assemble-macos`, `ios-testflight`, `publish`,
+`homebrew`, `package-repos`, `aur`, `winget`, `scoop`, `chocolatey`, `snap`,
+and `relay`.
 The reusable-workflow call jobs `checks`, `windows-checks`, and `security`
 cannot use `environment` in GitHub syntax, so every job in `ci.yaml`,
 `windows-checks.yaml`, and `security.yaml` that reads R2 or scanner secrets
@@ -185,6 +189,12 @@ Move these secrets to `production-release`:
 - `KACHE_BUCKET`
 - `KACHE_ENDPOINT`
 - `HOMEBREW_TAP_TOKEN`
+- optional package-repository secrets `PACKAGE_REPO_GPG_PRIVATE_KEY` and
+  `PACKAGE_REPO_GPG_PASSPHRASE`
+- optional AUR secret `AUR_SSH_PRIVATE_KEY`
+- optional Windows package-manager secrets `WINGET_TOKEN`,
+  `SCOOP_BUCKET_TOKEN`, `CHOCOLATEY_API_KEY`
+- optional snap secret `SNAPCRAFT_STORE_CREDENTIALS`
 - optional scanner secrets `SNYK_TOKEN`, `SOCKET_SECURITY_API_KEY`, `NVD_API_KEY`
 - optional TestFlight secrets `APP_STORE_CONNECT_KEY_P8`,
   `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`,
@@ -228,8 +238,9 @@ for `master` only. A repository admin can bypass branch rulesets and environment
 protection; keep those settings restricted to trusted maintainers.
 
 The upload job runs only after all packages and macOS assembly pass their checks.
-It creates a draft if needed, uploads the DMG, Linux archives, Windows zip and
-installer, both appcasts and checksums, and verifies the asset inventory. Draft assets can be replaced on
+It creates a draft if needed, uploads the DMG, Linux archives and packages,
+AppImages with zsync files, Windows zip and installer, both appcasts and
+checksums, and verifies the asset inventory. Draft assets can be replaced on
 retry; published bytes are never replaced. New versions containing a hyphen are
 marked prerelease. Publication additionally requires `SIGNED_UPDATE_VALIDATED`
 and the `production-release` environment. See [the update rollout guide](UPDATES.md).
@@ -275,57 +286,75 @@ and [GitHub's certificate setup](https://docs.github.com/en/actions/how-tos/depl
   validated on that older OS.
 - Linux packages are dynamically linked GNU/Linux builds produced on Ubuntu
   24.04. Use Ubuntu 24.04 or a compatible newer distribution with WebKitGTK 4.1.
-  The `-portable` Linux assets are built in an AlmaLinux 8 container with
-  `cargo-zigbuild` for glibc 2.17, without the `webview` feature, so they run on
-  RHEL/CentOS 7 and newer but have no in-app Browser tabs.
-  `scripts/portable-linux.sh` builds one and checks it in a clean CentOS 7 image:
-  no unresolved libraries, no WebKit link, and no glibc symbol newer than 2.17. Alpine/musl is not supported. Runtime desktop libraries
+  The portable Linux assets (tarball, `.deb`, `.rpm` and AppImage) are built in
+  an AlmaLinux 8 container with `cargo-zigbuild` for glibc 2.17, without the
+  `webview` feature, so they run on RHEL/CentOS 7 and newer but have no in-app
+  Browser tabs. `scripts/portable-linux.sh` builds one and checks it in a clean
+  CentOS 7 image: no unresolved libraries, no WebKit link, and no glibc symbol
+  newer than 2.17. The AppImage bundles the CentOS 7 runtime libraries except
+  glibc and GPU/driver libraries, and embeds a GitHub `gh-releases-zsync`
+  update info string. Alpine/musl is not supported. Runtime desktop libraries
   and an XDG portal backend are described in the [setup guide](REFERENCE.md#build-and-run).
+- The Snap is a classic-confinement snap built from the portable archive; it
+  runs without sandbox restrictions so host shells, editors and agents work.
+- Nix builds from source on Linux with `flake.nix` and `nix/package.nix`.
 - Windows needs a port of Unix sockets, process/session handling, and packaging.
   It cannot be added simply by extending the build matrix. BSD, mobile, and web
   targets are not currently supported or validated.
-- AppImage and Flatpak are not generated.
+- Flatpak, AppImage from the normal build, and Intel macOS are not generated.
+  Flatpak is not shipped because the daemon, host shells, editors, agents and
+  hook filesystem writes do not work inside the Flathub sandbox without a host
+  integration layer.
 
 ## Linux packages and package-manager templates
 
-On Linux, `cargo xtask package` (not `--portable`) writes, beside
-`terminator-linux.tar.gz`:
+On Linux, `cargo xtask package` writes, beside the tarball:
 
 - `terminator-workspace_VERSION_ARCH.deb` and
   `terminator-workspace-VERSION-1.ARCH.rpm`, built in-process with the `ar`,
   `tar`/`flate2` and `rpm` crates (no `dpkg-deb`, `rpmbuild` or other tool).
-  Both install the staged `terminator/` tree in `/usr/lib/terminator-workspace`
-  (GUI, daemon and hook helper side by side, radio, licenses), launchers
-  `/usr/bin/terminator-workspace` and `/usr/bin/terminator-workspace-hook`, a
-  desktop entry and a 512 px icon. They never install `/usr/bin/terminator`,
-  which belongs to the unrelated `terminator` emulator package.
+- With `--portable`, the same command also writes
+  `terminator-workspace_VERSION+portable1_ARCH.deb` and
+  `terminator-workspace-VERSION+portable1-1.ARCH.rpm`. Package metadata uses
+  `~portable1`, which sorts before the normal package so a later normal install
+  upgrades it; the file name uses `+portable1` because GitHub replaces `~` in
+  release asset names. The portable `.deb` omits GTK/WebKit dependencies
+  because the portable build does not link them.
+
+Both install the staged `terminator/` tree in
+`/usr/lib/terminator-workspace` (GUI, daemon and hook helper side by side,
+radio, licenses), launchers `/usr/bin/terminator-workspace` and
+`/usr/bin/terminator-workspace-hook`, a desktop entry and a 512 px icon. They
+never install `/usr/bin/terminator`, which belongs to the unrelated `terminator`
+emulator package. Direct `.deb`/`.rpm` files are unsigned; `SHA256SUMS.txt`
+covers them.
 
 The name is `terminator_core::distribution::LINUX_PACKAGE_NAME`; change it
-there. The packages are unsigned; `SHA256SUMS.txt` covers them. There is no apt
-or dnf repository: each update is a new download.
+there. The normal programs link the glibc of the build runner (2.39 on
+`ubuntu-24.04`), so the normal packages need Ubuntu 24.04, Debian 13, Fedora 40
+or newer. The builder reads the glibc version and the `.rpm` library
+requirements from the ELF headers, so an older system refuses the install. Use
+the portable archive or portable package there. Libraries that the GUI opens at
+run time (`libxkbcommon-x11`, for example) are not in the ELF headers; the
+builder lists them by hand.
 
-The programs link the glibc of the build runner (2.39 on `ubuntu-24.04`), so the
-packages need Ubuntu 24.04, Debian 13, Fedora 40 or newer. The builder reads the
-glibc version and the `.rpm` library requirements from the ELF headers, so an
-older system refuses the install. Use the portable archive there. Libraries that
-the GUI opens at run time (`libxkbcommon-x11`, for example) are not in the ELF
-headers; the builder lists them by hand.
-
-`packaging/homebrew/terminator-workspace.rb.in` (cask) and
-`packaging/aur/PKGBUILD.in` (`terminator-workspace-bin`) are templates.
-`cargo xtask package-manifests --version VERSION --sums SHA256SUMS.txt`
-fills version, URLs and checksums from a release's `SHA256SUMS.txt` into
-`target/package/manifests/`. It refuses a missing checksum or a placeholder
-left unfilled. It writes local files only.
+`packaging/` holds templates for Homebrew (macOS cask and Linux formula), AUR
+(`PKGBUILD` and `.SRCINFO`), WinGet, Scoop, Chocolatey, APT source lists, DNF
+repo files and Snapcraft. `cargo xtask package-manifests --version VERSION
+--sums SHA256SUMS.txt [--repo-url URL]` fills version, URLs and checksums into
+`target/package/manifests/` (Windows templates are skipped when a release lacks
+Windows assets). `scripts/package-manifests.py` mirrors it for release jobs
+that do not build Rust. Both refuse a missing checksum or a placeholder left
+unfilled, and write local files only.
 
 ### Homebrew tap
 
-After `publish`, the `homebrew` job fills the cask from the published
-`SHA256SUMS.txt` and pushes `Casks/terminator-workspace.rb` to the tap repo
-(users run `brew install --cask aiman2039/tap/terminator-workspace`). The job
-mirrors the cask half of `package-manifests` in Python so it needs no Rust
-build; keep the two in step. Prereleases are skipped. It is off until both
-exist:
+After `publish`, the `homebrew` job fills the macOS cask and the Linux formula
+from the published `SHA256SUMS.txt` and pushes `Casks/terminator-workspace.rb`
+and `Formula/terminator-workspace-linux.rb` to the tap repo (users run
+`brew install --cask aiman2039/tap/terminator-workspace` on macOS and
+`brew install aiman2039/tap/terminator-workspace-linux` on Linux). Prereleases
+are skipped. It is off until both exist:
 
 - `vars.HOMEBREW_TAP`: the tap repository, `aiman2039/homebrew-tap` (the
   `homebrew-` prefix is required by `brew tap`).
@@ -338,10 +367,58 @@ To bump the tap by hand (or for the first release):
 gh release download vVERSION -p SHA256SUMS.txt
 cargo xtask package-manifests --version VERSION --sums SHA256SUMS.txt
 cp target/package/manifests/terminator-workspace.rb ../homebrew-tap/Casks/
+mkdir -p ../homebrew-tap/Formula
+cp target/package/manifests/terminator-workspace-linux.rb ../homebrew-tap/Formula/
 brew audit --cask aiman2039/tap/terminator-workspace
 ```
 
-Submitting the AUR package remains a separate, manual step.
+### APT and DNF repositories
+
+The opt-in `package-repos` job runs after `publish` for stable tags. Set
+`vars.PACKAGE_REPO_BRANCH` (for example `gh-pages`), optional
+`vars.PACKAGE_REPO_URL` (default `https://aiman2039.github.io/terminator`), and
+production-release secrets `PACKAGE_REPO_GPG_PRIVATE_KEY` (ASCII-armored
+private key) and optional `PACKAGE_REPO_GPG_PASSPHRASE`. Turn on GitHub Pages
+for that branch in repository settings once. The job downloads the release
+`.deb`/`.rpm` files, signs the RPM packages, creates:
+
+- `apt/`: signed `dists/stable` and `dists/portable` `InRelease`/`Release.gpg`
+  metadata, pools, `terminator-archive-keyring.gpg`/`.asc`, and
+  `terminator-workspace.list` / `terminator-workspace-portable.list`.
+- `rpm/`: signed RPMs, `createrepo_c` metadata with signed
+  `repodata/repomd.xml.asc`, `RPM-GPG-KEY-terminator`, and
+  `terminator-workspace.repo` / `terminator-workspace-portable.repo`.
+
+It pushes one generated orphan commit to that branch (force-pushed on each
+release so old binaries do not bloat the repository). Locally:
+`scripts/package-repo.sh --dist DIR --base-url URL --key KEY.asc --output DIR`
+builds and verifies the same tree. Users then update with `apt upgrade
+terminator-workspace` or `dnf upgrade terminator-workspace`.
+
+### AUR, WinGet, Scoop, Chocolatey and Snap
+
+- `aur` job: set `vars.AUR_PUBLISH` to `true` and secret
+  `AUR_SSH_PRIVATE_KEY` (raw or base64 private key for the AUR account). It
+  pushes `PKGBUILD` and `.SRCINFO` for `terminator-workspace-bin` with pinned
+  AUR host keys in `packaging/aur/known_hosts`.
+- `winget` job: set `vars.WINGET_PUBLISH` to `true` and secret `WINGET_TOKEN`
+  (GitHub token with `public_repo`). It runs a pinned `wingetcreate` and opens
+  a PR for `aiman2039.Terminator` in `microsoft/winget-pkgs`.
+- `scoop` job: set `vars.SCOOP_BUCKET` (for example
+  `aiman2039/scoop-bucket`) and secret `SCOOP_BUCKET_TOKEN` (contents: write on
+  that repository). It pushes `bucket/terminator-workspace.json`.
+- `chocolatey` job: set `vars.CHOCOLATEY_PUBLISH` to `true` and secret
+  `CHOCOLATEY_API_KEY`. It packs and pushes package `terminator-workspace`.
+- `snap` job: register the `terminator-workspace` name, get classic
+  confinement approved, set `vars.SNAP_PUBLISH` to `true` and secret
+  `SNAPCRAFT_STORE_CREDENTIALS` (`snapcraft export-login`). It builds both
+  architectures from the portable archives with `scripts/build-snap.sh` and
+  uploads with `snapcraft upload --release=stable`.
+
+The AUR package and all package-manager repositories must exist or be approved
+before the corresponding job can publish. Each job is opt-in and skipped for
+prereleases. The Nix flake is committed in the repository; update its
+`flake.lock` with `nix flake update`.
 
 The workflow checks native target identity, archive contents, executable bits,
 macOS code signatures, and Linux executable library resolution. These checks do

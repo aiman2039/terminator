@@ -1,0 +1,22 @@
+pkgbase = @PACKAGE@-bin
+	pkgdesc = Native terminal workspace with persistent sessions and agent hooks
+	pkgver = @VERSION@
+	pkgrel = 1
+	url = @HOMEPAGE@
+	arch = x86_64
+	arch = aarch64
+	license = MIT
+	depends = webkit2gtk-4.1
+	depends = fontconfig
+	depends = libxkbcommon
+	depends = alsa-lib
+	optdepends = neovim: default editor and CodeDiff reviews
+	optdepends = git: Git panel and worktrees
+	provides = @PACKAGE@
+	conflicts = @PACKAGE@
+	source_x86_64 = @LINUX_X86_64_URL@
+	sha256sums_x86_64 = '@LINUX_X86_64_SHA256@'
+	source_aarch64 = @LINUX_AARCH64_URL@
+	sha256sums_aarch64 = '@LINUX_AARCH64_SHA256@'
+
+pkgname = @PACKAGE@-bin

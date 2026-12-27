@@ -50,3 +50,24 @@ mkdir -p "$out/verify"
 tar -xzf "$out/terminator-linux.tar.gz" -C "$out/verify"
 docker run --rm -v "$out/verify":/verify:ro -v "$PWD/scripts/verify-portable.sh":/verify.sh:ro \
     terminator-portable-run sh /verify.sh /verify/terminator
+mkdir -p "$out/appdir"
+docker run --rm -v "$out/verify":/verify:ro -v "$out/appdir":/appdir \
+    -v "$PWD/scripts/make-appdir.sh":/make-appdir.sh:ro \
+    -v "$PWD/packaging/linux/terminator-workspace.desktop.in":/desktop/terminator-workspace.desktop:ro \
+    terminator-portable-run sh /make-appdir.sh /verify/terminator /appdir/AppDir \
+    /desktop/terminator-workspace.desktop
+if [ "$(uname -s)" = Linux ]; then
+    version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+    target="${TARGET:-}"
+    if [ -z "$target" ]; then
+        case "$(uname -m)" in
+            x86_64) target=x86_64-unknown-linux-gnu ;;
+            arm64|aarch64) target=aarch64-unknown-linux-gnu ;;
+            *) target="" ;;
+        esac
+    fi
+    if [ -n "$target" ] && [ -n "$version" ]; then
+        sh scripts/build-appimage.sh --appdir "$out/appdir/AppDir" \
+            --tag "v$version" --target "$target" --output "$out"
+    fi
+fi

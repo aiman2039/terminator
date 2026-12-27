@@ -255,6 +255,10 @@ jobs:
           s3-endpoint: ${{ secrets.KACHE_ENDPOINT }}
           s3-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           s3-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      - name: Install AppImage packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zsync squashfs-tools
       - name: Build on AlmaLinux 8 and verify glibc and libraries
         env:
           PORTABLE_IMAGES_BUILT: '1'
@@ -273,14 +277,25 @@ jobs:
       - name: Make the Cargo cache readable for saving
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/portable-cache" || true
-      - name: Name the archive
+      - name: Name the portable assets
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
           TARGET: ${{ matrix.target }}
         run: |
+          set -euo pipefail
+          shopt -s nullglob
           mkdir -p "$RUNNER_TEMP/portable"
           mv target/portable-package/terminator-linux.tar.gz \
             "$RUNNER_TEMP/portable/terminator-${TAG}-${TARGET}-portable.tar.gz"
+          ls target/portable-package/terminator-workspace_*+portable*.deb >/dev/null
+          ls target/portable-package/terminator-workspace-*+portable*.rpm >/dev/null
+          for file in target/portable-package/terminator-workspace_*+portable*.deb \
+            target/portable-package/terminator-workspace-*+portable*.rpm \
+            "target/portable-package/terminator-${TAG}-${TARGET}.AppImage" \
+            "target/portable-package/terminator-${TAG}-${TARGET}.AppImage.zsync"; do
+            test -f "$file"
+            mv "$file" "$RUNNER_TEMP/portable/"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-portable-${{ matrix.target }}
@@ -804,10 +819,11 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          # dmg + appcast, 2 Linux, 2 portable Linux, 2 deb, 2 rpm, then Windows zip + setup + appcast.
-          expected=10
+          # dmg + appcast, 2 Linux, 2 portable Linux, 2 deb, 2 rpm, 2 portable deb,
+          # 2 portable rpm, 2 AppImage, 2 zsync, then Windows zip + setup + appcast.
+          expected=18
           if [[ "$WINDOWS_SIGNED" == true ]]; then
-            expected=13
+            expected=21
           else
             echo "::warning::Windows build or signing failed; releasing without Windows assets."
             # Drop partial Windows output (an unsigned build without its appcast).
@@ -855,11 +871,11 @@ jobs:
         run: gh release edit "$TAG" --draft=false
 
   homebrew:
-    # Bumps the cask in the tap only after the release is public, so the cask
-    # never points at a draft. Opt-in: set vars.HOMEBREW_TAP (owner/homebrew-x)
-    # and the production-release environment secret HOMEBREW_TAP_TOKEN
-    # (contents: write on that repo only). Prereleases are skipped; the cask
-    # tracks stable releases.
+    # Bumps the macOS cask and Linux formula in the tap only after the release
+    # is public. Opt-in: set vars.HOMEBREW_TAP (owner/homebrew-x) and the
+    # production-release environment secret HOMEBREW_TAP_TOKEN (contents:
+    # write on that repo only). Prereleases are skipped; the tap tracks stable
+    # releases.
     needs: [prepare, publish]
     if: vars.HOMEBREW_TAP != '' && !contains(needs.prepare.outputs.tag, '-')
     environment: production-release
@@ -876,59 +892,37 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
-          sparse-checkout: packaging/homebrew
+          sparse-checkout: |
+            packaging
+            scripts
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: ${{ vars.HOMEBREW_TAP }}
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           persist-credentials: false
           path: tap
-      - name: Fill the cask from the published checksums
+      - name: Fill the cask and Linux formula from the published checksums
         run: |
           set -euo pipefail
           gh release download "$TAG" --pattern SHA256SUMS.txt --dir "$RUNNER_TEMP"
-          mkdir -p tap/Casks
-          # Mirrors crates/xtask/src/package/manifests.rs (cask placeholders
-          # only), without building xtask on this runner.
-          python3 - packaging/homebrew/terminator-workspace.rb.in \
-            "$RUNNER_TEMP/SHA256SUMS.txt" tap/Casks/terminator-workspace.rb <<'FILL'
-          import os, re, sys
-          template, sums_path, target = sys.argv[1:]
-          version = os.environ['TAG'].removeprefix('v')
-          repo = os.environ['GH_REPO']
-          asset = f'terminator-v{version}-macos.dmg'
-          sums = {}
-          for line in open(sums_path):
-              parts = line.split()
-              if len(parts) == 2 and re.fullmatch(r'[0-9a-fA-F]{64}', parts[0]):
-                  sums[parts[1].lstrip('*').removeprefix('./')] = parts[0].lower()
-          if asset not in sums:
-              raise SystemExit(f'SHA256SUMS lacks {asset}')
-          values = {
-              'PACKAGE': 'terminator-workspace',
-              'VERSION': version,
-              'HOMEPAGE': f'https://github.com/{repo}',
-              'MACOS_URL': f'https://github.com/{repo}/releases/download/v{version}/{asset}',
-              'MACOS_SHA256': sums[asset],
-          }
-          text = open(template).read()
-          for key, value in values.items():
-              text = text.replace(f'@{key}@', value)
-          left = re.search(r'@[A-Z0-9_]+@', text)
-          if left:
-              raise SystemExit(f'Template placeholder {left.group(0)} has no value')
-          open(target, 'w').write(text)
-          FILL
+          mkdir -p tap/Casks tap/Formula
+          python3 scripts/package-manifests.py --version "${TAG#v}" \
+            --sums "$RUNNER_TEMP/SHA256SUMS.txt" --output "$RUNNER_TEMP/manifests"
+          cp "$RUNNER_TEMP/manifests/terminator-workspace.rb" \
+            tap/Casks/terminator-workspace.rb
+          cp "$RUNNER_TEMP/manifests/terminator-workspace-linux.rb" \
+            tap/Formula/terminator-workspace-linux.rb
           ruby -c tap/Casks/terminator-workspace.rb
-      - name: Push the cask bump
+          ruby -c tap/Formula/terminator-workspace-linux.rb
+      - name: Push the cask and formula bump
         working-directory: tap
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
           set -euo pipefail
-          git add Casks/terminator-workspace.rb
+          git add Casks/terminator-workspace.rb Formula/terminator-workspace-linux.rb
           if git diff --cached --quiet; then
-            echo "Cask already at $TAG."
+            echo "Package tap files already at $TAG."
             exit 0
           fi
           git config user.name 'github-actions[bot]'
@@ -945,6 +939,370 @@ jobs:
           ASKPASS
           chmod +x "$askpass"
           GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 git push origin HEAD
+
+  package-repos:
+    # Writes signed APT and DNF repositories to a generated orphan branch
+    # served by GitHub Pages. Opt-in: set vars.PACKAGE_REPO_BRANCH (for example
+    # gh-pages), vars.PACKAGE_REPO_URL (defaults to the project Pages URL) and
+    # production-release secrets PACKAGE_REPO_GPG_PRIVATE_KEY and optional
+    # PACKAGE_REPO_GPG_PASSPHRASE. Stable releases only.
+    needs: [prepare, publish]
+    if: vars.PACKAGE_REPO_BRANCH != '' && needs.prepare.outputs.tag != '' && !contains(needs.prepare.outputs.tag, '-')
+    environment: production-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - name: Install repository tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            apt-utils dpkg-dev createrepo-c rpm gnupg curl python3
+      - name: Download release packages
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dist"
+          gh release download "$TAG" --pattern '*.deb' --pattern '*.rpm' --dir "$RUNNER_TEMP/dist"
+      - name: Build signed APT and DNF repositories
+        env:
+          PACKAGE_REPO_GPG_PRIVATE_KEY: ${{ secrets.PACKAGE_REPO_GPG_PRIVATE_KEY }}
+          PACKAGE_REPO_GPG_PASSPHRASE: ${{ secrets.PACKAGE_REPO_GPG_PASSPHRASE }}
+          PACKAGE_REPO_URL: ${{ vars.PACKAGE_REPO_URL }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$PACKAGE_REPO_GPG_PRIVATE_KEY"
+          key="$RUNNER_TEMP/repo-key.asc"
+          printf '%s' "$PACKAGE_REPO_GPG_PRIVATE_KEY" > "$key"
+          pass=()
+          if [[ -n "${PACKAGE_REPO_GPG_PASSPHRASE:-}" ]]; then
+            passfile="$RUNNER_TEMP/repo-passphrase"
+            printf '%s' "$PACKAGE_REPO_GPG_PASSPHRASE" > "$passfile"
+            pass=(--passphrase-file "$passfile")
+          fi
+          repo_url="${PACKAGE_REPO_URL:-https://aiman2039.github.io/terminator}"
+          sh scripts/package-repo.sh --dist "$RUNNER_TEMP/dist" --base-url "$repo_url" \
+            --key "$key" --output "$RUNNER_TEMP/repo" "${pass[@]}"
+      - name: Push the generated repository branch
+        env:
+          PACKAGE_REPO_BRANCH: ${{ vars.PACKAGE_REPO_BRANCH }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/repo"
+          git init -q
+          git checkout -q -b "$PACKAGE_REPO_BRANCH"
+          git add -A
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "Package repositories $TAG"
+          askpass="$RUNNER_TEMP/git-askpass.sh"
+          trap 'rm -f "$askpass"' EXIT
+          cat > "$askpass" <<'ASKPASS'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' x-access-token ;;
+            *) printf '%s\n' "$GH_TOKEN" ;;
+          esac
+          ASKPASS
+          chmod +x "$askpass"
+          GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 \
+            git push --force "https://github.com/$GH_REPO.git" "HEAD:refs/heads/$PACKAGE_REPO_BRANCH"
+
+  aur:
+    # Publishes PKGBUILD and .SRCINFO to terminator-workspace-bin on the AUR.
+    # Opt-in: set vars.AUR_PUBLISH to true and add the production-release
+    # secret AUR_SSH_PRIVATE_KEY (raw or base64 SSH private key for an AUR
+    # account). Stable releases only.
+    needs: [prepare, publish]
+    if: vars.AUR_PUBLISH == 'true' && needs.prepare.outputs.tag != '' && !contains(needs.prepare.outputs.tag, '-')
+    environment: production-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            packaging
+            scripts
+      - name: Download checksums and fill the AUR files
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/manifests"
+          gh release download "$TAG" --pattern SHA256SUMS.txt --dir "$RUNNER_TEMP"
+          python3 scripts/package-manifests.py --version "${TAG#v}" \
+            --sums "$RUNNER_TEMP/SHA256SUMS.txt" --output "$RUNNER_TEMP/manifests"
+      - name: Publish to the AUR
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$AUR_SSH_PRIVATE_KEY"
+          key="$RUNNER_TEMP/aur-key"
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > "$key"
+          if ! grep -q 'PRIVATE KEY' "$key"; then
+            base64 --decode "$key" > "$key.decoded"
+            mv "$key.decoded" "$key"
+          fi
+          chmod 600 "$key"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$GITHUB_WORKSPACE/packaging/aur/known_hosts -o StrictHostKeyChecking=yes"
+          aur="$RUNNER_TEMP/aur"
+          git init -q "$aur"
+          git -C "$aur" remote add origin ssh://aur@aur.archlinux.org/terminator-workspace-bin.git
+          if git -C "$aur" ls-remote --exit-code origin refs/heads/master >/dev/null 2>&1; then
+            git -C "$aur" fetch -q origin
+            git -C "$aur" checkout -q -B master origin/master
+          else
+            git -C "$aur" checkout -q --orphan master
+          fi
+          cp "$RUNNER_TEMP/manifests/PKGBUILD" "$aur/PKGBUILD"
+          cp "$RUNNER_TEMP/manifests/.SRCINFO" "$aur/.SRCINFO"
+          git -C "$aur" add PKGBUILD .SRCINFO
+          if git -C "$aur" diff --cached --quiet; then
+            echo "AUR already at $TAG."
+            exit 0
+          fi
+          git -C "$aur" -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "terminator-workspace ${TAG#v}"
+          git -C "$aur" push -q origin master
+
+  winget:
+    # Opens an update PR against microsoft/winget-pkgs. Opt-in: set
+    # vars.WINGET_PUBLISH to true and add the production-release secret
+    # WINGET_TOKEN (a GitHub token with public_repo access). Stable only.
+    needs: [prepare, publish]
+    if: vars.WINGET_PUBLISH == 'true' && needs.prepare.outputs.tag != '' && !contains(needs.prepare.outputs.tag, '-')
+    environment: production-release
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            packaging
+            scripts
+      - name: Install .NET 9 runtime for wingetcreate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest 'https://raw.githubusercontent.com/dotnet/install-scripts/4a37a9f9d1a061fc389d6515100336db4e51710e/src/dotnet-install.ps1' -OutFile "$env:RUNNER_TEMP\dotnet-install.ps1"
+          if ((Get-FileHash "$env:RUNNER_TEMP\dotnet-install.ps1" -Algorithm SHA256).Hash -ne '3BB07BC8025211836C1E4F9D3F6A044E55B1FB6EEC518A6C78851D04E210442B') {
+            throw 'dotnet-install.ps1 checksum mismatch'
+          }
+          & "$env:RUNNER_TEMP\dotnet-install.ps1" -Runtime dotnet -Channel 9.0 -InstallDir "$env:RUNNER_TEMP\dotnet"
+          "$env:RUNNER_TEMP\dotnet" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Download and verify wingetcreate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest 'https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe' -OutFile "$env:RUNNER_TEMP\wingetcreate.exe"
+          $hash = (Get-FileHash "$env:RUNNER_TEMP\wingetcreate.exe" -Algorithm SHA256).Hash
+          if ($hash -ne '63D980BA79E97042395BD6EB5992C2DB9E01E9E7A8A22958A95C288F27310413') {
+            throw "wingetcreate checksum mismatch: $hash"
+          }
+      - name: Download checksums and fill manifests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download $env:TAG --pattern SHA256SUMS.txt --dir $env:RUNNER_TEMP
+          python scripts/package-manifests.py --version $env:TAG.Substring(1) --sums "$env:RUNNER_TEMP\SHA256SUMS.txt" --output "$env:RUNNER_TEMP\manifests"
+      - name: Submit the WinGet manifest
+        shell: pwsh
+        env:
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:TAG.Substring(1)
+          $manifestDir = "$env:RUNNER_TEMP\manifests\winget\manifests\a\aiman2039\Terminator\$version"
+          & "$env:RUNNER_TEMP\wingetcreate.exe" submit --prtitle "Update aiman2039.Terminator to $version" --no-open $manifestDir
+          if ($LASTEXITCODE -ne 0) { throw "wingetcreate failed with exit $LASTEXITCODE" }
+
+  scoop:
+    # Pushes the Scoop manifest to a bucket repository. Opt-in: set
+    # vars.SCOOP_BUCKET (for example aiman2039/scoop-bucket) and the
+    # production-release secret SCOOP_BUCKET_TOKEN (contents: write on the
+    # bucket only). Stable releases only.
+    needs: [prepare, publish]
+    if: vars.SCOOP_BUCKET != '' && needs.prepare.outputs.tag != '' && !contains(needs.prepare.outputs.tag, '-')
+    environment: production-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            packaging
+            scripts
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: ${{ vars.SCOOP_BUCKET }}
+          token: ${{ secrets.SCOOP_BUCKET_TOKEN }}
+          persist-credentials: false
+          path: bucket-repo
+      - name: Fill the Scoop manifest
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/manifests" bucket-repo/bucket
+          gh release download "$TAG" --pattern SHA256SUMS.txt --dir "$RUNNER_TEMP"
+          python3 scripts/package-manifests.py --version "${TAG#v}" \
+            --sums "$RUNNER_TEMP/SHA256SUMS.txt" --output "$RUNNER_TEMP/manifests"
+          cp "$RUNNER_TEMP/manifests/scoop/terminator-workspace.json" \
+            bucket-repo/bucket/terminator-workspace.json
+      - name: Push the Scoop manifest
+        working-directory: bucket-repo
+        env:
+          SCOOP_BUCKET_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
+        run: |
+          set -euo pipefail
+          git add bucket/terminator-workspace.json
+          if git diff --cached --quiet; then
+            echo "Scoop manifest already at $TAG."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "terminator-workspace ${TAG#v}"
+          askpass="$RUNNER_TEMP/git-askpass.sh"
+          trap 'rm -f "$askpass"' EXIT
+          cat > "$askpass" <<'ASKPASS'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' x-access-token ;;
+            *) printf '%s\n' "$SCOOP_BUCKET_TOKEN" ;;
+          esac
+          ASKPASS
+          chmod +x "$askpass"
+          GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 git push origin HEAD
+
+  chocolatey:
+    # Packs and pushes the Chocolatey package. Opt-in: set
+    # vars.CHOCOLATEY_PUBLISH to true and add the production-release secret
+    # CHOCOLATEY_API_KEY. Stable releases only.
+    needs: [prepare, publish]
+    if: vars.CHOCOLATEY_PUBLISH == 'true' && needs.prepare.outputs.tag != '' && !contains(needs.prepare.outputs.tag, '-')
+    environment: production-release
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            packaging
+            scripts
+      - name: Download checksums and fill Chocolatey files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download $env:TAG --pattern SHA256SUMS.txt --dir $env:RUNNER_TEMP
+          python scripts/package-manifests.py --version $env:TAG.Substring(1) --sums "$env:RUNNER_TEMP\SHA256SUMS.txt" --output "$env:RUNNER_TEMP\manifests"
+      - name: Pack and push Chocolatey package
+        shell: pwsh
+        env:
+          CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location "$env:RUNNER_TEMP\manifests\chocolatey"
+          choco pack
+          if ($LASTEXITCODE -ne 0) { throw "choco pack failed with exit $LASTEXITCODE" }
+          $nupkg = Get-ChildItem *.nupkg | Select-Object -First 1
+          choco push $nupkg.FullName --source https://push.chocolatey.org/ --api-key $env:CHOCOLATEY_API_KEY
+          if ($LASTEXITCODE -ne 0) { throw "choco push failed with exit $LASTEXITCODE" }
+
+  snap:
+    # Builds and publishes the classic snap for both architectures. Opt-in:
+    # set vars.SNAP_PUBLISH to true and add the production-release secret
+    # SNAPCRAFT_STORE_CREDENTIALS (output of `snapcraft export-login`).
+    # The terminator-workspace snap name must be registered and classic
+    # confinement approved in the Snap Store first. Stable releases only.
+    needs: [prepare, publish]
+    if: vars.SNAP_PUBLISH == 'true' && needs.prepare.outputs.tag != '' && !contains(needs.prepare.outputs.tag, '-')
+    environment: production-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            packaging
+            scripts
+      - name: Install snapcraft
+        run: |
+          sudo snap install snapcraft --classic
+      - name: Download the portable archive and build the snap
+        env:
+          TARGET: ${{ matrix.target }}
+          SNAP_SUDO: sudo
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/snap"
+          gh release download "$TAG" \
+            --pattern "terminator-${TAG}-${TARGET}-portable.tar.gz" \
+            --dir "$RUNNER_TEMP/snap"
+          sh scripts/build-snap.sh "${TAG#v}" \
+            "$RUNNER_TEMP/snap/terminator-${TAG}-${TARGET}-portable.tar.gz" \
+            "$RUNNER_TEMP/snap/out"
+      - name: Upload to the Snap Store
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+        run: |
+          set -euo pipefail
+          test -n "$SNAPCRAFT_STORE_CREDENTIALS"
+          snap="$(find "$RUNNER_TEMP/snap/out" -maxdepth 1 -name '*.snap' -print | head -n 1)"
+          test -f "$snap"
+          snapcraft upload --release=stable "$snap"
 
   relay:
     # Deploys the Cloudflare phone relay after publication. Opt-in: set

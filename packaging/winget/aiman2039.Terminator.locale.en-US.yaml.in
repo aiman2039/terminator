@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+PackageIdentifier: @WINGET_ID@
+PackageVersion: @VERSION@
+PackageLocale: en-US
+Publisher: Terminator
+PublisherUrl: @HOMEPAGE@
+PublisherSupportUrl: @HOMEPAGE@/issues
+PackageName: Terminator
+PackageUrl: @HOMEPAGE@
+License: MIT
+LicenseUrl: @HOMEPAGE@/blob/main/LICENSE
+ShortDescription: Native terminal workspace with persistent sessions and agent hooks
+Description: A native Rust terminal workspace for macOS, Linux and Windows. Projects have independent split layouts; a local daemon keeps shells and editors alive when the GUI closes. Agent hooks feed a configurable attention bar. On Linux, packages use the name terminator-workspace to avoid a conflict with an unrelated terminal emulator.
+Moniker: terminator-workspace
+Tags:
+- terminal
+- terminal-emulator
+- workspace
+- agents
+- git
+ReleaseNotesUrl: @HOMEPAGE@/releases/tag/v@VERSION@
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0

@@ -25,6 +25,7 @@ fn meta() -> Meta {
     Meta {
         version: "1.2.3".into(),
         arch: "x86_64".into(),
+        portable: false,
     }
 }
 
@@ -195,11 +196,54 @@ fn packages_require_the_libraries_that_the_gui_loads_at_run_time() {
 }
 
 #[test]
+fn portable_packages_do_not_require_webkit_or_gtk() {
+    let dir = tempfile::tempdir().unwrap();
+    let entries = layout(&staged(dir.path())).unwrap();
+    let normal = deb::control(&entries, &meta()).unwrap();
+    assert!(normal.contains("libwebkit2gtk-4.1-0"));
+    assert!(normal.contains("libgtk-3-0"));
+    let portable_meta = Meta {
+        version: "1.2.3".into(),
+        arch: "x86_64".into(),
+        portable: true,
+    };
+    let portable = deb::control(&entries, &portable_meta).unwrap();
+    assert!(!portable.contains("libwebkit2gtk"));
+    assert!(!portable.contains("libgtk-3-0"));
+    assert!(portable.contains("libxkbcommon-x11-0"));
+    assert!(portable.contains("libgl1"));
+    let requirements = rpm_package::requirements(&entries).unwrap();
+    assert!(!requirements.iter().any(|item| item.contains("gtk-3")));
+}
+
+#[test]
 fn prerelease_packages_sort_before_the_release() {
     let meta = Meta {
         version: "1.2.0-beta.1".into(),
         arch: "x86_64".into(),
+        portable: false,
     };
     assert_eq!(meta.package_version(), "1.2.0~beta.1");
     assert!(deb::file_name(&meta).contains("1.2.0-beta.1"));
+}
+
+#[test]
+fn portable_packages_use_a_version_that_normal_packages_upgrade() {
+    let meta = Meta {
+        version: "1.2.3".into(),
+        arch: "x86_64".into(),
+        portable: true,
+    };
+    assert_eq!(meta.package_version(), "1.2.3~portable1");
+    assert_eq!(meta.file_version(), "1.2.3+portable1");
+    assert!(deb::file_name(&meta).contains("1.2.3+portable1"));
+    assert!(rpm_package::file_name(&meta).contains("1.2.3+portable1"));
+    let dir = tempfile::tempdir().unwrap();
+    let entries = layout(&staged(dir.path())).unwrap();
+    let deb_path = dir.path().join(deb::file_name(&meta));
+    deb::write_deb(&entries, &meta, &deb_path).unwrap();
+    let rpm_path = dir.path().join(rpm_package::file_name(&meta));
+    rpm_package::write_rpm(&entries, &meta, &rpm_path).unwrap();
+    let package = rpm::Package::open(&rpm_path).unwrap();
+    assert_eq!(package.metadata.get_version().unwrap(), "1.2.3~portable1");
 }

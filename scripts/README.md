@@ -1,6 +1,14 @@
 ## Release all components
 
-`scripts/release-all.sh` bumps the workspace and iOS versions, commits, pushes `master`, and dispatches `.github/workflows/release.yaml`. The workflow runs checks before publication, releases Terminator with its Sparkle appcast and Homebrew cask, uploads the iPhone app to TestFlight when `vars.IOS_TESTFLIGHT` is `true`, and deploys the relay when `vars.RELAY_DEPLOY` is `true`. See `docs/RELEASING.md`.
+`scripts/release-all.sh` bumps the workspace and iOS versions, commits, pushes `master`, and dispatches `.github/workflows/release.yaml`. The workflow runs checks before publication, releases Terminator with its Sparkle appcast, Homebrew cask/formula, package-manager manifests, optional APT/DNF repositories, AUR/WinGet/Scoop/Chocolatey/Snap publishing, uploads the iPhone app to TestFlight when `vars.IOS_TESTFLIGHT` is `true`, and deploys the relay when `vars.RELAY_DEPLOY` is `true`. See `docs/RELEASING.md`.
+
+# Package manager packaging
+
+- `python3 scripts/package-manifests.py --version VERSION --sums SHA256SUMS.txt --output DIR` fills the templates used by release jobs. `cargo xtask package-manifests` fills the same tree locally.
+- `sh scripts/portable-linux.sh` builds the glibc 2.17 portable tarball, portable `.deb`/`.rpm`, AppDir and (on Linux hosts) AppImage + zsync. It needs Docker, `zsyncmake` and `mksquashfs` for the AppImage.
+- `sh scripts/make-appdir.sh SRC DIR DESKTOP` builds one AppDir inside the CentOS 7 runtime image; `sh scripts/build-appimage.sh --appdir DIR --tag vVERSION --target TARGET --output DIR` packs it with pinned appimagetool 1.9.1.
+- `sh scripts/package-repo.sh --dist DIR --base-url URL --key KEY.asc --output DIR [--passphrase-file FILE]` builds and locally verifies the signed APT and DNF repository tree.
+- `sh scripts/build-snap.sh VERSION TARBALL OUTPUT_DIR` builds the classic snap with snapcraft.
 
 ## iOS app
 
@@ -281,7 +289,8 @@ OpenSSF Scorecard is `.github/workflows/scorecard.yaml` (master + weekly).
 
 
 Project-owned Python automation has moved to `crates/xtask`. Run commands from
-`terminator/`; no Python interpreter is used by these tasks.
+`terminator/`. `scripts/package-manifests.py` is the release-job helper that fills
+the same package-manager templates without building Rust.
 
 | Former script | Rust command |
 | --- | --- |

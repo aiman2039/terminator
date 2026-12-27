@@ -8,7 +8,7 @@ mod linux;
 #[cfg(target_os = "linux")]
 mod linux_archive;
 #[cfg(any(not(any(target_os = "macos", windows)), test))]
-pub(crate) use chip::package_managed_install;
+pub(crate) use chip::{appimage_install, package_managed_install};
 #[cfg(target_os = "linux")]
 pub(crate) use linux::spawn_relaunch_after_exit;
 
@@ -41,8 +41,14 @@ pub const WINDOWS_ASSET_SUFFIX: &str = "-x86_64-pc-windows-msvc.zip";
 
 /// Release asset suffix for this build's platform.
 fn platform_asset_suffix() -> String {
+    platform_asset_suffix_for(std::env::var_os("APPIMAGE").is_some())
+}
+
+fn platform_asset_suffix_for(appimage: bool) -> String {
     if cfg!(windows) {
         WINDOWS_ASSET_SUFFIX.into()
+    } else if cfg!(target_os = "linux") && appimage {
+        format!("-{}-unknown-linux-gnu.AppImage", std::env::consts::ARCH)
     } else if !cfg!(feature = "webview") && !cfg!(feature = "dictation") {
         format!(
             "-{}-unknown-linux-gnu-portable.tar.gz",

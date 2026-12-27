@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+PackageIdentifier: @WINGET_ID@
+PackageVersion: @VERSION@
+MinimumOSVersion: 10.0.17763.0
+InstallerType: inno
+Scope: user
+InstallModes:
+- interactive
+- silent
+- silentWithProgress
+UpgradeBehavior: install
+Installers:
+- Architecture: x64
+  InstallerUrl: @WINDOWS_SETUP_URL@
+  InstallerSha256: @WINDOWS_SETUP_SHA256@
+  InstallerSwitches:
+    Custom: /DEPENDENCIES=none
+AppsAndFeaturesEntries:
+- DisplayName: Terminator
+  Publisher: Terminator
+  DisplayVersion: @VERSION@
+ManifestType: installer
+ManifestVersion: 1.10.0

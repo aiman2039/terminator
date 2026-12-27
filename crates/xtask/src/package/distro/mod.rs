@@ -44,13 +44,37 @@ pub(super) struct Meta {
     pub(super) version: String,
     /// `std::env::consts::ARCH`: `x86_64` or `aarch64`.
     pub(super) arch: String,
+    /// Compatibility build without WebKit/GTK for older distributions.
+    pub(super) portable: bool,
 }
 
 impl Meta {
-    /// The version inside the package. A prerelease (`1.2.0-beta.1`) uses
-    /// `~`: it sorts before the release, and RPM refuses `-`.
-    pub(super) fn package_version(&self) -> String {
+    fn base_version(&self) -> String {
         self.version.replace('-', "~")
+    }
+
+    /// The version inside the package. A prerelease (`1.2.0-beta.1`) uses
+    /// `~`: it sorts before the release, and RPM refuses `-`. Portable
+    /// packages sort before the normal package so a later normal install
+    /// upgrades them.
+    pub(super) fn package_version(&self) -> String {
+        let base = self.base_version();
+        if self.portable {
+            format!("{base}~portable1")
+        } else {
+            base
+        }
+    }
+
+    /// The version written into the package file name. GitHub replaces `~`
+    /// in release asset names with `.`, so file names use `+portable1` while
+    /// package metadata keeps `~portable1` for correct ordering.
+    pub(super) fn file_version(&self) -> String {
+        if self.portable {
+            format!("{}+portable1", self.version)
+        } else {
+            self.version.clone()
+        }
     }
 }
 

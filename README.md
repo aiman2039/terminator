@@ -80,28 +80,47 @@ Edit Markdown beside its preview. Open images, HTML, audio, CSV and PDF files in
 
 ## Install
 
-**macOS (Apple Silicon), Homebrew:**
-
-```sh
-brew install --cask aiman2039/tap/terminator-workspace
-```
-
 | Channel | Command |
 | --- | --- |
 | macOS (Apple Silicon), Homebrew cask | `brew install --cask aiman2039/tap/terminator-workspace` |
-| Windows x86-64 | Run `terminator-vVERSION-x86_64-pc-windows-msvc-setup.exe` from [Releases](https://github.com/aiman2039/terminator/releases/latest) |
-| Debian 13+, Ubuntu 24.04+ `.deb` | `sudo apt install ./terminator-workspace_VERSION_amd64.deb` |
-| Fedora 40+ `.rpm` | `sudo dnf install ./terminator-workspace-VERSION-1.x86_64.rpm` |
-| Arch Linux, AUR (template) | `yay -S terminator-workspace-bin` |
+| macOS (Apple Silicon), DMG | Download the DMG from [Releases](https://github.com/aiman2039/terminator/releases/latest) |
+| Windows x86-64, Setup | Run `terminator-vVERSION-x86_64-pc-windows-msvc-setup.exe` from [Releases](https://github.com/aiman2039/terminator/releases/latest) |
+| Windows x86-64, WinGet | `winget install --id aiman2039.Terminator -e` |
+| Windows x86-64, Scoop | `scoop bucket add terminator https://github.com/aiman2039/scoop-bucket` then `scoop install terminator/terminator-workspace` |
+| Windows x86-64, Chocolatey | `choco install terminator-workspace` |
+| Ubuntu 24.04+, Debian 13+, APT | Add the [APT repository](https://aiman2039.github.io/terminator/apt/terminator-workspace.list), then `sudo apt update && sudo apt install terminator-workspace` |
+| Ubuntu 22.04, Debian 12, portable APT | Use the [portable APT list](https://aiman2039.github.io/terminator/apt/terminator-workspace-portable.list) instead |
+| Fedora 40+, RHEL 9+, DNF | Add the [DNF repository](https://aiman2039.github.io/terminator/rpm/terminator-workspace.repo), then `sudo dnf install terminator-workspace` |
+| CentOS Stream 9/10, portable DNF | Use the [portable DNF repository](https://aiman2039.github.io/terminator/rpm/terminator-workspace-portable.repo) instead |
+| Arch Linux, Omarchy, AUR | `yay -S terminator-workspace-bin` (or `paru -S terminator-workspace-bin`) |
+| Linux, AppImage | Download and run `terminator-vVERSION-x86_64-unknown-linux-gnu.AppImage` from [Releases](https://github.com/aiman2039/terminator/releases/latest) |
+| Linux, Snap | `sudo snap install --classic terminator-workspace` |
+| Linux, Nix | `nix profile install github:aiman2039/terminator` |
+| Linux, Homebrew | `brew install aiman2039/tap/terminator-workspace-linux` |
 | Any Linux, release archive | `tar xzf terminator-vVERSION-x86_64-unknown-linux-gnu.tar.gz && ./terminator/terminator` |
 | From source | the [build guide](docs/REFERENCE.md#build-and-run) |
 
+The APT and DNF repositories are GPG-signed. Install the keyring and source files with `curl`, then install the package:
+
 ```sh
-tar xzf terminator-vVERSION-x86_64-unknown-linux-gnu.tar.gz
-./terminator/terminator
+# Ubuntu / Debian: install the keyring, choose ONE list, then install.
+sudo curl -fsSL https://aiman2039.github.io/terminator/apt/terminator-archive-keyring.gpg \
+  -o /usr/share/keyrings/terminator-archive-keyring.gpg
+sudo curl -fsSL https://aiman2039.github.io/terminator/apt/terminator-workspace.list \
+  -o /etc/apt/sources.list.d/terminator-workspace.list
+# On Ubuntu 22.04 or Debian 12, use terminator-workspace-portable.list instead.
+sudo apt update && sudo apt install terminator-workspace
+
+# Fedora / RHEL / CentOS Stream: choose ONE repo, then install.
+sudo curl -fsSL https://aiman2039.github.io/terminator/rpm/terminator-workspace.repo \
+  -o /etc/yum.repos.d/terminator-workspace.repo
+# On CentOS Stream 9/10, use terminator-workspace-portable.repo instead.
+sudo dnf install terminator-workspace
 ```
 
-Get the `.deb` and `.rpm` files (x86-64 and ARM64) from [Releases](https://github.com/aiman2039/terminator/releases/latest). They are not signed. To update, install the newer file. On an older Linux, use the `-portable` archive. The AUR package is a template in `packaging/`. A release archive whose parent folder is writable can also update itself from **Settings → Updates → Install updates and relaunch automatically** (off by default).
+Updates: use the channel that installed it. macOS Sparkle, Windows Setup/WinSparkle, and the Linux release archive update themselves (Settings → Updates). Plain `.deb` and `.rpm` files install newer versions with `sudo apt install ./NEW.deb` or `sudo dnf install ./NEW.rpm`. APT, DNF, AUR, Snap, Nix, the Linux Homebrew formula and AppImage installs update through their own tool (`apt upgrade`, `dnf upgrade`, `yay -Syu`, `snap refresh`, `nix profile upgrade`, `brew upgrade terminator-workspace-linux`, AppImageUpdate with the embedded zsync feed). The macOS Homebrew cask updates through Sparkle, not `brew upgrade`, because the cask sets `auto_updates true`.
+
+The release also provides direct `.deb` and `.rpm` files (normal and portable) and `-portable.tar.gz` archives. Normal Linux packages need Ubuntu 24.04+/Debian 13+/Fedora 40+ and WebKitGTK 4.1. Portable packages use glibc 2.17 and have no in-app Browser tabs or dictation.
 
 **From source:** see the [build guide](docs/REFERENCE.md#build-and-run).
 

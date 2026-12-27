@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>terminator-workspace</id>
+    <version>@VERSION@</version>
+    <title>Terminator</title>
+    <authors>Terminator</authors>
+    <owners>Terminator</owners>
+    <projectUrl>@HOMEPAGE@</projectUrl>
+    <projectSourceUrl>@HOMEPAGE@</projectSourceUrl>
+    <licenseUrl>@HOMEPAGE@/blob/main/LICENSE</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <description>Native terminal workspace with persistent sessions and agent hooks. Installs the portable Windows archive and command-line shims.</description>
+    <tags>terminal terminal-emulator workspace agents git</tags>
+    <releaseNotes>@HOMEPAGE@/releases/tag/v@VERSION@</releaseNotes>
+    <packageSourceUrl>@HOMEPAGE@</packageSourceUrl>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>

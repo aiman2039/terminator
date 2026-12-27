@@ -110,8 +110,9 @@ enum Task {
         #[arg(long)]
         portable: bool,
     },
-    /// Fill the Homebrew cask and AUR PKGBUILD templates in `packaging/` for
-    /// a release from its SHA256SUMS file. Writes local files only.
+    /// Fill package-manager templates in `packaging/` (Homebrew, AUR,
+    /// WinGet, Scoop, Chocolatey, APT, DNF and Snapcraft) for a release from
+    /// its SHA256SUMS file. Writes local files only.
     PackageManifests {
         #[arg(long)]
         version: String,
@@ -119,6 +120,9 @@ enum Task {
         sums: PathBuf,
         #[arg(long)]
         output: Option<PathBuf>,
+        /// Base URL for the APT and DNF repositories.
+        #[arg(long)]
+        repo_url: Option<String>,
     },
     /// Build and package a local DMG without installing it.
     LocalDmg {
@@ -297,7 +301,8 @@ fn dispatch(task: Task) -> Result<()> {
             version,
             sums,
             output,
-        } => package::manifests(&version, &sums, output),
+            repo_url,
+        } => package::manifests(&version, &sums, output, repo_url),
         Task::LocalDmg {
             release,
             styled,

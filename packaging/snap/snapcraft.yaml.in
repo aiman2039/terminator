@@ -1,0 +1,64 @@
+name: @PACKAGE@
+version: '@VERSION@'
+summary: Native terminal workspace with persistent sessions and agent hooks
+description: |
+  A native Rust terminal workspace. Projects have independent split layouts;
+  a local daemon keeps shells and editors alive when the GUI closes. Agent
+  hooks feed a configurable attention bar.
+  This classic snap runs without sandbox restrictions so it can use the host
+  shell, editors, agents and files. Browser tabs and dictation are not included.
+base: core24
+grade: stable
+confinement: classic
+architectures:
+  - amd64
+  - arm64
+apps:
+  @PACKAGE@:
+    command: usr/lib/@PACKAGE@/terminator
+    desktop: usr/share/applications/@PACKAGE@.desktop
+  @PACKAGE@-hook:
+    command: usr/lib/@PACKAGE@/terminator-hook
+icon: snap/gui/@PACKAGE@.png
+parts:
+  terminator:
+    plugin: nil
+    source: ./terminator
+    stage-packages:
+      - libfontconfig1
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+      - libasound2t64
+      - libx11-6
+      - libxi6
+      - libxcursor1
+      - libxrandr2
+      - libxinerama1
+      - libgl1
+      - libegl1
+      - libwayland-client0
+      - libwayland-egl1
+      - libxcb1
+      - libxcb-xkb1
+      - libxcb-shape0
+      - libxcb-xfixes0
+      - libdbus-1-3
+    override-build: |
+      set -eu
+      install -d "$CRAFT_PART_INSTALL/usr/lib/@PACKAGE@" \
+        "$CRAFT_PART_INSTALL/usr/share/applications" \
+        "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/512x512/apps"
+      cp -a "$CRAFT_PART_SRC/." "$CRAFT_PART_INSTALL/usr/lib/@PACKAGE@/"
+      install -Dm644 "$CRAFT_PART_SRC/terminator.png" \
+        "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/512x512/apps/@PACKAGE@.png"
+      cat > "$CRAFT_PART_INSTALL/usr/share/applications/@PACKAGE@.desktop" <<'DESKTOP'
+      [Desktop Entry]
+      Type=Application
+      Name=Terminator
+      GenericName=Terminal workspace
+      Exec=@PACKAGE@
+      Icon=@PACKAGE@
+      Terminal=false
+      Categories=Development;TerminalEmulator;
+      StartupWMClass=terminator
+      DESKTOP

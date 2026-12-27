@@ -5,16 +5,36 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use terminator_core::distribution::{LINUX_PACKAGE_NAME, RELEASE_REPO, package_dir};
 
-/// Libraries that the GUI opens at run time, so the ELF headers do not list
-/// them.
-const LOADED_AT_RUN_TIME: [&str; 3] = [
+/// Libraries that the GUI opens or dlopens at run time, so the ELF headers
+/// do not list them.
+const LOADED_AT_RUN_TIME: [&str; 19] = [
     "libfontconfig.so.1",
     "libxkbcommon.so.0",
     "libxkbcommon-x11.so.0",
+    "libasound.so.2",
+    "libGL.so.1",
+    "libEGL.so.1",
+    "libX11.so.6",
+    "libX11-xcb.so.1",
+    "libxcb.so.1",
+    "libxcb-xkb.so.1",
+    "libxcb-shape.so.0",
+    "libxcb-xfixes.so.0",
+    "libXi.so.6",
+    "libXcursor.so.1",
+    "libXrandr.so.2",
+    "libXinerama.so.1",
+    "libwayland-client.so.0",
+    "libwayland-egl.so.1",
+    "libdbus-1.so.3",
 ];
 
 pub(super) fn file_name(meta: &Meta) -> String {
-    format!("{LINUX_PACKAGE_NAME}-{}-1.{}.rpm", meta.version, meta.arch)
+    format!(
+        "{LINUX_PACKAGE_NAME}-{}-1.{}.rpm",
+        meta.file_version(),
+        meta.arch
+    )
 }
 
 fn permissions(mode: u32) -> u16 {
@@ -35,6 +55,8 @@ pub(super) fn requirements(entries: &[Entry]) -> Result<Vec<String>> {
                 .iter()
                 .map(|(library, version)| format!("{library}({version})(64bit)")),
         )
+        .collect::<BTreeSet<_>>()
+        .into_iter()
         .collect())
 }
 

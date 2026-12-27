@@ -3,6 +3,24 @@ import { useEffect, useState } from "react";
 const REPO = "https://github.com/aiman2039/terminator";
 const DOWNLOAD = `${REPO}/releases/latest`;
 const BREW = "brew install --cask aiman2039/tap/terminator-workspace";
+const WINGET = "winget install --id aiman2039.Terminator -e";
+const SCOOP = "scoop bucket add terminator https://github.com/aiman2039/scoop-bucket && scoop install terminator/terminator-workspace";
+const CHOCO = "choco install terminator-workspace";
+const APT_KEY = "sudo curl -fsSL https://aiman2039.github.io/terminator/apt/terminator-archive-keyring.gpg -o /usr/share/keyrings/terminator-archive-keyring.gpg";
+const APT_STABLE = "sudo curl -fsSL https://aiman2039.github.io/terminator/apt/terminator-workspace.list -o /etc/apt/sources.list.d/terminator-workspace.list";
+const APT_PORTABLE_LIST = "sudo curl -fsSL https://aiman2039.github.io/terminator/apt/terminator-workspace-portable.list -o /etc/apt/sources.list.d/terminator-workspace.list";
+const APT_INSTALL = "sudo apt update && sudo apt install terminator-workspace";
+const APT = `${APT_KEY} && ${APT_STABLE} && ${APT_INSTALL}`;
+const APT_PORTABLE = `${APT_KEY} && ${APT_PORTABLE_LIST} && ${APT_INSTALL}`;
+const DNF = "sudo dnf install terminator-workspace";
+const DNF_STABLE = "sudo curl -fsSL https://aiman2039.github.io/terminator/rpm/terminator-workspace.repo -o /etc/yum.repos.d/terminator-workspace.repo";
+const DNF_PORTABLE = "sudo curl -fsSL https://aiman2039.github.io/terminator/rpm/terminator-workspace-portable.repo -o /etc/yum.repos.d/terminator-workspace.repo";
+const DNF_STABLE_INSTALL = `${DNF_STABLE} && ${DNF}`;
+const DNF_PORTABLE_INSTALL = `${DNF_PORTABLE} && ${DNF}`;
+const AUR = "yay -S terminator-workspace-bin";
+const SNAP = "sudo snap install --classic terminator-workspace";
+const NIX = "nix profile install github:aiman2039/terminator";
+const BREW_LINUX = "brew install aiman2039/tap/terminator-workspace-linux";
 
 type Feature = { title: string; text: string; icon: string };
 
@@ -130,7 +148,7 @@ export default function App() {
             Run Claude Code and Codex side by side. Get an alert when an agent needs you, review its changes, and commit from the same window.
           </p>
           <div className="actions">
-            <a className="btn" href={DOWNLOAD} target="_blank" rel="noreferrer">Download for macOS and Linux</a>
+            <a className="btn" href={DOWNLOAD} target="_blank" rel="noreferrer">Download for macOS, Windows and Linux</a>
             <a className="btn ghost" href={REPO} target="_blank" rel="noreferrer">View on GitHub</a>
           </div>
           <div className="hero-shot">
@@ -175,32 +193,84 @@ export default function App() {
         <section id="install" className="section install">
           <div className="section-head">
             <h2>Install</h2>
-            <p>Available for macOS and Linux. Linux packages use the name <code>terminator-workspace</code> to avoid a conflict with an unrelated terminal emulator.</p>
+            <p>Available for macOS, Windows and Linux. Linux packages use the name <code>terminator-workspace</code> to avoid a conflict with an unrelated terminal emulator.</p>
           </div>
           <div className="install-grid">
             <article className="panel">
               <h3>macOS (Apple Silicon)</h3>
-              <p>Install with Homebrew:</p>
+              <p>Install with Homebrew, or download the DMG:</p>
               <div className="command">
                 <code>{BREW}</code>
                 <CopyButton value={BREW} label="Copy" />
               </div>
+              <p className="fine">Sparkle keeps it updated. Requires macOS 12 or later.</p>
             </article>
             <article className="panel">
-              <h3>Linux</h3>
-              <p>Download the latest release archive, extract it, and run the binary:</p>
+              <h3>Windows x86-64</h3>
+              <p>Install with WinGet, Scoop or Chocolatey, or run the Setup executable from Releases:</p>
               <div className="command">
-                <code>tar xzf terminator-vVERSION-x86_64-unknown-linux-gnu.tar.gz</code>
-                <CopyButton value="tar xzf terminator-vVERSION-x86_64-unknown-linux-gnu.tar.gz" label="Copy" />
+                <code>{WINGET}</code>
+                <CopyButton value={WINGET} label="Copy" />
               </div>
-              <p className="fine">
-                <code>.deb</code>, <code>.rpm</code>, and AUR packaging templates live in <code>packaging/</code>.
-              </p>
+              <div className="command">
+                <code>{SCOOP}</code>
+                <CopyButton value={SCOOP} label="Copy" />
+              </div>
+              <div className="command">
+                <code>{CHOCO}</code>
+                <CopyButton value={CHOCO} label="Copy" />
+              </div>
             </article>
             <article className="panel">
-              <h3>From source</h3>
-              <p>Build the workspace with Rust and Cargo by following the build guide in the repository.</p>
-              <a className="btn ghost small" href={`${REPO}/blob/main/docs/REFERENCE.md#build-and-run`} target="_blank" rel="noreferrer">Build guide</a>
+              <h3>Ubuntu / Debian</h3>
+              <p>Add the GPG-signed APT repository (Ubuntu 24.04+, Debian 13+):</p>
+              <div className="command">
+                <code>{APT}</code>
+                <CopyButton value={APT} label="Copy" />
+              </div>
+              <p className="fine">On Ubuntu 22.04 or Debian 12, use the portable APT repository instead:</p>
+              <div className="command">
+                <code>{APT_PORTABLE}</code>
+                <CopyButton value={APT_PORTABLE} label="Copy" />
+              </div>
+            </article>
+            <article className="panel">
+              <h3>Fedora / RHEL / CentOS Stream</h3>
+              <p>Add the GPG-signed DNF repository (Fedora 40+, RHEL 9+):</p>
+              <div className="command">
+                <code>{DNF_STABLE_INSTALL}</code>
+                <CopyButton value={DNF_STABLE_INSTALL} label="Copy" />
+              </div>
+              <p className="fine">On CentOS Stream 9/10, use the portable DNF repository instead:</p>
+              <div className="command">
+                <code>{DNF_PORTABLE_INSTALL}</code>
+                <CopyButton value={DNF_PORTABLE_INSTALL} label="Copy" />
+              </div>
+            </article>
+            <article className="panel">
+              <h3>Arch Linux / Omarchy</h3>
+              <p>Install from the AUR:</p>
+              <div className="command">
+                <code>{AUR}</code>
+                <CopyButton value={AUR} label="Copy" />
+              </div>
+              <p className="fine">Update with <code>yay -Syu</code> or <code>paru -Syu</code>.</p>
+            </article>
+            <article className="panel">
+              <h3>Other Linux packages</h3>
+              <div className="command">
+                <code>{SNAP}</code>
+                <CopyButton value={SNAP} label="Copy" />
+              </div>
+              <div className="command">
+                <code>{NIX}</code>
+                <CopyButton value={NIX} label="Copy" />
+              </div>
+              <div className="command">
+                <code>{BREW_LINUX}</code>
+                <CopyButton value={BREW_LINUX} label="Copy" />
+              </div>
+              <p className="fine">Or download the AppImage, portable archive, or build from the <a href={`${REPO}/blob/main/docs/REFERENCE.md#build-and-run`} target="_blank" rel="noreferrer">source guide</a>.</p>
             </article>
           </div>
         </section>

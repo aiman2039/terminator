@@ -122,20 +122,17 @@ pub(super) fn windows(app: &Path, staging: &Path, destination: &Path) -> Result<
     Ok(())
 }
 
-/// The tarball, then (for non-portable builds) the `.deb` and `.rpm` from
-/// the same staged tree.
+/// The tarball, then the `.deb` and `.rpm` from the same staged tree.
 pub(super) fn linux(app: &Path, staging: &Path, destination: &Path, portable: bool) -> Result<()> {
     fs::copy(root().join("LICENSE"), app.join("LICENSE"))?;
     if super::dictation_model::wanted(portable) {
         super::dictation_model::install(app)?;
     }
     linux_tarball(app, staging, destination)?;
-    if portable {
-        return Ok(());
-    }
     let meta = super::distro::Meta {
         version: crate::release::version::current(&root())?,
         arch: std::env::consts::ARCH.to_owned(),
+        portable,
     };
     for package in super::distro::packages(app, destination, &meta)? {
         println!("{}", package.display());

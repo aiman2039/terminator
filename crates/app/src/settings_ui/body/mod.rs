@@ -167,9 +167,11 @@ impl App {
             );
             if package_managed {
                 ui.label(
-                    "Installed by a package manager: update it with apt, dnf or your \
-                     AUR helper.",
+                    "Installed by a package manager: update it with apt, dnf, snap, \
+                     nix, Homebrew on Linux or your AUR helper.",
                 );
+            } else if cfg!(target_os = "linux") && crate::windows_updates::appimage_install() {
+                ui.weak("Installed as an AppImage: update it with AppImageUpdate or download the new AppImage.");
             } else if cfg!(target_os = "linux") && !archive_install {
                 ui.weak("Automatic install needs a release archive with a writable parent folder.");
             }

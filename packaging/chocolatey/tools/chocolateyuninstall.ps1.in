@@ -1,0 +1,5 @@
+$ErrorActionPreference = 'Stop'
+Uninstall-BinFile -Name 'terminator-workspace'
+Uninstall-BinFile -Name 'terminator-workspace-hook'
+$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Terminator.lnk'
+if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut -Force }

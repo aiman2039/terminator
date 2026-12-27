@@ -1,0 +1,8 @@
+$ErrorActionPreference = 'Stop'
+$toolsDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
+Install-ChocolateyZipPackage -PackageName 'terminator-workspace' -UnzipLocation $toolsDir -Url64bit '@WINDOWS_ZIP_URL@' -Checksum64 '@WINDOWS_ZIP_SHA256@' -ChecksumType64 'sha256'
+$root = Join-Path $toolsDir 'terminator'
+Install-BinFile -Name 'terminator-workspace' -Path (Join-Path $root 'terminator.exe')
+Install-BinFile -Name 'terminator-workspace-hook' -Path (Join-Path $root 'terminator-hook.exe')
+$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Terminator.lnk'
+Install-ChocolateyShortcut -ShortcutFilePath $shortcut -TargetPath (Join-Path $root 'terminator.exe') -WorkingDirectory $env:USERPROFILE

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Terminator
+GenericName=Terminal workspace
+Exec=terminator-workspace
+Icon=terminator-workspace
+Terminal=false
+Categories=Development;TerminalEmulator;
+StartupWMClass=terminator

@@ -16,7 +16,11 @@ pub(super) fn arch(meta: &Meta) -> &str {
 }
 
 pub(super) fn file_name(meta: &Meta) -> String {
-    format!("{LINUX_PACKAGE_NAME}_{}_{}.deb", meta.version, arch(meta))
+    format!(
+        "{LINUX_PACKAGE_NAME}_{}_{}.deb",
+        meta.file_version(),
+        arch(meta)
+    )
 }
 
 fn installed_kib(entries: &[Entry]) -> Result<u64> {
@@ -32,13 +36,54 @@ fn installed_kib(entries: &[Entry]) -> Result<u64> {
 }
 
 pub(super) fn control(entries: &[Entry], meta: &Meta) -> Result<String> {
-    let libc = elf::needs(entries)?
-        .glibc()
-        .map_or_else(String::new, |(major, minor)| {
-            format!(" (>= {major}.{minor})")
-        });
+    let needs = elf::needs(entries)?;
+    let libc = needs.glibc().map_or_else(String::new, |(major, minor)| {
+        format!(" (>= {major}.{minor})")
+    });
+    // The GUI opens or dlopens these at run time, so they are not all in its
+    // ELF headers. Names are Debian/Ubuntu package names.
+    let mut depends = vec![
+        format!("libc6{libc}"),
+        "libxkbcommon0".to_owned(),
+        "libxkbcommon-x11-0".to_owned(),
+        "libfontconfig1".to_owned(),
+        "libasound2t64 | libasound2".to_owned(),
+        "libgl1".to_owned(),
+        "libegl1".to_owned(),
+        "libx11-6".to_owned(),
+        "libx11-xcb1".to_owned(),
+        "libxcb1".to_owned(),
+        "libxcb-xkb1".to_owned(),
+        "libxcb-shape0".to_owned(),
+        "libxcb-xfixes0".to_owned(),
+        "libxi6".to_owned(),
+        "libxcursor1".to_owned(),
+        "libxrandr2".to_owned(),
+        "libxinerama1".to_owned(),
+        "libwayland-client0".to_owned(),
+        "libwayland-egl1".to_owned(),
+        "libdbus-1-3".to_owned(),
+    ];
+    // Portable packages drop the webview feature and need no GTK or WebKit.
+    if !meta.portable
+        || needs
+            .libraries
+            .iter()
+            .any(|name| name.starts_with("libgtk-3.so"))
+    {
+        depends.push("libgtk-3-0".to_owned());
+    }
+    if !meta.portable
+        || needs
+            .libraries
+            .iter()
+            .any(|name| name.starts_with("libwebkit2gtk-4.1.so"))
+    {
+        depends.push("libwebkit2gtk-4.1-0".to_owned());
+    }
+    let depends = depends.join(", ");
     Ok(format!(
-        "Package: {LINUX_PACKAGE_NAME}\nVersion: {}\nArchitecture: {}\nMaintainer: Terminator maintainers <https://github.com/{RELEASE_REPO}>\nInstalled-Size: {}\nDepends: libc6{libc}, libgtk-3-0, libwebkit2gtk-4.1-0, libxkbcommon0, libxkbcommon-x11-0, libfontconfig1, libasound2t64 | libasound2\nRecommends: neovim, git\nSection: devel\nPriority: optional\nHomepage: https://github.com/{RELEASE_REPO}\nDescription: {SUMMARY}\n GUI, session daemon and hook helper installed side by side in\n /usr/lib/{LINUX_PACKAGE_NAME}. Launch it as {LINUX_PACKAGE_NAME}.\n",
+        "Package: {LINUX_PACKAGE_NAME}\nVersion: {}\nArchitecture: {}\nMaintainer: Terminator maintainers <https://github.com/{RELEASE_REPO}>\nInstalled-Size: {}\nDepends: {depends}\nRecommends: neovim, git\nSection: devel\nPriority: optional\nHomepage: https://github.com/{RELEASE_REPO}\nDescription: {SUMMARY}\n GUI, session daemon and hook helper installed side by side in\n /usr/lib/{LINUX_PACKAGE_NAME}. Launch it as {LINUX_PACKAGE_NAME}.\n",
         meta.package_version(),
         arch(meta),
         installed_kib(entries)?

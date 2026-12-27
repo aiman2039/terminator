@@ -330,11 +330,24 @@ removed and a detached shell reopens the new GUI once the old process exits.
 Stale staging and backup folders are swept on a later update. Sessions are not
 at risk: the daemon and its PTYs stay running while the GUI reopens.
 
-A `.deb`, `.rpm` or AUR install (the GUI runs from `/usr/lib/terminator-workspace`)
-updates only through its package manager, and the chip tooltip says so;
-auto-install is not offered. A release archive whose parent folder the user
-cannot write also keeps the manual download link. `SHA256SUMS.txt` is fetched over HTTPS
-from the same GitHub release; the release assets remain unsigned.
+A `.deb`, `.rpm`, AUR, Snap, Nix or Homebrew-on-Linux install updates only
+through its package manager, and the chip tooltip says so; auto-install is not
+offered. `apt upgrade terminator-workspace`, `dnf upgrade terminator-workspace`,
+`yay -Syu`, `sudo snap refresh terminator-workspace`, `nix profile upgrade` and
+`brew upgrade` update the copy they installed. An AppImage runs the update
+check and offers the newer `.AppImage` asset; AppImageUpdate reads the embedded
+`gh-releases-zsync` update information and the published `.zsync` file. The GUI
+does not replace an AppImage in place. A release archive whose parent folder
+the user cannot write also keeps the manual download link. `SHA256SUMS.txt` is
+fetched over HTTPS from the same GitHub release; the direct release assets
+remain unsigned (the APT/DNF repositories have their own GPG signatures).
+
+On Windows, WinGet, Scoop and Chocolatey also have package-manager upgrade
+commands (`winget upgrade aiman2039.Terminator`,
+`scoop update terminator-workspace`, `choco upgrade terminator-workspace`).
+WinSparkle updates Setup and portable copies in place, and can also update
+copies installed by these package managers; the GUI does not hide in-app
+updates for them.
 
 When a newer release is available, the status bar shows an **Update vX** chip;
 a click opens Settings → Updates. There, the release `body` from the same feed

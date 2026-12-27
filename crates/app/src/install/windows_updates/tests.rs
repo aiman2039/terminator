@@ -90,12 +90,17 @@ fn linux_archive_suffix_matches_the_build_features() {
     if cfg!(windows) {
         return;
     }
-    let suffix = platform_asset_suffix();
+    let suffix = platform_asset_suffix_for(false);
     if cfg!(feature = "webview") || cfg!(feature = "dictation") {
         assert!(suffix.ends_with("-unknown-linux-gnu.tar.gz"));
         assert!(!suffix.contains("-portable"));
     } else {
         assert!(suffix.ends_with("-unknown-linux-gnu-portable.tar.gz"));
+    }
+    if cfg!(target_os = "linux") {
+        assert!(platform_asset_suffix_for(true).ends_with("-unknown-linux-gnu.AppImage"));
+    } else if !cfg!(windows) {
+        assert!(!platform_asset_suffix_for(true).ends_with(".AppImage"));
     }
 }
 
