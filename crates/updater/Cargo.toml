@@ -10,7 +10,9 @@ description = "Sparkle and WinSparkle updates. This crate is allowed to use unsa
 test-support = []
 
 [dependencies]
-eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "accesskit", "system_fonts"] }
+# eframe's accesskit feature pulls accesskit_unix/atspi, which pins zbus 5
+# (RUSTSEC-2026-0724). Re-enable when accesskit releases a zbus 6 build.
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "system_fonts"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
@@ -20,8 +22,8 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibilityProtocols", "NSApplication", "NSAlert", "NSMenu", "NSMenuItem", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSResponder", "NSView", "NSImage", "NSCell", "NSWindow", "NSWindowController", "objc2-core-foundation"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# Tray icon over D-Bus. async-io reuses the zbus 5 runtime accesskit already links; no tokio, no GTK.
-ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"] }
+# Tray icon over D-Bus with the zruntime runtime; no tokio, no GTK.
+ksni = { version = "0.4.0", default-features = false, features = ["zruntime", "blocking"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(windows)'.dependencies]

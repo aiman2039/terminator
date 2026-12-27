@@ -24,7 +24,7 @@ pub(super) fn credential_account(profile: &VncProfile) -> Result<String> {
         hex::encode(Sha256::digest(identity))
     ))
 }
-fn entry(paths: &Paths, profile: &VncProfile) -> Result<keyring::Entry> {
+fn entry(paths: &Paths, profile: &VncProfile) -> Result<crate::credential_store::Entry> {
     let id = &profile.id;
     ensure!(
         !id.is_empty()
@@ -38,7 +38,7 @@ fn entry(paths: &Paths, profile: &VncProfile) -> Result<keyring::Entry> {
         .data
         .canonicalize()
         .context("Credential namespace is unavailable")?;
-    keyring::Entry::new(
+    crate::credential_store::entry(
         &format!(
             "dev.terminator.vnc:{}",
             root.to_str()
@@ -149,7 +149,7 @@ pub(crate) fn forget(paths: &Paths, profile: &VncProfile) -> Result<()> {
         .lock()
         .map_err(|_| anyhow::anyhow!("Credential operation failed"))?;
     match entry(paths, profile)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Ok(()) | Err(crate::credential_store::Error::NoEntry) => Ok(()),
         Err(e) => Err(e).context("Cannot remove saved VNC password"),
     }
 }

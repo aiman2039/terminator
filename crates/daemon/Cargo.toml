@@ -40,6 +40,7 @@ futures-util = "0.3"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 axum = { version = "0.8.9", default-features = false, features = ["tokio", "http1", "json"] }
 subtle = "2.6"
+keyring-core = "1.1"
 getrandom = "0.4"
 # iPhone app relay client (relay/): one blocking WSS socket over rustls.
 tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
@@ -49,13 +50,13 @@ url = "2"
 signal-hook = "0.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust", "vendored"] }
+zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-keyring = { version = "3.6.3", features = ["windows-native"] }
+windows-native-keyring-store = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-keyring = { version = "3.6.3", features = ["apple-native"] }
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
 core-foundation = "0.10"
 objc2 = "0.6.4"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSString", "NSUserNotification"] }

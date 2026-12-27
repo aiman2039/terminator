@@ -2,6 +2,7 @@
 mod accept;
 mod commands;
 mod console;
+mod credential_store;
 mod editor;
 mod helper;
 mod idle_close;

@@ -49,8 +49,9 @@ impl Keychain {
         })
     }
 
-    fn entry(&self) -> Result<keyring::Entry> {
-        keyring::Entry::new(&self.service, "token").context("OS credential store is unavailable")
+    fn entry(&self) -> Result<crate::credential_store::Entry> {
+        crate::credential_store::entry(&self.service, "token")
+            .context("OS credential store is unavailable")
     }
 }
 
@@ -58,7 +59,7 @@ impl TokenStore for Keychain {
     fn load(&mut self) -> Result<Option<Zeroizing<String>>> {
         match self.entry()?.get_password() {
             Ok(token) => Ok(Some(Zeroizing::new(token))),
-            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(crate::credential_store::Error::NoEntry) => Ok(None),
             Err(error) => Err(error).context("Saved ntfy token is unavailable"),
         }
     }
@@ -73,7 +74,7 @@ impl TokenStore for Keychain {
                     .context("Cannot save the ntfy token in the OS credential store")
             }
             None => match entry.delete_credential() {
-                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+                Ok(()) | Err(crate::credential_store::Error::NoEntry) => Ok(()),
                 Err(error) => Err(error).context("Cannot remove the saved ntfy token"),
             },
         }

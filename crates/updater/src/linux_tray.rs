@@ -155,7 +155,7 @@ impl ksni::Tray for Tray {
         }
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
         click();
     }
 
@@ -171,7 +171,7 @@ fn menu_item(row: &TrayRow) -> ksni::MenuItem<Tray> {
             let id = id.clone();
             StandardItem {
                 label: label.clone(),
-                activate: Box::new(move |_: &mut Tray| select(&id)),
+                activate: Box::new(move |_: &mut Tray, _: Option<String>| select(&id)),
                 ..Default::default()
             }
             .into()
@@ -185,7 +185,7 @@ fn menu_item(row: &TrayRow) -> ksni::MenuItem<Tray> {
         TrayRow::Separator => ksni::MenuItem::Separator,
         TrayRow::Show => StandardItem {
             label: SHOW_TITLE.into(),
-            activate: Box::new(|_: &mut Tray| click()),
+            activate: Box::new(|_: &mut Tray, _: Option<String>| click()),
             ..Default::default()
         }
         .into(),
