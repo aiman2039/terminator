@@ -65,6 +65,27 @@ Edit Markdown beside its preview. Open images, HTML, audio, CSV and PDF files in
 - **Remote work** — connect to hosts over SSH, run with Mosh, and open VNC sessions from the same window.
 - **Make it yours** — themes, fonts, keybindings, and a command palette for everything.
 
+## iPhone app (beta)
+
+The companion iPhone app (iOS 17+) is in beta on TestFlight. It pairs with Terminator over the end-to-end encrypted phone relay: see working agents and notices, peek at a terminal, reply, answer permission prompts with Face ID, browse projects, and review changes.
+
+<table align="center">
+<tr>
+<td><img src="docs/screenshots/iphone/now.png" width="200" alt="Now tab with working, waiting and completed agents on iPhone"></td>
+<td><img src="docs/screenshots/iphone/terminal.png" width="200" alt="Live terminal with key bar and keyboard on iPhone"></td>
+<td><img src="docs/screenshots/iphone/projects.png" width="200" alt="Project sessions on iPhone"></td>
+<td><img src="docs/screenshots/iphone/chat.png" width="200" alt="Agent chat and composer on iPhone"></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/iphone/permission.png" width="200" alt="Permission prompt with Allow once and Deny on iPhone"></td>
+<td><img src="docs/screenshots/iphone/swarm.png" width="200" alt="Swarm board on iPhone"></td>
+<td><img src="docs/screenshots/iphone/pair.png" width="200" alt="Pair this iPhone by QR code"></td>
+<td><img src="docs/screenshots/iphone/settings.png" width="200" alt="Settings for a paired computer on iPhone"></td>
+</tr>
+</table>
+
+**TestFlight beta:** request an invite by [opening a GitHub issue](https://github.com/aiman2039/terminator/issues/new?title=TestFlight%20invite%20request) titled “TestFlight invite request”. We will send you a TestFlight invitation for the iPhone app.
+
 ## How Terminator compares
 
 | Capability | Terminator | Terminal multiplexers (`tmux` / `Zellij`) | AI IDEs (`Cursor` / `VS Code`) | Agent wrappers (`Conductor` / `Termic`) |
@@ -99,6 +120,7 @@ Edit Markdown beside its preview. Open images, HTML, audio, CSV and PDF files in
 | Linux, Homebrew | `brew install aiman2039/tap/terminator-workspace-linux` |
 | Any Linux, release archive | `tar xzf terminator-vVERSION-x86_64-unknown-linux-gnu.tar.gz && ./terminator/terminator` |
 | From source | the [build guide](docs/REFERENCE.md#build-and-run) |
+| iPhone app (iOS 17+, beta) | Request a [TestFlight invite](https://github.com/aiman2039/terminator/issues/new?title=TestFlight%20invite%20request) |
 
 The APT and DNF repositories are GPG-signed. Install the keyring and source files with `curl`, then install the package:
 

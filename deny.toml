@@ -18,11 +18,7 @@ ignore = [
     { id = "RUSTSEC-2024-0320", reason = "yaml-rust via syntect; published 5.3.0 not on yaml-rust2 yet" },
     { id = "RUSTSEC-2024-0429", reason = "glib 0.18 via wry/gtk3; unsound, no CVE; 0.20 blocked on wry" },
     { id = "RUSTSEC-2024-0370", reason = "proc-macro-error via gtk3-macros; unmaintained, no CVE" },
-    { id = "RUSTSEC-2026-0370", reason = "zvariant via Linux zbus 5/atspi; merged into zbus 6, transitive migration pending" },
-    { id = "RUSTSEC-2026-0371", reason = "zbus_names via Linux zbus 5/atspi; merged into zbus 6, transitive migration pending" },
-    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive via Linux zbus 5/atspi; merged into zbus 6, transitive migration pending" },
     { id = "RUSTSEC-2026-0196", reason = "cgmath via smithay 0.7; unmaintained, no fixed version" },
-    { id = "RUSTSEC-2026-0197", reason = "cgmath via smithay 0.7; unsound swap_columns is not called by smithay or this repo, no fixed version" },
 ]
 
 [bans]
@@ -93,9 +89,6 @@ skip = [
     { crate = "rand_core", reason = "0.9 via tungstenite vs 0.10 via chacha20" },
     # Third-party pins below our direct base64 0.23 (alacritty, hyper-util, usvg).
     { crate = "base64", reason = "0.22 via alacritty/hyper-util/usvg vs 0.23 direct" },
-    # notify-rust 4.19 moved to zbus 6 while accesskit_unix 0.24 and ksni 0.3 stay on zbus 5.
-    { crate = "zbus", reason = "5 via accesskit_unix/ksni vs 6 via notify-rust" },
-    { crate = "zbus_macros", reason = "5 via zbus 5 vs 6 via zbus 6" },
     # rodio 0.22 pins rtrb 0.3 while the app uses rtrb 0.4 directly: unify on rodio upgrade.
     { crate = "rtrb", reason = "0.3 via rodio vs 0.4 direct" },
 ]
