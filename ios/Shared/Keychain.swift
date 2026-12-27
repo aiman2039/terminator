@@ -12,8 +12,15 @@ enum KeychainAccessibility {
 
 /// Generic-password items in one keychain service, optionally in a shared access group.
 struct KeychainStore {
-    enum Failure: Error, Equatable {
+    enum Failure: Error, Equatable, LocalizedError {
         case status(OSStatus)
+
+        var errorDescription: String? {
+            switch self {
+            case let .status(status):
+                return "Keychain error \(status)."
+            }
+        }
     }
 
     let service: String
@@ -36,17 +43,19 @@ struct KeychainStore {
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
-        migrateAccessibility(account)
         return result as? Data
     }
 
     func write(_ data: Data, account: String) throws {
-        let update = [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: accessibility,
-        ] as CFDictionary
+        // Update only the data. iOS rejects an update that changes
+        // kSecAttrAccessible, so items written by an older version with a
+        // different class must not make every later write fail.
+        let update = [kSecValueData as String: data] as CFDictionary
         let status = SecItemUpdate(base(account) as CFDictionary, update)
-        if status == errSecSuccess { return }
+        if status == errSecSuccess {
+            migrateAccessibility(account, data: data)
+            return
+        }
         guard status == errSecItemNotFound else { throw Failure.status(status) }
         var add = base(account)
         add[kSecValueData as String] = data
@@ -65,9 +74,40 @@ struct KeychainStore {
     }
 
     /// Rewrites an older item's accessibility class without changing its data.
-    func migrateAccessibility(_ account: String) {
-        let update = [kSecAttrAccessible as String: accessibility] as CFDictionary
-        _ = SecItemUpdate(base(account) as CFDictionary, update)
+    /// Best effort: it never throws, and a failed re-add restores the old item.
+    func migrateAccessibility(_ account: String, data: Data) {
+        var lookup = base(account)
+        lookup[kSecReturnAttributes as String] = true
+        lookup[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess,
+              let attributes = result as? [String: Any],
+              let current = attributes[kSecAttrAccessible as String] as? String,
+              current != (accessibility as String) else { return }
+        var query = base(account)
+        if let group = attributes[kSecAttrAccessGroup as String] as? String {
+            query[kSecAttrAccessGroup as String] = group
+        }
+        // Updating accessibility together with the data works on some iOS
+        // versions; where it returns errSecParam, delete and re-add the same
+        // item instead. Never delete when the item is merely unavailable.
+        let update = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: accessibility,
+        ] as CFDictionary
+        let status = SecItemUpdate(query as CFDictionary, update)
+        if status == errSecSuccess { return }
+        guard status == errSecParam else { return }
+        guard SecItemDelete(query as CFDictionary) == errSecSuccess else { return }
+        var add = query
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = accessibility
+        if SecItemAdd(add as CFDictionary, nil) != errSecSuccess {
+            var restore = query
+            restore[kSecValueData as String] = data
+            restore[kSecAttrAccessible as String] = current
+            _ = SecItemAdd(restore as CFDictionary, nil)
+        }
     }
 
     @discardableResult

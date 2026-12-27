@@ -72,6 +72,9 @@ pub struct TerminalView<'a> {
     /// Set when a middle click asks the embedding app to paste the primary
     /// selection; the app reads it off the GUI thread.
     middle_click_paste: Option<&'a mut bool>,
+    /// Set when a left-button selection gesture ends, so the embedding app can
+    /// publish the selected text as the Linux PRIMARY selection.
+    selection_settled: Option<&'a mut bool>,
 }
 
 impl Widget for TerminalView<'_> {
@@ -112,6 +115,7 @@ impl<'a> TerminalView<'a> {
             find: None,
             input_tap: None,
             middle_click_paste: None,
+            selection_settled: None,
         }
     }
 
@@ -126,6 +130,13 @@ impl<'a> TerminalView<'a> {
     /// PRIMARY selection in a worker and paste it.
     pub fn middle_click_paste(mut self, flag: &'a mut bool) -> Self {
         self.middle_click_paste = Some(flag);
+        self
+    }
+
+    /// Set `flag` when a left-button selection gesture ends, so the embedding
+    /// app can publish the selected text as the Linux PRIMARY selection.
+    pub fn selection_settled(mut self, flag: &'a mut bool) -> Self {
+        self.selection_settled = Some(flag);
         self
     }
 
@@ -198,7 +209,13 @@ impl<'a> TerminalView<'a> {
         let primary_down = layout
             .ctx
             .input(|i| i.pointer.button_down(PointerButton::Primary));
+        let was_dragged = state.is_dragged;
         state.is_dragged = drag_still_down(state.is_dragged, primary_down);
+        if layout.enabled() && was_dragged && !state.is_dragged && !state.app_drag {
+            if let Some(flag) = self.selection_settled.as_deref_mut() {
+                *flag = true;
+            }
+        }
         if state.app_drag && !crate::backend::tracks_drag(self.backend.term_mode()) {
             state.app_drag = false;
         }
@@ -329,6 +346,15 @@ impl<'a> TerminalView<'a> {
                         && !self.backend.term_mode().intersects(TermMode::MOUSE_MODE)
                     {
                         if let Some(flag) = self.middle_click_paste.as_deref_mut() {
+                            *flag = true;
+                        }
+                    }
+                    if button == PointerButton::Primary
+                        && !pressed
+                        && state.is_dragged
+                        && !state.app_drag
+                    {
+                        if let Some(flag) = self.selection_settled.as_deref_mut() {
                             *flag = true;
                         }
                     }

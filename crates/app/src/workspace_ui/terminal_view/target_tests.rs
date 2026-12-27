@@ -19,6 +19,15 @@ struct Pane {
 
 impl Pane {
     fn new(text: &str, mouse_mode: bool) -> Self {
+        Self::new_with_mode(text, if mouse_mode { "\\033[?1000h" } else { "" })
+    }
+
+    #[cfg(target_os = "linux")]
+    fn new_tracking_drag(text: &str) -> Self {
+        Self::new_with_mode(text, "\\033[?1002h")
+    }
+
+    fn new_with_mode(text: &str, mode: &str) -> Self {
         let (mut app, ctx, dir) = crate::app::fixture();
         let session = session_fixture(SID, SessionKind::Shell);
         let mut state = app.state.clone();
@@ -27,7 +36,6 @@ impl Pane {
         app.apply_state(state);
         let (sender, jobs) = mpsc::channel();
         app.jobs = sender.into();
-        let mode = if mouse_mode { "\\033[?1000h" } else { "" };
         let backend = egui_term::TerminalBackend::new(
             902,
             ctx.clone(),
@@ -71,12 +79,21 @@ impl Pane {
         format!("target:{SID}:{}:{text}", self.session.cwd.display())
     }
 
-    fn frame(&mut self, events: Vec<egui::Event>) {
+    fn frame(&mut self, events: Vec<egui::Event>) -> Vec<egui::OutputCommand> {
+        self.frame_at(None, events)
+    }
+
+    fn frame_at(
+        &mut self,
+        time: Option<f64>,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::OutputCommand> {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
                 egui::vec2(800.0, 600.0),
             )),
+            time,
             events,
             ..Default::default()
         };
@@ -93,6 +110,7 @@ impl Pane {
             .terminal_view(ui, &self.session);
         });
         output.textures_delta.clear();
+        output.platform_output.commands
     }
 
     fn resolve(&mut self, target: Option<services::Target>) {
@@ -107,15 +125,34 @@ impl Pane {
         self.frame(vec![egui::Event::ModifiersChanged(modifiers)]);
     }
 
-    fn click(&mut self) {
+    fn click(&mut self) -> Vec<egui::OutputCommand> {
+        let mut commands = Vec::new();
         for pressed in [true, false] {
-            self.frame(vec![egui::Event::PointerButton {
+            commands.extend(self.frame(vec![egui::Event::PointerButton {
                 pos: ON_LINK,
                 button: egui::PointerButton::Primary,
                 pressed,
                 modifiers: self.modifiers,
-            }]);
+            }]));
         }
+        commands
+    }
+
+    #[cfg(target_os = "linux")]
+    fn double_click(&mut self) -> Vec<egui::OutputCommand> {
+        let mut commands = Vec::new();
+        for (index, pressed) in [true, false, true, false].into_iter().enumerate() {
+            commands.extend(self.frame_at(
+                Some(1.0 + index as f64 * 0.01),
+                vec![egui::Event::PointerButton {
+                    pos: ON_LINK,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: self.modifiers,
+                }],
+            ));
+        }
+        commands
     }
 
     #[cfg(target_os = "linux")]
@@ -306,5 +343,106 @@ fn middle_click_paste_is_ignored_in_mouse_reporting_and_key_modes() {
     assert!(
         !middle_click_pastes(&mut copy_mode),
         "a key mode blocks the paste"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn dragging_a_terminal_selection_sets_the_primary_selection() {
+    let mut pane = Pane::new("hellohellohello", false);
+    let start = egui::pos2(4.0, ON_LINK.y);
+    let end = egui::pos2(80.0, ON_LINK.y);
+    pane.frame(vec![
+        egui::Event::PointerMoved(start),
+        egui::Event::PointerButton {
+            pos: start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: pane.modifiers,
+        },
+    ]);
+    pane.frame(vec![egui::Event::PointerMoved(end)]);
+    let commands = pane.frame(vec![egui::Event::PointerButton {
+        pos: end,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: pane.modifiers,
+    }]);
+    let settled: Vec<_> = commands
+        .into_iter()
+        .filter_map(|command| match command {
+            egui::OutputCommand::TextSelectionSettled(text) => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(settled.len(), 1, "the selection is published once");
+    assert!(
+        settled[0].contains("hello"),
+        "the selected text goes to PRIMARY, got {:?}",
+        settled[0]
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_plain_terminal_click_does_not_replace_the_primary_selection() {
+    let mut pane = Pane::new("hellohellohello", false);
+    let commands = pane.click();
+    assert!(
+        !commands
+            .iter()
+            .any(|command| matches!(command, egui::OutputCommand::TextSelectionSettled(_))),
+        "an empty click leaves PRIMARY alone"
+    );
+    assert!(
+        !pane
+            .frame(vec![])
+            .iter()
+            .any(|command| matches!(command, egui::OutputCommand::TextSelectionSettled(_)))
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn double_clicking_a_terminal_word_sets_the_primary_selection() {
+    let mut pane = Pane::new("hellohellohello", false);
+    let commands = pane.double_click();
+    let settled: Vec<_> = commands
+        .into_iter()
+        .filter_map(|command| match command {
+            egui::OutputCommand::TextSelectionSettled(text) => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(settled, ["hellohellohello"]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_mouse_drag_app_does_not_set_the_primary_selection() {
+    let mut pane = Pane::new_tracking_drag("hellohellohello");
+    let start = egui::pos2(4.0, ON_LINK.y);
+    let end = egui::pos2(80.0, ON_LINK.y);
+    let mut commands = pane.frame(vec![
+        egui::Event::PointerMoved(start),
+        egui::Event::PointerButton {
+            pos: start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: pane.modifiers,
+        },
+    ]);
+    commands.extend(pane.frame(vec![egui::Event::PointerMoved(end)]));
+    commands.extend(pane.frame(vec![egui::Event::PointerButton {
+        pos: end,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: pane.modifiers,
+    }]));
+    assert!(
+        !commands
+            .iter()
+            .any(|command| matches!(command, egui::OutputCommand::TextSelectionSettled(_))),
+        "a mouse-reporting app owns the drag"
     );
 }

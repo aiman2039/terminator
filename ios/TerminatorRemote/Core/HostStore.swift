@@ -56,10 +56,37 @@ struct HostStore {
         keychain.read(Self.account(roomId)).flatMap { try? JSONDecoder().decode(Pairing.self, from: $0) }
     }
 
-    /// Saves a new or paired-again computer and its push secrets.
+    /// Saves a new or paired-again computer and its push secrets. The pairing
+    /// index is written last, so a failed save never lists a half-paired computer,
+    /// and a rollback removes or restores only what this save touched.
     func save(_ pairing: Pairing, pushKey: Data) throws {
-        try write(pairing)
-        try push.save(PushSecrets(roomId: pairing.roomId, deviceId: pairing.deviceId, pushKey: pushKey))
+        let previousPairing = load(pairing.roomId)
+        let previousPush = push.load(roomId: pairing.roomId)
+        do {
+            try push.save(PushSecrets(roomId: pairing.roomId, deviceId: pairing.deviceId, pushKey: pushKey))
+        } catch {
+            if let previousPush {
+                try? push.save(previousPush)
+            } else {
+                push.delete(roomId: pairing.roomId)
+            }
+            throw error
+        }
+        do {
+            try write(pairing)
+        } catch {
+            if let previousPush {
+                try? push.save(previousPush)
+            } else {
+                push.delete(roomId: pairing.roomId)
+            }
+            if let previousPairing {
+                try? keychain.write(JSONEncoder().encode(previousPairing), account: Self.account(pairing.roomId))
+            } else {
+                keychain.delete(Self.account(pairing.roomId))
+            }
+            throw error
+        }
     }
 
     /// The user's name for this computer, or nil.

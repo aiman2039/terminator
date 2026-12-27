@@ -4,6 +4,13 @@ Local integration changes: expose a path token lookup for the context menu; allo
 
 External link handling reserves Cmd/Ctrl primary clicks even in mouse mode so the widget does not also open the link. `TerminalBackend::url_at` gives the embedding app the URL under the pointer, so it can open links that it does not resolve itself.
 
+## Selection settle request (2026-12-27)
+
+`TerminalView::selection_settled` sets a flag when a left-button selection
+gesture ends (a drag release or a double/triple-click selection). The embedding
+app publishes the selected text as the Linux PRIMARY selection, so selecting
+text in the terminal can be pasted with a middle click in another app.
+
 ## Middle-click primary paste request (2026-12-26)
 
 `TerminalView::middle_click_paste` sets a flag on a middle click inside an

@@ -12,6 +12,25 @@ private final class MemoryStore: SecretStore {
     @discardableResult func delete(_ account: String) -> Bool { items[account] = nil; return true }
 }
 
+/// Memory store whose writes to selected accounts fail, like a rejected keychain call.
+private final class FailingStore: SecretStore {
+    let base: MemoryStore
+    var failingAccounts: Set<String> = []
+
+    init(_ base: MemoryStore = MemoryStore()) {
+        self.base = base
+    }
+
+    func read(_ account: String) -> Data? { base.read(account) }
+
+    func write(_ data: Data, account: String) throws {
+        if failingAccounts.contains(account) { throw KeychainStore.Failure.status(errSecParam) }
+        try base.write(data, account: account)
+    }
+
+    @discardableResult func delete(_ account: String) -> Bool { base.delete(account) }
+}
+
 private func pairing(_ room: String) -> Pairing {
     Pairing(
         relayURL: URL(string: "wss://relay.example.com")!,
@@ -49,6 +68,65 @@ struct HostStoreTests {
         paired.blocked = .daemonKeyChanged
         try store.save(paired, pushKey: Data(repeating: 7, count: 32))
         #expect(store.load("roomA")?.blocked == .daemonKeyChanged)
+    }
+
+    @Test func aFailedNewRoomSaveLeavesNoPairingOrPushSecrets() throws {
+        let app = FailingStore()
+        let shared = MemoryStore()
+        let push = PushSecretsStore(store: shared)
+        let store = HostStore(keychain: app, push: push)
+        try store.save(pairing("roomA"), pushKey: Data(repeating: 7, count: 32))
+
+        app.failingAccounts = [HostStore.account("roomB")]
+        #expect(throws: KeychainStore.Failure.self) {
+            try store.save(pairing("roomB"), pushKey: Data(repeating: 8, count: 32))
+        }
+        #expect(store.load("roomB") == nil)
+        #expect(push.load(roomId: "roomB") == nil)
+
+        app.failingAccounts = [HostStore.indexAccount]
+        #expect(throws: KeychainStore.Failure.self) {
+            try store.save(pairing("roomB"), pushKey: Data(repeating: 8, count: 32))
+        }
+        #expect(store.loadAll().map(\.roomId) == ["roomA"])
+        #expect(app.base.items[HostStore.account("roomB")] == nil)
+        #expect(push.rooms() == ["roomA"])
+        #expect(push.load(roomId: "roomB") == nil)
+    }
+
+    @Test func aFailedSaveKeepsAnExistingRoomsPairingPushKeyAndName() throws {
+        let app = FailingStore()
+        let push = PushSecretsStore(store: MemoryStore())
+        let store = HostStore(keychain: app, push: push)
+        try store.save(pairing("roomA"), pushKey: Data(repeating: 7, count: 32))
+        try store.setName("Studio", for: "roomA")
+        let oldPairing = try #require(store.load("roomA"))
+        let oldPush = try #require(push.load(roomId: "roomA"))
+
+        app.failingAccounts = [HostStore.account("roomA")]
+        let old = pairing("roomA")
+        let updated = Pairing(
+            relayURL: old.relayURL,
+            roomId: old.roomId,
+            daemonFingerprint: old.daemonFingerprint,
+            deviceId: old.deviceId,
+            deviceName: "New name",
+            keyBlob: old.keyBlob,
+            pairedAt: old.pairedAt.addingTimeInterval(60)
+        )
+        #expect(throws: KeychainStore.Failure.self) {
+            try store.save(updated, pushKey: Data(repeating: 9, count: 32))
+        }
+        #expect(store.load("roomA") == oldPairing)
+        #expect(push.load(roomId: "roomA") == oldPush)
+        #expect(store.name("roomA") == "Studio")
+        #expect(store.loadAll().map(\.roomId) == ["roomA"])
+    }
+
+    @Test func keychainFailureDescribesItsStatus() {
+        let failure = KeychainStore.Failure.status(errSecParam)
+        #expect(failure.errorDescription == "Keychain error \(errSecParam).")
+        #expect((failure as Error).localizedDescription == "Keychain error \(errSecParam).")
     }
 
     @Test func theOldSinglePairingMovesToItsRoom() throws {

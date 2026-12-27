@@ -248,6 +248,7 @@ impl Viewer<'_> {
         let theme = cached_terminal_theme(&mut self.app.terminal_theme, &self.app.theme);
         let mut typed = Vec::new();
         let mut primary_paste = false;
+        let mut selection_settled = false;
         let mut view = TerminalView::new(ui, backend)
             .external_links(true)
             .set_theme(theme)
@@ -255,11 +256,19 @@ impl Viewer<'_> {
             .set_font(font)
             .set_size(ui.available_size())
             .find_highlight(find_paint)
-            .middle_click_paste(&mut primary_paste);
+            .middle_click_paste(&mut primary_paste)
+            .selection_settled(&mut selection_settled);
         if broadcasting {
             view = view.input_tap(&mut typed);
         }
         let response = ui.add_enabled(gates.input_enabled, view);
+        if selection_settled && gates.input_enabled && clipboard::PRIMARY_SELECTION {
+            let text = backend.selectable_content();
+            if !text.is_empty() {
+                ui.ctx()
+                    .send_cmd(egui::OutputCommand::TextSelectionSettled(text));
+            }
+        }
         if primary_paste
             && clipboard::PRIMARY_SELECTION
             && gates.input_enabled
