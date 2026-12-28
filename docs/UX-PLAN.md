@@ -67,7 +67,7 @@ Relevant files:
 - `crates/app/src/external_editor.rs` — presets + `rfd` test launch
 - `crates/app/src/dialogs_ui.rs` — native folder/file pickers
 - `crates/core/src/lib.rs` — `Settings`, `Request::Worktree*`
-- `crates/core/src/worktrees.rs` — Git porcelain helpers
+- `crates/core/src/worktrees/` — Git porcelain helpers
 - `crates/daemon/src/main.rs` — worktree add creates a project + registry row
 - `crates/hook/src/control.rs` — `ctl worktree`
 - `crates/xtask/src/native.rs` — `editor-settings` fixture (clicks

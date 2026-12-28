@@ -1,3 +1,4 @@
+use super::lfs::{needs_lfs, preflight_with};
 use super::*;
 use std::process::Command;
 fn git(root: &Path, args: &[&str]) {

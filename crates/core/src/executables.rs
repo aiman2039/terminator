@@ -1,10 +1,10 @@
 //! Search for installed programs on PATH and in the usual install folders.
 use std::{
     ffi::{OsStr, OsString},
-    io::{BufRead, BufReader, IsTerminal},
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{Once, OnceLock, mpsc},
+    sync::{OnceLock, mpsc},
     time::Duration,
 };
 
@@ -16,7 +16,8 @@ const PROBE_LIMIT: Duration = Duration::from_secs(5);
 pub(crate) const PATH_READY_ENV: &str = "TERMINATOR_PATH_READY";
 static BASE_PATH: OnceLock<OsString> = OnceLock::new();
 static FULL_PATH: OnceLock<OsString> = OnceLock::new();
-static PROBE_STARTED: Once = Once::new();
+#[cfg(unix)]
+static PROBE_STARTED: std::sync::Once = std::sync::Once::new();
 #[cfg(unix)]
 const BEGIN: &str = "terminator-env-begin";
 #[cfg(unix)]
@@ -35,37 +36,35 @@ pub fn command_path() -> &'static OsStr {
         return full.as_os_str();
     }
     let base = BASE_PATH.get_or_init(|| merge(None, std::env::var_os("PATH")));
+    #[cfg(unix)]
     PROBE_STARTED.call_once(start_path_probe);
     base.as_os_str()
 }
 
+#[cfg(unix)]
 fn start_path_probe() {
     if !probe_allowed() {
         return;
     }
-    #[cfg(unix)]
-    {
-        let Some(shell) = std::env::var_os("SHELL") else {
-            return;
-        };
-        let current = std::env::var_os("PATH");
-        let _ = std::thread::Builder::new()
-            .name("terminator-path-probe".into())
-            .spawn(move || {
-                if let Some(shell_path) = shell_path(&shell, PROBE_LIMIT) {
-                    let _ = FULL_PATH.set(merge(Some(shell_path), current));
-                }
-            });
-    }
-    #[cfg(not(unix))]
-    let _ = ();
+    let Some(shell) = std::env::var_os("SHELL") else {
+        return;
+    };
+    let current = std::env::var_os("PATH");
+    let _ = std::thread::Builder::new()
+        .name("terminator-path-probe".into())
+        .spawn(move || {
+            if let Some(shell_path) = shell_path(&shell, PROBE_LIMIT) {
+                let _ = FULL_PATH.set(merge(Some(shell_path), current));
+            }
+        });
 }
 
+#[cfg(unix)]
 fn probe_allowed() -> bool {
+    use std::io::IsTerminal;
     std::env::var_os(PATH_READY_ENV).is_none()
         && std::env::var_os("TERMINATOR_SESSION_ID").is_none()
         && !std::io::stdin().is_terminal()
-        && std::env::var_os("SHELL").is_some()
 }
 
 /// `command` with the user's PATH and the usual install folders.

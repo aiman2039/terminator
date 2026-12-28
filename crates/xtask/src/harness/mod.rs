@@ -65,6 +65,8 @@ impl Harness {
         ] {
             env.insert(key.into(), path.to_string_lossy().into_owned());
         }
+        // No login-shell probe: its PATH would put installed tools before the fixture's.
+        env.insert("TERMINATOR_PATH_READY".into(), "1".into());
         if !notifications {
             env.insert("TERMINATOR_NO_NOTIFICATIONS".into(), "1".into());
         }

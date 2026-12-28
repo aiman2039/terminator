@@ -92,3 +92,25 @@ impl SshError {
         })
     }
 }
+
+/// Why SSH options, `ssh -G` output, or a forward request were rejected
+/// before OpenSSH ran.
+#[derive(Debug, thiserror::Error)]
+pub enum SshOptionsError {
+    #[error("Invalid host name or IP address")]
+    InvalidHost { host: String },
+    #[error("SSH port must be between 1 and 65535")]
+    InvalidPort,
+    #[error("Invalid SSH username")]
+    InvalidUsername { username: String },
+    #[error("SSH file paths must be absolute")]
+    RelativePath { path: PathBuf },
+    #[error("SSH paths must be valid text without control characters")]
+    InvalidPathText { path: PathBuf },
+    #[error("ssh -G did not report a hostname")]
+    MissingHostname,
+    #[error("ssh -G did not report a port")]
+    MissingPort,
+    #[error(transparent)]
+    Forward(#[from] crate::remote::ForwardError),
+}
