@@ -10,35 +10,13 @@ mod failure;
 pub mod sign_in;
 mod tuning;
 pub use config::{ConfigHost, ConfigSource, config_hosts, parse_config_aliases, parse_config_host};
-pub use failure::{SshError, SshFailure, classify};
+pub use failure::{SshError, SshFailure, SshOptionsError, classify};
 pub use tuning::{
     COMMAND_TIMEOUT_CAPABILITY, TUNING_CAPABILITY, Tuning, current as current_tuning, set_tuning,
 };
 
 /// `ScanHostKey`, `TrustHostKey` and `Response::SshError`.
 pub const HOST_KEYS_CAPABILITY: &str = "ssh-hostkeys-v1";
-
-/// Why SSH options, `ssh -G` output, or a forward request were rejected
-/// before OpenSSH ran.
-#[derive(Debug, thiserror::Error)]
-pub enum SshOptionsError {
-    #[error("Invalid host name or IP address")]
-    InvalidHost { host: String },
-    #[error("SSH port must be between 1 and 65535")]
-    InvalidPort,
-    #[error("Invalid SSH username")]
-    InvalidUsername { username: String },
-    #[error("SSH file paths must be absolute")]
-    RelativePath { path: PathBuf },
-    #[error("SSH paths must be valid text without control characters")]
-    InvalidPathText { path: PathBuf },
-    #[error("ssh -G did not report a hostname")]
-    MissingHostname,
-    #[error("ssh -G did not report a port")]
-    MissingPort,
-    #[error(transparent)]
-    Forward(#[from] crate::remote::ForwardError),
-}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

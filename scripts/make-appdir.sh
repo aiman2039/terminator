@@ -59,3 +59,6 @@ export PATH="$HERE/usr/lib/terminator-workspace:$HERE/usr/bin:$PATH"
 exec "$HERE/usr/lib/terminator-workspace/terminator" "$@"
 APPRUN
 chmod 0755 "$dest/AppRun"
+if [ -n "${APPDIR_OWNER:-}" ]; then
+    chown -R "$APPDIR_OWNER" "$dest"
+fi

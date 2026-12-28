@@ -51,7 +51,9 @@ tar -xzf "$out/terminator-linux.tar.gz" -C "$out/verify"
 docker run --rm -v "$out/verify":/verify:ro -v "$PWD/scripts/verify-portable.sh":/verify.sh:ro \
     terminator-portable-run sh /verify.sh /verify/terminator
 mkdir -p "$out/appdir"
-docker run --rm -v "$out/verify":/verify:ro -v "$out/appdir":/appdir \
+# appimagetool runs as this user and writes into the AppDir, so root must not own it.
+docker run --rm -e APPDIR_OWNER="$(id -u):$(id -g)" \
+    -v "$out/verify":/verify:ro -v "$out/appdir":/appdir \
     -v "$PWD/scripts/make-appdir.sh":/make-appdir.sh:ro \
     -v "$PWD/packaging/linux/terminator-workspace.desktop.in":/desktop/terminator-workspace.desktop:ro \
     terminator-portable-run sh /make-appdir.sh /verify/terminator /appdir/AppDir \

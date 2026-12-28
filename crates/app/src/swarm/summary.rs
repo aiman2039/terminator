@@ -73,6 +73,24 @@ pub(super) fn paint_progress_row(
         });
     }
     ui.add_space(4.0);
+    paint_bar(
+        ui,
+        [
+            (done, state_color(theme, TaskState::Done)),
+            (claimed, state_color(theme, TaskState::Claimed)),
+            (blocked, state_color(theme, TaskState::Blocked)),
+            (failed, state_color(theme, TaskState::Failed)),
+            (
+                ready,
+                state_color(theme, TaskState::Ready).gamma_multiply(0.45),
+            ),
+        ],
+        total,
+    );
+}
+
+/// The segmented bar: one part per task state, as wide as its share of `total`.
+fn paint_bar(ui: &mut egui::Ui, segments: [(usize, egui::Color32); 5], total: usize) {
     let bar_h = 4.0;
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width().max(40.0), bar_h),
@@ -84,16 +102,6 @@ pub(super) fn paint_progress_row(
     if total == 0 {
         return;
     }
-    let segments = [
-        (done, state_color(theme, TaskState::Done)),
-        (claimed, state_color(theme, TaskState::Claimed)),
-        (blocked, state_color(theme, TaskState::Blocked)),
-        (failed, state_color(theme, TaskState::Failed)),
-        (
-            ready,
-            state_color(theme, TaskState::Ready).gamma_multiply(0.45),
-        ),
-    ];
     let mut x = rect.min.x;
     for (n, color) in segments {
         if n == 0 {
