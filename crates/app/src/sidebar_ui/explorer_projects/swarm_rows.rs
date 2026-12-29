@@ -21,19 +21,24 @@ impl App {
         swarm: &SwarmWorktrees,
     ) {
         let glance = self.swarm_glance(ui.ctx(), &swarm.board);
-        let removed = glance == Seen::Removed;
+        if glance == Seen::Removed {
+            // A removed board is gone: its checkouts are plain worktree rows.
+            for item in &swarm.tasks {
+                self.worktree_card(ui, &item.project);
+            }
+            return;
+        }
         let glance = match glance {
             Seen::Board(glance) => glance,
             Seen::NotRead | Seen::Removed => Glance::default(),
         };
-        let title = match (removed, glance.title.is_empty()) {
-            (true, _) => "Removed swarm",
-            (_, true) => "Agent swarm",
-            _ => glance.title.as_str(),
+        let title = if glance.title.is_empty() {
+            "Agent swarm"
+        } else {
+            glance.title.as_str()
         };
         let id = egui::Id::unique(("sidebar-swarm-open", &swarm.board));
-        // A removed board has only its checkouts left to show.
-        let mut open = ui.data(|data| data.get_temp(id)).unwrap_or(removed);
+        let mut open = ui.data(|data| data.get_temp(id)).unwrap_or(false);
         let names = swarm.tasks.iter().map(|task| task.name.as_str());
         let detail = self.swarm_state_words(&glance, names);
         let selected = swarm
@@ -57,11 +62,7 @@ impl App {
                 self.swarm_row(ui, &row)
             })
             .inner
-            .on_hover_text(if removed {
-                "This swarm board was removed. Its task worktrees are still here."
-            } else {
-                "Open the Agent Swarm board"
-            });
+            .on_hover_text("Open the Agent Swarm board");
         #[cfg(feature = "test-support")]
         diagnostics::record(
             ui.ctx(),
@@ -69,11 +70,7 @@ impl App {
             response.rect,
         );
         if response.clicked() {
-            if removed {
-                ui.data_mut(|data| data.insert_temp(id, !open));
-            } else {
-                self.reveal_swarm(parent, &swarm.board, None);
-            }
+            self.reveal_swarm(parent, &swarm.board, None);
         }
         if !open {
             return;
@@ -82,12 +79,7 @@ impl App {
             for item in &swarm.tasks {
                 let detail = self.swarm_state_words(&glance, std::iter::once(item.name.as_str()));
                 let response = self.swarm_task_row(ui, &item.project, (&item.task, &detail));
-                if !response.clicked() {
-                    continue;
-                }
-                if removed {
-                    self.open_worktree_card(&item.project);
-                } else {
+                if response.clicked() {
                     self.reveal_swarm(parent, &swarm.board, Some(&item.name));
                 }
             }

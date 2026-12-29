@@ -224,12 +224,16 @@ fn a_swarm_row_opens_the_board_and_a_task_row_opens_its_task() {
 }
 
 #[test]
-fn a_removed_board_leaves_rows_that_open_the_checkout() {
+fn a_removed_board_leaves_only_its_checkout_row() {
     let mut screen = Screen::new(egui::vec2(360.0, 600.0));
     let board = screen.add_board();
     std::fs::remove_dir_all(board).unwrap();
     screen.wait(sidebar, |app| app.swarm.glance_read(BOARD));
-    screen.click("swarm-task-row:tree", sidebar);
+    let target = |name: &str| crate::diagnostics::current_rect(&screen.ctx, name);
+    assert!(target(&format!("swarm-row:{BOARD}")).is_none());
+    assert!(target("swarm-task-row:tree").is_none());
+    assert!(target("worktree-row:tree").is_some());
+    screen.click("worktree-row:tree", sidebar);
     assert_eq!(screen.app.selected.as_deref(), Some("tree"));
 }
 
