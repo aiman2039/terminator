@@ -144,14 +144,19 @@ fn write_update_plist(input: WriteUpdatePlistInput<'_>) -> Result<()> {
         "https://github.com/aiman2039/terminator/releases/latest/download/appcast.xml".into(),
     );
     info.insert("SUPublicEDKey".into(), public_key.into());
+    // The app turns Sparkle's own check timer off and probes by itself. Without
+    // `SUAllowsAutomaticUpdates`, Sparkle then refuses silent downloads, and
+    // auto-install never gets an update to install.
     for key in [
         "SUEnableAutomaticChecks",
-        "SUAutomaticallyUpdate",
+        "SUAllowsAutomaticUpdates",
         "SURequireSignedFeed",
         "SUVerifyUpdateBeforeExtraction",
     ] {
         info.insert(key.into(), true.into());
     }
+    // Silent downloads stay off until the user turns them on in Settings.
+    info.insert("SUAutomaticallyUpdate".into(), false.into());
     info.insert("SUShowReleaseNotes".into(), false.into());
     plist::Value::Dictionary(info).to_file_xml(app.join("Contents/Info.plist"))?;
     Ok(())
