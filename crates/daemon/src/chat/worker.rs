@@ -20,6 +20,9 @@ const MAX_LINE: u64 = 64 * 1024 * 1024;
 const STDERR_LIMIT: usize = 4 * 1024;
 /// After its stdin closes, the agent gets this long to end.
 const STOP_GRACE: Duration = Duration::from_secs(5);
+/// After the agent ends, the rest of its stderr gets this long to arrive. A
+/// program it left behind can hold the pipe open.
+const STDERR_GRACE: Duration = Duration::from_secs(1);
 const NOT_INSTALLED: &str = "Connor is not installed. Chat needs the `connor` program on PATH.";
 
 /// `program` runs instead of the `connor` on PATH in tests.
@@ -77,7 +80,11 @@ fn run(handle: &Arc<Handle>, program: &Path) -> String {
     thread::spawn(move || write_lines(stdin, &lines));
     let log = Arc::new(Mutex::new(Vec::new()));
     let tail = Arc::clone(&log);
-    thread::spawn(move || keep_tail(stderr, &tail));
+    let (log_done, log_end) = mpsc::channel::<()>();
+    thread::spawn(move || {
+        keep_tail(stderr, &tail);
+        drop(log_done);
+    });
     handle.update(|r| r.connect(outbox));
     let reader = Arc::clone(handle);
     thread::spawn(move || {
@@ -86,6 +93,8 @@ fn run(handle: &Arc<Handle>, program: &Path) -> String {
     });
     handle.wait_end();
     stop(&mut child);
+    // Returns when the reader drops its end.
+    let _ = log_end.recv_timeout(STDERR_GRACE);
     let log = String::from_utf8_lossy(&relock(&log)).trim().to_owned();
     if log.is_empty() {
         "The agent program stopped".into()
