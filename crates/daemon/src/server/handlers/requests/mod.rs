@@ -174,6 +174,7 @@ impl Shared {
                 self.remote_apps_state(&session, since, wait_ms)?
                     .map_or(Response::Unchanged, |s| Response::RemoteApps(Box::new(s))),
             )),
+            Request::Chat(chat) => Ok(Outcome::Reply(self.on_chat(chat)?)),
             Request::PruneHistory { budget } => self.on_prune_history(budget),
             Request::Archived {
                 generation,

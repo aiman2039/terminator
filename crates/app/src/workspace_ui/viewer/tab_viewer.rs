@@ -151,6 +151,12 @@ impl TabViewer for Viewer<'_> {
                 );
             }
             Tab::Terminal(sid) => self.terminal_pane(ui, sid),
+            Tab::Chat {
+                id,
+                project,
+                thread,
+                ..
+            } => self.app.chat_view(ui, id, (project, thread.as_deref())),
             Tab::RemoteApp {
                 project, window, ..
             } => self.app.remote_app_view(ui, project, *window),

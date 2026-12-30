@@ -143,6 +143,16 @@ impl Workspace {
         changed
     }
 
+    /// Saves the thread and the title of the chat tabs with `key`.
+    pub(crate) fn update_chat(&mut self, key: &str, thread: &str, title: &str) {
+        for tab in &mut self.tabs {
+            let panes = tab.layout.iter_all_tabs_mut().map(|(_, pane)| pane);
+            for pane in panes.chain(tab.primary.as_mut()) {
+                pane.update_chat(key, thread, title);
+            }
+        }
+    }
+
     pub(super) fn normalize(&mut self, previous: usize) {
         if self.tabs.is_empty() {
             // An emptied workspace is rebuilt from scratch. `Self::empty()` mints

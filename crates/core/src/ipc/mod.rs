@@ -6,7 +6,7 @@ use std::{
 };
 
 use super::{HookEvent, MAX_FRAME, PROTOCOL_VERSION, Paths, Session, Settings, State};
-use crate::{generations, idle_close, remote_apps, snapshot, transport, vnc, worktrees};
+use crate::{chat, generations, idle_close, remote_apps, snapshot, transport, vnc, worktrees};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Request {
@@ -98,6 +98,7 @@ pub enum Request {
         #[serde(default)]
         wait_ms: u32,
     },
+    Chat(chat::ChatRequest),
     PruneHistory {
         budget: u64,
     },
@@ -444,6 +445,7 @@ pub enum Response {
     VncTransferStatus(vnc::VncTransferStatus),
     VncFrame(Box<vnc::VncFrame>),
     RemoteApps(Box<remote_apps::RemoteAppsState>),
+    Chat(Box<chat::ChatState>),
     Unchanged,
     Ok,
     State(Box<State>),

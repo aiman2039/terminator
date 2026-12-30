@@ -347,11 +347,12 @@ fn dispatch(task: Task) -> Result<()> {
 type Group = (&'static str, fn() -> Result<()>);
 
 fn integration_all(only: Option<&str>) -> Result<()> {
-    let groups: [Group; 5] = [
+    let groups: [Group; 6] = [
         ("run", integration::run),
         ("controls", integration::controls),
         ("hook_controls", integration::hook_controls),
         ("flows", integration::flows),
+        ("swarm", integration::swarm),
         ("regressions", regressions::run),
     ];
     anyhow::ensure!(

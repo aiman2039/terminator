@@ -221,6 +221,9 @@ pub fn attach_runtime(conn: &Connection, info: &RuntimeInfo<'_>) -> Result<(), S
     if updated == 0 {
         return Err(SwarmError::TaskNotFound(info.task_key.to_owned()));
     }
+    if let Some(session) = info.session_id {
+        super::sessions::record(conn, session)?;
+    }
     Ok(())
 }
 

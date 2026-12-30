@@ -280,6 +280,12 @@ of retired or unreachable generations are not merged into snapshots, since a
 VNC connection cannot outlive its daemon. Keychain reads run on the session
 thread, never inside a request. See `docs/VNC.md`.
 
+## Chat ownership
+
+The daemon owns native chats (`chat-v1`) and runs one `connor acp` process per
+chat. The GUI draws the state and sends only on Enter or a click. Connor saves
+the conversation; the layout keeps its thread ID. See `docs/CHAT.md`.
+
 ## Preview, metadata, and automation boundaries
 
 Snapshot clients opt into `snapshot-chunks-v1` using `snapshot_chunks: true` on

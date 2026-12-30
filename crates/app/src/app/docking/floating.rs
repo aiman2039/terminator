@@ -164,6 +164,7 @@ impl App {
                 }
             }
             Tab::RemoteApp { title, .. } => crate::remote_apps_ui::tab_title(title),
+            Tab::Chat { id, title, .. } => self.chat_title(id, title),
             Tab::Browser { id, target } => self.browser_title(id, target),
             Tab::Player => "Terminator".into(),
         }

@@ -122,6 +122,7 @@ impl App {
                 }
             }
             Tab::RemoteApp { title, .. } => crate::remote_apps_ui::tab_title(title),
+            Tab::Chat { id, title, .. } => self.chat_title(id, title),
         }
     }
 

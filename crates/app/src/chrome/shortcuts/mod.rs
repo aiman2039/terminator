@@ -128,6 +128,7 @@ actions! {
     SelectIn => "select_in", "Select in Explorer", "LocateFixed";
     ReopenBrowserTab => "reopen_browser_tab", "Reopen closed browser tab", "Globe";
     NewAgentSession => "new_agent_session", "New agent session…", "AgentGeneric";
+    NewChat => "new_chat", "New chat", "MessageSquarePlus";
     NewDrawing => "new_drawing", "New drawing", "Pencil";
     RunTask => "run_task", "Run task…", "Play";
     RerunTask => "rerun_task", "Rerun last task", "RefreshCw";

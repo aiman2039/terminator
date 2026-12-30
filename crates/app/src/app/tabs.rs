@@ -16,6 +16,10 @@ impl Tab {
         {
             return format!("remote-app:{project}:{window}");
         }
+        // The thread and the title come later; the chat stays the same tab.
+        if let Self::Chat { id, .. } = self {
+            return format!("chat:{id}");
+        }
         serde_json::to_string(self).unwrap_or_default()
     }
 
@@ -28,6 +32,7 @@ impl Tab {
 
     pub(crate) fn layout_version(&self) -> u32 {
         match self {
+            Self::Chat { .. } => 19,
             Self::Document {
                 kind: crate::document_view::DocumentKind::Swarm,
                 ..
@@ -62,6 +67,26 @@ impl Tab {
             Self::Image { .. } => 3,
             Self::Diff { .. } | Self::Terminal(_) | Self::CommitLog { .. } | Self::Blame { .. } => {
                 2
+            }
+        }
+    }
+
+    /// Saves the thread and the title when this is the chat with `key`.
+    pub(crate) fn update_chat(&mut self, key: &str, thread: &str, title: &str) {
+        if self.key() != key {
+            return;
+        }
+        if let Self::Chat {
+            thread: saved,
+            title: name,
+            ..
+        } = self
+        {
+            if saved.as_deref() != Some(thread) {
+                *saved = Some(thread.to_owned());
+            }
+            if !title.is_empty() && name != title {
+                title.clone_into(name);
             }
         }
     }

@@ -39,6 +39,18 @@ impl App {
             self.open_new_browser_tab(None);
             ui.close();
         }
+        if self.can_chat()
+            && appearance::menu_item(appearance::MenuItemInput {
+                ui,
+                label: Action::NewChat.label(),
+                icon: Action::NewChat.icon(),
+                shortcut: &self.shortcut_label(Action::NewChat),
+            })
+            .clicked()
+        {
+            self.open_new_chat(None);
+            ui.close();
+        }
         if self.can_draw()
             && appearance::menu_item(appearance::MenuItemInput {
                 ui,

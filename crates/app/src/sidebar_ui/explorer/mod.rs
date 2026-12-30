@@ -123,7 +123,8 @@ impl App {
             | Tab::ChangesDiff { .. }
             | Tab::Player
             | Tab::Vnc { .. }
-            | Tab::RemoteApp { .. } => None,
+            | Tab::RemoteApp { .. }
+            | Tab::Chat { .. } => None,
         }
     }
 

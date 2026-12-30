@@ -55,6 +55,9 @@ fn remote(job: &Job) -> Option<Reply> {
         Job::VncFrame { session, .. } => {
             reply(session.clone(), |s, e| vec![Update::VncFrame(s, Err(e))])
         }
+        Job::Chat(chat, request) => reply((chat.clone(), request.clone()), |(c, r), e| {
+            vec![Update::Chat(c, r, Err(e))]
+        }),
         Job::RemoteApps { project, .. } => {
             reply(project.clone(), |p, e| vec![Update::RemoteApps(p, Err(e))])
         }

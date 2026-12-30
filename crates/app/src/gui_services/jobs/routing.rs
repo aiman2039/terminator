@@ -299,6 +299,10 @@ impl JobRouting {
             Job::VncFrame { session, .. } => {
                 ("vnc", format!("frame:{session}"), Policy::ReplaceableRead)
             }
+            Job::Chat(chat, request) if request.read_only() => {
+                ("chat", format!("state:{chat}"), Policy::ReplaceableRead)
+            }
+            Job::Chat(chat, _) => ("chat", format!("send:{chat}"), Policy::OrderedMutation),
             Job::RemoteApps { project, .. } => (
                 "remote-apps",
                 format!("apps:{project}"),

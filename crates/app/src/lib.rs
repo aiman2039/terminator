@@ -78,6 +78,7 @@ use terminator_core::appearance::{AppearanceConfig, AppearanceFile};
 use workspace::Workspace;
 pub mod app;
 pub(crate) use anyhow::Result;
+mod chat;
 mod clipboard;
 mod composer;
 pub(crate) mod diff;

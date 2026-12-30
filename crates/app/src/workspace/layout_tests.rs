@@ -321,7 +321,7 @@ mod tests {
     fn unsupported_layout_version_is_rejected() {
         let mut saved =
             terminator_core::sanitize_layout(serde_json::to_value(Workspace::empty()).unwrap());
-        saved["version"] = serde_json::json!(19);
+        saved["version"] = serde_json::json!(20);
         assert!(
             Workspace::load(saved)
                 .unwrap_err()
@@ -378,7 +378,7 @@ mod tests {
         assert!(restored.contains(&Tab::Terminal("shell".into())));
         // A layout from a newer GUI is not loaded, so it is not overwritten.
         let mut newer = saved;
-        newer["version"] = serde_json::json!(19);
+        newer["version"] = serde_json::json!(20);
         assert!(Workspace::load(newer).is_err());
     }
 
@@ -398,8 +398,28 @@ mod tests {
         assert_eq!(restored.version, 18);
         assert!(restored.contains(&swarm));
         let mut newer = saved;
-        newer["version"] = serde_json::json!(19);
+        newer["version"] = serde_json::json!(20);
         assert!(Workspace::load(newer).is_err());
+    }
+
+    #[test]
+    fn chat_layout_v19_round_trips_and_keeps_its_key() {
+        let mut tab = Tab::Chat {
+            id: "c1".into(),
+            project: "p1".into(),
+            thread: None,
+            title: String::new(),
+        };
+        let key = tab.key();
+        tab.update_chat(&key, "t1", "Fix it");
+        assert_eq!(tab.key(), key);
+        let mut workspace = Workspace::empty();
+        workspace.add("chat".into(), tab.clone());
+        assert_eq!(workspace.version, 19);
+        let saved = terminator_core::sanitize_layout(serde_json::to_value(&workspace).unwrap());
+        let restored = Workspace::load(saved).unwrap();
+        assert_eq!(restored.version, 19);
+        assert_eq!(restored.active_pane(), Some(&tab));
     }
 
     #[test]

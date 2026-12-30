@@ -127,6 +127,9 @@ impl App {
             Some(Tab::RemoteApp { title, .. }) => {
                 TabFace::plain(crate::remote_apps_ui::tab_title(title), "AppWindow")
             }
+            Some(Tab::Chat { id, title, .. }) => {
+                TabFace::plain(self.chat_title(id, title), "MessageSquarePlus")
+            }
             None => TabFace::plain("Workspace".into(), "Terminal"),
         }
     }
