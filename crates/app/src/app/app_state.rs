@@ -141,6 +141,7 @@ pub struct App {
     pub(crate) visible_vnc: HashSet<String>,
     /// Remote app windows (`remote-apps-v1`): sessions by project and
     /// textures by window.
+    pub(crate) chat: crate::chat::ChatGui,
     pub(crate) remote_apps: crate::remote_apps_ui::RemoteAppsGui,
     pub(crate) player: player::Controller,
     pub(crate) markdown: markdown::Previews,

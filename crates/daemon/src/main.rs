@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod accept;
+mod chat;
 mod commands;
 mod console;
 mod credential_store;

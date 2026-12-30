@@ -10,7 +10,7 @@
 mod job;
 #[cfg(test)]
 mod tests;
-mod turns;
+pub(crate) mod turns;
 mod view;
 
 use crate::App;

@@ -137,6 +137,7 @@ impl Viewer<'_> {
             }
             .into(),
             Tab::RemoteApp { title, .. } => crate::remote_apps_ui::tab_title(title).into(),
+            Tab::Chat { id, title, .. } => self.app.chat_title(id, title).into(),
         }
     }
 

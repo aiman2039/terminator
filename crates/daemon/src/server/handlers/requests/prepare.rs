@@ -50,6 +50,7 @@ impl RequestClass {
                     | Request::CreateReview { .. }
                     | Request::VncConnect { .. }
                     | Request::RemoteAppsConnect { .. }
+                    | Request::Chat(chat::ChatRequest::Open { .. })
             );
         let coordinated = admission
             || matches!(

@@ -8,10 +8,10 @@ use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use terminator_core::agents::transcript::{Tool, Turn};
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Colors {
-    pub(super) added: egui::Color32,
-    pub(super) deleted: egui::Color32,
-    pub(super) failed: egui::Color32,
+pub(crate) struct Colors {
+    pub(crate) added: egui::Color32,
+    pub(crate) deleted: egui::Color32,
+    pub(crate) failed: egui::Color32,
 }
 
 pub(super) fn show(ui: &mut egui::Ui, view: &mut TranscriptView, colors: Colors) {
@@ -82,7 +82,7 @@ fn tool_line(ui: &mut egui::Ui, tool: &Tool, colors: Colors) {
         });
 }
 
-fn block(ui: &mut egui::Ui, label: &str, text: &str) {
+pub(crate) fn block(ui: &mut egui::Ui, label: &str, text: &str) {
     ui.horizontal(|ui| {
         ui.weak(label);
         if appearance::sidebar_action(ui, "Copy", "Copy").clicked() {
@@ -93,7 +93,7 @@ fn block(ui: &mut egui::Ui, label: &str, text: &str) {
 }
 
 /// A patch: one line with the path; a click opens the colored lines.
-fn diff(ui: &mut egui::Ui, path: &str, unified: &str, colors: Colors) {
+pub(crate) fn diff(ui: &mut egui::Ui, path: &str, unified: &str, colors: Colors) {
     let title = egui::RichText::new(format!("± {path}")).monospace();
     egui::CollapsingHeader::new(title)
         .id_salt("diff")

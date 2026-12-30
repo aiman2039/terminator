@@ -79,6 +79,7 @@ impl Request {
             Self::RemoteAppsInput { .. } => "RemoteAppsInput",
             Self::RemoteAppsClipboard { .. } => "RemoteAppsClipboard",
             Self::RemoteAppsState { .. } => "RemoteAppsState",
+            Self::Chat(_) => "Chat",
             Self::PruneHistory { .. } => "PruneHistory",
             Self::Archived { request, .. } => request.name(),
             Self::CloseIdleSessions { .. } => "CloseIdleSessions",

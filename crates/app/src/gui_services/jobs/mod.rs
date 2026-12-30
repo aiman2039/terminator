@@ -19,6 +19,7 @@ pub(crate) use git::DiffActionInput;
 pub(crate) use git::DiffContextInput;
 mod platform;
 pub(crate) use platform::TestExternalInput;
+mod chat;
 mod remote;
 pub(crate) mod remote_apps;
 pub(crate) use remote::RemoteAddInput;

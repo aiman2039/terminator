@@ -158,6 +158,7 @@ fn inline_envelope(envelope: &Envelope) -> bool {
             Request::RemoteAppsInput { session, messages } => {
                 session.len() <= 128 && messages.len() <= crate::remote_apps::MAX_INPUT
             }
+            Request::Chat(crate::chat::ChatRequest::State { chat, .. }) => chat.len() <= 128,
             Request::VncInput { session, events } => session.len() <= 128 && events.len() <= 32,
             _ => false,
         }

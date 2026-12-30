@@ -78,6 +78,8 @@ pub(crate) struct Shared {
     pub(crate) vnc_sessions: Mutex<HashMap<String, Arc<Mutex<vnc_session::VncRuntime>>>>,
     /// Remote-apps sessions by ID; lock this before any session's runtime.
     pub(crate) remote_apps: Mutex<HashMap<String, Arc<crate::remote_apps::Handle>>>,
+    /// Native chats by the ID of their tab.
+    pub(crate) chats: Mutex<HashMap<String, Arc<crate::chat::Handle>>>,
     pub(crate) paths: Paths,
     pub(crate) auth: String,
     pub(crate) focused: Mutex<(bool, Instant)>,

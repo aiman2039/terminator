@@ -116,6 +116,7 @@ impl Services {
             | Job::VncTransferPoll { .. }
             | Job::VncConnectTab { .. }
             | Job::VncFrame { .. }) => self.vnc_job(job, cancel, updates).await,
+            Job::Chat(chat, request) => self.chat_job((chat, request), cancel, updates).await,
             job @ Job::RemoteApps { .. } => self.remote_apps_job(job, cancel, updates).await,
         }
     }

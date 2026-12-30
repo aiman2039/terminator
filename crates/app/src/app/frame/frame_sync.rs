@@ -43,6 +43,7 @@ impl App {
             self.prune_native_docs();
         }
         self.remote_apps_tick(ctx);
+        self.chat_tick(ctx);
         self.markdown.end_frame(ctx);
         self.prune_hidden_backends();
     }

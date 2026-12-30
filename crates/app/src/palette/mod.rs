@@ -144,6 +144,7 @@ pub(crate) enum PaletteItem {
 const PINNED_ACTIONS: &[Action] = &[
     Action::NewTerminal,
     Action::NewBrowser,
+    Action::NewChat,
     Action::NewDrawing,
     Action::NewVnc,
     Action::NextAttention,

@@ -63,6 +63,10 @@ impl Shared {
             !self.remote_apps_live(),
             "Disconnect remote apps before stopping daemon"
         );
+        ensure!(
+            !self.chats_working(),
+            "Wait for chat replies to finish before stopping daemon"
+        );
         self.flush_history()?;
         self.persist()?;
         self.shutdown.store(true, Ordering::Release);

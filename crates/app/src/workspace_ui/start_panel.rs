@@ -8,6 +8,7 @@ use super::super::*;
 pub(crate) enum StartAction {
     NewTerminal,
     NewAgentSession,
+    NewChat,
     NewTask,
     SearchEverywhere,
 }
@@ -17,6 +18,7 @@ impl StartAction {
         match self {
             Self::NewTerminal => "New terminal",
             Self::NewAgentSession => Action::NewAgentSession.label(),
+            Self::NewChat => Action::NewChat.label(),
             Self::NewTask => "New task worktree…",
             Self::SearchEverywhere => Action::OpenPalette.label(),
         }
@@ -26,6 +28,7 @@ impl StartAction {
         match self {
             Self::NewTerminal => "Terminal",
             Self::NewAgentSession => "AgentGeneric",
+            Self::NewChat => Action::NewChat.icon(),
             Self::NewTask => "GitBranch",
             Self::SearchEverywhere => "Search",
         }
@@ -36,15 +39,19 @@ impl StartAction {
         match self {
             Self::NewTerminal => Some(Action::NewTerminal),
             Self::NewAgentSession => Some(Action::NewAgentSession),
+            Self::NewChat => Some(Action::NewChat),
             Self::NewTask => None,
             Self::SearchEverywhere => Some(Action::OpenPalette),
         }
     }
 }
 
-/// The rows to show: New task only where worktrees are supported.
-pub(crate) fn start_actions(worktrees: bool) -> Vec<StartAction> {
+/// The rows to show: New chat and New task only where they work.
+pub(crate) fn start_actions(chat: bool, worktrees: bool) -> Vec<StartAction> {
     let mut rows = vec![StartAction::NewTerminal, StartAction::NewAgentSession];
+    if chat {
+        rows.push(StartAction::NewChat);
+    }
     if worktrees {
         rows.push(StartAction::NewTask);
     }
@@ -64,7 +71,7 @@ impl App {
             ui.add_space(12.0);
             ui.allocate_ui(egui::vec2(320.0, 0.0), |ui| {
                 ui.set_width(320.0);
-                for action in start_actions(self.has_worktrees()) {
+                for action in start_actions(self.can_chat(), self.has_worktrees()) {
                     let keys = action
                         .shortcut()
                         .map(|action| self.shortcut_label(action))
@@ -101,6 +108,7 @@ impl App {
         match chosen {
             Some(StartAction::NewTerminal) => self.create(None),
             Some(StartAction::NewAgentSession) => self.open_agent_picker(),
+            Some(StartAction::NewChat) => self.open_new_chat(None),
             Some(StartAction::NewTask) => self.open_worktree_wizard(),
             Some(StartAction::SearchEverywhere) => self.open_command_palette(),
             None => {}
@@ -167,9 +175,14 @@ mod tests {
 
     #[test]
     fn new_task_shows_only_where_worktrees_work() {
-        assert!(!start_actions(false).contains(&StartAction::NewTask));
-        assert!(start_actions(true).contains(&StartAction::NewTask));
-        assert_eq!(start_actions(true).first(), Some(&StartAction::NewTerminal));
+        assert!(!start_actions(true, false).contains(&StartAction::NewTask));
+        assert!(start_actions(false, true).contains(&StartAction::NewTask));
+        assert!(!start_actions(false, true).contains(&StartAction::NewChat));
+        assert!(start_actions(true, false).contains(&StartAction::NewChat));
+        assert_eq!(
+            start_actions(false, true).first(),
+            Some(&StartAction::NewTerminal)
+        );
     }
 
     #[test]

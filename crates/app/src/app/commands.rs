@@ -250,6 +250,7 @@ impl App {
             }
             Action::NewVnc => self.open_new_vnc_tab(None),
             Action::NewAgentSession => self.open_agent_picker(),
+            Action::NewChat => self.open_new_chat(None),
             Action::NewDrawing => self.open_new_drawing(None),
             Action::RunTask => self.open_task_picker(),
             Action::RerunTask => self.rerun_last_task(),

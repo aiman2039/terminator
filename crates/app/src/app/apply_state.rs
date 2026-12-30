@@ -389,7 +389,8 @@ impl App {
             | Tab::Merge { .. }
             | Tab::ChangesDiff { .. }
             | Tab::Vnc { .. }
-            | Tab::RemoteApp { .. } => true,
+            | Tab::RemoteApp { .. }
+            | Tab::Chat { .. } => true,
         };
         let survives = old_group
             .as_ref()

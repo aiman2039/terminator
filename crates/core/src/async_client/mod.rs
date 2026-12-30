@@ -155,6 +155,9 @@ pub fn read_only(request: &Request) -> bool {
         // [`archived_mutation`].
         return read_only(request);
     }
+    if let Request::Chat(chat) = request {
+        return chat.read_only();
+    }
     if let Request::RemoteProject { operation, .. } = request {
         return !operation.starts_transfer();
     }

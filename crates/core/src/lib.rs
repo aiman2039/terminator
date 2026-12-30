@@ -9,6 +9,7 @@ pub mod async_client;
 pub mod async_process;
 #[cfg(feature = "async-client")]
 pub mod async_service;
+pub mod chat;
 pub mod command_blocks;
 pub mod crash;
 pub mod devices;

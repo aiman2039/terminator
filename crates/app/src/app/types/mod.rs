@@ -96,6 +96,16 @@ pub(crate) enum Tab {
         #[serde(default)]
         title: String,
     },
+    /// A native chat (layout v19, `chat-v1`). `id` names the chat in the
+    /// daemon, `thread` its saved Connor conversation once it exists.
+    Chat {
+        id: String,
+        project: String,
+        #[serde(default)]
+        thread: Option<String>,
+        #[serde(default)]
+        title: String,
+    },
 }
 
 pub(crate) use view::{FileActivation, PaneSource, RenameSurface, SpawnDiff};
@@ -264,6 +274,8 @@ pub(crate) enum Job {
         since: u64,
         readers: crate::remote_apps_ui::Readers,
     },
+    /// A request about the chat with this ID.
+    Chat(String, terminator_core::chat::ChatRequest),
     /// Load a commit-log or blame tab off the GUI thread.
     GitView(Tab),
     GitLog(Tab, git_log::LogQuery),
@@ -365,6 +377,12 @@ pub(crate) enum Update {
     RemoteApps(
         String,
         Result<Option<Box<crate::remote_apps_ui::RemoteAppsFrame>>, String>,
+    ),
+    /// The answer to a chat request; `Ok(None)` has no new state.
+    Chat(
+        String,
+        terminator_core::chat::ChatRequest,
+        Result<Option<Box<crate::chat::ChatFrame>>, String>,
     ),
     FocusViewport(egui::ViewportId),
     RevealFileSession(String, String),
