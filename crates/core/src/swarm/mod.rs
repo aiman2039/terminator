@@ -15,6 +15,7 @@ pub mod placement;
 #[cfg(test)]
 mod placement_tests;
 pub mod prompts;
+pub mod sessions;
 pub mod tasks;
 #[cfg(test)]
 mod tests;
@@ -383,6 +384,8 @@ pub enum SwarmError {
     InvalidTransition(String),
     #[error("Board runner is still active; stop it first")]
     RunnerActive,
+    #[error("Could not stop the swarm's agents: {0}")]
+    StopAgents(String),
 }
 
 impl From<crate::AtomicWriteError> for SwarmError {

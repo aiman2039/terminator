@@ -1,7 +1,7 @@
 use super::{
     BlockInput, BlockKind, BoardConfig, CHANNEL_DECISIONS, CHANNEL_WORK, ClaimRequest, CreateTask,
-    DEFAULT_LEASE_SECS, EscalateInput, EventQuery, RunnerStatus, SettleInput, SwarmError,
-    TaskFilter, TaskState, UnblockInput, db, events, tasks, transitions,
+    DEFAULT_LEASE_SECS, EscalateInput, EventQuery, RunnerStatus, RuntimeInfo, SettleInput,
+    SwarmError, TaskFilter, TaskState, UnblockInput, db, events, sessions, tasks, transitions,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -571,4 +571,45 @@ fn pause_task_only_accepts_a_claimed_local_task() {
         Some(BlockKind::Paused)
     );
     assert!(transitions::pause_task(&mut conn, "a", "owner", "again").is_err());
+}
+
+#[test]
+fn board_keeps_the_terminals_of_settled_and_requeued_tasks() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = db::create_board(temp.path(), &sample_config("swarm-sessions")).unwrap();
+    let mut conn = db::open_db(&dir).unwrap();
+    // A board without worker terminals, as before the table existed.
+    assert!(sessions::all(&conn).unwrap().is_empty());
+    db::set_lead_session(&conn, "lead-term").unwrap();
+    tasks::create_task(&mut conn, &task_input("t1", "worker", &[])).unwrap();
+    for (actor, session) in [("worker-1", "s1"), ("worker-2", "s2")] {
+        let req = ClaimRequest {
+            channel: CHANNEL_WORK.to_owned(),
+            role: None,
+            actor: actor.to_owned(),
+            lease_secs: 600,
+            worktree_name: None,
+            remote: None,
+        };
+        tasks::claim_next(&mut conn, &req).unwrap().unwrap();
+        let info = RuntimeInfo {
+            task_key: "t1",
+            session_id: Some(session),
+            worktree_name: None,
+            worktree_path: None,
+        };
+        tasks::attach_runtime(&conn, &info).unwrap();
+        if session == "s1" {
+            tasks::release_claims(&mut conn, &["t1".to_owned()]).unwrap();
+        }
+    }
+    let settle = SettleInput {
+        task_key: "t1",
+        done: true,
+        actor: "worker-2",
+        note: None,
+    };
+    transitions::settle_task(&mut conn, &settle).unwrap();
+    let kept: Vec<String> = sessions::all(&conn).unwrap().into_iter().collect();
+    assert_eq!(kept, ["lead-term", "s1", "s2"]);
 }

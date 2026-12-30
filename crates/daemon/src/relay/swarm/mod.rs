@@ -11,7 +11,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use terminator_core::remote_relay::Scope;
 use terminator_core::swarm::{
-    CHANNEL_DECISIONS, TaskFilter, TaskState, UnblockInput, db, events, tasks, transitions,
+    CHANNEL_DECISIONS, TaskFilter, TaskState, UnblockInput, db, events, sessions, tasks,
+    transitions,
 };
 use terminator_relay_proto::app::{PhoneOp, Response, error_code};
 use terminator_relay_proto::swarm::{
@@ -139,6 +140,9 @@ fn dispatch(
         }
         PhoneOp::SwarmStop { board, .. } => {
             let res = stop_board(data, board, id);
+            if res.ok {
+                stop_orphans(shared, data, board);
+            }
             let detail = format!("ok={}", res.ok);
             record_audit(shared, device, ("swarm_stop", board, &detail));
             res
@@ -397,6 +401,24 @@ fn unblock_task(
         Ok(_) => Response::ok(id),
         Err(_) => Response::error(id, error_code::STALE),
     }
+}
+
+/// Ends the agents of a board whose runner is gone, off the relay worker:
+/// each stop is a request to this daemon.
+fn stop_orphans(shared: &Shared, data: &Path, board: &str) {
+    let Ok(dir) = db::board_dir(data, board) else {
+        return;
+    };
+    let paths = shared
+        .catalog_paths
+        .as_ref()
+        .unwrap_or(&shared.paths)
+        .clone();
+    std::thread::spawn(move || {
+        if let Err(err) = sessions::stop_orphans(&paths, &dir) {
+            crate::console::Console::err(format_args!("Swarm stop: {err}"));
+        }
+    });
 }
 
 fn stop_board(data: &Path, board: &str, id: u64) -> Response {

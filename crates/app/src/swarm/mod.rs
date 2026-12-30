@@ -30,8 +30,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 use terminator_core::swarm::{
-    BoardSnapshot, CHANNEL_WORK, CreateTask, DEFAULT_WORKERS, UnblockInput, db, events, tasks,
-    transitions,
+    BoardSnapshot, CHANNEL_WORK, CreateTask, DEFAULT_WORKERS, UnblockInput, db, events, sessions,
+    tasks, transitions,
 };
 
 pub(crate) const SWARM_TAB_TITLE: &str = "Agent swarm";
@@ -326,8 +326,9 @@ impl App {
                 });
             }
             SwarmAct::Stop(dir) => {
+                let paths = self.paths.clone();
                 self.run_swarm_job(move || {
-                    events::request_stop(&dir).map_err(|e| e.to_string())?;
+                    sessions::stop_board(&paths, &dir).map_err(|e| e.to_string())?;
                     Ok(Some("Stopping swarm runner…".to_owned()))
                 });
             }
@@ -336,9 +337,9 @@ impl App {
             SwarmAct::KeepBoard => self.swarm.confirm_remove = None,
             SwarmAct::Remove(id) => {
                 self.swarm.confirm_remove = None;
-                let data = self.paths.data.clone();
+                let paths = self.paths.clone();
                 self.run_swarm_job(move || {
-                    db::remove_board(&data, &id).map_err(|e| e.to_string())?;
+                    sessions::remove_board(&paths, &id).map_err(|e| e.to_string())?;
                     Ok(Some(format!("Removed swarm {id}.")))
                 });
             }

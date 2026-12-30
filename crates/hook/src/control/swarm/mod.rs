@@ -28,7 +28,7 @@ use terminator_core::{
     Paths, Project, generations,
     swarm::{
         BoardConfig, CHANNEL_WORK, DEFAULT_LEASE_SECS, DEFAULT_WORKERS, MAX_LEASE_SECS,
-        MAX_WORKERS, db, events, placement, prompts,
+        MAX_WORKERS, db, events, placement, prompts, sessions,
     },
     ui_preferences, worktrees,
 };
@@ -74,7 +74,7 @@ enum Command {
         #[arg(long)]
         note: Option<String>,
     },
-    /// Remove a stopped swarm board folder.
+    /// Remove a stopped swarm board folder and end its agents that still run.
     Remove { board: String },
     /// List swarm boards, optionally filtered by project ID or path.
     List {
@@ -386,7 +386,7 @@ fn execute(cli: Cli) -> Result<Value> {
         })),
         Command::Stop { board } => {
             let dir = db::board_dir(&paths.data, &board)?;
-            events::request_stop(&dir)?;
+            sessions::stop_board(&paths, &dir)?;
             Ok(json!({"board": board, "stopped": true}))
         }
         Command::Limit { board, count } => {
@@ -403,7 +403,7 @@ fn execute(cli: Cli) -> Result<Value> {
             actions::reopen(&paths, &board, &task, note.as_deref())
         }
         Command::Remove { board } => {
-            db::remove_board(&paths.data, &board)?;
+            sessions::remove_board(&paths, &board)?;
             Ok(json!({"board": board, "removed": true}))
         }
         Command::Status { board } => actions::status(&paths, &board),

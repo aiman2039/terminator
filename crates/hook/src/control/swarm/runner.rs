@@ -19,7 +19,7 @@ use terminator_core::{
     Paths, Project, Request, rpc,
     swarm::{
         BlockKind, BoardConfig, CHANNEL_WORK, ClaimRequest, NewEvent, SettleInput, Task,
-        TaskFilter, TaskState, db, events, placement, tasks, transitions,
+        TaskFilter, TaskState, db, events, placement, sessions, tasks, transitions,
     },
 };
 
@@ -380,8 +380,9 @@ impl SwarmRunner {
         }
     }
 
-    /// Ends every agent this runner started: background jobs, worker
-    /// terminals, and the lead. Their worktrees and terminal output stay.
+    /// Ends every agent of this board: background jobs, worker terminals
+    /// (also of settled tasks, whose agents stay open), and the lead. Their
+    /// worktrees and terminal output stay.
     fn stop_background_jobs(&mut self) {
         let lead = self.config.lead_session.clone();
         for active in self.workers.values_mut() {
@@ -391,6 +392,9 @@ impl SwarmRunner {
         if let Some(session) = lead {
             // An agent the user already closed answers "Session ended".
             let _ = rpc(&self.paths, Request::Stop { session });
+        }
+        if let Err(err) = sessions::stop_all(&self.paths, &self.dir) {
+            Output::line_or_drop(format_args!("{err}"));
         }
     }
 }
