@@ -133,7 +133,7 @@ fn assembled_plist_enables_signed_automatic_updates() {
     );
     for key in [
         "SUEnableAutomaticChecks",
-        "SUAutomaticallyUpdate",
+        "SUAllowsAutomaticUpdates",
         "SURequireSignedFeed",
         "SUVerifyUpdateBeforeExtraction",
     ] {
@@ -143,9 +143,11 @@ fn assembled_plist_enables_signed_automatic_updates() {
             "{key}"
         );
     }
-    assert_eq!(
-        dict.get("SUShowReleaseNotes")
-            .and_then(plist::Value::as_boolean),
-        Some(false)
-    );
+    for key in ["SUAutomaticallyUpdate", "SUShowReleaseNotes"] {
+        assert_eq!(
+            dict.get(key).and_then(plist::Value::as_boolean),
+            Some(false),
+            "{key}"
+        );
+    }
 }

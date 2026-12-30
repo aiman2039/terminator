@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **New chat** in the `+` menu opens its tab. Before, a click did nothing.
+- macOS: **Install updates and relaunch automatically** installs without a prompt. Before, the package did not allow Sparkle to download in the background, so each update asked. The first update to this version still asks.
 - Chat: **New chat** opens a conversation with an agent as messages in a tab, with markdown, tool calls, patches and permission cards, not as a terminal. The list at the top moves the same conversation between Claude Code, Codex and OpenCode. The daemon owns the chat, so a reply goes on when the window closes, and a tab opens its conversation again after a restart. Needs `connor` on PATH, a project on this computer, and a session service with `chat-v1`. See docs/CHAT.md.
 - Linux release archive installs: Settings → Updates has **Install updates and relaunch automatically** (off by default). The release tarball's exact GitHub URL and SHA-256 (against `SHA256SUMS.txt`) are verified before it extracts on a worker; the app saves files and the workspace, atomically swaps the install folder, and reopens the new GUI while sessions stay in the daemon. Skipped versions, package-manager installs and archives whose parent folder is unwritable do not auto-install.
 - iPhone app pairing: the QR scanner reports a code that is not a Terminator pairing link (for example the Phone page code) instead of ignoring it, and the Pair screen now points to Settings → Notifications → iPhone app → Pair iPhone. The default relay URL is `wss://terminator-relay.cyberdyne-systems.si`.

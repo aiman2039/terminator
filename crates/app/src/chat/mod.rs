@@ -18,7 +18,7 @@ use terminator_core::chat::{
 };
 use terminator_core::id;
 
-use crate::{App, Job, Tab};
+use crate::{App, Job, Tab, Update};
 
 /// Longest one state poll waits in the daemon for a change.
 const WAIT_MS: u32 = 900;
@@ -221,22 +221,17 @@ impl App {
             .as_ref()
             .map(|sid| Tab::Terminal(sid.clone()));
         let after = self.editor_target(&project, origin.as_ref(), split);
-        let chat = id();
-        self.chat.chats.insert(
-            chat.clone(),
-            Chat {
-                project: project.clone(),
-                focus: true,
-                ..Chat::default()
-            },
-        );
         let tab = Tab::Chat {
-            id: chat,
+            id: id(),
             project: project.clone(),
             thread: None,
             title: String::new(),
         };
-        self.place_gui_tab(project, tab, after);
+        // Queued: the `+` menu paints while the workspace is out of
+        // `layouts`, and a tab placed now would be lost when it goes back.
+        let _ = self
+            .update_tx
+            .send(Update::OpenDocument(project, tab, after));
     }
 
     /// The tab title; a dot shows that the agent waits for an answer.
@@ -266,6 +261,8 @@ impl App {
             .or_insert_with(|| Chat {
                 project: project.to_owned(),
                 thread: thread.map(ToOwned::to_owned),
+                // A new chat is ready to type in.
+                focus: thread.is_none(),
                 ..Chat::default()
             })
     }

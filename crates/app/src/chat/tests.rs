@@ -21,6 +21,7 @@ impl Fixture {
         let (sender, jobs) = mpsc::channel();
         app.jobs = sender.into();
         app.open_new_chat(None);
+        drain_updates(&mut app, &ctx);
         let chat = app.chat_tabs().into_iter().next().expect("a chat tab");
         let mut fixture = Self {
             app,
@@ -155,6 +156,25 @@ fn enter(modifiers: egui::Modifiers) -> egui::Event {
         repeat: false,
         modifiers,
     }
+}
+
+/// The `+` menu runs while the header holds the workspace.
+#[test]
+fn new_chat_from_the_tab_strip_menu_keeps_its_tab() {
+    let (mut app, ctx, _dir) = fixture();
+    app.state_loaded = true;
+    app.state.capabilities.push(CAPABILITY.into());
+    app.insert("a", Tab::Terminal("one".into()), None);
+    let workspace = app.layouts.remove("a").unwrap();
+    app.open_new_chat(None);
+    app.layouts.insert("a".into(), workspace);
+    app.chat_tick(&ctx);
+    drain_updates(&mut app, &ctx);
+    assert!(matches!(
+        app.layouts["a"].active_pane(),
+        Some(Tab::Chat { .. })
+    ));
+    assert_eq!(app.layouts["a"].tabs.len(), 2);
 }
 
 #[test]
