@@ -287,6 +287,18 @@ impl App {
             .main_surface_mut()
             .find_active_focused()
             .map(|(_, tab)| tab.clone());
+        if matches!(self.float_focus, Some(Tab::Chat { .. } | Tab::Terminal(_)))
+            && ui.ctx().input(|i| i.focused)
+            && self.shortcut_allowed(Action::Reader)
+        {
+            let key = shortcuts::binding(&self.state.settings.keybindings, Action::Reader.id());
+            if !key.is_empty()
+                && !shortcuts::terminal_keeps(&key)
+                && shortcuts::consume(ui.ctx(), &key)
+            {
+                self.toggle_reader();
+            }
+        }
         DockArea::new(dock)
             .id(egui::Id::unique(("float-dock", viewport)))
             .style(style)

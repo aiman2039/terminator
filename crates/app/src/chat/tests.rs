@@ -325,6 +325,83 @@ fn an_untrusted_folder_starts_only_after_the_click() {
 }
 
 #[test]
+fn reader_waits_for_the_last_page_before_selecting_a_reply() {
+    let mut f = Fixture::new();
+    f.app.start_reader(&f.chat, false);
+    for (status, more) in [(ChatStatus::Starting, false), (ChatStatus::Ready, true)] {
+        let mut page = Fixture::state(2, vec![ChatItem::Agent("Earlier".into())]);
+        page.status = status;
+        page.more = more;
+        f.poll(page);
+        assert!(
+            f.frame(Vec::new())
+                .iter()
+                .any(|(_, s)| s == "Loading conversation…")
+        );
+    }
+    f.poll(Fixture::state(
+        3,
+        vec![
+            ChatItem::Agent("Earlier".into()),
+            ChatItem::Agent("Latest".into()),
+        ],
+    ));
+    assert!(f.frame(Vec::new()).iter().any(|(_, s)| s == "Latest"));
+}
+
+#[test]
+fn reader_shortcut_uses_the_floating_chat_over_the_main_chat() {
+    let mut f = Fixture::new();
+    f.app.float_focus = Some(Tab::Chat {
+        id: "floating".into(),
+        project: "a".into(),
+        thread: None,
+        title: String::new(),
+    });
+    f.app.toggle_reader();
+    let mut shown = false;
+    let mut output = f.ctx.run_ui(Default::default(), |ui| {
+        shown = f.app.reader_body(ui, "floating", false)
+    });
+    output.textures_delta.clear();
+    assert!(shown);
+}
+
+#[test]
+fn reader_skips_the_active_reply_and_escape_keeps_the_draft() {
+    let mut f = Fixture::new();
+    f.type_text("draft");
+    let mut state = Fixture::state(
+        2,
+        vec![
+            user("one"),
+            ChatItem::Agent("Finished".into()),
+            user("two"),
+            ChatItem::Agent("Partial".into()),
+        ],
+    );
+    state.status = ChatStatus::Working;
+    f.poll(state);
+    f.app.start_reader(&f.chat, false);
+    let text = f.frame(Vec::new());
+    assert!(text.iter().any(|(_, s)| s == "Finished"));
+    assert!(!text.iter().any(|(_, s)| s == "Partial"));
+    f.frame(vec![egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    assert_eq!(f.chat().draft, "draft");
+    assert!(f.frame(Vec::new()).iter().any(|(_, s)| s == "Stop"));
+    assert!(
+        f.requests().is_empty(),
+        "Reader must never submit a message"
+    );
+}
+
+#[test]
 fn history_focus_selects_the_chat_in_a_shared_leaf_once() {
     let mut f = Fixture::new();
     let tab = f.app.layouts["a"].active_pane().unwrap().clone();

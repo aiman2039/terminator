@@ -87,6 +87,7 @@ actions! {
     MoveToMain => "move_to_main", "Move terminal to main pane", "ArrowUp";
     MoveToStrip => "move_to_strip", "Move terminal to lower pane", "ArrowDown";
     ZoomPane => "zoom_pane", "Zoom pane", "Maximize2";
+Reader => "reader", "Reader mode", "BookOpen";
     OpenSettings => "open_settings", "Settings", "Settings";
     OpenPalette => "open_palette", "Search Everywhere", "Search";
     GotoSymbol => "goto_symbol", "Go to symbol", "ListTree";

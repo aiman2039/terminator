@@ -22,6 +22,7 @@ pub(super) struct BarLayout {
 pub(super) struct ButtonSlots {
     pub(super) close: egui::Rect,
     pub(super) zoom: Option<egui::Rect>,
+    pub(super) reader: Option<egui::Rect>,
     pub(super) horizontal: egui::Rect,
     pub(super) vertical: egui::Rect,
 }
@@ -33,6 +34,7 @@ pub(super) struct LayoutInput {
     pub(super) branch_width: f32,
     pub(super) resume_width: Option<f32>,
     pub(super) zoom: bool,
+    pub(super) reader: bool,
     /// The buttons show: the pane has focus or the pointer is on it.
     pub(super) show: bool,
     pub(super) dot: bool,
@@ -49,10 +51,11 @@ impl BarLayout {
             branch_width,
             resume_width,
             zoom,
+            reader,
             show,
             dot,
         } = input;
-        let count = if zoom { 4.0 } else { 3.0 };
+        let count = (if zoom { 4.0 } else { 3.0 }) + if reader { 1.0 } else { 0.0 };
         let resume = resume_width.map_or(0.0, |width| width + 4.0);
         let dot = if dot { 14.0 } else { 0.0 };
         let right = rect.right() - 2.0;
@@ -79,10 +82,12 @@ impl BarLayout {
             let zoom = zoom.then(&mut slot);
             let horizontal = slot();
             let vertical = slot();
+            let reader = reader.then(&mut slot);
             (
                 Some(ButtonSlots {
                     close,
                     zoom,
+                    reader,
                     horizontal,
                     vertical,
                 }),
@@ -125,6 +130,7 @@ pub(super) struct BarActions {
     pub(super) split_vertical: Option<egui::Response>,
     pub(super) split_horizontal: Option<egui::Response>,
     pub(super) zoom: Option<egui::Response>,
+    pub(super) reader: Option<egui::Response>,
     pub(super) close: Option<egui::Response>,
     pub(super) more: Option<egui::Response>,
 }
@@ -175,6 +181,15 @@ pub(super) fn bar_actions(input: BarActionsInput<'_>) -> BarActions {
         ..BarActions::default()
     };
     if let Some(slots) = &layout.buttons {
+        actions.reader = slots.reader.map(|rect| {
+            button(
+                rect,
+                "reader",
+                "BookOpen",
+                "Reader mode · Right-click for settings",
+                None,
+            )
+        });
         actions.split_vertical = Some(button(
             slots.vertical,
             "split-vertical",

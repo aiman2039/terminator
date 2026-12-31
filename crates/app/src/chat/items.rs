@@ -21,6 +21,16 @@ pub(crate) struct Shown {
 }
 
 impl Shown {
+    pub(super) fn is_user(&self) -> bool {
+        matches!(self.item, ChatItem::User(_))
+    }
+    pub(super) fn reply(&self) -> Option<&str> {
+        if let ChatItem::Agent(s) = &self.item {
+            Some(s)
+        } else {
+            None
+        }
+    }
     pub(super) fn new(item: ChatItem) -> Self {
         let patches = match &item {
             ChatItem::Tool(tool) => tool.diffs.iter().map(Patch::new).collect(),

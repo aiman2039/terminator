@@ -139,6 +139,9 @@ impl Viewer<'_> {
             (header.0, header.1, None, None, None)
         } else {
             let bar = self.terminal_caption_bar(ui, frame);
+            if let Some(r) = bar.reader {
+                self.app.reader_button(r, &frame.session.id, true);
+            }
             (
                 bar.bar,
                 bar.close,
@@ -210,6 +213,7 @@ impl Viewer<'_> {
                     .then(|| self.app.terminal_status_color(session))
                     .flatten(),
                 zoom_tip: zoom_tip.as_deref(),
+                reader: self.app.has_reader(sid),
                 vertical_tip: &vertical_tip,
                 horizontal_tip: &horizontal_tip,
                 brand: leading.brand,

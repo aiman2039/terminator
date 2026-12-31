@@ -12,6 +12,7 @@ struct ChatView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var showThinking = false
+    @State private var reader: ReplySnapshot?
     @State private var selectText = false
     /// The unsent text; the computer's client keeps it across panes.
     @ObservedObject private var saved: ChatDraft
@@ -103,8 +104,18 @@ struct ChatView: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    reader = ReplySnapshot(turns: visibleTurns, agentState: model.store.agentState)
+                } label: {
+                    Label("Reader mode", systemImage: "book")
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 overflowMenu
             }
+        }
+        .sheet(item: $reader) { snapshot in
+            ReplyReader(snapshot: snapshot)
         }
         .sheet(isPresented: $showReview) {
             ReviewSheet(files: diffFiles, title: "Review")

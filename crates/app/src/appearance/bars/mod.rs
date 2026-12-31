@@ -103,6 +103,7 @@ pub struct TerminalBar {
     pub split_vertical: Option<egui::Response>,
     pub split_horizontal: Option<egui::Response>,
     pub zoom: Option<egui::Response>,
+    pub reader: Option<egui::Response>,
     pub close: Option<egui::Response>,
     /// The folded menu button: the caller opens the pane menu from it.
     pub more: Option<egui::Response>,
@@ -125,6 +126,7 @@ pub struct TerminalBarSpec<'a> {
     pub status: Option<Color32>,
     /// Zoom (or Restore) button tip; None hides it (panes that cannot zoom).
     pub zoom_tip: Option<&'a str>,
+    pub reader: bool,
     pub vertical_tip: &'a str,
     pub horizontal_tip: &'a str,
     /// Stable agent brand glyph, painted bright at the caption's left edge.
@@ -237,6 +239,7 @@ pub fn terminal_bar(ui: &mut egui::Ui, spec: TerminalBarSpec<'_>) -> TerminalBar
             .resume_tip
             .map(|chip| resume_chip_width(ui, chip.unsure)),
         zoom: spec.zoom_tip.is_some(),
+        reader: spec.reader,
         show,
         dot: spec.status.is_some(),
     });
@@ -287,6 +290,7 @@ impl TerminalBar {
             split_vertical: actions.split_vertical,
             split_horizontal: actions.split_horizontal,
             zoom: actions.zoom,
+            reader: actions.reader,
             close: actions.close,
             more: actions.more,
             resume,

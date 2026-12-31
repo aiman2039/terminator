@@ -27,6 +27,9 @@ impl App {
             self.transcript.close();
             return;
         }
+        if self.reading_terminal(&self.transcript.session) {
+            return;
+        }
         self.transcript_tick();
         let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape))
             && !ctx.memory(|memory| memory.focused().is_some());

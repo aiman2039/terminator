@@ -23,6 +23,15 @@ struct ChatFindTests {
         #expect(ChatFind.matching("   ", in: turns).isEmpty)
     }
 
+    @Test func readerExcludesTheActiveReplyAndToolOutput() {
+        let rows = turns + [turn(6, "user", "Next"), turn(7, "assistant", "Partial")]
+        for state in ["running", "waiting_permission"] {
+            #expect(ReplySnapshot(turns: rows, agentState: state).replies == ["Looking at the updater schedule.", "Done. Café menu fixed."])
+        }
+        #expect(ReplySnapshot(turns: rows, agentState: "completed").replies.last == "Partial")
+        #expect(ReplySnapshot(turns: [], agentState: nil).replies.isEmpty)
+    }
+
     @Test func aNewQueryStartsAtTheNewestMatchAndPreviousGoesUpThenWraps() {
         var find = ChatFind()
         #expect(find.search("updater", in: turns) == 4)

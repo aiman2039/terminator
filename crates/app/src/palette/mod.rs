@@ -145,6 +145,7 @@ const PINNED_ACTIONS: &[Action] = &[
     Action::NewTerminal,
     Action::NewBrowser,
     Action::NewChat,
+    Action::Reader,
     Action::NewDrawing,
     Action::NewVnc,
     Action::NextAttention,
