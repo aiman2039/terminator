@@ -19,6 +19,8 @@ chat tab → session daemon → connor acp → Claude Code / Codex / OpenCode
   or a closed chat to resume it. Drafts stay in open tabs only.
   The GUI keeps up to 200 thread IDs, short titles and activity times per
   project in ui-preferences.json. Connor stores the conversation.
+  If a closed chat still has a reply in progress, wait for it to finish
+  and select **Try again**. Chat focus hides the sidebars temporarily.
 - The list below the message changes the agent or model. The conversation goes with
   it; the next message goes to the new agent.
 - A tool call is one line; a click opens its input and output. A file change

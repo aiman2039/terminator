@@ -352,7 +352,7 @@ impl App {
             self.open_swarm_board();
             return;
         }
-        if self.stripe_selected(right, tool) {
+        if self.chat.focus_tab.take().is_none() && self.stripe_selected(right, tool) {
             // Clicking the active tool hides that side's sidebar.
             if right {
                 self.preferences.visible = false;

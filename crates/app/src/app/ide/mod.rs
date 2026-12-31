@@ -23,10 +23,21 @@ pub(crate) enum StripeTool {
 
 impl App {
     pub(crate) fn workspace_sidebars(&mut self, ui: &mut egui::Ui) {
+        if let Some(focus) = &self.chat.focus_tab
+            && !matches!(
+                self.selected.as_ref().and_then(|p| self.layouts.get(p)).and_then(|w| w.active_pane()),
+                Some(Tab::Chat { id, .. }) if id == focus
+            )
+        {
+            self.chat.focus_tab = None;
+        }
         // Stripes are the tool-window access point in both layouts; IDE
         // mode only adds the bottom terminal strip on top of them.
         self.tool_stripe(ui, false);
         self.tool_stripe(ui, true);
+        if self.chat.focus_tab.is_some() {
+            return;
+        }
         if self.preferences.left_visible {
             let mut panel = egui::Panel::left("projects")
                 .frame(appearance::panel_frame(&self.theme))
@@ -115,10 +126,18 @@ impl App {
     }
 
     pub(crate) fn toggle_left_sidebar(&mut self) {
+        if self.chat.focus_tab.take().is_some() {
+            self.preferences.left_visible = true;
+            return;
+        }
         self.preferences.left_visible = !self.preferences.left_visible;
     }
 
     pub(crate) fn toggle_right_sidebar(&mut self) {
+        if self.chat.focus_tab.take().is_some() {
+            self.preferences.visible = true;
+            return;
+        }
         self.preferences.visible = !self.preferences.visible;
     }
 

@@ -56,9 +56,7 @@ impl App {
         let Some(chat) = self.chat.chats.get_mut(id) else {
             return;
         };
-        let focused = self.chat.hidden_sides.is_some()
-            && !self.preferences.left_visible
-            && !self.preferences.visible;
+        let focused = self.chat.focus_tab.as_deref() == Some(id);
         let act = chat_ui(ui, id, (chat, colors), focused);
         self.apply_chat_act(id, act);
     }
@@ -71,15 +69,7 @@ impl App {
         let request = match act {
             Act::None => return,
             Act::Focus => {
-                let sides = (self.preferences.left_visible, self.preferences.visible);
-                if sides == (false, false) {
-                    (self.preferences.left_visible, self.preferences.visible) =
-                        self.chat.hidden_sides.take().unwrap_or((true, false));
-                } else {
-                    self.chat.hidden_sides = Some(sides);
-                    self.preferences.left_visible = false;
-                    self.preferences.visible = false;
-                }
+                self.chat.focus_tab = (self.chat.focus_tab.as_deref() != Some(id)).then_some(name);
                 return;
             }
             Act::Start { trust } => {
@@ -321,6 +311,20 @@ fn permission(ui: &mut egui::Ui, (chat, colors): (&Chat, Colors), act: &mut Act)
             }
         }
     });
+}
+
+#[test]
+fn focus_leaves_saved_sidebars_unchanged() {
+    let (mut app, _ctx, _dir) = crate::app::tests::support::fixture();
+    app.shown_chat("c", ("a", None));
+    app.preferences.left_visible = true;
+    app.preferences.visible = false;
+    app.apply_chat_act("c", Act::Focus);
+    assert_eq!(app.chat.focus_tab.as_deref(), Some("c"));
+    assert!(app.preferences.left_visible);
+    assert!(!app.preferences.visible);
+    app.apply_chat_act("c", Act::Focus);
+    assert!(app.chat.focus_tab.is_none());
 }
 
 /// The message field. Enter sends; Shift+Enter starts a new line.

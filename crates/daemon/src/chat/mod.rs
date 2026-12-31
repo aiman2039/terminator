@@ -86,23 +86,35 @@ type Chats = Mutex<std::collections::HashMap<String, Arc<Handle>>>;
 
 /// The running chat, or a new run of it. A chat that failed starts again
 /// with its thread.
-fn open(chats: &Chats, open: Open) -> ChatState {
+fn open(chats: &Chats, open: Open) -> Result<ChatState> {
     let mut chats = relock(chats);
     let old = chats.get(&open.chat);
     if let Some(live) = old
         && live.read(Runtime::usable)
     {
-        return live.update(|r| {
+        return Ok(live.update(|r| {
             r.keep();
             r.snapshot(0)
-        });
+        }));
     }
     let (revision, thread) = old.map_or((0, None), |h| h.read(|r| (r.revision, r.thread.clone())));
+    let thread = open.thread.or(thread);
+    // Close lets an active reply finish. Hold the registry lock through
+    // insertion so concurrent resumes cannot both start Connor.
+    if let Some(target) = &thread {
+        ensure!(
+            !chats.iter().any(|(id, h)| id != &open.chat
+                && h.read(|r| r.project == open.project
+                    && r.thread.as_ref() == Some(target)
+                    && r.usable())),
+            "This conversation is still active. Wait for the reply to finish and try again."
+        );
+    }
     let handle = Arc::new(Handle::new(Runtime::new(NewRuntime {
         chat: open.chat.clone(),
         project: open.project,
         folder: open.folder,
-        thread: open.thread.or(thread),
+        thread,
         trust: open.trust,
         revision,
     })));
@@ -112,7 +124,7 @@ fn open(chats: &Chats, open: Open) -> ChatState {
     drop(chats);
     let state = handle.read(|r| r.snapshot(0));
     worker::start(handle, open.program);
-    state
+    Ok(state)
 }
 
 impl Shared {
@@ -141,7 +153,7 @@ impl Shared {
                         trust,
                         program: None,
                     },
-                );
+                )?;
                 return Ok(Response::Chat(Box::new(state)));
             }
             ChatRequest::State {
