@@ -7,8 +7,10 @@ impl App {
         &mut self,
         ui: &mut egui::Ui,
         session: &Session,
-        rename_tab: Option<(&str, &str)>,
+        tab: Option<(&str, &str, bool)>,
     ) -> Option<egui::Response> {
+        let linked = tab.is_some_and(|(_, _, linked)| linked);
+        let rename_tab = tab.map(|(project, id, _)| (project, id));
         self.session_selection.painted(&session.id);
         let presented = self.present_session(&session.id);
         let editing = self.renaming(&session.id, RenameSurface::Sidebar);
@@ -24,6 +26,7 @@ impl App {
         let response = self.session_row_widget(
             ui,
             SessionRowView {
+                linked,
                 session,
                 presented: &presented,
                 editing,
@@ -66,6 +69,7 @@ impl App {
     /// The row itself: status icon, label, trailing state, and hover text.
     fn session_row_widget(&self, ui: &mut egui::Ui, view: SessionRowView<'_>) -> egui::Response {
         let SessionRowView {
+            linked,
             session,
             presented,
             editing,
@@ -99,10 +103,15 @@ impl App {
         } else {
             ""
         };
+        let label = if linked {
+            linked_label(&session.label, presented.brand_label.as_deref())
+        } else {
+            &session.label
+        };
         appearance::session_row_spec(
             ui,
             appearance::SessionRowSpec {
-                label: if editing { "" } else { &session.label },
+                label: if editing { "" } else { label },
                 icon: match presented.lifecycle {
                     Some(_) => presented.status_icon,
                     None if session.kind == SessionKind::Editor => "FileCode",
@@ -124,6 +133,9 @@ impl App {
             },
         )
         .on_hover_ui(|ui| {
+            if linked {
+                ui.label(&session.label);
+            }
             ui.label(format!(
                 "{}{}{}",
                 presented.diagnostics(now()),
@@ -473,8 +485,27 @@ fn detail_rank(state: AgentState) -> u8 {
 
 /// What one session row shows.
 struct SessionRowView<'a> {
+    linked: bool,
     session: &'a Session,
     presented: &'a crate::agent_presence::AgentPresentation,
     editing: bool,
     note: Option<&'a terminator_core::TerminalNotice>,
+}
+
+fn linked_label<'a>(label: &'a str, brand: Option<&'a str>) -> &'a str {
+    if label
+        .strip_prefix("Terminal ")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    {
+        brand.unwrap_or("Shell")
+    } else {
+        label
+    }
+}
+
+#[test]
+fn linked_panes_keep_custom_labels() {
+    assert_eq!(linked_label("Terminal 4", Some("Codex")), "Codex");
+    assert_eq!(linked_label("Terminal 2", None), "Shell");
+    assert_eq!(linked_label("logs", Some("Codex")), "logs");
 }
