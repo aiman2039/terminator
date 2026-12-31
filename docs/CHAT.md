@@ -10,6 +10,17 @@ chat tab → session daemon → connor acp → Claude Code / Codex / OpenCode
 
 ## Use
 
+Select the book in the chat header or an agent terminal caption to read
+the latest completed reply. In a narrow terminal use the pane menu.
+Right-click the book for settings. Choose Full text or Speed, set words
+per minute and select Play. Previous and Next change replies. Esc returns
+to the pane. Bind Reader mode in Settings → Keymap if needed.
+Terminal replies need a supported Transcript source. The reader takes a
+local snapshot. Open it again for newer replies.
+
+On iPhone, tap the book in Chat. Tap Done to return. Playback pauses
+when the app leaves the foreground.
+
 - Open: **New chat** in the `+` menu, on the empty workspace, or in Find
   Action. The key is Cmd+Alt+J (Ctrl+Shift+Alt+J on Linux); change it in
   Settings → Keymap.

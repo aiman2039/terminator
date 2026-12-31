@@ -73,6 +73,9 @@ pub(crate) struct TranscriptView {
 }
 
 impl TranscriptView {
+    pub(crate) fn reader_note(&self) -> Option<String> {
+        view::empty_note(&self.status, self.turns.is_empty())
+    }
     /// Takes a finished read; an older generation is dropped.
     fn take_done(&mut self) {
         let done = self
@@ -156,7 +159,12 @@ impl App {
         {
             return;
         }
+        if crate::appearance::menu_action(ui, true, "Reader mode", "BookOpen").clicked() {
+            self.start_reader(sid, true);
+            ui.close();
+        }
         if crate::appearance::menu_action(ui, true, "Transcript", "FileText").clicked() {
+            self.end_reader();
             self.open_transcript(sid);
             ui.close();
         }

@@ -239,6 +239,7 @@ impl App {
                 }
             }
             Action::ZoomPane => self.toggle_zoom(),
+            Action::Reader => self.toggle_reader(),
             Action::NextAttention => self.next_attention(),
             Action::AskAgent => self.open_ask_agent(),
             Action::NewBrowser => self.open_new_browser_tab(None),

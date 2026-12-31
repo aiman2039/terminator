@@ -325,6 +325,40 @@ fn an_untrusted_folder_starts_only_after_the_click() {
 }
 
 #[test]
+fn reader_skips_the_active_reply_and_escape_keeps_the_draft() {
+    let mut f = Fixture::new();
+    f.type_text("draft");
+    let mut state = Fixture::state(
+        2,
+        vec![
+            user("one"),
+            ChatItem::Agent("Finished".into()),
+            user("two"),
+            ChatItem::Agent("Partial".into()),
+        ],
+    );
+    state.status = ChatStatus::Working;
+    f.poll(state);
+    f.app.start_reader(&f.chat, false);
+    let text = f.frame(Vec::new());
+    assert!(text.iter().any(|(_, s)| s == "Finished"));
+    assert!(!text.iter().any(|(_, s)| s == "Partial"));
+    f.frame(vec![egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    assert_eq!(f.chat().draft, "draft");
+    assert!(f.frame(Vec::new()).iter().any(|(_, s)| s == "Stop"));
+    assert!(
+        f.requests().is_empty(),
+        "Reader must never submit a message"
+    );
+}
+
+#[test]
 fn history_focus_selects_the_chat_in_a_shared_leaf_once() {
     let mut f = Fixture::new();
     let tab = f.app.layouts["a"].active_pane().unwrap().clone();

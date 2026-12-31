@@ -490,6 +490,10 @@ pub(super) static UI_SOURCES: SourceTable = &[
         egui::include_image!("../../assets/icons/agent-multiple.svg"),
     ),
     (
+        "BookOpen",
+        egui::include_image!("../../assets/icons/book-open.svg"),
+    ),
+    (
         "Maximize2",
         egui::include_image!("../../assets/icons/maximize-2.svg"),
     ),

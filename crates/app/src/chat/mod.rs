@@ -5,6 +5,7 @@
 
 mod history;
 mod items;
+mod reader;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -88,6 +89,7 @@ pub(crate) struct ChatGui {
     chats: HashMap<String, Chat>,
     search: String,
     pub(crate) focus_tab: Option<String>,
+    pub(crate) reader: reader::Reader,
 }
 
 #[derive(Default)]
@@ -293,6 +295,7 @@ impl App {
     /// Per frame: ends the chats whose tab closed, and keeps one state poll
     /// in flight for every chat that may change.
     pub(crate) fn chat_tick(&mut self, ctx: &egui::Context) {
+        self.prune_reader();
         if self.chat.chats.is_empty() {
             return;
         }

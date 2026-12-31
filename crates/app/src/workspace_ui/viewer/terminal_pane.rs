@@ -40,6 +40,9 @@ impl Viewer<'_> {
     /// The live terminal (or its markdown view) under the caption; the
     /// zoom overlay paints the same body.
     pub(super) fn terminal_body(&mut self, ui: &mut egui::Ui, session: &Session) {
+        if self.app.reader_body(ui, &session.id, true) {
+            return;
+        }
         self.app.draw_unsaved_close_bar(ui, &session.id);
         if markdown::available(session) {
             self.markdown_view(ui, session);

@@ -17,7 +17,7 @@ const STUCK: Duration = Duration::from_secs(30);
 impl App {
     /// Takes a finished read and starts the next one when it is due.
     /// Called on each paint of the visible window.
-    pub(super) fn transcript_tick(&mut self) {
+    pub(crate) fn transcript_tick(&mut self) {
         self.transcript.take_done();
         // A new conversation in the same terminal (for example after
         // `/clear`) has a new id: read that file.

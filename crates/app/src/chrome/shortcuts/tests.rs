@@ -250,6 +250,7 @@ const UNBOUND_BY_DEFAULT: &[Action] = &[
     Action::PickElement,
     // The Devices tool window opens from the stripe and Find Action.
     Action::ToolDevices,
+    Action::Reader,
     // Push-to-talk dictation in the composer.
     Action::Dictate,
 ];

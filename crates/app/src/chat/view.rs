@@ -17,6 +17,7 @@ const DETAIL_HEIGHT: f32 = 220.0;
 
 /// What the user asked for this frame.
 enum Act {
+    Reader(egui::Response),
     None,
     Focus,
     Send,
@@ -53,6 +54,9 @@ impl App {
         if !chat.opened {
             self.start_chat(id, false);
         }
+        if self.reader_body(ui, id, false) {
+            return;
+        }
         let Some(chat) = self.chat.chats.get_mut(id) else {
             return;
         };
@@ -68,6 +72,10 @@ impl App {
         let name = id.to_owned();
         let request = match act {
             Act::None => return,
+            Act::Reader(response) => {
+                self.reader_button(response, id, false);
+                return;
+            }
             Act::Focus => {
                 self.chat.focus_tab = (self.chat.focus_tab.as_deref() != Some(id)).then_some(name);
                 return;
@@ -114,6 +122,11 @@ fn chat_ui(ui: &mut egui::Ui, id: &str, (chat, colors): (&mut Chat, Colors), foc
                         &chat.title
                     };
                     ui.horizontal(|ui| {
+                        act = Act::Reader(appearance::sidebar_action(
+                            ui,
+                            "BookOpen",
+                            "Reader mode · Right-click for settings",
+                        ));
                         let (icon, tip) = if focused {
                             ("Minimize2", "Restore sidebars")
                         } else {
