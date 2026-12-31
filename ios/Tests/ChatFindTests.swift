@@ -25,9 +25,11 @@ struct ChatFindTests {
 
     @Test func readerExcludesTheActiveReplyAndToolOutput() {
         let rows = turns + [turn(6, "user", "Next"), turn(7, "assistant", "Partial")]
-        #expect(ReplySnapshot(turns: rows, running: true).replies == ["Looking at the updater schedule.", "Done. Café menu fixed."])
-        #expect(ReplySnapshot(turns: rows, running: false).replies.last == "Partial")
-        #expect(ReplySnapshot(turns: [], running: false).replies.isEmpty)
+        for state in ["running", "waiting_permission"] {
+            #expect(ReplySnapshot(turns: rows, agentState: state).replies == ["Looking at the updater schedule.", "Done. Café menu fixed."])
+        }
+        #expect(ReplySnapshot(turns: rows, agentState: "completed").replies.last == "Partial")
+        #expect(ReplySnapshot(turns: [], agentState: nil).replies.isEmpty)
     }
 
     @Test func aNewQueryStartsAtTheNewestMatchAndPreviousGoesUpThenWraps() {

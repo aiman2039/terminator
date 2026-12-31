@@ -21,6 +21,18 @@ fn zoom_fixture(sid: &str) -> (App, egui::Context, tempfile::TempDir) {
     (app, ctx, dir)
 }
 
+#[test]
+fn closing_a_pane_drops_reader_even_when_the_shell_stays_alive() {
+    let (mut app, ctx, _dir) = zoom_fixture("one");
+    app.start_reader("one", true);
+    app.chat_tick(&ctx);
+    assert!(app.reading_terminal("one"));
+    app.layouts.clear();
+    app.chat_tick(&ctx);
+    assert!(!app.reading_terminal("one"));
+    assert!(!app.transcript.open);
+}
+
 /// One headless frame of the center pane; the painted strings.
 fn center_frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> Vec<String> {
     let mut output = ctx.run_ui(

@@ -157,7 +157,18 @@ impl App {
     pub(super) fn prune_reader(&mut self) {
         if let Some((id, terminal)) = &self.chat.reader.target {
             let open = if *terminal {
-                self.state.sessions.iter().any(|s| s.id == *id)
+                let pane = Tab::Terminal(id.clone());
+                self.state
+                    .sessions
+                    .iter()
+                    .find(|s| s.id == *id)
+                    .is_some_and(|s| {
+                        self.is_strip_session(&s.project_id, id)
+                            || self.floating_tabs().any(|(_, t)| t == &pane)
+                            || self.layouts.get(&s.project_id).is_some_and(|w| {
+                                w.tabs.iter().any(|t| t.layout.find_tab(&pane).is_some())
+                            })
+                    })
             } else {
                 self.chat_tabs().contains(id)
             };
@@ -176,6 +187,9 @@ impl App {
         let r = &mut self.chat.reader;
         if matches!(r.target, Some((_, true))) {
             self.transcript.close();
+            let thinking = self.transcript.show_thinking;
+            self.transcript = Default::default();
+            self.transcript.show_thinking = thinking;
         }
         *r = Reader {
             speed: r.speed,
@@ -200,13 +214,23 @@ impl App {
         self.chat.reader.target = Some((id.to_owned(), terminal));
     }
     pub(crate) fn toggle_reader(&mut self) {
-        match self
-            .selected
-            .as_ref()
-            .and_then(|p| self.layouts.get(p))
-            .and_then(|w| w.active_pane())
-            .cloned()
+        let target = if let Some(tab) = &self.float_focus {
+            Some(tab.clone())
+        } else if let Some(id) = &self.active_session
+            && (self.strip_focused()
+                || self
+                    .floating_tabs()
+                    .any(|(_, t)| matches!(t,Tab::Terminal(s) if s==id)))
         {
+            Some(Tab::Terminal(id.clone()))
+        } else {
+            self.selected
+                .as_ref()
+                .and_then(|p| self.layouts.get(p))
+                .and_then(|w| w.active_pane())
+                .cloned()
+        };
+        match target {
             Some(Tab::Chat { id, .. }) => self.start_reader(&id, false),
             Some(Tab::Terminal(id)) if self.has_reader(&id) => self.start_reader(&id, true),
             _ if self.chat.reader.target.is_some() => self.end_reader(),
@@ -231,10 +255,14 @@ impl App {
         }
         if r.replies.is_empty() {
             if terminal {
-                let running =
-                    self.state.agents.iter().any(|a| {
-                        a.session_id == id && a.state == terminator_core::AgentState::Running
-                    });
+                let running = self.state.agents.iter().any(|a| {
+                    a.session_id == id
+                        && matches!(
+                            a.state,
+                            terminator_core::AgentState::Running
+                                | terminator_core::AgentState::WaitingPermission
+                        )
+                });
                 let turns = &self.transcript.turns;
                 let end = if running {
                     turns
@@ -254,7 +282,15 @@ impl App {
                     })
                     .collect();
             } else if let Some(chat) = self.chat.chats.get(id) {
-                let end = if chat.status() == ChatStatus::Working {
+                if chat.status() == ChatStatus::Starting
+                    || chat.state.as_ref().is_some_and(|s| s.more || s.switching)
+                {
+                    if r.show(ui, Some("Loading conversation…".into())) {
+                        self.end_reader();
+                    }
+                    return true;
+                }
+                let end = if chat.status() == ChatStatus::Working || chat.permission().is_some() {
                     chat.items
                         .iter()
                         .rposition(items::Shown::is_user)

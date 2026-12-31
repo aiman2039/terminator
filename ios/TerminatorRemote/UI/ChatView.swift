@@ -105,7 +105,7 @@ struct ChatView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    reader = ReplySnapshot(turns: visibleTurns, running: model.store.agentState == "running")
+                    reader = ReplySnapshot(turns: visibleTurns, agentState: model.store.agentState)
                 } label: {
                     Label("Reader mode", systemImage: "book")
                 }
