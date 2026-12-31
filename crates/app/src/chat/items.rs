@@ -8,8 +8,8 @@ use terminator_core::chat::{ChatItem, ToolItem, ToolStatus};
 
 /// Part of the column that a message of the user takes at most.
 const USER_WIDTH: f32 = 0.8;
-const USER_MARGIN: i8 = 10;
-const GAP: f32 = 4.0;
+const USER_MARGIN: i8 = 14;
+const GAP: f32 = 10.0;
 
 /// An item, its patches, and its height the last time it was painted.
 #[derive(Debug)]
@@ -81,6 +81,9 @@ fn paint(ui: &mut egui::Ui, shown: &Shown, (cache, colors): (&mut CommonMarkCach
     match &shown.item {
         ChatItem::User(text) => user(ui, text),
         ChatItem::Agent(text) => {
+            ui.add_space(6.0);
+            ui.strong("Connor");
+            ui.add_space(4.0);
             CommonMarkViewer::new().show(ui, cache, text);
             if appearance::sidebar_action(ui, "Copy", "Copy message").clicked() {
                 ui.ctx().copy_text(text.clone());
@@ -123,7 +126,7 @@ fn user(ui: &mut egui::Ui, text: &str) {
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.add_space(ui.available_width() - width - margin);
         egui::Frame::new()
-            .fill(ui.visuals().widgets.inactive.bg_fill)
+            .fill(ui.visuals().selection.bg_fill.gamma_multiply(0.35))
             .corner_radius(RADIUS_LARGE)
             .inner_margin(egui::Margin::same(USER_MARGIN))
             .show(ui, |ui| {

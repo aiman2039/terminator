@@ -25,6 +25,7 @@ impl App {
         match tool {
             SidebarTool::Info => self.info_panel(ui),
             SidebarTool::History => self.history_tool(ui),
+            SidebarTool::Chats => self.chats_tool(ui),
             SidebarTool::Problems => self.problems_panel(ui),
             SidebarTool::Structure => self.structure_panel(ui),
             SidebarTool::Vnc => self.vnc_sidebar(ui),

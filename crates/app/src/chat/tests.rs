@@ -226,6 +226,10 @@ fn the_layout_keeps_the_thread_and_the_first_message_as_title() {
     };
     assert_eq!(thread.as_deref(), Some("t1"));
     assert_eq!(title, "Fix the login");
+    let saved = &f.app.preferences.chat_history["a"][0];
+    assert_eq!(saved.0, "t1");
+    assert_eq!(saved.1, title);
+    assert_eq!(f.app.preferences.chat_history.len(), 1);
 }
 
 #[test]

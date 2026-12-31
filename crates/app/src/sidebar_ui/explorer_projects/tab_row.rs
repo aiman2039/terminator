@@ -103,7 +103,7 @@ impl App {
         Some(response)
     }
 
-    fn focus_sidebar_tab(&mut self, ctx: &egui::Context, project_id: &str, tab: &Tab) {
+    pub(crate) fn focus_sidebar_tab(&mut self, ctx: &egui::Context, project_id: &str, tab: &Tab) {
         self.select_project(project_id.to_owned());
         self.hide_center_overlay();
         if let Some(workspace) = self.layouts.get_mut(project_id)

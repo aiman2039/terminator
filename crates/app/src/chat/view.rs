@@ -1,14 +1,13 @@
-//! The chat tab: the agent list at the top, the conversation, and the
-//! message field.
+//! Chat title, conversation and composer with model selection.
 use super::{Chat, items};
 use crate::App;
-use crate::appearance::{self, RADIUS_LARGE, RADIUS_MEDIUM};
+use crate::appearance::{self, RADIUS_LARGE};
 use crate::transcript::turns::Colors;
 use eframe::egui;
 use terminator_core::chat::{ChatRequest, ChatStatus};
 
 /// The widest column of text that is easy to read.
-const COLUMN: f32 = 760.0;
+const COLUMN: f32 = 710.0;
 const MARGIN: f32 = 16.0;
 /// Rows of the message field: at rest, and before it scrolls.
 const ROWS: usize = 2;
@@ -19,6 +18,7 @@ const DETAIL_HEIGHT: f32 = 220.0;
 /// What the user asked for this frame.
 enum Act {
     None,
+    Focus,
     Send,
     Stop,
     Start { trust: bool },
@@ -56,7 +56,10 @@ impl App {
         let Some(chat) = self.chat.chats.get_mut(id) else {
             return;
         };
-        let act = chat_ui(ui, id, (chat, colors));
+        let focused = self.chat.hidden_sides.is_some()
+            && !self.preferences.left_visible
+            && !self.preferences.visible;
+        let act = chat_ui(ui, id, (chat, colors), focused);
         self.apply_chat_act(id, act);
     }
 
@@ -67,6 +70,18 @@ impl App {
         let name = id.to_owned();
         let request = match act {
             Act::None => return,
+            Act::Focus => {
+                let sides = (self.preferences.left_visible, self.preferences.visible);
+                if sides == (false, false) {
+                    (self.preferences.left_visible, self.preferences.visible) =
+                        self.chat.hidden_sides.take().unwrap_or((true, false));
+                } else {
+                    self.chat.hidden_sides = Some(sides);
+                    self.preferences.left_visible = false;
+                    self.preferences.visible = false;
+                }
+                return;
+            }
             Act::Start { trust } => {
                 self.start_chat(id, trust);
                 return;
@@ -94,21 +109,43 @@ impl App {
     }
 }
 
-fn chat_ui(ui: &mut egui::Ui, id: &str, (chat, colors): (&mut Chat, Colors)) -> Act {
+fn chat_ui(ui: &mut egui::Ui, id: &str, (chat, colors): (&mut Chat, Colors), focused: bool) -> Act {
     let mut act = Act::None;
     egui::Panel::top(egui::Id::unique(("chat-top", id)))
         .show_separator_line(false)
         .frame(egui::Frame::NONE)
-        .show(ui, |ui| header(ui, chat, &mut act));
+        .show(ui, |ui| {
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(16, 10))
+                .show(ui, |ui| {
+                    let title = if chat.title.is_empty() {
+                        "New chat"
+                    } else {
+                        &chat.title
+                    };
+                    ui.horizontal(|ui| {
+                        let (icon, tip) = if focused {
+                            ("Minimize2", "Restore sidebars")
+                        } else {
+                            ("Maximize2", "Toggle sidebars")
+                        };
+                        if appearance::sidebar_action(ui, icon, tip).clicked() {
+                            act = Act::Focus;
+                        }
+                        ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
+                    });
+                });
+            ui.separator();
+        });
     egui::Panel::bottom(egui::Id::unique(("chat-bottom", id)))
         .show_separator_line(false)
         .frame(egui::Frame::NONE)
         .show(ui, |ui| {
             column(ui, |ui| {
-                ui.add_space(MARGIN / 2.0);
+                ui.add_space(MARGIN);
                 card(ui, (chat, colors), &mut act);
                 composer(ui, (id, chat), &mut act);
-                ui.add_space(MARGIN / 2.0);
+                ui.add_space(MARGIN);
             });
         });
     egui::ScrollArea::vertical()
@@ -120,6 +157,7 @@ fn chat_ui(ui: &mut egui::Ui, id: &str, (chat, colors): (&mut Chat, Colors)) -> 
                 if chat.items.is_empty() && chat.status() == ChatStatus::Ready {
                     empty(ui);
                 }
+                ui.add_space(MARGIN);
                 items::show(ui, &mut chat.items, (&mut chat.cache, colors));
                 if chat.status() == ChatStatus::Working && chat.permission().is_none() {
                     ui.horizontal(|ui| {
@@ -157,7 +195,7 @@ fn empty(ui: &mut egui::Ui) {
 }
 
 /// The agent and model list. A pick keeps the conversation.
-fn header(ui: &mut egui::Ui, chat: &Chat, act: &mut Act) {
+fn models(ui: &mut egui::Ui, chat: &Chat, act: &mut Act) {
     let Some(state) = &chat.state else {
         return;
     };
@@ -300,10 +338,10 @@ fn composer(ui: &mut egui::Ui, (id, chat): (&str, &mut Chat), act: &mut Act) {
             bare && i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
         });
     egui::Frame::new()
-        .fill(ui.visuals().extreme_bg_color)
+        .fill(ui.visuals().faint_bg_color)
         .stroke(egui::Stroke::new(1.0, appearance::control_line()))
-        .corner_radius(RADIUS_MEDIUM)
-        .inner_margin(egui::Margin::same(8))
+        .corner_radius(RADIUS_LARGE)
+        .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
             egui::ScrollArea::vertical()
                 .id_salt("message")
@@ -313,7 +351,7 @@ fn composer(ui: &mut egui::Ui, (id, chat): (&str, &mut Chat), act: &mut Act) {
                         egui::TextEdit::multiline(&mut chat.draft)
                             .id(field)
                             .frame(egui::Frame::NONE)
-                            .hint_text("Message the agent. Shift+Enter starts a new line.")
+                            .hint_text("Message Connor…")
                             .desired_rows(ROWS)
                             .desired_width(f32::INFINITY)
                             .interactive(!chat.sending),
@@ -322,7 +360,7 @@ fn composer(ui: &mut egui::Ui, (id, chat): (&str, &mut Chat), act: &mut Act) {
                         response.request_focus();
                     }
                 });
-            // One row high: a plain right-to-left layout takes the whole panel.
+            ui.add_space(8.0);
             let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
             let layout = egui::Layout::right_to_left(egui::Align::Center);
             ui.allocate_ui_with_layout(row, layout, |ui| {
@@ -330,17 +368,20 @@ fn composer(ui: &mut egui::Ui, (id, chat): (&str, &mut Chat), act: &mut Act) {
                     if appearance::secondary_button(ui, "Stop").clicked() {
                         *act = Act::Stop;
                     }
-                    return;
-                }
-                ui.add_enabled_ui(can_send, |ui| {
-                    if appearance::primary_button(ui, "Send").clicked() || (enter && can_send) {
-                        *act = Act::Send;
+                } else {
+                    ui.add_enabled_ui(can_send, |ui| {
+                        if appearance::primary_button(ui, "Send").clicked() || (enter && can_send) {
+                            *act = Act::Send;
+                        }
+                    });
+                    if chat.status() == ChatStatus::Starting {
+                        ui.weak("Starting…");
+                        ui.spinner();
                     }
-                });
-                if chat.status() == ChatStatus::Starting {
-                    ui.weak("Starting…");
-                    ui.spinner();
                 }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    models(ui, chat, act)
+                });
             });
         });
 }
