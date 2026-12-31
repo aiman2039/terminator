@@ -125,6 +125,7 @@ impl Request {
             Self::Focus { .. } => "Focus",
             Self::Notice { .. } => "Notice",
             Self::Settings(_) => "Settings",
+            Self::RelaySettings(_) => "RelaySettings",
             Self::Heartbeat { .. } => "Heartbeat",
             Self::Hook(_) => "Hook",
             Self::HookUsage(_) => "HookUsage",

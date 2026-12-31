@@ -195,6 +195,7 @@ fn advertise(state: &mut State, catalog: bool) -> Result<()> {
         terminator_core::local_history::TURN_CAPABILITY.into(),
         terminator_core::remote_reply::CAPABILITY.into(),
         terminator_core::remote_relay::CAPABILITY.into(),
+        terminator_core::remote_relay::UPDATE_CAPABILITY.into(),
         terminator_core::remote_relay::prompt::CAPABILITY.into(),
         terminator_core::remote_relay::terminal::CAPABILITY.into(),
         terminator_core::policy::CAPABILITY.into(),
@@ -370,6 +371,7 @@ mod tests {
         advertise(&mut state, false).unwrap();
         for capability in [
             terminator_core::remote_relay::CAPABILITY,
+            terminator_core::remote_relay::UPDATE_CAPABILITY,
             terminator_core::remote_relay::terminal::CAPABILITY,
         ] {
             assert!(

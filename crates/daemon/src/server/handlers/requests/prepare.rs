@@ -35,6 +35,7 @@ impl RequestClass {
                 | Request::SelectProject { .. }
                 | Request::SetInitCommand { .. }
                 | Request::Settings(_)
+                | Request::RelaySettings(_)
                 | Request::WorktreeAdd { .. }
                 | Request::SshWorktreeAdd(_)
                 | Request::WorktreeRemove { .. }

@@ -141,6 +141,7 @@ pub(crate) fn redirect_allowed(request: &Request) -> bool {
             | Request::SelectProject { .. }
             | Request::SetInitCommand { .. }
             | Request::Settings(_)
+            | Request::RelaySettings(_)
             | Request::WorktreeAdd { .. }
             | Request::SshWorktreeAdd(_)
             | Request::WorktreeRemove { .. }

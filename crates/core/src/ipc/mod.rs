@@ -302,6 +302,7 @@ pub enum Request {
         action: String,
     },
     Settings(Settings),
+    RelaySettings(crate::remote_relay::Update),
     Heartbeat {
         focused: bool,
     },
