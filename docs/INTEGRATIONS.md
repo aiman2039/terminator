@@ -14,6 +14,7 @@
 | GitHub Copilot CLI | `~/.copilot/hooks/terminator.json` (version 1) | Session start, prompt submit, tool progress, stop, permission/question notification | Official hooks configuration reference. PascalCase event names select the VS Code-compatible payload with `session_id` and `hook_event_name`. The lowercase `notification` hook is asynchronous and carries `hook_event_name: "Notification"`, `sessionId` and `notification_type`; its `permission_prompt` and `elicitation_dialog` types map to waiting states. `permissionRequest` runs before automatic permission decisions and stays uninstalled. `COPILOT_HOME` is not followed. No installed CLI was run. |
 | Factory Droid | `~/.factory/settings.json` under `hooks` | Start, prompt/tool progress, input/permission notification, completion, end | Official hooks reference: Claude-compatible events and payload, timeout in seconds. No installed CLI was run. |
 | Qwen Code | `~/.qwen/settings.json` under `hooks` | Start, prompt/tool progress, input/permission notification, permission request, completion, failure, end | Official hooks documentation: Claude-compatible events and `notification_type` values, timeout in seconds. No installed CLI was run. |
+| Connor | `~/.connor/settings.jsonc` under `hooks` (array of `{event, command}`) | Session start, prompt submit, pre/post tool, turn end, permission request, notification (question/permission/turn gate), session end, pre-compact | Connor 0.1.5 documented hook protocol: the `command` argv runs without a shell from the repo root with the event JSON on stdin, and the helper never answers, so Connor's own permission prompts stay with the user. Settings are JSONC, so edits keep comments and unrelated keys. The marker rides as an extra ignored argv word since there is no shell for a comment. `threadId` is the provider session (`connor chat --resume <id>`). Detection matches the `connor` executable and shows a local capital-C glyph (`agent-connor.svg`). No live Connor chat session was exercised. |
 
 Not added: Kiro CLI (`~/.kiro/hooks/*.json`) does not document its stdin
 fields, and Amp's hook or plugin API was not found in official documentation.
@@ -27,6 +28,15 @@ CLI documents. Being in the catalog also lets Settings → Agent hooks find thei
 CLIs on PATH before it installs hooks, and lists them in New agent session. No
 installed CLI of these four was run to confirm the process names or that the
 hook `session_id` is the ID `--resume` takes.
+
+Connor's hooks are listed per event: one entry per event names
+`terminator-hook event connor --data-dir … --runtime-dir … terminator-managed:v1`.
+The helper ignores the trailing marker word. Its `ask_user` tool fires a
+`permission_request` with the `ask_user` tool name and a `notification` with
+`reason: "question"`; both map to waiting for input, open no phone Allow/Deny
+prompt, and a notification `reason` of `permission` or `turn_gate` maps to
+waiting for permission. Hook payloads can include a tool call's input or result,
+so the helper accepts up to 2 MiB of stdin.
 
 Transcript: the GUI reads the conversation file of Claude Code
 (`~/.claude/projects/<folder>/<id>.jsonl`: `user`, `assistant`, `system`

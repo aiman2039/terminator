@@ -267,15 +267,19 @@ impl HookCommand {
     }
     fn read_payload() -> Result<Vec<u8>> {
         // Bound stdin time as well as bytes: a misbehaving hook must not hang a CLI.
+        // Connor sends a tool call's input and result, so the bound allows more
+        // than the other agents' small hook payloads.
+        let limit = 2_097_152usize;
+        let take = u64::try_from(limit.saturating_add(1)).unwrap_or(u64::MAX);
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut data = Vec::new();
-            let r = std::io::stdin().take(131073).read_to_end(&mut data);
+            let r = std::io::stdin().take(take).read_to_end(&mut data);
             let _ = tx.send((r, data));
         });
         let (r, data) = rx.recv_timeout(Duration::from_millis(500))?;
         r?;
-        if data.len() > 131072 {
+        if data.len() > limit {
             bail!("Payload too large")
         }
         Ok(data)

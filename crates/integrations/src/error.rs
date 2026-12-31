@@ -35,6 +35,10 @@ pub enum Error {
     UnsupportedCursorFormat { event: &'static str },
     #[error("Copilot hook file version is not 1; left untouched")]
     CopilotVersion { version: serde_json::Value },
+    #[error("Connor settings must be an object")]
+    ConnorNotObject,
+    #[error("Connor hooks must be an array")]
+    ConnorHooksNotArray,
     #[error("Codex hooks must be a table")]
     CodexHooksNotTable,
     /// The text keeps its literal `{event}`, as users have always seen it.
@@ -53,6 +57,12 @@ pub enum Error {
         context: &'static str,
         #[source]
         source: serde_json::Error,
+    },
+    #[error("{context}")]
+    Jsonc {
+        context: &'static str,
+        #[source]
+        source: jsonc_parser::errors::ParseError,
     },
     #[error("{context}")]
     Toml {

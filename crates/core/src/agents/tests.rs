@@ -51,6 +51,7 @@ fn catalog_matchers_cover_exact_executables() {
         ("copilot", "copilot"),
         ("droid", "droid"),
         ("qwen", "qwen"),
+        ("connor", "connor"),
     ] {
         assert_eq!(match_agent(exe, &[exe]), Some(kind), "{exe}");
         assert_eq!(
@@ -59,7 +60,9 @@ fn catalog_matchers_cover_exact_executables() {
             "path {exe}"
         );
     }
-    assert_eq!(CATALOG.len(), 11);
+    assert_eq!(CATALOG.len(), 12);
+    assert_eq!(icon_key("connor"), "AgentConnor");
+    assert_eq!(display_name("connor"), "Connor");
     // Bare `agent` is also Grok's PATH shim. Identity stays on `cursor-agent`.
     assert_eq!(match_agent("agent", &["agent"]), None);
     assert_eq!(

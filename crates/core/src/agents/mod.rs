@@ -1,10 +1,10 @@
 //! Shared agent catalog and live-presence observation types.
 //!
-//! Detection coverage (Codex, Claude Code, Pi, `OpenCode`, Grok, Muse, Cursor) is
-//! separate from the six hook installers in `terminator-integrations`: Pi has
-//! identity detection but no installer, and lifecycle reporting still requires
-//! hooks for every agent. Process observations never create lifecycle events,
-//! notifications, or resume commands.
+//! Detection coverage (Codex, Claude Code, Pi, `OpenCode`, Grok, Muse, Cursor,
+//! Connor) is separate from the hook installers in `terminator-integrations`:
+//! Pi has identity detection but no installer, and lifecycle reporting still
+//! requires hooks for every agent. Process observations never create lifecycle
+//! events, notifications, or resume commands.
 use serde::{Deserialize, Serialize};
 
 /// Daemon capability advertising live agent-presence observations.
@@ -197,6 +197,13 @@ pub const CATALOG: &[AgentInfo] = &[
         // Bare `agent` is also Grok's shim. The Node launcher is matched by
         // its namespaced installation path below.
         exes: &["cursor-agent"],
+        entrypoints: &[],
+    },
+    AgentInfo {
+        kind: "connor",
+        name: "Connor",
+        icon: "AgentConnor",
+        exes: &["connor"],
         entrypoints: &[],
     },
     // No brand glyph is bundled for these: they use the generic icon.

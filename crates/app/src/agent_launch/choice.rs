@@ -66,7 +66,8 @@ impl AgentChoice<'_> {
             None => self.blank.unwrap_or(CUSTOM),
         };
         let mut pick = None;
-        self.list("agent", shown).show_ui(ui, |ui| {
+        let list = self.list("agent", shown, agent_list_height());
+        list.show_ui(ui, |ui| {
             if let Some(blank) = self.blank
                 && ui
                     .selectable_label(!custom && kind.is_none(), blank)
@@ -112,7 +113,7 @@ impl AgentChoice<'_> {
             }
         }
         let mut pick = None;
-        self.list("model", shown)
+        self.list("model", shown, LIST_HEIGHT)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show_ui(ui, |ui| {
                 if ui
@@ -181,11 +182,19 @@ impl AgentChoice<'_> {
         taken
     }
 
-    fn list(&self, part: &str, shown: &str) -> egui::ComboBox<'static> {
+    fn list(&self, part: &str, shown: &str, height: f32) -> egui::ComboBox<'static> {
         egui::ComboBox::from_id_salt(self.id.with(part))
             .width(self.width)
-            .height(LIST_HEIGHT)
+            .height(height)
             .truncate()
             .selected_text(shown)
     }
+}
+
+/// Tall enough for the blank row, every catalog agent, the separator and
+/// "Custom command"; the catalog grows, so the height does too.
+fn agent_list_height() -> f32 {
+    let rows =
+        f32::from(u16::try_from(agents::CATALOG.len().saturating_add(3)).unwrap_or(u16::MAX));
+    LIST_HEIGHT.max(rows * 24.0)
 }

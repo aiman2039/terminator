@@ -36,7 +36,9 @@ fn installers_preserve_unrelated_hooks_and_are_idempotent() {
 }
 #[test]
 fn remove_without_config_creates_no_files() {
-    for kind in ["claude", "grok", "muse", "codex", "cursor", "opencode"] {
+    for kind in [
+        "claude", "grok", "muse", "codex", "cursor", "opencode", "connor",
+    ] {
         let home = tempfile::tempdir().unwrap();
         let path = install(InstallInput {
             home: home.path(),
@@ -411,6 +413,7 @@ fn newer_agents_get_their_documented_resume_commands() {
         ("copilot", "copilot", vec!["--resume=a"]),
         ("droid", "droid", vec!["--resume", "a"]),
         ("qwen", "qwen", vec!["--resume", "a"]),
+        ("connor", "connor", vec!["chat", "--resume", "a"]),
     ] {
         let e = normalize(NormalizeInput {
             kind,
