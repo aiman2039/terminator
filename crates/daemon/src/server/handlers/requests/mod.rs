@@ -45,7 +45,8 @@ impl Shared {
         self.vnc_keychain_unlocked(&mut request)?;
         // A settings change that turns terminal access off must not interleave
         // with a queued phone `term_create` authorization check.
-        let _settings_authorization = if matches!(&request, Request::Settings(_)) {
+        let settings_write = matches!(&request, Request::Settings(_) | Request::RelaySettings(_));
+        let _settings_authorization = if settings_write {
             Some(self.remote_relay.lock_authorization()?)
         } else {
             None
@@ -302,6 +303,12 @@ impl Shared {
                 ntfy,
             } => self.on_quota_notify(&session, &title, [inbox, os, ntfy]),
             Request::Settings(settings) => self.on_settings(settings),
+            Request::RelaySettings(update) => {
+                // Both the authorization and workspace locks are held here.
+                let mut settings = relock(&self.state).settings.clone();
+                update.apply(&mut settings.remote_relay);
+                self.on_settings(settings)
+            }
             Request::Hook(event) => self.on_new_hook(event),
             Request::HookUsage(event) => self.on_hook_usage(&event),
             Request::Rename { session, label } => self.on_rename(&session, label),

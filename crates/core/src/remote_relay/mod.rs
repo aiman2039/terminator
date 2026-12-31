@@ -15,6 +15,43 @@ pub use terminal::{Attachment, AuditEntry, Scope};
 
 /// The daemon runs the relay client and answers [`Control`] requests.
 pub const CAPABILITY: &str = "remote-relay-v1";
+pub const UPDATE_CAPABILITY: &str = "relay-settings-v1";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Update {
+    Enable(Option<String>),
+    Disable,
+    Terminal(bool),
+}
+
+impl Update {
+    pub fn apply(self, options: &mut Options) {
+        match self {
+            Self::Enable(url) => {
+                if let Some(url) = url {
+                    options.relay_url = url;
+                }
+                options.enabled = true;
+            }
+            Self::Disable => options.enabled = false,
+            Self::Terminal(value) => options.terminal = value,
+        }
+    }
+}
+
+#[test]
+fn enabling_relay_preserves_a_previous_terminal_revocation() {
+    let mut options = Options {
+        terminal: true,
+        include_text: true,
+        ..Options::default()
+    };
+    let pending = Update::Enable(None);
+    Update::Terminal(false).apply(&mut options);
+    pending.apply(&mut options);
+    assert!(options.enabled && !options.terminal && options.include_text);
+}
+
 /// The public relay used until the user types their own.
 pub const DEFAULT_RELAY_URL: &str = "wss://terminator-relay.cyberdyne-systems.si";
 /// Placeholder default saved by older builds; read as the public relay.

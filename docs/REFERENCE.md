@@ -870,6 +870,32 @@ work in every pane. Some Linux desktops use Alt+F1 for their own menu. On a Mac
 keyboard, hold Fn for Option+F1 and Option+F12 unless F-keys are standard
 function keys.
 
+### iPhone access on a headless host
+
+Run these commands as the user who runs the daemon. Use the same data
+directory. Relay settings changes require a daemon with `relay-settings-v1`.
+The first command uses the saved relay URL. To select another
+relay, use `enable --url wss://your-host`.
+
+```sh
+terminator-hook relay enable
+terminator-hook relay status
+terminator-hook relay pair
+terminator-hook relay devices
+terminator-hook relay terminal on
+terminator-hook relay scope DEVICE_ID control
+```
+
+Wait for the relay to connect before pairing. Scan the QR code and type
+the code shown on the phone. Replace DEVICE_ID with the paired phone ID.
+Use `view` for read-only access or `notices` to remove terminal access.
+The device list shows the time left in seconds for temporary access.
+The computer switch applies to all paired devices with terminal access.
+Use `terminator-hook relay terminal off` to block all terminal access or
+`terminator-hook relay disable` to disconnect the relay.
+
+### CLI controls
+
 `terminator-hook ctl --help` exposes explicit controls. Examples:
 
 ```sh
