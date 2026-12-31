@@ -19,6 +19,17 @@ const EVENTS: [&str; 9] = [
     "pre_compact",
 ];
 
+/// JSONC without the JSON5 numbers and string escapes that the parser accepts
+/// by default: an unescaped Windows path must be an error, not other text.
+pub(crate) fn parse_options() -> ParseOptions {
+    ParseOptions {
+        allow_bare_decimal_point_numbers: false,
+        allow_non_finite_numbers: false,
+        allow_extended_string_escapes: false,
+        ..ParseOptions::default()
+    }
+}
+
 /// Drops managed hooks from the `hooks` array and, unless removing, appends
 /// one entry per event. Everything else in the file stays as written.
 pub(crate) fn connor_config(before: &str, argv: &[String], remove: bool) -> Result<String> {
@@ -27,8 +38,12 @@ pub(crate) fn connor_config(before: &str, argv: &[String], remove: bool) -> Resu
     } else {
         before
     };
-    let root =
-        CstRootNode::parse(source, &ParseOptions::default()).map_err(|source| Error::Jsonc {
+    let options = parse_options();
+    let root = CstRootNode::parse(source, &options)
+        .or_else(|error| {
+            CstRootNode::parse(&escape_managed_paths(source), &options).map_err(|_| error)
+        })
+        .map_err(|source| Error::Jsonc {
             context: "Connor settings are invalid JSONC; left untouched",
             source,
         })?;
@@ -63,6 +78,28 @@ pub(crate) fn connor_config(before: &str, argv: &[String], remove: bool) -> Resu
     }
     add_hooks(&hooks, argv);
     Ok(finish(&root))
+}
+
+/// Older versions wrote Windows paths in managed hooks with single
+/// backslashes, which made the whole file invalid. Doubles the backslashes in
+/// managed `command` arrays only, so the file parses and the entries can be
+/// replaced. All other text stays as written.
+fn escape_managed_paths(source: &str) -> String {
+    let marker = format!("\"{MARKER}\"");
+    let mut fixed = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some(end) = rest.find(&marker) {
+        let (entry, tail) = rest.split_at(end);
+        let start = entry.rfind("\"command\"").unwrap_or(end);
+        let (before, command) = entry.split_at(start);
+        fixed.push_str(before);
+        fixed.push_str(&command.replace('\\', r"\\"));
+        let (marker, after) = tail.split_at(marker.len());
+        fixed.push_str(marker);
+        rest = after;
+    }
+    fixed.push_str(rest);
+    fixed
 }
 
 fn add_hooks(hooks: &CstArray, argv: &[String]) {

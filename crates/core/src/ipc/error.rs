@@ -1,4 +1,5 @@
 //! Failures of the local daemon protocol: framing, routing, and daemon replies.
+use super::Response;
 
 /// Why a frame could not be written or read.
 #[derive(Debug, thiserror::Error)]
@@ -47,6 +48,17 @@ impl IpcError {
         match self {
             Self::Ssh(error) => Some(error),
             _ => None,
+        }
+    }
+}
+
+impl Response {
+    pub fn checked(self) -> Result<Self, IpcError> {
+        match self {
+            Self::Redirect { generation } => Err(IpcError::Redirected { generation }),
+            Self::Error(message) => Err(IpcError::Daemon { message }),
+            Self::SshError(error) => Err(IpcError::Ssh(error)),
+            response => Ok(response),
         }
     }
 }

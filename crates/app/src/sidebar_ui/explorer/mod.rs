@@ -5,6 +5,7 @@ mod session_row;
 mod status;
 mod tool;
 mod tree;
+mod worktree_row;
 
 use super::attention::state_color;
 use super::explorer_prompts::PromptSlot;

@@ -48,25 +48,12 @@ fn sidebar_group_is_abstract_and_renames_without_touching_sessions() {
     };
     paint(&mut app, &[], &mut time);
     paint(&mut app, &[], &mut time);
-    let header = header_target(&ctx)("sidebar-tab:g1").expect("group header");
-    let pos = header.center();
-    let press = |pressed: bool| egui::Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::default(),
-    };
-    // Double-click starts the rename; the group then owns its own text.
-    paint(&mut app, &[press(true)], &mut time);
-    paint(&mut app, &[press(false)], &mut time);
-    paint(&mut app, &[press(true)], &mut time);
-    paint(&mut app, &[press(false)], &mut time);
+    // An unnamed group links its rows and has no header; "Name tab…" in a
+    // row's menu starts the rename.
+    assert!(header_target(&ctx)("sidebar-tab:g1").is_none());
+    app.begin_group_rename("a", "g1", String::new());
     paint(&mut app, &[], &mut time);
-    assert!(
-        app.rename_group
-            .as_ref()
-            .is_some_and(|rename| rename.project == "a" && rename.tab == "g1")
-    );
+    paint(&mut app, &[], &mut time);
     assert!(header_target(&ctx)("sidebar-tab-rename:g1").is_some());
     paint(&mut app, &[egui::Event::Text("Agents".into())], &mut time);
     paint(&mut app, &[key_press(egui::Key::Enter)], &mut time);
@@ -78,9 +65,16 @@ fn sidebar_group_is_abstract_and_renames_without_touching_sessions() {
     );
     // Member terminal labels are untouched by the group rename.
     assert_eq!(app.state.sessions[0].label, "s1");
-    // Renaming again starts from the custom name. Wait past the first
-    // double-click so these clicks are not counted as a triple click.
-    time += 1.0;
+    // The named group has a header; a double-click renames it again.
+    paint(&mut app, &[], &mut time);
+    let header = header_target(&ctx)("sidebar-tab:g1").expect("group header");
+    let pos = header.center();
+    let press = |pressed: bool| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::default(),
+    };
     paint(&mut app, &[press(true)], &mut time);
     paint(&mut app, &[press(false)], &mut time);
     paint(&mut app, &[press(true)], &mut time);

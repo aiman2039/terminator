@@ -66,7 +66,8 @@ impl Reader {
         ));
     }
 
-    fn show(&mut self, ui: &mut egui::Ui, note: Option<String>) -> bool {
+    /// Close and reply navigation. Returns whether to close the reader.
+    fn header(&mut self, ui: &mut egui::Ui) -> bool {
         let mut close = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         ui.horizontal_wrapped(|ui| {
             close |= appearance::sidebar_action(ui, "X", "Close reader (Esc)").clicked();
@@ -95,6 +96,11 @@ impl Reader {
                 self.select(self.index.saturating_add(1));
             }
         });
+        close
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui, note: Option<String>) -> bool {
+        let close = self.header(ui);
         if self.words.is_empty() {
             ui.weak(note.as_deref().unwrap_or("No completed replies yet."));
             return close;
