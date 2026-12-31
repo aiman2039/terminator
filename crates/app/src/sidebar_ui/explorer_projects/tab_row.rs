@@ -110,6 +110,7 @@ impl App {
             && workspace.activate_containing(tab)
         {
             if let Some(path) = workspace.find_tab(tab) {
+                let _ = workspace.set_active_tab(path);
                 workspace.set_focused_node_and_surface(path.node_path());
             }
             self.focus_non_terminal();

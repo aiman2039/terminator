@@ -325,6 +325,38 @@ fn an_untrusted_folder_starts_only_after_the_click() {
 }
 
 #[test]
+fn history_focus_selects_the_chat_in_a_shared_leaf_once() {
+    let mut f = Fixture::new();
+    let tab = f.app.layouts["a"].active_pane().unwrap().clone();
+    assert_eq!(f.app.chat_panes().count(), 1);
+    let workspace = f.app.layouts.get_mut("a").unwrap();
+    workspace.push_to_focused_leaf(Tab::Terminal("other".into()));
+    assert_ne!(workspace.active_pane(), Some(&tab));
+    f.app.focus_sidebar_tab(&f.ctx, "a", &tab);
+    assert_eq!(f.app.layouts["a"].active_pane(), Some(&tab));
+}
+
+#[test]
+fn closing_during_first_send_records_the_accepted_thread() {
+    let mut f = Fixture::new();
+    f.type_text("Keep this");
+    f.frame(vec![enter(egui::Modifiers::NONE)]);
+    let send = f.requests().pop().unwrap();
+    f.app
+        .layouts
+        .get_mut("a")
+        .unwrap()
+        .remove_key(&format!("chat:{}", f.chat));
+    f.app.chat_tick(&f.ctx);
+    f.answer(send, Ok(None));
+    f.app.chat_tick(&f.ctx);
+    let entry = &f.app.preferences.chat_history["a"][0];
+    assert_eq!(entry.0, "t1");
+    assert_eq!(entry.1, "Keep this");
+    assert!(f.app.chat.chats.is_empty());
+}
+
+#[test]
 fn a_closed_tab_closes_its_chat_in_the_daemon() {
     let mut f = Fixture::new();
     let ctx = f.ctx.clone();

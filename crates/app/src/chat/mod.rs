@@ -87,7 +87,7 @@ impl ChatFrame {
 pub(crate) struct ChatGui {
     chats: HashMap<String, Chat>,
     search: String,
-    hidden_sides: Option<(bool, bool)>,
+    pub(crate) focus_tab: Option<String>,
 }
 
 #[derive(Default)]
@@ -300,8 +300,8 @@ impl App {
         let closed: Vec<String> = self
             .chat
             .chats
-            .keys()
-            .filter(|id| !open.contains(*id))
+            .iter()
+            .filter_map(|(id, chat)| (!chat.sending && !open.contains(id)).then_some(id))
             .cloned()
             .collect();
         for id in closed {
@@ -363,7 +363,10 @@ impl App {
             .iter()
             .filter_map(|window| window.dock.as_ref())
             .flat_map(|dock| dock.iter_all_tabs().map(|(_, pane)| pane));
-        docked.chain(floating)
+        let mut seen = HashSet::new();
+        docked
+            .chain(floating)
+            .filter(move |pane| matches!(pane, Tab::Chat{id,..} if seen.insert(id.as_str())))
     }
 
     pub(crate) fn handle_chat(
@@ -397,10 +400,14 @@ impl App {
                 }
             }
             Ok(None) => {
-                if sent {
+                if let ChatRequest::Send { text, .. } = &request {
+                    if chat.title.is_empty() {
+                        chat.title = short_title(text);
+                    }
                     chat.draft.clear();
                     if let Some(thread) = chat.thread.clone() {
                         let title = chat.title.clone();
+                        self.save_chat(id, &thread, &title);
                         self.remember_thread(id, (&thread, &title), true);
                     }
                 }

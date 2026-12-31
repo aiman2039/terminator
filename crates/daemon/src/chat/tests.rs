@@ -296,10 +296,10 @@ fn a_program_that_stops_says_why_and_starts_again_with_its_thread() {
     std::fs::write(&program, FAKE).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     let chats = Chats::default();
-    let first = open(&chats, request(program.clone(), &folder, true));
+    let first = open(&chats, request(program.clone(), &folder, true)).unwrap();
     wait(&chats, |s| s.status == ChatStatus::Ready);
     // Opening a running chat does not start another program.
-    let again = open(&chats, request(program.clone(), &folder, true));
+    let again = open(&chats, request(program.clone(), &folder, true)).unwrap();
     assert_eq!(again.run, first.run);
     let handle = std::sync::Arc::clone(relock(&chats).get("c").unwrap());
     handle.update(|r| r.send("go".into())).unwrap();
@@ -309,12 +309,30 @@ fn a_program_that_stops_says_why_and_starts_again_with_its_thread() {
         state.entries[1].item,
         ChatItem::Agent(format!("{} 1", folder.display()))
     );
-    let next = open(&chats, request(program, &folder, false));
+    let next = open(&chats, request(program, &folder, false)).unwrap();
     assert_ne!(next.run, first.run);
     assert!(next.revision > state.revision);
     let state = wait(&chats, |s| s.status == ChatStatus::Ready);
     assert_eq!(state.entries[0].item, ChatItem::User("before".into()));
     relock(&chats).get("c").unwrap().update(Runtime::close);
+}
+
+#[test]
+fn a_closed_tab_with_a_running_reply_refuses_a_second_worker() {
+    let chats = Chats::default();
+    let mut talk = Talk::ready();
+    talk.runtime.send("go".into()).unwrap();
+    talk.runtime.close();
+    relock(&chats).insert(
+        "c".into(),
+        std::sync::Arc::new(super::Handle::new(talk.runtime)),
+    );
+    let mut resume = request("unused".into(), Path::new("/repo"), false);
+    resume.project = "p".into();
+    resume.thread = Some("t1".into());
+    resume.chat = "other".into();
+    assert!(open(&chats, resume).is_err());
+    assert_eq!(relock(&chats).len(), 1);
 }
 
 #[test]
@@ -324,7 +342,8 @@ fn a_missing_program_is_a_failure_with_its_name() {
     open(
         &chats,
         request(dir.path().join("no-connor"), dir.path(), false),
-    );
+    )
+    .unwrap();
     let state = wait(&chats, |s| s.status == ChatStatus::Failed);
     assert!(state.error.unwrap().contains("no-connor"));
 }
