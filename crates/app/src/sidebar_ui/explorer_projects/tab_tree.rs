@@ -81,7 +81,7 @@ impl App {
             .filter(|s| !placed_sids.contains(s.id.as_str()))
             .map(|s| s.id.clone())
             .collect();
-        if tab_groups.len() < 2 {
+        if tab_groups.len() < 2 && tab_groups.iter().all(|(_, items)| items.len() < 2) {
             for (_, items) in &tab_groups {
                 self.paint_flat_tree_items(ui, (project_id, items), &by_id);
             }
@@ -168,7 +168,25 @@ impl App {
             && !renaming_group
             && let Some(first) = items.first()
         {
-            self.paint_single_group_item(ui, (project_id, tab_id, first), by_id);
+            self.paint_single_group_item(ui, (project_id, tab_id, first, false), by_id);
+            return;
+        }
+        if group_name.is_none() && !renaming_group {
+            let start = ui.next_widget_position();
+            for item in items {
+                self.paint_single_group_item(ui, (project_id, tab_id, item, true), by_id);
+            }
+            let x = start.x - 9.0;
+            let half = appearance::SESSION_ROW_HEIGHT * 0.5;
+            let top = start.y + half;
+            let bottom = ui.next_widget_position().y - ui.spacing().item_spacing.y - half;
+            if bottom > top {
+                let stroke = egui::Stroke::new(1.0, appearance::color(&self.theme.secondary));
+                ui.painter().vline(x, top..=bottom, stroke);
+                for y in [top, bottom] {
+                    ui.painter().hline(x..=x + 6.0, y, stroke);
+                }
+            }
             return;
         }
         let group_label = match group_name.as_deref() {
@@ -208,13 +226,14 @@ impl App {
     fn paint_single_group_item(
         &mut self,
         ui: &mut egui::Ui,
-        (project_id, tab_id, item): (&str, &str, &TreeItem),
+        (project_id, tab_id, item, linked): (&str, &str, &TreeItem, bool),
         by_id: &std::collections::HashMap<&str, &Arc<Session>>,
     ) {
         match item {
             TreeItem::Session(sid) => {
                 if let Some(session) = by_id.get(sid.as_str()).map(|s| s.as_ref()) {
                     let response = self.session_row_in_tab(SessionRowInTabInput {
+                        linked,
                         ui,
                         session,
                         project_id,

@@ -52,6 +52,7 @@ struct ExplorerEntryInput<'a, 'b> {
 }
 
 pub(crate) struct SessionRowInTabInput<'a> {
+    pub(crate) linked: bool,
     pub(crate) ui: &'a mut egui::Ui,
     pub(crate) session: &'a Session,
     pub(crate) project_id: &'a str,
@@ -293,11 +294,12 @@ impl App {
         input: SessionRowInTabInput<'_>,
     ) -> Option<egui::Response> {
         let SessionRowInTabInput {
+            linked,
             ui,
             session,
             project_id,
             tab_id,
         } = input;
-        self.session_row_for_tab(ui, session, Some((project_id, tab_id)))
+        self.session_row_for_tab(ui, session, Some((project_id, tab_id, linked)))
     }
 }
