@@ -475,16 +475,6 @@ pub enum Response {
     RemoteRelay(Box<crate::remote_relay::Reply>),
     RelayGateway(Box<crate::remote_relay::GatewayReply>),
 }
-impl Response {
-    pub fn checked(self) -> Result<Self> {
-        match self {
-            Self::Redirect { generation } => Err(IpcError::Redirected { generation }),
-            Self::Error(message) => Err(IpcError::Daemon { message }),
-            Self::SshError(error) => Err(IpcError::Ssh(error)),
-            response => Ok(response),
-        }
-    }
-}
 mod client;
 mod error;
 mod request_meta;

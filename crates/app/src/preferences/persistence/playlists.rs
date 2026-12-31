@@ -1,6 +1,23 @@
 //! Named player playlists stored with the UI preferences.
-use super::{Playlist, UiPreferences};
+use super::UiPreferences;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RadioStation {
+    pub name: String,
+    pub url: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub icon: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Playlist {
+    pub name: String,
+    pub tracks: Vec<PathBuf>,
+}
 
 impl UiPreferences {
     pub(super) fn migrate_playlists(&mut self) {

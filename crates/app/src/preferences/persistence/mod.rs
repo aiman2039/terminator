@@ -13,6 +13,7 @@ pub use agents::AgentStateFilter;
 pub use dictation::DictationPrefs;
 pub use explorer::{ExplorerSearchMode, ExplorerView};
 pub use left_content::LeftContent;
+pub use playlists::{Playlist, RadioStation};
 pub use quick::QuickTerminalPrefs;
 pub use styles::{ProjectStyle, TerminalStyle};
 #[cfg(test)]
@@ -93,21 +94,6 @@ pub enum AgentsTab {
     NeedsAttention,
     AllLive,
     Unread,
-}
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct RadioStation {
-    pub name: String,
-    pub url: String,
-    #[serde(default)]
-    pub category: String,
-    #[serde(default)]
-    pub icon: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Playlist {
-    pub name: String,
-    pub tracks: Vec<PathBuf>,
 }
 
 /// Right sidebar width. The window header shows all its actions at this

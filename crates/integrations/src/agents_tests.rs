@@ -141,9 +141,7 @@ fn copilot_hooks_use_vs_code_event_names_in_their_own_file() {
 }
 
 fn parse_jsonc(text: &str) -> Value {
-    jsonc_parser::parse_to_serde_value(text, &Default::default())
-        .unwrap()
-        .unwrap()
+    jsonc_parser::parse_to_serde_value(text, &connor::parse_options()).unwrap()
 }
 
 #[test]
@@ -263,6 +261,58 @@ fn connor_creates_hooks_in_an_empty_settings_file() {
     assert_eq!(doc["hooks"][0]["event"], "session_start");
     assert_eq!(doc["hooks"][0]["command"][3], MARKER);
     assert_eq!(connor::connor_config("  \n", &argv, true).unwrap(), "  \n");
+}
+
+#[test]
+fn connor_hooks_escape_windows_paths() {
+    let argv = vec![
+        r#"C:\Users\me\new "dir"\hook.exe"#.to_owned(),
+        MARKER.to_owned(),
+    ];
+    let once = connor::connor_config("{}", &argv, false).unwrap();
+    let doc = parse_jsonc(&once);
+    assert_eq!(doc["hooks"][0]["command"][0], argv[0].as_str());
+    assert_eq!(connor::connor_config(&once, &argv, false).unwrap(), once);
+}
+
+/// Settings as older versions wrote them on Windows: managed paths have single
+/// backslashes, one of them before the closing quote.
+fn broken_windows_settings(user_hook: &str) -> String {
+    let managed = |event: &str| {
+        format!(
+            r#"    {{ "event": "{event}", "command": ["C:\Users\me\hook.exe", "--data-dir", "C:\Users\me\data\", "{MARKER}"] }}"#
+        )
+    };
+    format!(
+        "// mine\n{{\n  \"theme\": \"dark\",\n  \"hooks\": [\n    {user_hook},\n{},\n{}\n  ]\n}}\n",
+        managed("session_start"),
+        managed("turn_end"),
+    )
+}
+
+#[test]
+fn connor_hooks_with_unescaped_windows_paths_are_repaired() {
+    let user_hook = r#"{ "event": "turn_end", "command": ["C:\\mine\\a.exe"] }"#;
+    let broken = broken_windows_settings(user_hook);
+    let argv = vec![r"C:\Users\me\hook.exe".to_owned(), MARKER.to_owned()];
+
+    let installed = connor::connor_config(&broken, &argv, false).unwrap();
+    assert!(installed.contains("// mine") && installed.contains(user_hook));
+    let doc = parse_jsonc(&installed);
+    assert_eq!(doc["theme"], "dark");
+    assert_eq!(doc["hooks"].as_array().unwrap().len(), 10);
+    assert_eq!(doc["hooks"][1]["command"][0], argv[0].as_str());
+
+    let removed = connor::connor_config(&broken, &argv, true).unwrap();
+    assert!(removed.contains(user_hook) && !removed.contains(MARKER));
+    assert_eq!(parse_jsonc(&removed)["hooks"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn connor_settings_broken_by_the_user_are_still_refused() {
+    let broken = broken_windows_settings(r#"{ "event": "turn_end", "command": ["C:\mine"] }"#);
+    let argv = vec![r"C:\hook.exe".to_owned(), MARKER.to_owned()];
+    assert!(connor::connor_config(&broken, &argv, false).is_err());
 }
 
 #[test]

@@ -1,7 +1,8 @@
 //! Bundled theme-tinted glyphs for Git stage verbs, diff review notes,
 //! the Flows tool window stripe, the Find in Files filter toggle and the
-//! Browser Pick element action, the composer dictation button and the inbox
-//! Reply action (the main table in `ui_sources` is full).
+//! Browser Pick element action, the composer dictation button, the inbox
+//! Reply action, the reader and maximize buttons (the main table in
+//! `ui_sources` is full).
 
 use eframe::egui;
 
@@ -37,5 +38,21 @@ pub(super) static REVIEW_SOURCES: SourceTable = &[
     (
         "Reply",
         egui::include_image!("../../assets/icons/reply.svg"),
+    ),
+    (
+        "BookOpen",
+        egui::include_image!("../../assets/icons/book-open.svg"),
+    ),
+    (
+        "Maximize2",
+        egui::include_image!("../../assets/icons/maximize-2.svg"),
+    ),
+    (
+        "Minimize2",
+        egui::include_image!("../../assets/icons/minimize-2.svg"),
+    ),
+    (
+        "ArrowDownToLine",
+        egui::include_image!("../../assets/icons/arrow-down-to-line.svg"),
     ),
 ];

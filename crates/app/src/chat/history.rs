@@ -74,7 +74,6 @@ impl App {
             .get(&project)
             .cloned()
             .unwrap_or_default();
-        let time = now();
         egui::ScrollArea::vertical()
             .id_salt(("chats", &project))
             .show(ui, |ui| {
@@ -98,32 +97,7 @@ impl App {
                         self.focus_sidebar_tab(ui.ctx(), &project, tab)
                     }
                 }
-                for (thread, title, stamp) in entries {
-                    if !title.to_lowercase().contains(&query)
-                        || open
-                            .iter()
-                            .any(|t| matches!(t,Tab::Chat{thread:Some(s),..} if s==&thread))
-                    {
-                        continue;
-                    }
-                    let heading = match time.saturating_sub(stamp) {
-                        ..86400 => "Last 24 hours",
-                        86400..604800 => "Last 7 days",
-                        _ => "Older",
-                    };
-                    if heading != group {
-                        group = heading;
-                        ui.add_space(8.0);
-                        ui.weak(group);
-                    }
-                    if ui
-                        .push_id(&thread, |ui| ui.selectable_label(false, &title))
-                        .inner
-                        .clicked()
-                    {
-                        self.open_thread(None, Some(thread), title);
-                    }
-                }
+                group = self.saved_chats(ui, (&open, entries), (&query, group));
                 if group.is_empty() {
                     ui.weak(if query.is_empty() {
                         "No chats in this project."
@@ -132,6 +106,44 @@ impl App {
                     });
                 }
             });
+    }
+
+    /// Saved threads that are not open, under age headings. Returns the last
+    /// heading painted.
+    fn saved_chats(
+        &mut self,
+        ui: &mut egui::Ui,
+        (open, entries): (&[Tab], Vec<Entry>),
+        (query, mut group): (&str, &'static str),
+    ) -> &'static str {
+        let time = now();
+        for (thread, title, stamp) in entries {
+            if !title.to_lowercase().contains(query)
+                || open
+                    .iter()
+                    .any(|t| matches!(t,Tab::Chat{thread:Some(s),..} if s==&thread))
+            {
+                continue;
+            }
+            let heading = match time.saturating_sub(stamp) {
+                ..86400 => "Last 24 hours",
+                86400..604800 => "Last 7 days",
+                _ => "Older",
+            };
+            if heading != group {
+                group = heading;
+                ui.add_space(8.0);
+                ui.weak(group);
+            }
+            if ui
+                .push_id(&thread, |ui| ui.selectable_label(false, &title))
+                .inner
+                .clicked()
+            {
+                self.open_thread(None, Some(thread), title);
+            }
+        }
+        group
     }
 }
 
