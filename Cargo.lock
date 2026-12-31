@@ -9175,7 +9175,7 @@ dependencies = [
 
 [[package]]
 name = "terminator"
-version = "0.279.0"
+version = "0.280.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -9298,7 +9298,7 @@ dependencies = [
 
 [[package]]
 name = "terminator-daemon"
-version = "0.279.0"
+version = "0.280.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -9363,7 +9363,7 @@ dependencies = [
 
 [[package]]
 name = "terminator-hook"
-version = "0.279.0"
+version = "0.280.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -9480,7 +9480,7 @@ dependencies = [
 
 [[package]]
 name = "terminator-updater"
-version = "0.279.0"
+version = "0.280.0"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
