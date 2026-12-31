@@ -11,20 +11,39 @@ fn first_str<'a>(payload: &'a Value, keys: &[&str]) -> Option<&'a str> {
     })
 }
 
+fn question_tool(tool: &str) -> bool {
+    tool.contains("askuser") || tool.contains("ask_user") || tool.contains("request_user_input")
+}
+
 fn pre_tool_state(tool: &str) -> AgentState {
-    if tool.contains("askuser") || tool.contains("request_user_input") {
+    if question_tool(tool) {
         AgentState::WaitingInput
     } else {
         AgentState::Running
     }
 }
 
+/// A pending call that needs approval. Connor sends `permission_request` for
+/// its `ask_user` question too, which waits for input, not permission.
+fn permission_state(tool: &str) -> AgentState {
+    if question_tool(tool) {
+        AgentState::WaitingInput
+    } else {
+        AgentState::WaitingPermission
+    }
+}
+
 fn notification_state(payload: &Value) -> Option<AgentState> {
     match first_str(payload, &["notification_type", "notificationType"]) {
         // Gemini CLI reports a tool approval as `ToolPermission`.
-        Some("permission_prompt" | "ToolPermission") => Some(AgentState::WaitingPermission),
-        Some("elicitation_dialog") => Some(AgentState::WaitingInput),
-        Some("idle_prompt") => Some(AgentState::Completed),
+        Some("permission_prompt" | "ToolPermission") => return Some(AgentState::WaitingPermission),
+        Some("elicitation_dialog") => return Some(AgentState::WaitingInput),
+        Some("idle_prompt") => return Some(AgentState::Completed),
+        _ => {}
+    }
+    match first_str(payload, &["reason"]) {
+        Some("question") => Some(AgentState::WaitingInput),
+        Some("permission" | "turn_gate") => Some(AgentState::WaitingPermission),
         _ => None,
     }
 }
@@ -72,14 +91,18 @@ fn other_folder(cwd: &str) -> bool {
 /// key, summary and details are made here, in the hook helper: any other
 /// tool input never reaches the daemon.
 fn prompt_signal(name: &str, payload: &Value) -> Option<PromptSignal> {
-    let tool = first_str(payload, &["tool_name", "toolName"]).unwrap_or("");
+    let tool = first_str(payload, &["tool_name", "toolName", "/tool/name"]).unwrap_or("");
     let input = payload
         .get("tool_input")
         .or_else(|| payload.get("toolInput"))
+        .or_else(|| payload.pointer("/tool/input"))
         .unwrap_or(&Value::Null);
     let key = || prompt::tool_key(tool, input);
     match name {
         "PermissionRequest" | "permission_request" => {
+            if question_tool(&tool.to_lowercase()) {
+                return None;
+            }
             let (shown, _) = prompt::one_line(tool, prompt::MAX_TOOL);
             let folder = first_str(payload, &["cwd"]).filter(|cwd| other_folder(cwd));
             let (summary, complete) = prompt::tool_summary(tool, input, folder);
@@ -100,15 +123,17 @@ fn prompt_signal(name: &str, payload: &Value) -> Option<PromptSignal> {
                 details,
             })
         }
-        "PostToolUse" | "PostToolUseFailure" | "postToolUse" | "postToolUseFailure" => {
-            Some(PromptSignal::Close { key: key() })
-        }
+        "PostToolUse" | "PostToolUseFailure" | "postToolUse" | "postToolUseFailure"
+        | "post_tool" => Some(PromptSignal::Close { key: key() }),
         "Stop"
         | "StopFailure"
         | "UserPromptSubmit"
         | "Interrupt"
         | "session.execution.interrupted"
-        | "SessionEnd" => Some(PromptSignal::ClearAll),
+        | "SessionEnd"
+        | "turn_end"
+        | "user_prompt_submit"
+        | "session_end" => Some(PromptSignal::ClearAll),
         "Notification" | "notification"
             if notification_state(payload) == Some(AgentState::WaitingPermission) =>
         {
@@ -133,7 +158,9 @@ fn hook_state(input: HookStateInput<'_>) -> Option<AgentState> {
         tool,
     } = input;
     match name {
-        "SessionStart" | "session.created" | "sessionStart" => Some(AgentState::Unknown),
+        "SessionStart" | "session.created" | "sessionStart" | "session_start" => {
+            Some(AgentState::Unknown)
+        }
         "UserPromptSubmit"
         | "PostToolUse"
         | "PostToolUseFailure"
@@ -142,6 +169,9 @@ fn hook_state(input: HookStateInput<'_>) -> Option<AgentState> {
         | "beforeSubmitPrompt"
         | "postToolUse"
         | "postToolUseFailure"
+        | "user_prompt_submit"
+        | "post_tool"
+        | "pre_compact"
         | "afterAgentResponse"
         | "permission.replied"
         | "permission.v2.replied"
@@ -154,9 +184,9 @@ fn hook_state(input: HookStateInput<'_>) -> Option<AgentState> {
         | "form.replied"
         | "form.cancelled"
         | "session.execution.started" => Some(AgentState::Running),
-        "PreToolUse" => Some(pre_tool_state(tool)),
+        "PreToolUse" | "pre_tool" => Some(pre_tool_state(tool)),
         "PermissionRequest" | "permission.asked" | "permission.v2.asked" | "permission_request" => {
-            Some(AgentState::WaitingPermission)
+            Some(permission_state(tool))
         }
         "question.asked" | "question.v2.asked" | "form.created" => Some(AgentState::WaitingInput),
         "Stop"
@@ -164,12 +194,15 @@ fn hook_state(input: HookStateInput<'_>) -> Option<AgentState> {
         | "session.execution.succeeded"
         | "agent-turn-complete"
         | "SubagentStop"
-        | "AfterAgent" => Some(AgentState::Completed),
+        | "AfterAgent"
+        | "turn_end" => Some(AgentState::Completed),
         "stop" => Some(cursor_stop_state(payload)),
         "SubagentStart" => Some(AgentState::Running),
         "StopFailure" | "session.error" | "session.execution.failed" => Some(AgentState::Failed),
         "sessionEnd" if kind == "cursor" => Some(cursor_session_end_state(payload)),
-        "SessionEnd" | "session.deleted" | "sessionEnd" => Some(AgentState::Stopped),
+        "SessionEnd" | "session.deleted" | "sessionEnd" | "session_end" => {
+            Some(AgentState::Stopped)
+        }
         "Interrupt" | "session.execution.interrupted" => Some(AgentState::Unknown),
         "Notification" | "notification" => notification_state(payload),
         "session.status" => session_status_state(payload),
@@ -185,6 +218,13 @@ pub fn resume_for(kind: &str, provider: &str) -> Option<Resume> {
         return Some(Resume {
             program: "copilot".into(),
             args: vec![format!("--resume={provider}")],
+        });
+    }
+    if kind == "connor" {
+        // `connor chat --resume <thread>` takes the thread ID.
+        return Some(Resume {
+            program: "connor".into(),
+            args: vec!["chat".into(), "--resume".into(), provider.into()],
         });
     }
     let (program, arg) = match kind {
@@ -212,6 +252,7 @@ const PROVIDER_SESSION_KEYS: &[&str] = &[
     "conversation_id",
     "conversationId",
     "thread-id",
+    "threadId",
     "sessionID",
     "/properties/sessionID",
     "/properties/info/id",
@@ -229,6 +270,7 @@ const SUMMARY_KEYS: &[&str] = &[
     "last_assistant_message",
     "last-assistant-message",
     "lastAssistantMessage",
+    "lastMessage",
 ];
 
 /// Payload keys identifying the pending request, in lookup order.
@@ -245,6 +287,7 @@ const REQUEST_KEYS: &[&str] = &[
     "/data/requestID",
     "/data/form/id",
     "/data/form/requestID",
+    "/tool/id",
 ];
 
 pub struct NormalizeInput<'a> {
@@ -314,8 +357,12 @@ pub fn normalize(input: NormalizeInput<'_>) -> Result<Option<HookEvent>> {
         payload,
     } = input;
     let provider = first_str(payload, PROVIDER_SESSION_KEYS);
-    let name = first_str(payload, &["hook_event_name", "type", "hookEventName"]).unwrap_or("");
-    let tool = first_str(payload, &["tool_name", "toolName"])
+    let name = first_str(
+        payload,
+        &["hook_event_name", "type", "hookEventName", "event"],
+    )
+    .unwrap_or("");
+    let tool = first_str(payload, &["tool_name", "toolName", "/tool/name"])
         .unwrap_or("")
         .to_lowercase();
     let Some(state) = hook_state(HookStateInput {

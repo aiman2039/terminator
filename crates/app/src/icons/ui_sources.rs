@@ -478,6 +478,10 @@ pub(super) static UI_SOURCES: SourceTable = &[
         egui::include_image!("../../assets/icons/agent-cursor.svg"),
     ),
     (
+        "AgentConnor",
+        egui::include_image!("../../assets/icons/agent-connor.svg"),
+    ),
+    (
         "AgentGeneric",
         egui::include_image!("../../assets/icons/agent-generic.svg"),
     ),

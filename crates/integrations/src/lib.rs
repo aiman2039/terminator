@@ -12,8 +12,9 @@ use std::{
 use terminator_core::{
     AgentState, HookEvent, PROTOCOL_VERSION, Paths, Resume, atomic_write, id, quote,
 };
-pub const AGENTS: [&str; 10] = [
+pub const AGENTS: [&str; 11] = [
     "claude", "codex", "opencode", "muse", "grok", "cursor", "gemini", "copilot", "droid", "qwen",
+    "connor",
 ];
 const MARKER: &str = "terminator-managed:v1";
 pub fn config_path(home: &Path, kind: &str) -> Result<PathBuf> {
@@ -28,6 +29,7 @@ pub fn config_path(home: &Path, kind: &str) -> Result<PathBuf> {
         "copilot" => ".copilot/hooks/terminator.json",
         "droid" => ".factory/settings.json",
         "qwen" => ".qwen/settings.json",
+        "connor" => ".connor/settings.jsonc",
         _ => {
             return Err(Error::UnknownIntegration {
                 kind: kind.to_owned(),
@@ -206,6 +208,18 @@ fn install_with_changes(input: InstallAtInput<'_>) -> Result<(PathBuf, bool)> {
         quote(&paths.runtime.to_string_lossy())
     );
     let command = format!("{invocation} # {MARKER}");
+    // Connor runs hook argv without a shell, so the marker rides as one extra
+    // argument that `terminator-hook event` ignores.
+    let argv = vec![
+        helper.to_string_lossy().into_owned(),
+        "event".to_owned(),
+        kind.to_owned(),
+        "--data-dir".to_owned(),
+        paths.data.to_string_lossy().into_owned(),
+        "--runtime-dir".to_owned(),
+        paths.runtime.to_string_lossy().into_owned(),
+        MARKER.to_owned(),
+    ];
     if remove && !before.contains(MARKER) {
         // Nothing of ours is installed: leave the file, and its backups,
         // exactly as they are.
@@ -219,6 +233,7 @@ fn install_with_changes(input: InstallAtInput<'_>) -> Result<(PathBuf, bool)> {
         helper,
         invocation: &invocation,
         command: &command,
+        argv: &argv,
         remove,
     }
     .after()?;
@@ -249,6 +264,7 @@ pub(crate) struct Rewrite<'a> {
     helper: &'a Path,
     invocation: &'a str,
     command: &'a str,
+    argv: &'a [String],
     remove: bool,
 }
 
@@ -261,6 +277,7 @@ impl Rewrite<'_> {
             "cursor" if self.remove && self.before.trim().is_empty() => Ok(String::new()),
             "cursor" => cursor_config(self.before, self.invocation, self.remove),
             "copilot" => copilot_config(self.before, self.command, self.remove),
+            "connor" => connor::connor_config(self.before, self.argv, self.remove),
             _ => json_config(self),
         }
     }
@@ -316,6 +333,7 @@ fn write_config(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 mod codex;
+mod connor;
 mod copilot;
 mod error;
 mod json_hooks;

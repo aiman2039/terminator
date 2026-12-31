@@ -161,6 +161,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_catalog_agent_icon_is_bundled() {
+        for info in terminator_core::agents::CATALOG {
+            assert!(is_ui_icon(info.icon), "{} ({})", info.kind, info.icon);
+        }
+    }
+
+    #[test]
     fn file_icon_falls_back_through_name_and_extension_tables() {
         let icon = |name: &str| file_icon(std::path::Path::new(name));
         assert_eq!(icon("Cargo.toml"), "lang:rust");

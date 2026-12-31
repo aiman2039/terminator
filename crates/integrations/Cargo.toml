@@ -9,6 +9,7 @@ license.workspace = true
 terminator-core.workspace = true
 thiserror.workspace = true
 serde_json.workspace = true
+jsonc-parser = { version = "0.29", features = ["cst", "serde"] }
 toml_edit = "0.25"
 
 [lints]

@@ -1,4 +1,4 @@
-//! Gemini CLI, GitHub Copilot CLI, Factory Droid and Qwen Code installers.
+//! Gemini CLI, GitHub Copilot CLI, Factory Droid, Qwen Code and Connor installers.
 use super::*;
 
 fn run(home: &Path, kind: &str, remove: bool) -> PathBuf {
@@ -138,6 +138,245 @@ fn copilot_hooks_use_vs_code_event_names_in_their_own_file() {
         paths: &Paths::at(home.path().join("data")),
     });
     assert!(refused.is_err(), "an unknown schema is left untouched");
+}
+
+fn parse_jsonc(text: &str) -> Value {
+    jsonc_parser::parse_to_serde_value(text, &Default::default())
+        .unwrap()
+        .unwrap()
+}
+
+#[test]
+fn connor_hooks_keep_jsonc_comments_and_user_hooks() {
+    let source = "// user comment\n{\n  // keep me\n  \"theme\": \"dark\",\n  \"hooks\": [\n    // user hook\n    { \"event\": \"turn_end\", \"command\": [\"echo\", \"mine\"] }\n  ]\n}\n";
+    let argv = vec![
+        "/tmp/space dir/hook".to_owned(),
+        "event".to_owned(),
+        "connor".to_owned(),
+        "--data-dir".to_owned(),
+        "/data".to_owned(),
+        "--runtime-dir".to_owned(),
+        "/runtime".to_owned(),
+        MARKER.to_owned(),
+    ];
+    let once = connor::connor_config(source, &argv, false).unwrap();
+    assert!(once.contains("// user comment"));
+    assert!(once.contains("// keep me"));
+    assert!(once.contains("// user hook"));
+    let doc = parse_jsonc(&once);
+    assert_eq!(doc["theme"], "dark");
+    let hooks = doc["hooks"].as_array().unwrap();
+    assert_eq!(hooks.len(), 10);
+    let mine = hooks
+        .iter()
+        .find(|hook| hook["event"] == "turn_end" && hook["command"][0] == "echo")
+        .expect("user hook kept");
+    assert_eq!(mine["command"][1], "mine");
+    for event in [
+        "session_start",
+        "user_prompt_submit",
+        "pre_tool",
+        "post_tool",
+        "turn_end",
+        "permission_request",
+        "notification",
+        "session_end",
+        "pre_compact",
+    ] {
+        let hook = hooks
+            .iter()
+            .find(|hook| hook["event"] == event && hook["command"][1] == "event")
+            .unwrap_or_else(|| panic!("missing {event}"));
+        assert_eq!(hook["command"][0], "/tmp/space dir/hook");
+        assert_eq!(hook["command"][2], "connor");
+        assert_eq!(hook["command"][7], MARKER);
+    }
+    let twice = connor::connor_config(&once, &argv, false).unwrap();
+    assert_eq!(once, twice);
+    let removed = connor::connor_config(&twice, &argv, true).unwrap();
+    assert!(removed.contains("// user comment") && removed.contains("// user hook"));
+    assert!(!removed.contains(MARKER));
+    let doc = parse_jsonc(&removed);
+    assert_eq!(doc["hooks"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        connor::connor_config(&removed, &argv, true).unwrap(),
+        removed
+    );
+}
+
+#[test]
+fn connor_install_and_remove_round_trip_through_home_settings() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join(".connor/settings.jsonc");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    atomic_write(&path, b"// mine\n{\n  \"notify\": false\n}\n").unwrap();
+    let helper = Path::new("/tmp/space dir/hook");
+    let paths = Paths::at(home.path().join("data"));
+    for _ in 0..2 {
+        install_at(InstallAtInput {
+            home: home.path(),
+            kind: "connor",
+            helper,
+            remove: false,
+            paths: &paths,
+        })
+        .unwrap();
+    }
+    let installed = fs::read_to_string(&path).unwrap();
+    assert!(installed.contains("// mine"));
+    assert!(installed.contains(MARKER));
+    assert_eq!(parse_jsonc(&installed)["notify"], false);
+    assert_eq!(
+        parse_jsonc(&installed)["hooks"].as_array().unwrap().len(),
+        9
+    );
+    assert!(installed.contains("/tmp/space dir/hook"));
+    assert!(
+        fs::read_to_string(config_path(home.path(), "connor").unwrap())
+            .unwrap()
+            .contains("pre_compact")
+    );
+    install_at(InstallAtInput {
+        home: home.path(),
+        kind: "connor",
+        helper,
+        remove: true,
+        paths: &paths,
+    })
+    .unwrap();
+    let removed = fs::read_to_string(&path).unwrap();
+    assert!(removed.contains("// mine") && !removed.contains(MARKER));
+    assert_eq!(parse_jsonc(&removed)["notify"], false);
+}
+
+#[test]
+fn connor_creates_hooks_in_an_empty_settings_file() {
+    let argv = vec![
+        "/tmp/hook".to_owned(),
+        "event".to_owned(),
+        "connor".to_owned(),
+        MARKER.to_owned(),
+    ];
+    let created = connor::connor_config("  \n", &argv, false).unwrap();
+    let doc = parse_jsonc(&created);
+    assert_eq!(doc["hooks"].as_array().unwrap().len(), 9);
+    assert_eq!(doc["hooks"][0]["event"], "session_start");
+    assert_eq!(doc["hooks"][0]["command"][3], MARKER);
+    assert_eq!(connor::connor_config("  \n", &argv, true).unwrap(), "  \n");
+}
+
+#[test]
+fn connor_hooks_refuse_a_non_array_hooks_value() {
+    let argv = vec!["/tmp/hook".to_owned(), MARKER.to_owned()];
+    assert!(
+        connor::connor_config(r#"{"hooks": {}}"#, &argv, false)
+            .unwrap_err()
+            .to_string()
+            .contains("array")
+    );
+    assert!(
+        connor::connor_config("[]", &argv, false)
+            .unwrap_err()
+            .to_string()
+            .contains("object")
+    );
+}
+
+#[test]
+fn connor_events_map_lifecycle_and_permission() {
+    let event = |payload: Value| {
+        normalize(NormalizeInput {
+            kind: "connor",
+            session: "s",
+            parent: "p",
+            payload: &payload,
+        })
+        .unwrap()
+        .unwrap()
+    };
+    let base = json!({"threadId": "01a2c78d-17e0-77b2-a3a6-90457598a622"});
+    let with = |value: Value| {
+        let mut payload = base.clone();
+        payload
+            .as_object_mut()
+            .unwrap()
+            .extend(value.as_object().unwrap().clone());
+        payload
+    };
+    let start = event(with(json!({"event": "session_start"})));
+    assert_eq!(start.state, AgentState::Unknown);
+    assert_eq!(
+        start.provider_session_id.as_deref(),
+        Some("01a2c78d-17e0-77b2-a3a6-90457598a622")
+    );
+    let resume = start.resume.unwrap();
+    assert_eq!(resume.program, "connor");
+    assert_eq!(
+        resume.args,
+        vec!["chat", "--resume", "01a2c78d-17e0-77b2-a3a6-90457598a622"]
+    );
+    assert_eq!(
+        event(with(json!({"event": "user_prompt_submit", "prompt": "hi"}))).state,
+        AgentState::Running
+    );
+    assert_eq!(
+        event(with(
+            json!({"event": "pre_tool", "tool": {"id": "t1", "name": "read_file", "input": {}}})
+        ))
+        .state,
+        AgentState::Running
+    );
+    assert_eq!(
+        event(with(
+            json!({"event": "pre_tool", "tool": {"id": "t2", "name": "ask_user", "input": {}}})
+        ))
+        .state,
+        AgentState::WaitingInput
+    );
+    assert_eq!(
+        event(with(
+            json!({"event": "post_tool", "tool": {"id": "t1", "name": "read_file"}})
+        ))
+        .state,
+        AgentState::Running
+    );
+    assert_eq!(
+        event(with(json!({"event": "pre_compact"}))).state,
+        AgentState::Running
+    );
+    let done = event(with(json!({"event": "turn_end", "lastMessage": "all set"})));
+    assert_eq!(done.state, AgentState::Completed);
+    assert_eq!(done.summary, "all set");
+    let permission = event(with(json!({
+        "event": "permission_request",
+        "tool": {"id": "t3", "name": "write_file", "input": {"path": "a.rs"}},
+        "canAllow": true
+    })));
+    assert_eq!(permission.state, AgentState::WaitingPermission);
+    assert!(matches!(
+        permission.prompt,
+        Some(terminator_core::remote_relay::PromptSignal::Open { .. })
+    ));
+    let question = event(with(json!({
+        "event": "permission_request",
+        "tool": {"id": "t4", "name": "ask_user", "input": {"question": "Which?"}}
+    })));
+    assert_eq!(question.state, AgentState::WaitingInput);
+    assert!(question.prompt.is_none());
+    let question_notice = event(with(json!({"event": "notification", "reason": "question"})));
+    assert_eq!(question_notice.state, AgentState::WaitingInput);
+    let permission_notice = event(with(
+        json!({"event": "notification", "reason": "permission"}),
+    ));
+    assert_eq!(permission_notice.state, AgentState::WaitingPermission);
+    assert_eq!(
+        permission_notice.prompt,
+        Some(terminator_core::remote_relay::PromptSignal::Reminder)
+    );
+    assert_eq!(
+        event(with(json!({"event": "session_end"}))).state,
+        AgentState::Stopped
+    );
 }
 
 #[test]

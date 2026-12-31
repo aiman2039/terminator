@@ -84,6 +84,8 @@ their owners: OpenAI, Anthropic, SST, xAI, Meta, Anysphere, Mario Zechner/pi.dev
   vector mark) via <https://cdn.simpleicons.org/meta> (CC0 reproduction).
 - `agent-cursor.svg`: Cursor cube from <https://cdn.simpleicons.org/cursor>
   (CC0 reproduction). Fill changed from black to white for the tint pipeline.
+- `agent-connor.svg`: local mark drawn here for Connor (a capital C arc,
+  stroke white for the tint pipeline); Connor has no public logo yet.
 - `agent-generic.svg` (`bot`) and `agent-multiple.svg` (`copy`) come from
   Lucide 0.577.0 with the same license and white-stroke adaptation, for
   custom hook agents and multi-agent terminals.

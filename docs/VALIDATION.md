@@ -7152,3 +7152,25 @@ rows), `activity_survives_a_daemon_restart`,
 
 Not verified: a real iPhone, the relay, Face ID, push, a live phone stream on
 screen, audio capture, and the iOS app build (no Xcode on this computer).
+
+## Connor hooks and detection (2026-12-30)
+
+Local checkout, `connor 0.1.5` installed. Added `connor` as a built-in agent:
+process detection (`connor` executable), the local capital-C `AgentConnor` glyph
+for the sidebar, terminal cards, launchers and inbox, and a hook installer for
+`~/.connor/settings.jsonc` (JSONC-preserving edit of the `hooks` array, one
+entry per Connor hook event, argv command with an ignored trailing marker).
+Events normalize from Connor's `event`/`threadId`/`tool.name`/`tool.input`,
+`reason` and `lastMessage` payload fields; `permission_request` for `ask_user`
+stays waiting for input and opens no phone Allow/Deny prompt.
+
+| Check | Result |
+|---|---|
+| `cargo test -p terminator-integrations` | 54 pass, including JSONC comment/user-hook retention, empty-file creation, round-trip install/remove and Connor lifecycle mapping |
+| `cargo test -p terminator-core` | 538 pass, including the 12-agent catalog and `connor` detection |
+| `cargo test -p terminator-hook` | 134 pass |
+| `cargo test -p terminator --lib icons` | Agent icon table check passes |
+| `cargo test -p terminator --lib agent_launch` | 9 pass; the agent list grows its popup height with the catalog so `Custom command` stays reachable |
+
+Not verified: a live Connor chat/tui session on screen, Connor's own hook
+execution of the installed command, and the sidebar card with a real Connor run.
