@@ -29,7 +29,7 @@ impl Default for UiPreferences {
             left_agents: false,
             left_tool: None,
             right_projects: false,
-            left_tool_pins: ["Projects", "Explorer", "Agents", "Git", "Swarm"]
+            left_tool_pins: ["Projects", "Explorer", "Agents", "Chats", "Git", "Swarm"]
                 .map(str::to_owned)
                 .to_vec(),
             right_tool_pins: super::DEFAULT_RIGHT_PINS.map(str::to_owned).to_vec(),
@@ -103,6 +103,7 @@ impl Default for UiPreferences {
             browser: crate::browser::extras::BrowserPrefs::default(),
             editor_states: crate::preferences::EditorStates::default(),
             prompt_history: std::collections::BTreeMap::new(),
+            chat_history: Default::default(),
             ide_strip_docks: StripDocks::default(),
         }
     }

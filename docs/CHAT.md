@@ -14,7 +14,12 @@ chat tab → session daemon → connor acp → Claude Code / Codex / OpenCode
   Action. The key is Cmd+Alt+J (Ctrl+Shift+Alt+J on Linux); change it in
   Settings → Keymap.
 - Enter sends. Shift+Enter starts a new line. **Stop** ends the reply.
-- The list at the top changes the agent or model. The conversation goes with
+- Open **Chats** from either tool stripe (under **More** for existing layouts).
+  Search titles in the selected project. Select an open chat to focus its tab
+  or a closed chat to resume it. Drafts stay in open tabs only.
+  The GUI keeps up to 200 thread IDs, short titles and activity times per
+  project in ui-preferences.json. Connor stores the conversation.
+- The list below the message changes the agent or model. The conversation goes with
   it; the next message goes to the new agent.
 - A tool call is one line; a click opens its input and output. A file change
   has its own line with the patch.
@@ -54,6 +59,6 @@ only when its own settings tell it to.
 
 ## Limits
 
-- No list of old conversations yet: a closed tab's thread stays in Connor
+- Threads closed before the GUI recorded them remain in Connor only
   (`connor chat --list`).
 - No images or files in a message.

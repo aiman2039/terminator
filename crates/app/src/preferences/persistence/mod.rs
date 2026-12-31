@@ -54,6 +54,7 @@ pub enum SidebarTool {
     Git,
     #[serde(alias = "History")]
     History,
+    Chats,
     #[serde(alias = "Info")]
     Info,
     #[serde(alias = "Problems")]
@@ -362,6 +363,8 @@ pub struct UiPreferences {
     /// Prompt composer history per project path, newest first (bounded).
     #[serde(default)]
     pub prompt_history: std::collections::BTreeMap<PathBuf, Vec<String>>,
+    #[serde(default)]
+    pub chat_history: std::collections::BTreeMap<String, Vec<(String, String, i64)>>,
     /// IDE strip dock layouts per project (GUI-local; invalid docks dropped on
     /// load). Last, so the derived `PartialEq` that gates saves checks cheap
     /// fields first; the dock compare is structural (see [`StripDocks`]).

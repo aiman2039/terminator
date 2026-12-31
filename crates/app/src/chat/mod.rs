@@ -3,6 +3,7 @@
 //! through Connor; this module reads its state, keeps a draft per tab, and
 //! sends only on Enter or a click. See docs/CHAT.md.
 
+mod history;
 mod items;
 #[cfg(test)]
 mod tests;
@@ -85,6 +86,8 @@ impl ChatFrame {
 #[derive(Default)]
 pub(crate) struct ChatGui {
     chats: HashMap<String, Chat>,
+    search: String,
+    hidden_sides: Option<(bool, bool)>,
 }
 
 #[derive(Default)]
@@ -204,6 +207,9 @@ impl App {
     }
 
     pub(crate) fn open_new_chat(&mut self, split: Option<&str>) {
+        self.open_thread(split, None, String::new());
+    }
+    fn open_thread(&mut self, split: Option<&str>, thread: Option<String>, title: String) {
         if !self.can_chat() {
             self.info = Some(if self.selected_remote_project().is_some() {
                 "Chat works in a project on this computer, not over SSH.".into()
@@ -224,8 +230,8 @@ impl App {
         let tab = Tab::Chat {
             id: id(),
             project: project.clone(),
-            thread: None,
-            title: String::new(),
+            thread,
+            title,
         };
         // Queued: the `+` menu paints while the workspace is out of
         // `layouts`, and a tab placed now would be lost when it goes back.
@@ -336,6 +342,14 @@ impl App {
 
     /// The IDs of all chat tabs, docked and floating.
     fn chat_tabs(&self) -> HashSet<String> {
+        self.chat_panes()
+            .filter_map(|pane| match pane {
+                Tab::Chat { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+    fn chat_panes(&self) -> impl Iterator<Item = &Tab> {
         let docked = self.layouts.values().flat_map(|workspace| {
             workspace.tabs.iter().flat_map(|tab| {
                 tab.layout
@@ -349,13 +363,7 @@ impl App {
             .iter()
             .filter_map(|window| window.dock.as_ref())
             .flat_map(|dock| dock.iter_all_tabs().map(|(_, pane)| pane));
-        docked
-            .chain(floating)
-            .filter_map(|pane| match pane {
-                Tab::Chat { id, .. } => Some(id.clone()),
-                _ => None,
-            })
-            .collect()
+        docked.chain(floating)
     }
 
     pub(crate) fn handle_chat(
@@ -391,6 +399,10 @@ impl App {
             Ok(None) => {
                 if sent {
                     chat.draft.clear();
+                    if let Some(thread) = chat.thread.clone() {
+                        let title = chat.title.clone();
+                        self.remember_thread(id, (&thread, &title), true);
+                    }
                 }
             }
             Err(error) => {
@@ -421,6 +433,7 @@ impl App {
 
     /// Keeps the conversation and its title in the layout.
     fn save_chat(&mut self, id: &str, thread: &str, title: &str) {
+        self.remember_thread(id, (thread, title), false);
         let key = format!("chat:{id}");
         for workspace in self.layouts.values_mut() {
             workspace.update_chat(&key, thread, title);
