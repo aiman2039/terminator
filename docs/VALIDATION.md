@@ -7174,3 +7174,25 @@ stays waiting for input and opens no phone Allow/Deny prompt.
 
 Not verified: a live Connor chat/tui session on screen, Connor's own hook
 execution of the installed command, and the sidebar card with a real Connor run.
+
+## Guards for repeated breakages
+
+Ordinary tests, so `cargo nextest --workspace` and `check.sh test` run them
+everywhere:
+
+- `crates/xtask/src/guards.rs`: `workspace_version_is_the_same_in_lockfile_and_ios_project`
+  (Cargo.toml, Cargo.lock, ios/project.yml), `rust_toolchain_pins_agree`
+  (rust-toolchain.toml, workflows, Dockerfiles vs workspace `rust-version`),
+  `advisory_ignores_agree_in_every_scanner_config` (.cargo/audit.toml,
+  deny.toml, osv-scanner.toml).
+- `crates/daemon/src/startup.rs`: `every_capability_constant_is_offered_to_clients`
+  (each capability constant is advertised by the daemon or the phone list).
+- `sh scripts/check.sh windows-check` passes `--all-targets`, so a Unix-only
+  test helper without `#[cfg(unix)]` fails the Windows cross-check before
+  Windows CI.
+
+Verified on macOS arm64: both xtask guards fail when a version or toolchain pin
+is edited out of line (restored after); `cargo test -p xtask guards`,
+`cargo test -p terminator-daemon startup::tests`, `sh scripts/check.sh fmt`,
+`sarah`, `sh scripts/check.sh windows-check` and `cargo clippy --workspace
+--all-targets --all-features --locked -- -D warnings` pass.

@@ -146,7 +146,7 @@ fn bump_ios_project(path: &Path, next: &str) -> Result<String> {
 }
 
 /// Names of workspace member packages whose version is `version.workspace = true`.
-fn inheriting_packages(root: &Path, manifest: &DocumentMut) -> Result<BTreeSet<String>> {
+pub(crate) fn inheriting_packages(root: &Path, manifest: &DocumentMut) -> Result<BTreeSet<String>> {
     let workspace = field(manifest, &["workspace"])?;
     let members = workspace
         .get("members")

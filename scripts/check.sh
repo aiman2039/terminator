@@ -71,7 +71,8 @@ case "${1:-all}" in
         # only compiled rustdoc test harnesses for an empty run. `cargo test`
         # (scripts/test.sh) and `cargo test --doc` still cover them on demand.
         ;;
-    windows-check) windows_toolchain cargo check --workspace --target x86_64-pc-windows-msvc --locked ;;
+    # --all-targets compiles the tests for Windows too, where Unix-only helpers must be cfg-gated.
+    windows-check) windows_toolchain cargo check --workspace --all-targets --target x86_64-pc-windows-msvc --locked ;;
     windows-clippy) windows_toolchain cargo clippy --workspace --all-targets --all-features --target x86_64-pc-windows-msvc --locked -- -D warnings ;;
     audit)
         need_plugin audit

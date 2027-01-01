@@ -13,6 +13,8 @@
     reason = "xtask is a developer CLI; its output is the task report"
 )]
 mod browser_fixture;
+#[cfg(test)]
+mod guards;
 mod harness;
 mod idle_fixture;
 mod integration;
