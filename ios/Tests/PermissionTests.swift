@@ -22,6 +22,19 @@ struct PermissionMessageTests {
         #expect(AgentName.title(items[0]) == "Claude Code wants to run Bash")
     }
 
+    @Test func agentNamesMatchTheComputerCatalog() {
+        let names = [
+            "claude": "Claude Code", "codex": "Codex", "connor": "Connor", "cursor": "Cursor",
+            "grok": "Grok", "opencode": "OpenCode", "muse": "Muse Code", "pi": "Pi",
+            "gemini": "Gemini CLI", "copilot": "Copilot CLI", "droid": "Factory Droid",
+            "qwen": "Qwen Code",
+        ]
+        for (kind, name) in names {
+            #expect(AgentName.display(kind) == name)
+        }
+        #expect(AgentName.display("custom") == "custom")
+    }
+
     @Test func truncatedPromptIsDecodedAndAllowIsNotBuilt() throws {
         let json = """
         {"id":"n1","agent":"claude","project":"web","state":"waiting_permission",
