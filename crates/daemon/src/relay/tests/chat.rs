@@ -94,6 +94,56 @@ fn chat_reads_only_hook_reported_session_id() {
 }
 
 #[test]
+fn chat_opens_for_a_connor_terminal() {
+    let mut r = rig(Scope::View, true);
+    let dir = tempfile::tempdir().unwrap();
+    let threads = dir.path().join("proj-ab12").join("threads");
+    std::fs::create_dir_all(&threads).unwrap();
+    std::fs::write(
+        threads.join(format!("{ID}.jsonl")),
+        [
+            r#"{"type":"header","id":"t-1"}"#,
+            r#"{"type":"message","message":{"role":"user","content":[{"type":"text","text":"Add hooks"}]}}"#,
+            r#"{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"Added."}]}}"#,
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    relock(&r.f.shared.remote_relay.hub)
+        .chats()
+        .set_roots(Roots {
+            connor_repos: Some(dir.path().to_path_buf()),
+            ..Roots::default()
+        });
+    {
+        let mut state = relock(&r.f.shared.state);
+        state.agents[0].kind = "connor".into();
+        state.agents[0].provider_session_id = Some(ID.into());
+    }
+    let hosts = r.ask(PhoneOp::HostsInfo);
+    assert!(
+        response(&hosts)
+            .hosts
+            .as_ref()
+            .unwrap()
+            .sessions
+            .iter()
+            .any(|s| s.id == "s1" && s.chat),
+        "a Connor terminal offers the phone chat"
+    );
+    let opened = open_chat(&mut r);
+    assert_eq!(response(&opened).error, None);
+    assert_eq!(
+        response(&opened).opened.clone().unwrap().agent.as_deref(),
+        Some("connor")
+    );
+    let turns = turns(&mut r);
+    assert_eq!(turns[0].role, Role::User);
+    assert_eq!(turns[0].text.as_deref(), Some("Add hooks"));
+    assert_eq!(turns[1].text.as_deref(), Some("Added."));
+}
+
+#[test]
 fn chat_send_is_refused_when_terminal_access_turns_off() {
     let mut r = rig(Scope::Control, true);
     let _dir = codex_fixture(&r);

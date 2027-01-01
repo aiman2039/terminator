@@ -126,6 +126,16 @@ enum AgentName {
         switch agent {
         case "claude": return "Claude Code"
         case "codex": return "Codex"
+        case "connor": return "Connor"
+        case "cursor": return "Cursor"
+        case "grok": return "Grok"
+        case "opencode": return "OpenCode"
+        case "muse": return "Muse Code"
+        case "pi": return "Pi"
+        case "gemini": return "Gemini CLI"
+        case "copilot": return "Copilot CLI"
+        case "droid": return "Factory Droid"
+        case "qwen": return "Qwen Code"
         default: return agent
         }
     }
