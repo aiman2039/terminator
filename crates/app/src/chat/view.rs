@@ -268,7 +268,7 @@ fn card(ui: &mut egui::Ui, (chat, colors): (&Chat, Colors), act: &mut Act) {
             ui.strong("Do you trust this folder?");
             ui.label(
                 "Connor can run code from it: hooks, checks, MCP servers and scripts. \
-                 The answer is for this start. To save it, run `connor check` here in a terminal.",
+                 Terminator remembers your answer for this project.",
             );
             if appearance::primary_button(ui, "Trust and start").clicked() {
                 *act = Act::Start { trust: true };
