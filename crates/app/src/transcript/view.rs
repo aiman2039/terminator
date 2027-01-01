@@ -121,7 +121,9 @@ pub(super) fn empty_note(status: &Status, empty: bool) -> Option<String> {
     let note = match status {
         Status::NoId => "The agent has not reported a conversation id yet. The transcript shows once its hook reports one.".to_owned(),
         Status::Unsupported(name) => {
-            format!("{name} keeps no transcript file that Terminator can read. Claude Code and Codex are supported.")
+            format!(
+                "{name} keeps no transcript file that Terminator can read. Claude Code, Codex, Connor, Cursor and Grok are supported."
+            )
         }
         Status::Locating if empty => "Looking for the conversation file…".to_owned(),
         Status::NotFound if empty => {

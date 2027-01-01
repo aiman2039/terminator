@@ -143,6 +143,9 @@ fn roots(dir: &Path) -> Roots {
     Roots {
         claude_projects: Some(dir.join("projects")),
         codex_sessions: Some(dir.join("sessions")),
+        connor_repos: Some(dir.join("repos")),
+        cursor_chats: Some(dir.join("chats")),
+        grok_sessions: Some(dir.join("grok")),
     }
 }
 
@@ -168,7 +171,16 @@ fn locate_finds_only_the_exact_verified_id() {
         &dir.path()
             .join("sessions/2026/12/16/rollout-2026-12-16T00-00-00-other.jsonl"),
     );
+    let connor = touch(&dir.path().join("repos/app-ab12/threads/t-1.jsonl"));
+    let cursor = touch(&dir.path().join("chats/ws/t-2/store.db"));
+    let grok = touch(&dir.path().join("grok/%2Fw/t-3/chat_history.jsonl"));
     let found = |agent, id: &str| locate(&roots, agent, id, std::slice::from_ref(&project));
+    assert_eq!(found(Agent::Connor, "t-1"), Some(connor));
+    assert_eq!(found(Agent::Connor, "missing"), None);
+    assert_eq!(found(Agent::Cursor, "t-2"), Some(cursor));
+    assert_eq!(found(Agent::Cursor, "missing"), None);
+    assert_eq!(found(Agent::Grok, "t-3"), Some(grok));
+    assert_eq!(found(Agent::Grok, "missing"), None);
     assert_eq!(found(Agent::Claude, "abc-1"), Some(claude));
     assert_eq!(
         found(Agent::Claude, "sub-3"),

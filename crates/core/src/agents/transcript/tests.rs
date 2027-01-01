@@ -149,8 +149,132 @@ fn only_the_newest_turns_are_kept_and_results_of_dropped_calls_are_ignored() {
 }
 
 #[test]
-fn only_claude_code_and_codex_have_a_transcript() {
+fn only_supported_agents_have_a_transcript() {
     assert_eq!(Agent::from_kind("claude"), Some(Agent::Claude));
     assert_eq!(Agent::from_kind("codex"), Some(Agent::Codex));
+    assert_eq!(Agent::from_kind("connor"), Some(Agent::Connor));
+    assert_eq!(Agent::from_kind("cursor"), Some(Agent::Cursor));
+    assert_eq!(Agent::from_kind("grok"), Some(Agent::Grok));
     assert_eq!(Agent::from_kind("gemini"), None);
+}
+
+#[test]
+fn connor_golden_transcript_reads_messages_and_pruned_notices() {
+    let lines = [
+        r#"{"type":"header","id":"t-1"}"#,
+        r#"{"type":"state","scope":".","pending":null}"#,
+        r#"{"type":"message","message":{"role":"user","content":[{"type":"text","text":"Add hooks"}]}}"#,
+        r#"{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"Added."},{"type":"tool_use","id":"c1","name":"run_command","input":{"argv":["git","status"]}}]}}"#,
+        r#"{"type":"message","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":"clean","is_error":false}]}}"#,
+        r#"{"type":"notice","at":9,"event":{"type":"pruned","results":15}}"#,
+    ];
+    let turns = parse(Agent::Connor, &lines.join("\n"));
+    assert_eq!(turns.len(), 4, "{turns:#?}");
+    assert_eq!(turns[0], Turn::User("Add hooks".into()));
+    assert_eq!(turns[1], Turn::Assistant("Added.".into()));
+    let tool = tool(&turns[2]);
+    assert_eq!(
+        (tool.name.as_str(), tool.summary.as_str()),
+        ("run_command", "git status")
+    );
+    assert_eq!(tool.result_preview.as_deref(), Some("clean"));
+    assert_eq!(turns[3], Turn::Notice("Conversation pruned.".into()));
+}
+
+#[test]
+fn grok_golden_transcript_reads_messages_reasoning_and_tool_calls() {
+    let lines = [
+        r#"{"type":"system","content":"You are Grok"}"#,
+        r#"{"type":"user","content":[{"type":"text","text":"<user_info>injected</user_info>"}]}"#,
+        r#"{"type":"user","content":[{"type":"text","text":"<timestamp>now</timestamp>\n<user_query>\nFix it\n</user_query>"}]}"#,
+        r#"{"type":"reasoning","id":"r1","summary":[{"type":"summary_text","text":"Thinking"}]}"#,
+        r#"{"type":"assistant","content":"Reading.","tool_calls":[{"id":"call-1","name":"shell","arguments":"{\"command\":[\"ls\"]}"}]}"#,
+        r#"{"type":"tool_result","tool_call_id":"call-1","content":"a.rs"}"#,
+    ];
+    let turns = parse(Agent::Grok, &lines.join("\n"));
+    assert_eq!(turns.len(), 4, "{turns:#?}");
+    assert_eq!(turns[0], Turn::User("Fix it".into()));
+    assert_eq!(turns[1], Turn::Thinking("Thinking".into()));
+    assert_eq!(turns[2], Turn::Assistant("Reading.".into()));
+    let tool = tool(&turns[3]);
+    assert_eq!((tool.name.as_str(), tool.summary.as_str()), ("shell", "ls"));
+    assert_eq!(tool.result_preview.as_deref(), Some("a.rs"));
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+/// A Cursor store with `messages` as the root's ordered blobs, plus another
+/// field after them that must be ignored.
+fn cursor_store(dir: &std::path::Path, messages: &[serde_json::Value]) -> std::path::PathBuf {
+    let path = dir.join("store.db");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE blobs (id TEXT PRIMARY KEY, data BLOB);
+         CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);",
+    )
+    .unwrap();
+    let mut root = Vec::new();
+    for (index, message) in messages.iter().enumerate() {
+        let id = hex(&[u8::try_from(index).unwrap(); 32]);
+        conn.execute(
+            "INSERT INTO blobs (id, data) VALUES (?1, ?2)",
+            rusqlite::params![id, message.to_string().into_bytes()],
+        )
+        .unwrap();
+        root.push(0x0a);
+        root.push(32);
+        root.extend_from_slice(&[u8::try_from(index).unwrap(); 32]);
+    }
+    root.extend_from_slice(&[0x2a, 0x02, 0x08, 0x01]);
+    let root_id = hex(&[0xff; 32]);
+    conn.execute(
+        "INSERT INTO blobs (id, data) VALUES (?1, ?2)",
+        rusqlite::params![root_id, root],
+    )
+    .unwrap();
+    let meta = serde_json::json!({"agentId": "s1", "latestRootBlobId": root_id}).to_string();
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES ('0', ?1)",
+        rusqlite::params![hex(meta.as_bytes())],
+    )
+    .unwrap();
+    path
+}
+
+#[test]
+fn cursor_store_reads_messages_tool_calls_and_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let messages = [
+        serde_json::json!({"role":"system","content":"You are Cursor"}),
+        serde_json::json!({"role":"user","content":"<user_info>injected</user_info>"}),
+        serde_json::json!({"role":"user","content":[{"type":"text","text":"<timestamp>now</timestamp>\n<user_query>\nAdd plugin\n</user_query>"}]}),
+        serde_json::json!({"role":"assistant","content":[
+            {"type":"reasoning","text":"Planning"},
+            {"type":"text","text":"Looking."},
+            {"type":"tool-call","toolCallId":"call-1\nfx","toolName":"Shell","args":{"command":"ls","description":"list"}}
+        ]}),
+        serde_json::json!({"role":"tool","content":[
+            {"type":"tool-result","toolCallId":"call-1\nfx","toolName":"Shell","result":"a.rs"}
+        ]}),
+    ];
+    let path = cursor_store(dir.path(), &messages);
+    let mut tail = super::Tail::new(Agent::Cursor);
+    let stop = || false;
+    assert!(tail.poll(&path, &stop).unwrap());
+    let turns: Vec<Turn> = tail.transcript.turns().cloned().collect();
+    assert_eq!(turns.len(), 4, "{turns:#?}");
+    assert_eq!(turns[0], Turn::User("Add plugin".into()));
+    assert_eq!(turns[1], Turn::Thinking("Planning".into()));
+    assert_eq!(turns[2], Turn::Assistant("Looking.".into()));
+    let tool = tool(&turns[3]);
+    assert_eq!((tool.name.as_str(), tool.summary.as_str()), ("Shell", "ls"));
+    assert_eq!(tool.result_preview.as_deref(), Some("a.rs"));
+    assert!(!tail.poll(&path, &stop).unwrap(), "an unchanged store");
 }

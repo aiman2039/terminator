@@ -66,6 +66,12 @@ pub struct Roots {
     pub claude_projects: Option<PathBuf>,
     /// `$CODEX_HOME/sessions`, else `~/.codex/sessions`.
     pub codex_sessions: Option<PathBuf>,
+    /// `~/.connor/repos`.
+    pub connor_repos: Option<PathBuf>,
+    /// `~/.cursor/chats`.
+    pub cursor_chats: Option<PathBuf>,
+    /// `~/.grok/sessions`.
+    pub grok_sessions: Option<PathBuf>,
 }
 
 impl Roots {
@@ -75,6 +81,9 @@ impl Roots {
         Self {
             claude_projects: home.as_ref().map(|h| h.join(".claude").join("projects")),
             codex_sessions: super::quota::codex_sessions_dir(home.as_deref()),
+            connor_repos: home.as_ref().map(|h| h.join(".connor").join("repos")),
+            cursor_chats: home.as_ref().map(|h| h.join(".cursor").join("chats")),
+            grok_sessions: home.as_ref().map(|h| h.join(".grok").join("sessions")),
         }
     }
 }

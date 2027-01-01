@@ -19,7 +19,31 @@ pub fn locate(roots: &Roots, agent: Agent, id: &str, folders: &[PathBuf]) -> Opt
     match agent {
         Agent::Claude => claude(roots.claude_projects.as_deref()?, id, folders),
         Agent::Codex => codex(roots.codex_sessions.as_deref()?, id),
+        Agent::Connor => among(
+            roots.connor_repos.as_deref()?,
+            &Path::new("threads").join(format!("{id}.jsonl")),
+        ),
+        Agent::Cursor => among(
+            roots.cursor_chats.as_deref()?,
+            &Path::new(id).join("store.db"),
+        ),
+        Agent::Grok => among(
+            roots.grok_sessions.as_deref()?,
+            &Path::new(id).join("chat_history.jsonl"),
+        ),
     }
+}
+
+/// A file at `relative` inside one folder of `root`, with the exact id in
+/// its path.
+fn among(root: &Path, relative: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(root)
+        .ok()?
+        .take(MAX_ENTRIES)
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path().join(relative))
+        .find(|path| plain_file(path))
 }
 
 fn plain_file(path: &Path) -> bool {
