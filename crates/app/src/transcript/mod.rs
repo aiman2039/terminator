@@ -37,7 +37,7 @@ pub(crate) enum Status {
     /// The agent reported no conversation id (yet).
     #[default]
     NoId,
-    /// Only Claude Code and Codex have a transcript file.
+    /// The agent keeps no transcript file Terminator can read.
     Unsupported(String),
     Locating,
     /// No file has the reported id (yet).

@@ -74,6 +74,30 @@ fn after_line_end(file: &mut File, offset: u64) -> std::io::Result<bool> {
     Ok(&byte == b"\n")
 }
 
+/// Length and change time of a SQLite store and its write-ahead log,
+/// refusing anything that is not a plain file. The log carries the newest
+/// writes, so it is part of the stamp.
+fn store_stamp(path: &Path) -> std::io::Result<(u64, Option<SystemTime>)> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if !meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Transcript is not a regular file",
+        ));
+    }
+    let mut len = meta.len();
+    let mut modified = meta.modified().ok();
+    let mut log = path.as_os_str().to_owned();
+    log.push("-wal");
+    if let Ok(meta) = std::fs::symlink_metadata(Path::new(&log))
+        && meta.is_file()
+    {
+        len = len.saturating_add(meta.len());
+        modified = modified.max(meta.modified().ok());
+    }
+    Ok((len, modified))
+}
+
 #[derive(Clone, Debug)]
 pub struct Tail {
     pub agent: Agent,
@@ -87,6 +111,8 @@ pub struct Tail {
     /// line of the initial read).
     pub(super) skipping: bool,
     started: bool,
+    /// Cursor store: the root blob id of the last read.
+    root: Option<String>,
     pub transcript: Transcript,
 }
 
@@ -100,6 +126,7 @@ impl Tail {
             partial: Vec::new(),
             skipping: false,
             started: false,
+            root: None,
             transcript: Transcript::default(),
         }
     }
@@ -108,6 +135,13 @@ impl Tail {
     /// may have changed. Blocking: call it off the GUI thread. `stop` ends
     /// the read early; the next poll goes on from there.
     pub fn poll(&mut self, path: &Path, stop: &dyn Fn() -> bool) -> std::io::Result<bool> {
+        if self.agent == Agent::Cursor {
+            return self.poll_store(path, stop);
+        }
+        self.poll_lines(path, stop)
+    }
+
+    fn poll_lines(&mut self, path: &Path, stop: &dyn Fn() -> bool) -> std::io::Result<bool> {
         let mut file = open_transcript(path)?;
         let meta = file.metadata()?;
         let (len, modified) = (meta.len(), meta.modified().ok());
@@ -146,6 +180,24 @@ impl Tail {
             self.stamp = Some((len, modified));
         }
         Ok(changed)
+    }
+
+    /// Cursor keeps one SQLite store per conversation: when the store (or
+    /// its write-ahead log) changes, the whole conversation is read again and
+    /// the turns are replaced. The store must be a plain file.
+    fn poll_store(&mut self, path: &Path, stop: &dyn Fn() -> bool) -> std::io::Result<bool> {
+        let stamp = store_stamp(path)?;
+        if self.stamp == Some(stamp) {
+            return Ok(false);
+        }
+        let (root, transcript) = super::cursor::read(path, stop)?;
+        self.stamp = Some(stamp);
+        if self.root.as_deref() == Some(root.as_str()) {
+            return Ok(false);
+        }
+        self.root = Some(root);
+        self.transcript = transcript;
+        Ok(true)
     }
 
     /// Splits `bytes` into lines and parses each complete one.

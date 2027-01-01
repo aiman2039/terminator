@@ -18,6 +18,7 @@ fn fixture() -> Fixture {
     let roots = Roots {
         claude_projects: Some(dir.path().join("claude").join("projects")),
         codex_sessions: Some(dir.path().join("codex").join("sessions")),
+        ..Roots::default()
     };
     Fixture {
         _dir: dir,

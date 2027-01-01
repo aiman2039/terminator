@@ -15,8 +15,11 @@ pub(super) fn record(value: &Value, out: &mut Transcript) {
         return;
     }
     match value.get("type").and_then(Value::as_str) {
-        Some("user") => user(value, out),
-        Some("assistant") => assistant(value, out),
+        Some(role @ ("user" | "assistant")) => {
+            if let Some(message) = value.get("message") {
+                message_turns(role, message, out);
+            }
+        }
         Some("system") => {
             if let Some(text) = value.get("content").and_then(Value::as_str)
                 && !text.trim().is_empty()
@@ -29,10 +32,21 @@ pub(super) fn record(value: &Value, out: &mut Transcript) {
     }
 }
 
-fn user(value: &Value, out: &mut Transcript) {
-    let Some(content) = value.get("message").and_then(|m| m.get("content")) else {
-        return;
-    };
+/// One `message` object of the Anthropic shape (`role`, `content` blocks),
+/// shared by Claude Code and Connor.
+pub(super) fn message_turns(role: &str, message: &Value, out: &mut Transcript) {
+    match role {
+        "user" => {
+            if let Some(content) = message.get("content") {
+                user_content(content, out);
+            }
+        }
+        "assistant" => assistant_content(message, out),
+        _ => {}
+    }
+}
+
+fn user_content(content: &Value, out: &mut Transcript) {
     match content {
         Value::String(text) => {
             if let Some(text) = typed(text) {
@@ -66,12 +80,8 @@ fn user_block(block: &Value, out: &mut Transcript) {
     }
 }
 
-fn assistant(value: &Value, out: &mut Transcript) {
-    let Some(blocks) = value
-        .get("message")
-        .and_then(|m| m.get("content"))
-        .and_then(Value::as_array)
-    else {
+fn assistant_content(message: &Value, out: &mut Transcript) {
+    let Some(blocks) = message.get("content").and_then(Value::as_array) else {
         return;
     };
     for block in blocks {

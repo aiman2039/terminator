@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Transcript and Reader mode also read the conversation of Connor, Cursor and Grok terminals (from each CLI's own file, found by the id its hook reported), so they no longer show a "no transcript file" note. Before, only Claude Code and Codex were supported. Cursor's SQLite store is read whole again when it changes.
 - **New chat** in the `+` menu opens its tab. Before, a click did nothing.
 - macOS: **Install updates and relaunch automatically** installs without a prompt. Before, the package did not allow Sparkle to download in the background, so each update asked. The first update to this version still asks.
 - Chat: **New chat** opens a conversation with an agent as messages in a tab, with markdown, tool calls, patches and permission cards, not as a terminal. The list at the top moves the same conversation between Claude Code, Codex and OpenCode. The daemon owns the chat, so a reply goes on when the window closes, and a tab opens its conversation again after a restart. Needs `connor` on PATH, a project on this computer, and a session service with `chat-v1`. See docs/CHAT.md.

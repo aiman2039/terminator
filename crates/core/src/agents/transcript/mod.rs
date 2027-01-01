@@ -1,7 +1,10 @@
 //! Transcript: a read-only, chat-style view of one agent conversation,
 //! parsed from the file the agent CLI writes itself (Claude Code
 //! `~/.claude/projects/<folder>/<id>.jsonl`, Codex
-//! `$CODEX_HOME/sessions/…/rollout-…-<id>.jsonl`). The file is found only
+//! `$CODEX_HOME/sessions/…/rollout-…-<id>.jsonl`, Connor
+//! `~/.connor/repos/<repo>/threads/<id>.jsonl`, Grok
+//! `~/.grok/sessions/<folder>/<id>/chat_history.jsonl`, Cursor
+//! `~/.cursor/chats/<folder>/<id>/store.db`). The file is found only
 //! from the verified provider session id a hook reported, never by
 //! recency. Parsers are pure and tolerant: unknown or malformed records
 //! are ignored. Nothing is written and the result is never a lifecycle,
@@ -9,6 +12,9 @@
 mod claude;
 mod codex;
 mod codex_patch;
+mod connor;
+mod cursor;
+mod grok;
 mod locate;
 mod source;
 mod tail;
@@ -47,6 +53,9 @@ const SUMMARY_CHARS: usize = 120;
 pub enum Agent {
     Claude,
     Codex,
+    Connor,
+    Cursor,
+    Grok,
 }
 
 impl Agent {
@@ -57,6 +66,9 @@ impl Agent {
         match kind {
             "claude" => Some(Self::Claude),
             "codex" => Some(Self::Codex),
+            "connor" => Some(Self::Connor),
+            "cursor" => Some(Self::Cursor),
+            "grok" => Some(Self::Grok),
             _ => None,
         }
     }
@@ -66,6 +78,9 @@ impl Agent {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Connor => "connor",
+            Self::Cursor => "cursor",
+            Self::Grok => "grok",
         }
     }
 }
@@ -142,6 +157,9 @@ impl Transcript {
         match agent {
             Agent::Claude => claude::record(&value, self),
             Agent::Codex => codex::record(&value, self),
+            Agent::Connor => connor::record(&value, self),
+            Agent::Cursor => {}
+            Agent::Grok => grok::record(&value, self),
         }
     }
 
@@ -223,14 +241,32 @@ fn typed(text: &str) -> Option<String> {
     Some(cap(trimmed, MESSAGE_BYTES))
 }
 
+/// The prompt inside a `<user_query>` wrapper (Cursor and Grok wrap typed
+/// text with timestamps and context); else what [`typed`] accepts.
+fn query(text: &str) -> Option<String> {
+    if let Some(rest) = text.split_once("<user_query>").map(|(_, rest)| rest) {
+        let inner = rest
+            .split_once("</user_query>")
+            .map_or(rest, |(inner, _)| inner);
+        let inner = inner.trim();
+        if inner.is_empty() {
+            return None;
+        }
+        return Some(cap(inner, MESSAGE_BYTES));
+    }
+    typed(text)
+}
+
 /// The first string field of a tool input that says what it acts on.
 fn input_summary(input: &Value) -> String {
-    const KEYS: [&str; 9] = [
+    const KEYS: [&str; 11] = [
         "command",
         "cmd",
+        "argv",
         "file_path",
         "path",
         "pattern",
+        "glob_pattern",
         "url",
         "query",
         "description",

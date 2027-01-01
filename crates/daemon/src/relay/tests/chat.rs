@@ -25,8 +25,8 @@ pub(super) fn codex_fixture(r: &Rig) -> tempfile::TempDir {
     relock(&r.f.shared.remote_relay.hub)
         .chats()
         .set_roots(Roots {
-            claude_projects: None,
             codex_sessions: Some(dir.path().to_path_buf()),
+            ..Roots::default()
         });
     dir
 }
