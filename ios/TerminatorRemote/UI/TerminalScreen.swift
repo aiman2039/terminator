@@ -45,7 +45,7 @@ struct TerminalScreen: View {
                     openLink: handleLink,
                     askPaste: askPaste
                 )
-                .id(model.id)
+                .id("\(model.id)-\(model.reflow)")
                 .opacity(reader ? 0 : 1)
                 .allowsHitTesting(!reader)
                 .accessibilityHidden(reader)
@@ -95,10 +95,7 @@ struct TerminalScreen: View {
         }
         .onAppear {
             model.setVisible(true)
-            if reader {
-                let content = viewport.readText()
-                if !content.isEmpty { readerText = content }
-            }
+            if reader { readerText = viewport.readText() }
         }
         .onDisappear { model.setVisible(false) }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
@@ -110,8 +107,7 @@ struct TerminalScreen: View {
         .onChange(of: reader) { _, on in
             if on {
                 viewport.dismissKeyboard()
-                let content = viewport.readText()
-                if !content.isEmpty { readerText = content }
+                readerText = viewport.readText()
                 Announce.say("Reader view on.")
             } else {
                 Announce.say("Terminal view on.")

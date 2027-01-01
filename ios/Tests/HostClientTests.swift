@@ -355,3 +355,85 @@ struct HostClientForgetTests {
         #expect(!blockedCleared, "blocked host sends no clear")
     }
 }
+
+@MainActor
+struct TerminalSinkOwnerTests {
+    private final class View: NSObject {}
+
+    private func model(_ host: HostClient, stream: UInt32 = 7) -> TerminalModel {
+        let opened = Opened(
+            stream: stream, resume: "r", mode: "view", rows: 24, cols: 80,
+            sizeOwner: "desktop", agent: nil
+        )
+        let session = SessionInfo(
+            id: "s", project: "p", label: "zsh", kind: "shell", agent: nil, agentState: nil,
+            live: true, rows: 24, cols: 80, desktopAttached: false, chat: false, controller: nil
+        )
+        return TerminalModel(host: host, session: session, opened: opened)
+    }
+
+    @Test func aTornDownViewDoesNotUnhookTheViewThatShowsTheModelNow() throws {
+        let model = model(try makeTestHost())
+        let old = View()
+        let new = View()
+        var oldFeeds = 0
+        var newFeeds = 0
+        model.bindSink(old) { _ in oldFeeds += 1 }
+        model.bindSink(new) { _ in newFeeds += 1 }
+        // SwiftUI can dismiss the old view after it built the next one.
+        model.unbindSink(old)
+        model.receive(TermOutputFrame(
+            stream: 7, off: 0, flags: TermOutputFrame.snapshotStart, bytes: Data("hello".utf8)
+        ))
+        #expect(oldFeeds == 0)
+        #expect(newFeeds > 0)
+    }
+
+    @Test func framesWaitInTheBacklogUntilAViewIsBound() throws {
+        let model = model(try makeTestHost())
+        let view = View()
+        model.bindSink(view) { _ in }
+        model.unbindSink(view)
+        model.receive(TermOutputFrame(
+            stream: 7, off: 0, flags: TermOutputFrame.snapshotStart, bytes: Data("hello".utf8)
+        ))
+        var feeds = 0
+        model.bindSink(View()) { _ in feeds += 1 }
+        #expect(feeds == 2, "the reset and the feed replay to the view that binds after")
+    }
+
+    @Test func adoptingAModelShowsOnlyItsOutput() async throws {
+        let host = try makeTestHost()
+        host.setStatusForTesting(.online)
+        let old = model(host, stream: 7)
+        let new = model(host, stream: 8)
+        var texts: [ReaderContent] = []
+        let coordinator = TerminalHost.Coordinator(
+            model: old,
+            bar: KeyBarState(),
+            viewport: TerminalViewport(),
+            phoneSize: .constant(nil),
+            textScale: 1,
+            readerActive: true,
+            onScaleChange: { _ in },
+            onPinchPreview: { _ in },
+            onReaderText: { texts.append($0) },
+            openLink: { _, _ in },
+            askPaste: { _ in }
+        )
+        old.bindSink(coordinator) { [weak coordinator] action in coordinator?.apply(action) }
+        old.receive(TermOutputFrame(
+            stream: 7, off: 0, flags: TermOutputFrame.snapshotStart, bytes: Data("old session".utf8)
+        ))
+        coordinator.adopt(new)
+        #expect(old.sink == nil)
+        #expect(new.sink != nil)
+        new.receive(TermOutputFrame(
+            stream: 8, off: 0, flags: TermOutputFrame.snapshotStart, bytes: Data("new session".utf8)
+        ))
+        try await Task.sleep(for: .milliseconds(500))
+        let text = try #require(texts.last).text
+        #expect(text.contains("new session"))
+        #expect(!text.contains("old session"), "the old model's output never reaches the Reader")
+    }
+}

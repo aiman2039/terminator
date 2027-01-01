@@ -683,6 +683,7 @@ private struct SwarmTaskThreadScreen: View {
             }
             .fullScreenCover(item: $openedSession) { opened in
                 SessionScreen(host: host, opened: opened)
+                    .id(opened.id)
             }
             .task { await refresh() }
     }

@@ -122,6 +122,7 @@ struct RootView: View {
             )
         ) { item in
             SessionScreen(host: item.host, opened: item.screen)
+                .id(item.screen.id)
                 .environmentObject(client)
                 .environmentObject(links)
         }
