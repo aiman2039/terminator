@@ -185,7 +185,8 @@ enforces the file, function and folder limits in `sarah.toml` (install with
 `cargo install --git https://github.com/aiman2039/sarah --locked`); CI runs it on Linux. `windows-check`
 and `windows-clippy` cross-check `x86_64-pc-windows-msvc` from macOS/Linux via
 zig 0.14.x (`TERMINATOR_ZIG` when not on PATH; check-only, linking stays on
-windows-2025 CI). Checks use the
+windows-2025 CI). `windows-check` includes `--all-targets`, so an ungated
+Unix-only test helper fails before it reaches Windows CI. Checks use the
 lockfile and do not rewrite files. Pre-commit uses the same `all` path; install
 `cargo-audit` and `cargo-deny` (`cargo install cargo-audit cargo-deny --locked`).
 `cargo deny check advisories` is CI-only (same RustSec DB as `cargo audit`).

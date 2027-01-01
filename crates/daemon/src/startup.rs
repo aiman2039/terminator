@@ -362,6 +362,7 @@ pub(crate) fn install_waker() -> Result<Waker> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{collections::BTreeSet, fs, path::Path};
 
     /// Settings → iPhone app shows Terminal access, the scopes and
     /// Activity only when the daemon advertises `remote-terminal-v1`.
@@ -379,5 +380,83 @@ mod tests {
                 "{capability} is not advertised"
             );
         }
+    }
+
+    /// Every `*CAPABILITY*` string constant in the workspace is offered to the
+    /// GUI (`advertise`) or to the phone (`relay::ops_types::capabilities`), so
+    /// no client gates on a capability the daemon never announces.
+    #[test]
+    fn every_capability_constant_is_offered_to_clients() {
+        let mut state = State::default();
+        advertise(&mut state, false).unwrap();
+        let mut advertised: BTreeSet<&str> =
+            state.capabilities.iter().map(String::as_str).collect();
+        // `advertise` adds this one only with a catalog; the test harness has none.
+        advertised.insert(terminator_core::generations::CAPABILITY);
+        let phone = crate::relay::ops_types::capabilities(true);
+        // The GUI announces this one to `ctl` clients; no daemon request gates on it.
+        let client = [terminator_core::ui_control::CAPABILITY];
+        let found = capability_constants();
+        assert!(
+            found.len() >= 40,
+            "capability scan found only {} constants: {found:?}",
+            found.len()
+        );
+        let missing: Vec<&String> = found
+            .iter()
+            .filter(|value| {
+                !advertised.contains(value.as_str())
+                    && !phone.iter().any(|c| c == *value)
+                    && !client.contains(&value.as_str())
+            })
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "capabilities defined but never advertised: {missing:?}"
+        );
+    }
+
+    /// Literal capability values from the capability constants in `crates/*/src`.
+    fn capability_constants() -> BTreeSet<String> {
+        fn walk(directory: &Path, out: &mut BTreeSet<String>) {
+            let Ok(entries) = fs::read_dir(directory) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|kind| kind == "rs") {
+                    let source = fs::read_to_string(&path).unwrap();
+                    for line in source.lines() {
+                        if line.trim_start().starts_with("//")
+                            || !line.contains("const ")
+                            || !line.contains("CAPABILITY")
+                        {
+                            continue;
+                        }
+                        let Some((_, value)) = line.split_once("= \"") else {
+                            continue;
+                        };
+                        let Some((value, _)) = value.split_once('"') else {
+                            continue;
+                        };
+                        out.insert(value.to_owned());
+                    }
+                }
+            }
+        }
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let mut out = BTreeSet::new();
+        for entry in fs::read_dir(crates).unwrap().flatten() {
+            let source = entry.path().join("src");
+            if source.is_dir() {
+                walk(&source, &mut out);
+            }
+        }
+        out
     }
 }

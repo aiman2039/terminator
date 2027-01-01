@@ -32,8 +32,6 @@ jobs:
     name: Clippy (windows-2025)
     environment: production-release
     runs-on: windows-2025
-    # Keep Windows checks visible while allowing the release to proceed.
-    continue-on-error: true
     timeout-minutes: 60
     defaults:
       run:
@@ -100,8 +98,6 @@ jobs:
     name: Tests (windows-2025)
     environment: production-release
     runs-on: windows-2025
-    # Keep Windows checks visible while allowing the release to proceed.
-    continue-on-error: true
     timeout-minutes: 60
     defaults:
       run:

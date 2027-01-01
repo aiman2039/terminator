@@ -118,7 +118,7 @@ pub(super) fn state_name(state: AgentState) -> String {
 
 /// The capabilities the phone sees with the notices; terminal access
 /// only while the computer switch is on.
-pub(super) fn capabilities(terminal: bool) -> Vec<String> {
+pub(crate) fn capabilities(terminal: bool) -> Vec<String> {
     let mut out = vec![
         PERMISSION_REPLY_V2.to_owned(),
         RELAY_PING.to_owned(),

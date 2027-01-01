@@ -19,7 +19,7 @@ pub(crate) mod limits;
 pub(crate) mod ops;
 mod ops_local;
 mod ops_shared;
-mod ops_types;
+pub(crate) mod ops_types;
 mod review;
 mod socket;
 mod store;

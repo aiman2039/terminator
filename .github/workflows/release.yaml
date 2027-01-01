@@ -106,7 +106,7 @@ jobs:
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
-  # Windows checks are visible but do not gate draft upload or publication.
+  # Windows compile, clippy and test checks gate draft upload and publication.
   windows-checks:
     needs: prepare
     uses: ./.github/workflows/windows-checks.yaml
@@ -790,12 +790,14 @@ jobs:
 
   upload-draft:
     # Build in parallel with validation, but never upload unvalidated assets.
-    needs: [prepare, checks, security, build-linux, build-linux-portable, build-windows, sign-windows, assemble-macos]
+    needs: [prepare, checks, windows-checks, security, build-linux, build-linux-portable, build-windows, sign-windows, assemble-macos]
     # sign-windows is skipped when the Windows build fails; that alone must
-    # not skip the release. Every non-Windows dependency still has to pass.
+    # not skip the release. Every other dependency still has to pass,
+    # including the Windows compile, clippy and test checks.
     if: >-
       !cancelled() && needs.prepare.outputs.tag != '' &&
-      needs.checks.result == 'success' && needs.security.result == 'success' &&
+      needs.checks.result == 'success' && needs.windows-checks.result == 'success' &&
+      needs.security.result == 'success' &&
       needs.build-linux.result == 'success' && needs.build-linux-portable.result == 'success' &&
       needs.assemble-macos.result == 'success'
     runs-on: ubuntu-24.04
