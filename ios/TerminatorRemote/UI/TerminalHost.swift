@@ -12,6 +12,8 @@ final class TerminalViewport: ObservableObject {
     fileprivate var toggleKeyboardAction: (() -> Void)?
     fileprivate var scrollUpAction: (() -> Void)?
     fileprivate var scrollDownAction: (() -> Void)?
+    /// The coordinator whose actions are installed right now.
+    fileprivate weak var owner: AnyObject?
 
     func fitWidth() { fitWidthAction?() }
     func readable() { readableAction?() }
@@ -24,7 +26,11 @@ final class TerminalViewport: ObservableObject {
     func scrollUp() { scrollUpAction?() }
     func scrollDown() { scrollDownAction?() }
 
-    fileprivate func detach() {
+    /// Drops the actions only while they belong to `owner`: a terminal view
+    /// SwiftUI tears down after it built the next one must not unhook it.
+    fileprivate func detach(_ owner: AnyObject) {
+        guard self.owner === owner else { return }
+        self.owner = nil
         fitWidthAction = nil
         readableAction = nil
         selectedTextAction = nil
@@ -92,6 +98,7 @@ struct TerminalHost: UIViewRepresentable {
         container.backgroundColor = Self.background
         let coordinator = context.coordinator
         coordinator.container = container
+        coordinator.viewport.owner = coordinator
         let terminal = coordinator.terminal
         terminal.terminalDelegate = coordinator
         terminal.inputAccessoryView = nil
@@ -160,13 +167,16 @@ struct TerminalHost: UIViewRepresentable {
         coordinator.viewport.scrollDownAction = { [weak coordinator = context.coordinator] in
             coordinator?.scrollPage(up: false)
         }
-        model.sink = { [weak coordinator = context.coordinator] action in coordinator?.apply(action) }
+        model.bindSink(coordinator) { [weak coordinator = context.coordinator] action in
+            coordinator?.apply(action)
+        }
         return container
     }
 
     func updateUIView(_ container: TerminalContainerView, context: Context) {
         let coordinator = context.coordinator
         coordinator.container = container
+        coordinator.adopt(model)
         coordinator.setTextScale(textScale)
         coordinator.terminal.allowsInput = model.state.controls
         coordinator.setReaderActive(readerActive)
@@ -184,8 +194,8 @@ struct TerminalHost: UIViewRepresentable {
 
     static func dismantleUIView(_ container: TerminalContainerView, coordinator: Coordinator) {
         coordinator.stop()
-        coordinator.model.sink = nil
-        coordinator.viewport.detach()
+        coordinator.model.unbindSink(coordinator)
+        coordinator.viewport.detach(coordinator)
     }
 
     /// A terminal that never becomes first responder while the phone is in view mode.
@@ -244,7 +254,7 @@ struct TerminalHost: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, UIScrollViewDelegate, TerminalViewDelegate, UIGestureRecognizerDelegate {
-        let model: TerminalModel
+        private(set) var model: TerminalModel
         let bar: KeyBarState
         let viewport: TerminalViewport
         let terminal: ControlledTerminalView
@@ -304,11 +314,39 @@ struct TerminalHost: UIViewRepresentable {
             terminal.nativeBackgroundColor = TerminalHost.background
             terminal.nativeForegroundColor = UIColor(red: 0.86, green: 0.91, blue: 0.96, alpha: 1)
             terminal.isScrollEnabled = false
+            // A view made with the Reader already on has nothing to refresh
+            // it from a change of `readerActive`.
+            if readerActive { scheduleReaderRefresh() }
         }
 
         func stop() {
             readerActive = false
             readerDirty = false
+        }
+
+        /// Shows only `model`. SwiftUI can keep a representable's identity for
+        /// another terminal model (a reopened stream or another session); the
+        /// old model's output must not stay on screen or feed the Reader.
+        func adopt(_ model: TerminalModel) {
+            guard model !== self.model else { return }
+            self.model.unbindSink(self)
+            terminal.getTerminal().resetToInitialState()
+            self.model = model
+            model.bindSink(self) { [weak self] action in self?.apply(action) }
+            terminal.allowsInput = model.state.controls
+            // The view was laid out for the old model: drop its caches too.
+            shown = (0, 0)
+            lastBounds = .zero
+            lastFit = nil
+            terminal.forcedGrid = nil
+            pinchStart = nil
+            didAutoFocus = false
+            bar.applicationCursor = false
+            // A stream opened while it had no view gets its snapshot only
+            // once it is shown and unpaused.
+            model.setVisible(true)
+            if readerActive { onReaderText(.empty) }
+            scheduleReaderRefresh()
         }
 
         func gestureRecognizer(

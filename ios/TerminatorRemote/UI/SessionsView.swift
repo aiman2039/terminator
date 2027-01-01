@@ -449,6 +449,7 @@ private struct ProjectListView: View {
         }
         .fullScreenCover(item: $opened) { screen in
             SessionScreen(host: host, opened: screen)
+                .id(screen.id)
         }
     }
 
@@ -861,6 +862,7 @@ private struct ProjectScreen: View {
         }
         .fullScreenCover(item: $opened) { screen in
             SessionScreen(host: host, opened: screen)
+                .id(screen.id)
         }
         .navigationDestination(item: $initialFile) { target in
             if host.canReview {

@@ -10,8 +10,23 @@ final class TerminalModel: ObservableObject, Identifiable {
     nonisolated let id: UInt32
 
     /// The terminal view: reset and feed. Output before the view is kept.
-    var sink: ((TerminalAction) -> Void)? {
+    private(set) var sink: ((TerminalAction) -> Void)? {
         didSet { flushBacklog() }
+    }
+
+    /// The terminal view that feeds this model now, so a view SwiftUI tears
+    /// down after building the next one never unhooks the newer view.
+    private weak var sinkOwner: AnyObject?
+
+    func bindSink(_ owner: AnyObject, _ sink: @escaping (TerminalAction) -> Void) {
+        sinkOwner = owner
+        self.sink = sink
+    }
+
+    func unbindSink(_ owner: AnyObject) {
+        guard sinkOwner === owner else { return }
+        sinkOwner = nil
+        sink = nil
     }
 
     private weak var host: HostClient?
@@ -228,15 +243,17 @@ final class TerminalModel: ObservableObject, Identifiable {
         }
     }
 
+    /// Closes this stream on the computer. A reopened stream may already hold
+    /// the same id with another model: only the model that holds it closes it.
     func close() {
-        host?.closeStream(id)
+        if host?.terminals[id] === self { host?.closeStream(id) }
         end("closed")
     }
 
     // MARK: Private
 
     private func deliver(_ action: TerminalAction) {
-        guard let sink else {
+        guard sinkOwner != nil, let sink else {
             if action == .reset { backlog.removeAll() }
             backlog.append(action)
             return
@@ -245,7 +262,7 @@ final class TerminalModel: ObservableObject, Identifiable {
     }
 
     private func flushBacklog() {
-        guard let sink else { return }
+        guard sinkOwner != nil, let sink else { return }
         let pending = backlog
         backlog.removeAll()
         pending.forEach(sink)
@@ -317,7 +334,7 @@ final class ChatModel: ObservableObject, Identifiable {
     }
 
     func close() {
-        host?.closeStream(id)
+        if host?.chats[id] === self { host?.closeStream(id) }
         end("closed")
     }
 }
