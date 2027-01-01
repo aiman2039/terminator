@@ -277,6 +277,10 @@ impl App {
 
     /// Starts the chat, or a new run of it with its saved conversation.
     fn start_chat(&mut self, id: &str, trust: bool) {
+        let Some(project) = self.chat.chats.get(id).map(|c| c.project.clone()) else {
+            return;
+        };
+        let trust = self.chat_trust(&project, trust);
         let Some(chat) = self.chat.chats.get_mut(id) else {
             return;
         };
@@ -290,6 +294,26 @@ impl App {
             trust,
         };
         self.send_chat(id, request);
+    }
+
+    /// Whether a chat may start trusted in `project`'s folder. A click that
+    /// trusts it is kept in Terminator's own project trust answers, so later
+    /// runs and Try again do not ask again.
+    fn chat_trust(&mut self, project: &str, trust: bool) -> bool {
+        let folder = self
+            .state
+            .projects
+            .iter()
+            .find(|p| p.id == project)
+            .map(|p| p.path.clone());
+        let Some(folder) = folder else {
+            return trust;
+        };
+        if trust {
+            self.answer_task_trust(&folder, true);
+            return true;
+        }
+        self.preferences.lsp_trust.get(&folder) == Some(&true)
     }
 
     /// Per frame: ends the chats whose tab closed, and keeps one state poll

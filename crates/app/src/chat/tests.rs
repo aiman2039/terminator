@@ -434,6 +434,31 @@ fn closing_during_first_send_records_the_accepted_thread() {
 }
 
 #[test]
+fn trusting_a_folder_is_remembered_for_later_starts() {
+    let mut f = Fixture::new();
+    let mut state = Fixture::state(5, Vec::new());
+    state.status = ChatStatus::NeedsTrust;
+    f.poll(state);
+    f.frame(Vec::new());
+    f.click("Trust and start");
+    assert!(matches!(
+        f.requests().as_slice(),
+        [ChatRequest::Open { trust: true, .. }]
+    ));
+    assert_eq!(
+        f.app.preferences.lsp_trust.get(Path::new("/a")),
+        Some(&true)
+    );
+    // The tab opens again later: the folder stays trusted.
+    f.app.chat.chats.clear();
+    f.frame(Vec::new());
+    assert!(matches!(
+        f.requests().as_slice(),
+        [ChatRequest::Open { trust: true, .. }]
+    ));
+}
+
+#[test]
 fn a_closed_tab_closes_its_chat_in_the_daemon() {
     let mut f = Fixture::new();
     let ctx = f.ctx.clone();

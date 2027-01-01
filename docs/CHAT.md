@@ -45,8 +45,11 @@ when the app leaves the foreground.
   older one starts but shows no agent list.
 - A project on this computer. SSH projects have no chat.
 - A folder that Connor trusts. For another folder the tab asks first.
-  **Trust and start** sets `CONNOR_TRUST_REPO=1` for that start only; run
-  `connor check` there in a terminal to save the answer.
+  **Trust and start** sets `CONNOR_TRUST_REPO=1` for that start and keeps the
+  answer for the project folder in Terminator's own trust answers
+  (`ui-preferences.json`, `lsp_trust`), so later starts and Try again do not
+  ask again. Connor's trust store (`connor check` in a terminal) is neither
+  read nor written.
 
 Terminator starts Connor with `CONNOR_WORKTREES=off` (changes show in the Git
 panel) and `CONNOR_PERMISSIONS=ask`, unless the environment of the daemon has
