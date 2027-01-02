@@ -105,6 +105,7 @@ fn chat_opens_for_a_connor_terminal() {
             r#"{"type":"header","id":"t-1"}"#,
             r#"{"type":"message","message":{"role":"user","content":[{"type":"text","text":"Add hooks"}]}}"#,
             r#"{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"Added."}]}}"#,
+            "", // The reader waits for a line's newline.
         ]
         .join("\n"),
     )
