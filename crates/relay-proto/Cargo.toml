@@ -34,7 +34,7 @@ snow = { version = "0.10", default-features = false, features = ["std", "use-cha
 url = "2"
 zeroize = { version = "1", features = ["derive"] }
 unicode-general-category = "1"
-uniffi = { version = "0.30", optional = true }
+uniffi = { version = "0.33", optional = true }
 
 [dev-dependencies]
 proptest.workspace = true
